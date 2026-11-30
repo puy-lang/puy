@@ -14,7 +14,7 @@ include!(concat!(env!("OUT_DIR"), "/units.rs"));
 pub fn extensions() -> puy_ext::ExtensionSet {
     let mut set = puy_ext::ExtensionSet::new();
     for ext in EXTENSIONS {
-        set.add(ext);
+        set.add_internal(ext);
     }
     set
 }

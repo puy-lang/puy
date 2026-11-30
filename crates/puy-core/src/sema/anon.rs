@@ -70,7 +70,8 @@ impl<'a, 's> Sema<'a, 's> {
             self.value_mismatch(expected, ProcFamily::Reference, &sig, ret, span);
             return err_expr(span);
         }
-        let Some((func, captures)) = self.anon_body(a, params, ret, at) else {
+        let isolate = super::transferable::is_isolate_proc(&self.types, expected);
+        let Some((func, captures)) = self.anon_body(a, params, ret, at, isolate) else {
             return err_expr(span);
         };
         Expr {
@@ -90,6 +91,7 @@ impl<'a, 's> Sema<'a, 's> {
         params: Vec<ParamInfo>,
         ret: Option<Ty>,
         at: TextRange,
+        isolate: bool,
     ) -> Option<(RoutineId, Vec<VarId>)> {
         let body = a.body()?;
         let (parent, outer_name) = {
@@ -133,6 +135,7 @@ impl<'a, 's> Sema<'a, 's> {
             ctx.body_begin = begin;
             ctx.qual_name = qual_name;
             ctx.closure = true;
+            ctx.isolate = isolate;
         }
         for p in &params {
             let lower = p.name.to_ascii_lowercase();
@@ -163,6 +166,14 @@ impl<'a, 's> Sema<'a, 's> {
         let calls = std::mem::take(&mut self.cur_mut().calls);
         let srcs: Vec<VarId> = self.cur_mut().captures.iter().map(|(_, s)| *s).collect();
         let self_at = self.cur_mut().self_captured_at;
+        let used: Vec<(VarId, TextRange)> = {
+            let c = self.cur_mut();
+            c.captures
+                .iter()
+                .zip(&c.capture_spans)
+                .map(|((v, _), at)| (*v, at.unwrap_or(c.vars[v.0 as usize].span)))
+                .collect()
+        };
         let routine = self.end_routine(stmts, end_span);
         let failed = routine.has_errors;
         self.cur = self.outer.pop();
@@ -176,6 +187,9 @@ impl<'a, 's> Sema<'a, 's> {
             Some(s) => self.anon_self.insert(id, s),
             None => self.anon_self.remove(&id),
         };
+        if isolate {
+            self.end_isolate_anon(id, self_at, used);
+        }
         Some((id, srcs))
     }
 

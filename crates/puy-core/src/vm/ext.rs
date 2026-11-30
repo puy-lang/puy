@@ -11,25 +11,29 @@
 //! boundary frame ([`CALLBACK_FN`]) and runs its execution loop, nested on the Rust stack, until
 //! the callback returns to the boundary. That is the one place Pascal runs inside a Rust call
 //! (`docs/design/stackless-vm.md` 3.6): it cannot wait, and its depth is limited.
+//!
+//! A function may instead start a task that calls a callable value ([`Isolate::spawn_call`];
+//! `docs/spec/extensions.md` 5.7): the task's boundary frame calls it with the arguments laid out
+//! after its registers, and the result goes to the future the function holds when the task ends
+//! (the `ext_task_*` functions, called at the task's boundary in `task.rs` and `mod.rs`).
 
 use std::any::TypeId;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use puy_ext::{
-    Body, CallCtx, ErrorExtra, ExtensionSet, HostSet, PasError, PasRef, PasStr, RefKind,
-    ReleaseQueue, Value,
+    AbandonToken, Body, CallCtx, CancelMode, DroppedTask, ErrorExtra, ExtensionSet, HostSet,
+    PasError, PasRef, PasStr, RefKind, ReleaseQueue, TaskCall, TaskShared, Value,
 };
 
 use super::heap::{self, PStr};
 use super::host::{Deliver, WAIT_IN_CALLBACK};
-use super::task::{Frame, Pending};
-use super::{
-    Extra, IsolateError, RtError, Slot, Step, Unwound, exc, noop_waker, oom, rt, slot_f32, slot_f64,
-};
+use super::task::{Frame, NumberHash, TASK_REGS, TaskId};
+use super::{Extra, IsolateError, RtError, Slot, Step, Unwound, exc, oom, rt, slot_f32, slot_f64};
 use super::{Isolate, f32_slot, f64_slot};
 use crate::bytecode::{self, ExtEntry, ExtShape, ExtSig, Module, ext_kind};
 use crate::sema::types::MAX_STRING_LEN;
@@ -44,8 +48,9 @@ pub(super) const MAX_CALLBACK_DEPTH: u32 = 64;
 
 /// The extension functions and classes of an isolate, and the state of its callbacks.
 pub(super) struct ExtState {
-    /// The body of each function of the module's extension section.
-    fns: Vec<Body>,
+    /// The body of each function of the module's extension section, and its cancel mode
+    /// (`docs/spec/tasks.md` 5.4).
+    fns: Vec<(Body, CancelMode)>,
     /// Each extension class: its type index, and the type of the Rust value its instances hold.
     classes: Vec<(u32, TypeId)>,
     /// The references Rust let go of, let go of by the VM when it can.
@@ -60,11 +65,39 @@ pub(super) struct ExtState {
     /// An internal error inside a call (a bad reference; F0001): the call ends with it. Set
     /// from the argument accessors that only borrow the isolate.
     fatal: RefCell<Option<String>>,
+    /// The tasks started with `spawn_call` / `spawn_detached` that have not finished
+    /// (`docs/spec/extensions.md` 5.7).
+    spawned: HashMap<TaskId, Spawned, NumberHash>,
+}
+
+/// A task an extension started, until it finishes.
+struct Spawned {
+    /// What it shares with its future.
+    shared: Rc<TaskShared>,
+    /// The tag of the callable value it calls ([`callable_tag`]), which names its signature.
+    tag: u32,
+    /// The arguments, until they are laid out in the task's registers when it first runs.
+    args: Vec<Slot>,
+    /// The managed ones, which the task holds until it ends.
+    owned: Vec<Slot>,
+    /// How it ended when it did not return.
+    exit: Option<Exit>,
 }
 
 enum Exit {
     Exception(Slot),
     Halt,
+}
+
+/// What a call of an extension function asked for its wait, kept by the task's [`Pending`] if
+/// it waits.
+#[derive(Default)]
+pub(super) struct CallWait {
+    pub(super) abandon: Option<AbandonToken>,
+    pub(super) target: Option<String>,
+    /// The tasks the call started (`spawn_call` / `spawn_detached`), which its future may wait
+    /// for ([`Isolate::note_awaited`]).
+    pub(super) spawned: Vec<TaskId>,
 }
 
 /// The failure of turning a value of an extension into a Pascal value.
@@ -120,7 +153,7 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
                 ext.unit, e.name
             )));
         };
-        fns.push(f.body);
+        fns.push((f.body, f.cancel));
     }
     Ok(ExtState {
         fns,
@@ -130,6 +163,7 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
         exit: None,
         halting: false,
         fatal: RefCell::new(None),
+        spawned: HashMap::default(),
     })
 }
 
@@ -326,6 +360,12 @@ impl puy_ext::Vm for ExtCall<'_> {
         &mut self.iso.host
     }
 
+    fn runtime_warning(&mut self, warning: puy_ext::ExtWarning) {
+        if let puy_ext::ExtWarning::TlsVerificationDisabled { server_name } = warning {
+            self.iso.warn_tls_verification_disabled(server_name);
+        }
+    }
+
     fn isolate_memory(&self) -> puy_ext::IsolateMemory {
         puy_ext::IsolateMemory {
             used: self.iso.memory_used(),
@@ -355,11 +395,41 @@ impl puy_ext::Vm for ExtCall<'_> {
     }
 
     fn call(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError> {
-        self.iso.call_back(f, args)
+        // Pascal can change the scheduler hint while the nested extension needs its inline
+        // hint again as soon as control returns to Rust.
+        self.iso.host_call(|iso| iso.call_back(f, args))
+    }
+
+    fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
+        // Starting a task can also change the scheduler hint before returning to Rust.
+        self.iso
+            .host_call(|iso| iso.spawn_call(f, args, detached))
+            .unwrap_or_else(TaskCall::failed)
     }
 
     fn frames(&self) -> Vec<puy_ext::Frame> {
         self.iso.ext_frames()
+    }
+
+    fn abandon_token(&mut self) -> AbandonToken {
+        self.iso
+            .sched
+            .call_wait
+            .abandon
+            .get_or_insert_with(AbandonToken::new)
+            .clone()
+    }
+
+    fn set_wait_target(&mut self, target: String) {
+        self.iso.sched.call_wait.target = Some(target);
+    }
+
+    fn shutdown_grace(&self) -> std::time::Duration {
+        self.iso.handle().shutdown_grace()
+    }
+
+    fn set_shutdown_grace(&mut self, grace: std::time::Duration) {
+        self.iso.set_shutdown_grace(grace);
     }
 }
 
@@ -400,6 +470,22 @@ fn callable_tag(index: usize, k: usize) -> u32 {
     ((index as u32) << 8) | k as u32
 }
 
+/// The signature of a callable value Rust holds, named by its tag ([`callable_tag`]).
+fn callable_sig(module: &Module, tag: u32) -> Option<&ExtSig> {
+    module
+        .exts
+        .get((tag >> 8) as usize)
+        .and_then(|e| e.sigs.get((tag & 0xFF) as usize))
+}
+
+/// The tag of an exception a task an extension started ended with ([`PasRef::raw`]): raised
+/// again, its stack trace shows the task, the boundary, and where it is raised again
+/// (`docs/spec/extensions.md` 5.7).
+const TASK_EXCEPTION_TAG: u32 = 1;
+
+/// The message of a value that is not a callable argument of an extension function.
+const NOT_CALLABLE_ARG: &str = "the value is not a callable argument of an extension function";
+
 impl Isolate {
     /// `CallExt A Bx` (`docs/spec/extensions.md` 5.1): the extension function `index` with its
     /// arguments from register `ra` (absolute position). `pc` is the instruction, `next` the one
@@ -408,14 +494,16 @@ impl Isolate {
     pub(super) fn call_ext(&mut self, index: usize, ra: u32, pc: u32, next: u32) -> Step {
         let module = Arc::clone(&self.module);
         let entry = &module.exts[index];
-        let body = self.ext.fns[index];
+        let (body, _) = self.ext.fns[index];
         // While the function runs, the frame is at its return address, as a caller's frame is
         // during a call: a stack trace taken in a callback shows the line of the call
         // (`docs/spec/diagnostics.md` chapter 8). A failure is raised at the instruction.
         self.set_top_pc(next);
-        let result = {
+        // A call made from a callback of this one asks for its own wait
+        let outer = std::mem::take(&mut self.sched.call_wait);
+        let result = self.host_call(|iso| {
             let mut call = ExtCall {
-                iso: self,
+                iso,
                 base: ra as usize,
                 index,
                 entry,
@@ -425,9 +513,15 @@ impl Isolate {
                 Body::Sync(f) => f(&mut ctx).map(Ok),
                 Body::Async(f) => f(&mut ctx).map(Err),
             }
-        };
+        });
         self.set_top_pc(pc);
         let step = self.ext_returned(result, index, ra, next);
+        if self.ext.depth == 1 {
+            // The call may have started a task. Restore the current scheduler hint at the
+            // outermost callback level, where there is no enclosing inline extension call.
+            self.sched.update_inline();
+        }
+        self.sched.call_wait = outer;
         // The references Rust let go of, the values it gave back included
         if let Err(e) = self.drain_ext_queue() {
             return Step::Fatal(e.message);
@@ -462,23 +556,31 @@ impl Isolate {
             Err(e) => self.ext_failure(e, Some(unit)),
             Ok(Ok(v)) => self.ext_done(v, index, ra, next),
             Ok(Err(mut fut)) => {
-                let waker = noop_waker();
+                let waker = self.task.cold.waker.clone();
                 let mut cx = Context::from_waker(&waker);
-                match fut.as_mut().poll(&mut cx) {
+                match self.host_call(|_| fut.as_mut().poll(&mut cx)) {
                     Poll::Ready(Ok(v)) => self.ext_done(v, index, ra, next),
                     Poll::Ready(Err(e)) => self.ext_failure(e, Some(unit)),
                     Poll::Pending if self.ext.depth > 0 => {
                         Step::Error(rt(exc::INVALID_OPERATION, WAIT_IN_CALLBACK))
                     }
                     Poll::Pending => {
-                        self.task.pending = Some(Pending {
+                        let wait = std::mem::take(&mut self.sched.call_wait);
+                        let module = Arc::clone(&self.module);
+                        self.set_pending(
                             fut,
-                            deliver: Deliver::Ext {
+                            Deliver::Ext {
                                 reg: ra,
                                 index: index as u32,
                             },
-                            resume_pc: next,
-                        });
+                            next,
+                            self.ext.fns[index].1,
+                            || {
+                                let e = &module.exts[index];
+                                format!("{}.{}", module.ext_units[e.unit as usize].name, e.name)
+                            },
+                            wait,
+                        );
                         Step::Waiting
                     }
                 }
@@ -880,6 +982,10 @@ impl Isolate {
                         "an extension raised a value that is not an exception object".into(),
                     ));
                 }
+                if r.raw().2 == TASK_EXCEPTION_TAG {
+                    // Raised in a task an extension started: the trace goes on from here
+                    self.rethrow_trace(x).map_err(|e| Some(e.message))?;
+                }
                 self.heap.add_ref(x).map_err(|e| Some(e.message))?;
                 Ok(Err(x))
             }
@@ -887,8 +993,8 @@ impl Isolate {
         }
     }
 
-    /// The exception class an extension names: a class of its unit, or a built-in exception
-    /// class (`docs/spec/extensions.md` 5.3).
+    /// The exception class an extension names: a class of its unit, a built-in exception class,
+    /// or a standard library exception the VM raises (`docs/spec/extensions.md` 5.3).
     fn exception_class(&self, name: &str, unit: Option<u32>) -> Option<u32> {
         let builtin = bytecode::builtin_types()
             .iter()
@@ -902,18 +1008,262 @@ impl Isolate {
                 .position(|t| t.kind == bytecode::TYPE_CLASS && t.name.eq_ignore_ascii_case(&full))
                 .map(|i| bytecode::FIRST_TYPE_INDEX + i as u32)
         });
+        // The classes of the standard library the VM raises, by their declared name
+        // (`docs/spec/exceptions.md` 2.4)
+        let stdlib = || {
+            bytecode::STDLIB_EXCEPTIONS
+                .iter()
+                .position(|full| {
+                    full.rsplit('.')
+                        .next()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                })
+                .and_then(|k| self.heap.stdlib_exception(k))
+        };
         own.or(builtin)
+            .or_else(stdlib)
             .filter(|ty| self.heap.class_is(*ty, exc::EXCEPTION))
     }
 
     /// Lets go of the references Rust let go of (`docs/design/extensions.md` 3.9).
     pub(super) fn drain_ext_queue(&mut self) -> Result<(), heap::BadRef> {
         while !self.ext.queue.is_empty() {
+            // The futures first: the exceptions they never gave out are queued after them
+            for t in self.ext.queue.take_tasks() {
+                self.task_call_dropped(t)?;
+            }
             for (r, _) in self.ext.queue.take() {
                 self.heap.release(r)?;
             }
         }
         Ok(())
+    }
+
+    /// The future of a task an extension started was dropped (`docs/spec/extensions.md` 5.7):
+    /// the task is canceled if it runs and `spawn_call` started it; if it finished, an exception
+    /// the future never gave out is warned of (W0030). A task that finishes later is looked at
+    /// when it does ([`Isolate::ext_task_end`]).
+    fn task_call_dropped(&mut self, t: DroppedTask) -> Result<(), heap::BadRef> {
+        if !t.done {
+            if t.cancel {
+                self.cancel_task(t.id);
+            }
+            return Ok(());
+        }
+        let x = self.unretrieved_of(t.unread)?;
+        self.task_unretrieved(t.id, x)
+    }
+
+    /// The exception `x` a task ended with, if W0030 warns of it: not `nil`, and not an
+    /// `ECanceledError` (`docs/spec/tasks.md` 10.2).
+    fn unretrieved_of(&self, x: Slot) -> Result<Slot, heap::BadRef> {
+        if x == 0 {
+            return Ok(0);
+        }
+        let canceled = self.stdlib_class(exc::CANCELED)?;
+        let class = self.heap.obj_class(x).map_err(|_| heap::BadRef {
+            message: format!("the exception {x} of a task is not an object"),
+        })?;
+        Ok(if self.heap.class_is(class, canceled) {
+            0
+        } else {
+            x
+        })
+    }
+
+    /// `ctx.spawn_call` / `ctx.spawn_detached` (`docs/spec/extensions.md` 5.7): a task that
+    /// calls `f` with `args`, under the running task's scope unless `detached`
+    /// (`docs/spec/tasks.md` 5.1). The arguments are made Pascal values now, held by the task;
+    /// they are laid out in its registers when it first runs ([`Isolate::ext_task_args`]).
+    fn spawn_call(
+        &mut self,
+        f: &PasRef,
+        args: Vec<Value>,
+        detached: bool,
+    ) -> Result<TaskCall, PasError> {
+        if self.ext.halting {
+            // A callback ran `Halt`: no task starts before the call returns (5.2)
+            return Err(PasError::Halt);
+        }
+        let (v, _, tag) = f.raw();
+        let module = Arc::clone(&self.module);
+        let Some(sig) = callable_sig(&module, tag) else {
+            return Err(PasError::invalid_operation(NOT_CALLABLE_ARG));
+        };
+        let (slots, owned) = self.callback_args(args, sig)?;
+        let parent = if detached { 0 } else { -1 };
+        // The release form of where the task was started (the function alone): the VM does not
+        // know how the program was built (`docs/spec/tasks.md` 10.2)
+        let id = match self.spawn_task(v, parent, false) {
+            Ok(id) => id,
+            Err(e) => {
+                self.release_slots(&owned);
+                return Err(self.rt_to_pas(e));
+            }
+        };
+        let shared = TaskShared::new(id, Rc::clone(&self.ext.queue));
+        self.ext.spawned.insert(
+            id,
+            Spawned {
+                shared: Rc::clone(&shared),
+                tag,
+                args: slots,
+                owned,
+                exit: None,
+            },
+        );
+        self.sched.call_wait.spawned.push(id);
+        Ok(TaskCall::started(shared, !detached))
+    }
+
+    /// Whether a task an extension started has not finished.
+    pub(super) fn ext_spawned_live(&self) -> bool {
+        !self.ext.spawned.is_empty()
+    }
+
+    /// The running task's host call was polled and is not done: the tasks its call started that
+    /// its future waits for now (polled with the task's `Waker`) are the tasks it waits for
+    /// (`docs/spec/tasks.md` 9; [`HostWait::awaits`](super::task::HostWait)). While one of them
+    /// runs, the call does not count as a wait for something outside the isolate.
+    pub(super) fn note_awaited(&mut self) {
+        let Some(w) = self.task.cold.host_wait.as_mut() else {
+            return;
+        };
+        if w.spawned.is_empty() {
+            return;
+        }
+        let waker = &self.task.cold.waker;
+        let spawned = &self.ext.spawned;
+        // The tasks that finished are let go of
+        w.spawned.retain(|id| spawned.contains_key(id));
+        w.awaits.clear();
+        w.awaits.extend(
+            w.spawned
+                .iter()
+                .copied()
+                .filter(|id| spawned.get(id).is_some_and(|s| s.shared.awaited_by(waker))),
+        );
+    }
+
+    /// The running task first runs: the number of arguments its procedure takes, laid out in its
+    /// registers after the boundary's if an extension started it (0 otherwise; `task.rs`).
+    pub(super) fn ext_task_args(&mut self) -> Result<usize, RtError> {
+        if self.ext.spawned.is_empty() {
+            return Ok(0);
+        }
+        let Some(s) = self.ext.spawned.get_mut(&self.sched.current) else {
+            return Ok(0);
+        };
+        let args = std::mem::take(&mut s.args);
+        let at = TASK_REGS as usize + 1;
+        self.grow_regs(at + args.len())?;
+        self.task.regs[at..at + args.len()].copy_from_slice(&args);
+        Ok(args.len())
+    }
+
+    /// The exception `x` (whose reference this takes) reached the boundary frame of the running
+    /// task: it goes to the future of a task an extension started, and is let go of otherwise
+    /// (`docs/spec/tasks.md` 4).
+    pub(super) fn ext_task_raised(&mut self, x: Slot) -> Result<(), heap::BadRef> {
+        let Some(s) = self.ext.spawned.get_mut(&self.sched.current) else {
+            return self.heap.release(x);
+        };
+        match s.exit.replace(Exit::Exception(x)) {
+            Some(Exit::Exception(old)) => self.heap.release(old),
+            _ => Ok(()),
+        }
+    }
+
+    /// `Halt` reached the boundary frame of the running task: the future of a task an extension
+    /// started gives out [`PasError::Halt`].
+    pub(super) fn ext_task_halted(&mut self) {
+        if let Some(s) = self.ext.spawned.get_mut(&self.sched.current) {
+            s.exit.get_or_insert(Exit::Halt);
+        }
+    }
+
+    /// The running task ends, its boundary frame taken off: the result of a task an extension
+    /// started goes to its future (its return value, in the register after the boundary's, or how
+    /// it ended otherwise), and the arguments it held are let go of. When the future was dropped,
+    /// an exception never read is warned of (W0030).
+    pub(super) fn ext_task_end(&mut self) -> Result<(), heap::BadRef> {
+        if self.ext.spawned.is_empty() {
+            return Ok(());
+        }
+        let id = self.sched.current;
+        let Some(s) = self.ext.spawned.remove(&id) else {
+            return Ok(());
+        };
+        let r = self
+            .task
+            .regs
+            .get_mut(TASK_REGS as usize)
+            .map_or(0, std::mem::take);
+        self.release_slots(&s.owned);
+        let result = match s.exit {
+            Some(Exit::Exception(x)) => Err(PasError::Pascal(PasRef::from_raw(
+                x,
+                RefKind::Object,
+                TASK_EXCEPTION_TAG,
+                Rc::clone(&self.ext.queue),
+            ))),
+            Some(Exit::Halt) => Err(PasError::Halt),
+            None => {
+                let module = Arc::clone(&self.module);
+                let sig = callable_sig(&module, s.tag).expect("checked when the task started");
+                self.callback_result(r, sig)
+            }
+        };
+        if let Some(m) = self.ext.fatal.take() {
+            return Err(heap::BadRef { message: m });
+        }
+        if s.shared.is_dropped() {
+            let unread = match &result {
+                Err(PasError::Pascal(x)) => x.raw().0,
+                _ => 0,
+            };
+            let x = self.unretrieved_of(unread)?;
+            self.task_unretrieved(id, x)?;
+            // Its references are let go of by the VM's next drain
+            drop(result);
+        } else {
+            s.shared.complete(result);
+        }
+        Ok(())
+    }
+
+    /// The arguments `args` of a call of a callable value of the signature `sig`, made Pascal
+    /// values: all of them, and the managed ones, which the caller holds and lets go of after
+    /// the call.
+    fn callback_args(
+        &mut self,
+        args: Vec<Value>,
+        sig: &ExtSig,
+    ) -> Result<(Vec<Slot>, Vec<Slot>), PasError> {
+        if args.len() != sig.params.len() {
+            return Err(PasError::argument(format!(
+                "the callback takes {} arguments, {} given",
+                sig.params.len(),
+                args.len()
+            )));
+        }
+        let mut slots = Vec::with_capacity(args.len());
+        let mut owned = Vec::new();
+        for ((a, k), r) in args.into_iter().zip(&sig.params).zip(&sig.ranges) {
+            match self.ext_value_slot(a, *k, bytecode::NONE_INDEX, *r, "a callback") {
+                Ok(s) => {
+                    slots.push(s);
+                    if matches!(*k, ext_kind::STRING | ext_kind::UTF8 | ext_kind::OBJECT) {
+                        owned.push(s);
+                    }
+                }
+                Err(e) => {
+                    self.release_slots(&owned);
+                    return Err(self.value_fail_to_pas(e));
+                }
+            }
+        }
+        Ok((slots, owned))
     }
 
     /// Calls the Pascal callable value `f` with `args` from inside an extension function
@@ -926,14 +1276,8 @@ impl Isolate {
         }
         let (v, _, tag) = f.raw();
         let module = Arc::clone(&self.module);
-        let Some(sig) = module
-            .exts
-            .get((tag >> 8) as usize)
-            .and_then(|e| e.sigs.get((tag & 0xFF) as usize))
-        else {
-            return Err(PasError::invalid_operation(
-                "the value is not a callable argument of an extension function",
-            ));
+        let Some(sig) = callable_sig(&module, tag) else {
+            return Err(PasError::invalid_operation(NOT_CALLABLE_ARG));
         };
         if self.ext.depth >= MAX_CALLBACK_DEPTH {
             return Err(PasError::new(
@@ -941,40 +1285,16 @@ impl Isolate {
                 format!("callbacks from extensions nested more than {MAX_CALLBACK_DEPTH} deep"),
             ));
         }
-        if args.len() != sig.params.len() {
-            return Err(PasError::argument(format!(
-                "the callback takes {} arguments, {} given",
-                sig.params.len(),
-                args.len()
-            )));
-        }
+        let (slots, owned) = self.callback_args(args, sig)?;
         // The boundary frame after the top frame's registers: its first register takes the
         // result (and the closure or `Self`), the arguments follow
-        let n = args.len();
+        let n = slots.len();
         let base = self.frame_top();
         if let Err(e) = self.grow_regs(base + 1 + n) {
+            self.release_slots(&owned);
             return Err(self.rt_to_pas(e));
         }
-        let mut owned = Vec::with_capacity(n);
-        for (i, ((a, k), r)) in args
-            .into_iter()
-            .zip(&sig.params)
-            .zip(&sig.ranges)
-            .enumerate()
-        {
-            match self.ext_value_slot(a, *k, bytecode::NONE_INDEX, *r, "a callback") {
-                Ok(s) => {
-                    self.task.regs[base + 1 + i] = s;
-                    if matches!(*k, ext_kind::STRING | ext_kind::UTF8 | ext_kind::OBJECT) {
-                        owned.push(s);
-                    }
-                }
-                Err(e) => {
-                    self.release_slots(&owned);
-                    return Err(self.value_fail_to_pas(e));
-                }
-            }
-        }
+        self.task.regs[base + 1..base + 1 + n].copy_from_slice(&slots);
         self.task.regs[base] = 0;
         let depth = self.task.frames.len();
         self.task.frames.push(Frame {
@@ -1033,7 +1353,7 @@ impl Isolate {
     pub(super) fn frame_regs(&self, fr: &Frame) -> usize {
         match fr.func {
             super::DTOR_FN => super::destroy::DTOR_REGS,
-            CALLBACK_FN => fr.ret_reg as usize,
+            CALLBACK_FN | super::TASK_FN => fr.ret_reg as usize,
             f => self.module.funcs[f as usize].regs as usize,
         }
     }
@@ -1049,7 +1369,7 @@ impl Isolate {
 
     /// Enters the callable value `v` above the boundary frame at `base` with the `n` arguments
     /// from `base + 1` (as `CallClosure` does; `docs/spec/objects.md` 14.9).
-    fn enter_callable(&mut self, v: Slot, base: usize, n: usize) -> Step {
+    pub(super) fn enter_callable(&mut self, v: Slot, base: usize, n: usize) -> Step {
         if v == 0 {
             return Step::Error(rt(exc::ACCESS_VIOLATION, super::NIL_ACCESS));
         }
@@ -1135,7 +1455,7 @@ impl Isolate {
     /// end of the program.
     fn nested_step(&mut self, step: Step, depth: usize) -> Result<(), String> {
         let done = match step {
-            Step::Continue | Step::CallbackDone => None,
+            Step::Continue | Step::Boundary => None,
             Step::Error(e) => match self.exception_of(e) {
                 Ok(x) => self.throw_after_releases(x),
                 Err(b) => return Err(b.message),

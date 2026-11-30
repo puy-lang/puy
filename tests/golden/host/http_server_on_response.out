@@ -1,0 +1,35 @@
+OnResponse: GET /text 200 5 TRUE
+OnResponse: HEAD /text 200 0 TRUE
+OnResponse: GET /chunked 200 7 TRUE
+OnResponse: GET /stream 404 10 TRUE
+OnResponse: GET /empty 204 0 TRUE
+answer: HTTP/1.1 200 OK
+answer: HTTP/1.1 200 OK
+answer: HTTP/1.1 200 OK
+answer: HTTP/1.1 404 Not Found
+answer: HTTP/1.1 204 No Content
+--
+OnError: /fail: EConvertError: the handler failed
+OnResponse: GET /fail 500 21 TRUE
+answer: HTTP/1.1 500 Internal Server Error
+--
+OnError: /partial: EInvalidOperation: the writer failed
+OnResponse: GET /partial 200 7 TRUE
+answer: HTTP/1.1 200 OK
+--
+OnResponse: POST /body 400 37 TRUE
+answer: HTTP/1.1 400 Bad Request
+--
+--
+answer: HTTP/1.1 501 Not Implemented
+--
+answer: HTTP/1.1 400 Bad Request
+--
+OnError: /text: EInvalidOperation: OnResponse failed
+OnError: /empty: EInvalidOperation: OnResponse failed
+answer: HTTP/1.1 200 OK
+answer: HTTP/1.1 204 No Content
+--
+answer: HTTP/1.1 200 OK
+answer: HTTP/1.1 204 No Content
+--

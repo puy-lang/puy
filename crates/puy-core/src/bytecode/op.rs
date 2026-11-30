@@ -21,6 +21,8 @@ pub enum Shape {
     ABRange4,
     /// `A B` (`B` to `B+4`; `HashFind`)
     ABRange5,
+    /// `A B` (`B` to `B+5`; `PoolSubmit`)
+    ABRange6,
     /// `A B C` (`B`, `B+1` are consecutive registers, `C` an immediate: a slot number;
     /// `HashLookupInt`, `HashLookupStr`)
     ABRange2Slot,
@@ -350,6 +352,13 @@ ops! {
     // `docs/spec/bytecode.md` 2.9 (the elements of a dynamic array of bytes)
     BYTES_GET = 216, "BytesGet", ABC;
     BYTES_SET = 217, "BytesSet", ABC;
+    // `docs/spec/bytecode.md` 2.26 (`TShared<T>`: a path through a frozen value)
+    FROZEN_ROOT = 218, "FrozenRoot", ACursorBType;
+    FROZEN_ELEM = 219, "FrozenElem", ACursorBC;
+    FROZEN_LEN = 220, "FrozenLen", ABCursorSlot;
+    FROZEN_GET = 221, "FrozenGet", ABCursorSlot;
+    FROZEN_GET_REF = 222, "FrozenGetRef", ABCursorSlot;
+    FROZEN_AGG = 223, "FrozenAgg", ABCursorType;
     // `docs/spec/equality.md` 8.1
     HASH_INT = 224, "HashInt", AB;
     HASH_F64 = 225, "HashF64", AB;
@@ -358,11 +367,15 @@ ops! {
     KEY_EQ_F64 = 228, "KeyEqF64", ABC;
     AGG_LOAD = 229, "AggLoad", ABCursorType;
     CALL_EXT = 230, "CallExt", ABx;
+    // `docs/spec/bytecode.md` 2.26 (`Puy.Collections`: the table of a frozen dictionary or set)
+    FROZEN_FIND = 231, "FrozenFind", ABRange3;
     U8_LEN = 232, "U8Len", AB;
     U8_INDEX = 233, "U8Index", ABC;
     CONCAT_U8 = 234, "ConcatU8", ABC;
     CMP_U8 = 235, "CmpU8", ABC;
     EQ_U8 = 236, "EqU8", ABC;
+    FROZEN_LOOKUP = 237, "FrozenLookup", ABRange3;
+    FROZEN_LOOKUP_AGG = 238, "FrozenLookupAgg", ABRange3;
     ADD_INT32 = 239, "AddInt32", ABC;
     SUB_INT32 = 240, "SubInt32", ABC;
     MUL_INT32 = 241, "MulInt32", ABC;
@@ -501,9 +514,12 @@ pub mod intr {
         MATH_F64 = 97, "MathF64", ABRange2;
         MATH_F64X2 = 98, "MathF64x2", ABRange3;
         // `docs/spec/bytecode.md` 2.22 (the units of the standard library only)
+        DISPLAY_FLOAT = 99, "DisplayFloat", AB;
+        READ_BEGIN = 100, "ReadBegin", None;
         UNICODE_CATEGORY = 101, "UnicodeCategory", AB;
         CODE_POINT_CLASS = 102, "CodePointClass", AB;
         NUMERIC_VALUE = 103, "NumericValue", AB;
+        READ_END = 104, "ReadEnd", None;
         CHAR_CLASS = 105, "CharClass", AB;
         // `docs/spec/bytecode.md` 2.22 (the units of the standard library only)
         BYTES_COPY = 109, "BytesCopy", ABRange4;
@@ -555,6 +571,63 @@ pub mod intr {
         RTTI_ARG_SET = 153, "RttiArgSet", ABRange3;
         // `docs/spec/bytecode.md` 2.22 (`System` finalization)
         REQUEST_LEAK_REPORT = 154, "RequestLeakReport", None;
+        // `docs/spec/bytecode.md` 2.25 (`Puy.Tasks`: the tasks and the wait tokens)
+        TASK_SPAWN = 155, "TaskSpawn", ABRange3;
+        TASK_CURRENT = 156, "TaskCurrent", A;
+        WAIT_TOKEN_NEW = 157, "WaitTokenNew", A;
+        WAIT_TOKEN_WAIT = 158, "WaitTokenWait", AB;
+        WAIT_TOKEN_WAIT_FOR = 159, "WaitTokenWaitFor", ABRange2;
+        WAIT_TOKEN_WAKE = 160, "WaitTokenWake", AB;
+        TASK_YIELD = 161, "TaskYield", A;
+        TASK_ALIVE = 162, "TaskAlive", AB;
+        TASK_RETHROW_TRACE = 163, "TaskRethrowTrace", AB;
+        // `docs/spec/bytecode.md` 2.25 (`Puy.Tasks`: deadlines and cancellation)
+        SCOPE_PUSH = 168, "ScopePush", ABRange2;
+        SCOPE_POP = 169, "ScopePop", A;
+        TASK_CANCEL = 170, "TaskCancel", AB;
+        TASK_CHECK_CANCELED = 171, "TaskCheckCanceled", A;
+        TASK_STAT = 172, "TaskStat", AB;
+        // `docs/spec/bytecode.md` 2.25 (`Puy.Tasks`: groups, the end of tasks, the dump)
+        SCOPE_CANCEL = 173, "ScopeCancel", AB;
+        TASK_UNRETRIEVED = 174, "TaskUnretrieved", ABRange2;
+        TASK_DUMP = 175, "TaskDump", A;
+        WAIT_TOKEN_WAIT_TASKS = 176, "WaitTokenWaitTasks", ABRange3;
+        // `docs/spec/bytecode.md` 2.25 (`Puy.Tasks`, `Puy.Isolates`: channels, locks, `Select`)
+        SELECT_RANDOM = 177, "SelectRandom", AB;
+        WAIT_TOKEN_SELECT = 178, "WaitTokenSelect", ABRange3;
+        LOCK_OWNER = 179, "LockOwner", ABRange3;
+        WAIT_TOKEN_WAIT_LOCK = 180, "WaitTokenWaitLock", ABRange2;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the isolates the program starts)
+        ISOLATE_RETHROW_TRACE = 181, "IsolateRethrowTrace", AB;
+        ISOLATE_GET_RESULT = 182, "IsolateGetResult", ABRange2;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the channels between isolates)
+        CHANNEL_OP = 183, "ChannelOp", ABRange4;
+        CHANNEL_SEND = 184, "ChannelSend", ABRange4;
+        // `docs/spec/bytecode.md` 2.26 (`TShared<T>`)
+        SHARED_CREATE = 185, "SharedCreate", ABRange2;
+        FROZEN_ID = 186, "FrozenId", AB;
+        FROZEN_ENTER = 187, "FrozenEnter", ABRange2;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the channels between isolates)
+        CHANNEL_TAKE = 188, "ChannelTake", ABRange2;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the name of the isolate)
+        ISOLATE_NAME = 189, "IsolateName", A;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the pool of `TParallel`)
+        POOL_TAKE = 190, "PoolTake", ABRange2;
+        POOL_PUT = 191, "PoolPut", ABRange2;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the isolates the program starts)
+        ISOLATE_SPAWN = 197, "IsolateSpawn", ABRange5;
+        ISOLATE_AWAIT = 198, "IsolateAwait", AB;
+        ISOLATE_INFO = 199, "IsolateInfo", AB;
+        ISOLATE_CANCEL = 200, "IsolateCancel", AB;
+        ISOLATE_UNRETRIEVED = 201, "IsolateUnretrieved", ABRange2;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`, `Puy.Runtime`: what is bound to an
+        // isolate)
+        ISOLATE_SET_LIMIT = 202, "IsolateSetLimit", AB;
+        PROCESS_SET_LIMIT = 203, "ProcessSetLimit", AB;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the pool of `TParallel`)
+        POOL_SUBMIT = 204, "PoolSubmit", ABRange6;
+        POOL_AWAIT = 205, "PoolAwait", AB;
+        POOL_OP = 206, "PoolOp", ABRange2;
     }
 
     /// Looks up the information of an intrinsic.
@@ -650,13 +723,17 @@ mod tests {
     // The numbers freed by moving rare instructions to `Intrinsic` (M4-109;
     // `docs/spec/bytecode.md` 2.19) stay free but 90, 96 and 98 (the hash table lookups; 2.23;
     // 91 was `HashFindKey` until M4-132), 216, 217 (the elements of a dynamic array of bytes;
-    // 2.9) and 230 (`CallExt`; M5-7), `Ext` took one of them, and no instruction is numbered past
-    // 255 yet besides the one of the unit tests.
+    // 2.9), 218 to 223 (the paths through a frozen value; 2.26), 230 (`CallExt`; M5-7) and 231,
+    // 237, 238 (the tables of the frozen dictionaries and sets; 2.26), `Ext` took one of them, and
+    // no instruction is numbered past 255 yet besides the one of the unit tests.
     #[test]
     fn freed_numbers_and_ext() {
-        for code in [91, 157, 218, 219, 220, 221, 222, 223, 231, 237, 238] {
+        for code in [91, 157] {
             assert!(info(code).is_none(), "{code}");
         }
+        assert_eq!(info(231).map(|i| i.name), Some("FrozenFind"));
+        assert_eq!(info(237).map(|i| i.name), Some("FrozenLookup"));
+        assert_eq!(info(238).map(|i| i.name), Some("FrozenLookupAgg"));
         assert_eq!(info(216).map(|i| i.name), Some("BytesGet"));
         assert_eq!(info(217).map(|i| i.name), Some("BytesSet"));
         assert_eq!(info(90).map(|i| i.name), Some("HashFind"));
@@ -690,6 +767,7 @@ mod tests {
                         | Shape::ABRange3
                         | Shape::ABRange4
                         | Shape::ABRange5
+                        | Shape::ABRange6
                 ),
                 "{}",
                 x.name
@@ -709,9 +787,11 @@ mod tests {
         assert_eq!(resolve(INTRINSIC, 96).unwrap().name, "ArraySortRange");
         assert_eq!(resolve(INTRINSIC, 97).unwrap().name, "MathF64");
         assert_eq!(resolve(INTRINSIC, 98).unwrap().name, "MathF64x2");
-        assert!(resolve(INTRINSIC, 99).is_none());
+        assert_eq!(resolve(INTRINSIC, 99).unwrap().name, "DisplayFloat");
+        assert_eq!(resolve(INTRINSIC, 100).unwrap().name, "ReadBegin");
         assert_eq!(resolve(INTRINSIC, 101).unwrap().name, "UnicodeCategory");
         assert_eq!(resolve(INTRINSIC, 103).unwrap().name, "NumericValue");
+        assert_eq!(resolve(INTRINSIC, 104).unwrap().name, "ReadEnd");
         assert_eq!(resolve(INTRINSIC, 105).unwrap().name, "CharClass");
         assert!(resolve(INTRINSIC, 106).is_none());
         assert_eq!(resolve(INTRINSIC, 109).unwrap().name, "BytesCopy");

@@ -1,0 +1,700 @@
+// ===== The handler of static files (docs/spec/stdlib/Puy.Net.HttpServer/THttpFileHandler.md) =====
+
+type
+  // The bytes Start..Start + Length - 1 of a file, for a 206 answer.
+  TFileRangeStream = class(TStream)
+  private
+    FSource: TStream;
+    FStart: Int64;
+    FLength: Int64;
+    FPosition: Int64;
+  protected
+    function GetSize: Int64; override;
+    function GetCanSeek: Boolean; override;
+  public
+    constructor Create(const Source: TStream; const Start, Length: Int64);
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    procedure Close; override;
+  end;
+
+  // What a Range field asks for (RFC 9110 14.2).
+  TFileRangeKind = (frWhole, frSingle, frUnsatisfiable);
+
+  // The state the handler THttpFileHandler.Create returns keeps.
+  TFileHandlerState = class(TRefObject)
+  private
+    FRoot: string;
+    FOptions: THttpFileHandlerOptions;
+    procedure AddCommonHeaders(const Response: THttpServerResponse);
+    function ServeFile(const Request: THttpServerRequest; const Path: string;
+      const Info: TFileSystemInfo): THttpServerResponse;
+    function ServeListing(const FS: IFileSystem; const Directory: string;
+      const Parts: TArray<string>): THttpServerResponse;
+  public
+    constructor Create(const Root: string; const Options: THttpFileHandlerOptions);
+    function Handle(const Request: THttpServerRequest): THttpServerResponse;
+  end;
+
+{ TFileRangeStream }
+
+constructor TFileRangeStream.Create(const Source: TStream; const Start, Length: Int64);
+begin
+  inherited Create;
+  FSource := Source;
+  FStart := Start;
+  FLength := Length;
+end;
+
+function TFileRangeStream.GetSize: Int64;
+begin
+  Result := FLength;
+end;
+
+function TFileRangeStream.GetCanSeek: Boolean;
+begin
+  Result := True;
+end;
+
+function TFileRangeStream.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  CheckBufferRange(Buffer, Offset, Count);
+  if (Count <= 0) or (FPosition >= FLength) then
+    Exit(0);
+  var Wanted := Integer(Min(Int64(Count), FLength - FPosition));
+  FSource.Position := FStart + FPosition;
+  Result := FSource.Read(Buffer, Offset, Wanted);
+  Inc(FPosition, Result);
+end;
+
+function TFileRangeStream.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  raise EStreamError.Create('the stream is read-only');
+end;
+
+function TFileRangeStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  var Target: Int64;
+  case Origin of
+    TSeekOrigin.soBeginning: Target := Offset;
+    TSeekOrigin.soCurrent: Target := FPosition + Offset;
+  else
+    Target := FLength + Offset;
+  end;
+  if Target < 0 then
+    raise EStreamError.Create('cannot seek to ' + IntToStr(Target) + ', before the start of the stream');
+  FPosition := Target;
+  Result := Target;
+end;
+
+procedure TFileRangeStream.Close;
+begin
+  FSource.Close;
+  inherited Close;
+end;
+
+{ Names and paths }
+
+// Whether Name is one of the names of devices on Windows (CON, NUL, COM1, ...), with or
+// without an extension. Checked on every OS so that a URL means the same everywhere.
+function IsWindowsDeviceName(const Name: string): Boolean;
+const
+  Devices: array[0..5] of string = ('CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$');
+begin
+  var Stem := Name;
+  var Dot := Pos('.', Stem);
+  if Dot > 0 then
+    Stem := Copy(Stem, 1, Dot - 1);
+  Stem := UpperCase(TrimRight(Stem));
+  for var Device in Devices do
+    if Stem = Device then
+      Exit(True);
+  if (Length(Stem) = 4) and ((Copy(Stem, 1, 3) = 'COM') or (Copy(Stem, 1, 3) = 'LPT')) then
+  begin
+    var Last := Stem[4];
+    Exit(((Last >= '0') and (Last <= '9')) or (Last = #$B9) or (Last = #$B2) or (Last = #$B3));
+  end;
+  Result := False;
+end;
+
+// Whether the handler serves an entry of this name: not hidden (a leading `.`, which also
+// covers `..`), without NUL, `/`, `\` or `:`, and not a name of a device on Windows.
+function IsServableName(const Name: string): Boolean;
+begin
+  if (Name = '') or (Name[1] = '.') then
+    Exit(False);
+  for var I := 1 to Length(Name) do
+    if (Name[I] = #0) or (Name[I] = '/') or (Name[I] = '\') or (Name[I] = ':') then
+      Exit(False);
+  Result := not IsWindowsDeviceName(Name);
+end;
+
+// The parts of the decoded path of a request, without the empty ones and `.`; False if the
+// path does not start with `/` or has a part the handler does not serve.
+function RequestPathParts(const Path: string; out Parts: TArray<string>): Boolean;
+begin
+  Parts := [];
+  if (Path = '') or (Path[1] <> '/') then
+    Exit(False);
+  for var Part in SplitString(Path, '/') do
+  begin
+    if (Part = '') or (Part = '.') then
+      Continue;
+    if not IsServableName(Part) then
+      Exit(False);
+    SetLength(Parts, Length(Parts) + 1);
+    Parts[High(Parts)] := Part;
+  end;
+  Result := True;
+end;
+
+function JoinUnder(const Base: string; const Parts: TArray<string>): string;
+begin
+  Result := Base;
+  for var Part in Parts do
+    Result := IncludeTrailingPathDelimiter(Result) + Part;
+end;
+
+// Whether the real path Path is Root or inside it (both resolved by Canonicalize): Root is
+// followed by a separator of the target (an installed file system may use `/` on Windows).
+function IsWithinRoot(const Path, Root: string): Boolean;
+begin
+  if (Path = Root) or (Root = '') then
+    Exit(Path = Root);
+  if not StartsStr(Root, Path) then
+    Exit(False);
+  Result := IsPathDelimiter(Root, Length(Root)) or IsPathDelimiter(Path, Length(Root) + 1);
+end;
+
+// The file system the file functions use now: the installed one or the host's.
+function FileSystemInUse: IFileSystem;
+begin
+  Result := TFileSystem.Installed;
+  if Result = nil then
+    Result := TFileSystem.Host;
+end;
+
+// Whether every part of the real path Path below Root is a name the handler serves: a short
+// name on Windows (GIT~1) or a link may resolve to a hidden name or a device name.
+function PartsBelowRootServable(const Path, Root: string): Boolean;
+begin
+  var Rest := Copy(Path, Length(Root) + 1, Length(Path));
+  for var Part in SplitString(Rest, '/' + PathDelim) do
+    if (Part <> '') and not IsServableName(Part) then
+      Exit(False);
+  Result := True;
+end;
+
+// Resolves Path, checks that it stays under Root and reads what it names (following links);
+// False if it is missing, cannot be resolved, leads outside Root or to a name not served.
+function LocateUnderRoot(const FS: IFileSystem; const Root, Path: string; out Real: string;
+  out Info: TFileSystemInfo): Boolean;
+begin
+  Real := '';
+  Info := Default(TFileSystemInfo);
+  try
+    Real := FS.Canonicalize(Path);
+    if not IsWithinRoot(Real, Root) or not PartsBelowRootServable(Real, Root) then
+      Exit(False);
+    Info := FS.GetInfo(Real, True);
+    Result := True;
+  except
+    on EInOutError do
+      Result := False;
+  end;
+end;
+
+// The path of the directory with the trailing `/`, encoded, for the redirect.
+function DirectoryLocation(const Parts: TArray<string>; const Query: string): string;
+begin
+  Result := '/';
+  for var Part in Parts do
+    Result := Result + TURI.URLEncode(Part) + '/';
+  if Query <> '' then
+    Result := Result + '?' + Query;
+end;
+
+function HtmlEscape(const S: string): string;
+begin
+  Result := '';
+  for var I := 1 to Length(S) do
+    case S[I] of
+      '&': Result := Result + '&amp;';
+      '<': Result := Result + '&lt;';
+      '>': Result := Result + '&gt;';
+      '"': Result := Result + '&quot;';
+      '''': Result := Result + '&#39;';
+    else
+      Result := Result + S[I];
+    end;
+end;
+
+// The media type of a file from its extension (letter case ignored); text types are UTF-8.
+function FileContentType(const Path: string): string;
+const
+  Extensions: array[0..30] of string = ('html', 'htm', 'css', 'js', 'mjs', 'json', 'map',
+    'wasm', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'txt', 'md', 'csv',
+    'xml', 'pdf', 'woff', 'woff2', 'ttf', 'otf', 'mp4', 'webm', 'mp3', 'ogg', 'wav', 'zip');
+  Types: array[0..30] of string = ('text/html', 'text/html', 'text/css', 'text/javascript',
+    'text/javascript', 'application/json', 'application/json', 'application/wasm',
+    'image/svg+xml', 'image/png', 'image/jpeg', 'image/jpeg', 'image/gif', 'image/webp',
+    'image/avif', 'image/x-icon', 'text/plain', 'text/markdown', 'text/csv', 'application/xml',
+    'application/pdf', 'font/woff', 'font/woff2', 'font/ttf', 'font/otf', 'video/mp4',
+    'video/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'application/zip');
+begin
+  var Ext := LowerCase(ExtractFileExt(Path));
+  if Ext <> '' then
+    Ext := Copy(Ext, 2, Length(Ext));
+  for var I := Low(Extensions) to High(Extensions) do
+    if Extensions[I] = Ext then
+    begin
+      Result := Types[I];
+      if StartsStr('text/', Result) then
+        Result := Result + '; charset=utf-8';
+      Exit;
+    end;
+  Result := 'application/octet-stream';
+end;
+
+{ Dates (RFC 9110 5.6.7) }
+
+function DigitsAt(const S: string; Start, Count: Integer; out Value: Integer): Boolean;
+begin
+  Value := 0;
+  if (Start < 1) or (Start + Count - 1 > Length(S)) then
+    Exit(False);
+  for var I := Start to Start + Count - 1 do
+  begin
+    if (S[I] < '0') or (S[I] > '9') then
+      Exit(False);
+    Value := Value * 10 + Ord(S[I]) - Ord('0');
+  end;
+  Result := True;
+end;
+
+function MonthAt(const S: string; Start: Integer; out Month: Integer): Boolean;
+begin
+  for var M := 1 to 12 do
+    if Copy(S, Start, 3) = HttpMonthName(M) then
+    begin
+      Month := M;
+      Exit(True);
+    end;
+  Month := 0;
+  Result := False;
+end;
+
+function IsDayName(const S: string): Boolean;
+begin
+  for var D := 1 to 7 do
+    if S = HttpDayName(D) then
+      Exit(True);
+  Result := False;
+end;
+
+// HH:MM:SS at Start, as seconds of the day.
+function TimeAt(const S: string; Start: Integer; out Seconds: Integer): Boolean;
+begin
+  var H: Integer;
+  var M: Integer;
+  var Sec: Integer;
+  Seconds := 0;
+  if not (DigitsAt(S, Start, 2, H) and (Copy(S, Start + 2, 1) = ':') and
+    DigitsAt(S, Start + 3, 2, M) and (Copy(S, Start + 5, 1) = ':') and
+    DigitsAt(S, Start + 6, 2, Sec)) then
+    Exit(False);
+  if (H > 23) or (M > 59) or (Sec > 60) then
+    Exit(False);
+  Seconds := H * 3600 + M * 60 + Sec;
+  Result := True;
+end;
+
+function UnixSecondsOf(Year, Month, Day, Seconds: Integer; out Value: Int64): Boolean;
+begin
+  var Date: TDateTime;
+  Value := 0;
+  if (Year < 1) or not TryEncodeDate(Year, Month, Day, Date) then
+    Exit(False);
+  Value := TInstant.FromDateTime(Date).ToUnixSeconds + Seconds;
+  Result := True;
+end;
+
+// An HTTP-date in any of its three forms (IMF-fixdate, the obsolete RFC 850 form and the
+// asctime form) as seconds since the UNIX epoch.
+function TryParseHttpDate(const Text: string; out Value: Int64): Boolean;
+const
+  FiftyYears: Int64 = 1577836800; // 50 * 365.25 days in seconds
+  LongDays: array[0..6] of string = ('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
+    'Friday', 'Saturday');
+begin
+  var S := Trim(Text);
+  var Year: Integer;
+  var Month: Integer;
+  var Day: Integer;
+  var Seconds: Integer;
+  Value := 0;
+  // Sun, 06 Nov 1994 08:49:37 GMT
+  if (Length(S) = 29) and IsDayName(Copy(S, 1, 3)) and (Copy(S, 4, 2) = ', ') and
+    DigitsAt(S, 6, 2, Day) and (S[8] = ' ') and MonthAt(S, 9, Month) and (S[12] = ' ') and
+    DigitsAt(S, 13, 4, Year) and (S[17] = ' ') and TimeAt(S, 18, Seconds) and
+    (Copy(S, 26, 4) = ' GMT') then
+    Exit(UnixSecondsOf(Year, Month, Day, Seconds, Value));
+  // Sun Nov  6 08:49:37 1994
+  if (Length(S) = 24) and IsDayName(Copy(S, 1, 3)) and (S[4] = ' ') and MonthAt(S, 5, Month) and
+    (S[8] = ' ') and (S[11] = ' ') and TimeAt(S, 12, Seconds) and (S[20] = ' ') and
+    DigitsAt(S, 21, 4, Year) then
+  begin
+    if S[9] = ' ' then
+    begin
+      if not DigitsAt(S, 10, 1, Day) then
+        Exit(False);
+    end
+    else if not DigitsAt(S, 9, 2, Day) then
+      Exit(False);
+    Exit(UnixSecondsOf(Year, Month, Day, Seconds, Value));
+  end;
+  // Sunday, 06-Nov-94 08:49:37 GMT
+  var Comma := Pos(', ', S);
+  if Comma = 0 then
+    Exit(False);
+  var Known := False;
+  for var Name in LongDays do
+    if Copy(S, 1, Comma - 1) = Name then
+      Known := True;
+  var R := Copy(S, Comma + 2, Length(S));
+  if not (Known and (Length(R) = 22) and DigitsAt(R, 1, 2, Day) and (R[3] = '-') and
+    MonthAt(R, 4, Month) and (R[7] = '-') and DigitsAt(R, 8, 2, Year) and (R[10] = ' ') and
+    TimeAt(R, 11, Seconds) and (Copy(R, 19, 4) = ' GMT')) then
+    Exit(False);
+  // A two-digit year is the latest that is not more than 50 years in the future (RFC 9110
+  // 5.6.7); without a clock, 70..99 are 19xx.
+  if TCapabilities.Clock then
+  begin
+    var Limit := TInstant.Now.ToUnixSeconds + FiftyYears;
+    Inc(Year, 1900);
+    var Later: Int64;
+    while UnixSecondsOf(Year + 100, Month, Day, Seconds, Later) and (Later <= Limit) do
+      Inc(Year, 100);
+  end
+  else if Year >= 70 then
+    Inc(Year, 1900)
+  else
+    Inc(Year, 2000);
+  Result := UnixSecondsOf(Year, Month, Day, Seconds, Value);
+end;
+
+{ Conditional and range requests }
+
+// Whether If-None-Match lists the entity tag (weak comparison, RFC 9110 8.8.3.2) or `*`.
+function NoneMatchHits(const Values: TArray<string>; const ETag: string): Boolean;
+begin
+  var Opaque := ETag;
+  if StartsStr('W/', Opaque) then
+    Opaque := Copy(Opaque, 3, Length(Opaque));
+  for var Line in Values do
+    for var Item in SplitString(Line, ',') do
+    begin
+      var Tag := Trim(Item);
+      if Tag = '*' then
+        Exit(True);
+      if StartsStr('W/', Tag) then
+        Tag := Copy(Tag, 3, Length(Tag));
+      if Tag = Opaque then
+        Exit(True);
+    end;
+  Result := False;
+end;
+
+// A decimal number of bytes; a value too large for Int64 is High(Int64).
+function TryParseByteCount(const S: string; out Value: Int64): Boolean;
+begin
+  Value := 0;
+  if S = '' then
+    Exit(False);
+  for var I := 1 to Length(S) do
+  begin
+    if (S[I] < '0') or (S[I] > '9') then
+      Exit(False);
+    var Digit := Ord(S[I]) - Ord('0');
+    if Value > (High(Int64) - Digit) div 10 then
+      Value := High(Int64)
+    else
+      Value := Value * 10 + Digit;
+  end;
+  Result := True;
+end;
+
+// The range a Range field asks for in a file of Size bytes. A field the handler does not
+// understand (another unit, bad syntax, several ranges) asks for the whole file.
+function ParseByteRange(const Value: string; const Size: Int64; out First, Last: Int64): TFileRangeKind;
+begin
+  First := 0;
+  Last := 0;
+  var Eq := Pos('=', Value);
+  if (Eq = 0) or not SameText(Trim(Copy(Value, 1, Eq - 1)), 'bytes') then
+    Exit(TFileRangeKind.frWhole);
+  var Spec := Trim(Copy(Value, Eq + 1, Length(Value)));
+  var Dash := Pos('-', Spec);
+  if (Pos(',', Spec) > 0) or (Dash = 0) then
+    Exit(TFileRangeKind.frWhole);
+  var A := Trim(Copy(Spec, 1, Dash - 1));
+  var B := Trim(Copy(Spec, Dash + 1, Length(Spec)));
+  var N: Int64;
+  if A = '' then
+  begin
+    // The last N bytes
+    if not TryParseByteCount(B, N) then
+      Exit(TFileRangeKind.frWhole);
+    if (N = 0) or (Size = 0) then
+      Exit(TFileRangeKind.frUnsatisfiable);
+    First := Max(Int64(0), Size - N);
+    Last := Size - 1;
+    Exit(TFileRangeKind.frSingle);
+  end;
+  if not TryParseByteCount(A, First) then
+    Exit(TFileRangeKind.frWhole);
+  Last := High(Int64);
+  if (B <> '') and not TryParseByteCount(B, Last) then
+    Exit(TFileRangeKind.frWhole);
+  if Last < First then
+    Exit(TFileRangeKind.frWhole);
+  if First >= Size then
+    Exit(TFileRangeKind.frUnsatisfiable);
+  Last := Min(Last, Size - 1);
+  Result := TFileRangeKind.frSingle;
+end;
+
+{ TFileHandlerState }
+
+constructor TFileHandlerState.Create(const Root: string; const Options: THttpFileHandlerOptions);
+begin
+  inherited Create;
+  FRoot := Root;
+  FOptions := Options;
+end;
+
+function NotFound: THttpServerResponse;
+begin
+  Result := THttpServerResponse.Text('Not Found', THttpStatus.NotFound);
+end;
+
+procedure TFileHandlerState.AddCommonHeaders(const Response: THttpServerResponse);
+begin
+  Response.Headers.SetValue('X-Content-Type-Options', 'nosniff');
+  if FOptions.CacheControl <> '' then
+    Response.Headers.SetValue('Cache-Control', FOptions.CacheControl);
+end;
+
+function TFileHandlerState.Handle(const Request: THttpServerRequest): THttpServerResponse;
+begin
+  var Method := Request.Method;
+  if (Method <> 'GET') and (Method <> 'HEAD') then
+    Exit(THttpServerResponse.Text('Method Not Allowed', THttpStatus.MethodNotAllowed)
+      .WithHeader('Allow', 'GET, HEAD'));
+  var Parts: TArray<string>;
+  if not RequestPathParts(Request.Path, Parts) then
+    Exit(NotFound);
+  var FS := FileSystemInUse;
+  var Root: string;
+  try
+    Root := FS.Canonicalize(FRoot);
+  except
+    on EInOutError do
+      Exit(NotFound);
+  end;
+  var Real: string;
+  var Info: TFileSystemInfo;
+  if not LocateUnderRoot(FS, Root, JoinUnder(Root, Parts), Real, Info) then
+    Exit(NotFound);
+  var Slash := EndsStr('/', Request.Path);
+  if Info.Kind = TFileKind.fkDirectory then
+  begin
+    if not Slash then
+      Exit(THttpServerResponse.Redirect(DirectoryLocation(Parts, Request.Query),
+        THttpStatus.MovedPermanently));
+    if FOptions.IndexFile <> '' then
+    begin
+      var Index: string;
+      var IndexInfo: TFileSystemInfo;
+      if LocateUnderRoot(FS, Root, JoinUnder(Real, [FOptions.IndexFile]), Index, IndexInfo) and
+        (IndexInfo.Kind = TFileKind.fkFile) then
+        Exit(ServeFile(Request, Index, IndexInfo));
+    end;
+    if FOptions.Listing then
+      Exit(ServeListing(FS, Real, Parts));
+    Exit(NotFound);
+  end;
+  if (Info.Kind <> TFileKind.fkFile) or Slash then
+    Exit(NotFound);
+  Result := ServeFile(Request, Real, Info);
+end;
+
+function TFileHandlerState.ServeFile(const Request: THttpServerRequest; const Path: string;
+  const Info: TFileSystemInfo): THttpServerResponse;
+begin
+  var Stream: TStream;
+  try
+    Stream := TFile.OpenRead(Path);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        Exit(NotFound)
+      else
+        raise;
+  end;
+  var Size := Stream.Size;
+  var Headers := Request.Headers;
+  var ETag := '';
+  var Modified: Int64 := 0;
+  if Info.HasModified then
+  begin
+    ETag := 'W/"' + LowerCase(IntToHex(Size, 1)) + '-' + LowerCase(IntToHex(Info.Modified, 1)) + '"';
+    Modified := TInstant.FromUnixNanos(Info.Modified).ToUnixSeconds;
+  end;
+  // RFC 9110 13.2.2: If-None-Match, else If-Modified-Since, then Range
+  var Unchanged := False;
+  if Info.HasModified then
+  begin
+    var Since: Int64;
+    if Headers.Contains('If-None-Match') then
+      Unchanged := NoneMatchHits(Headers.Values('If-None-Match'), ETag)
+    else if (Length(Headers.Values('If-Modified-Since')) = 1) and
+      TryParseHttpDate(Headers.Value('If-Modified-Since'), Since) then
+      Unchanged := Modified <= Since;
+  end;
+  var ContentType := FileContentType(Path);
+  if Unchanged then
+    Result := THttpServerResponse.Stream(Stream, '', THttpStatus.NotModified)
+  else
+  begin
+    Result := nil;
+    var Ranges := Headers.Values('Range');
+    var Applies := (Request.Method = 'GET') and (Length(Ranges) = 1);
+    if Applies and Headers.Contains('If-Range') then
+    begin
+      // Only a date can match: the entity tag is weak (RFC 9110 13.1.5)
+      var Since: Int64;
+      Applies := Info.HasModified and (Length(Headers.Values('If-Range')) = 1) and
+        TryParseHttpDate(Headers.Value('If-Range'), Since) and (Since = Modified);
+    end;
+    if Applies then
+    begin
+      var First: Int64;
+      var Last: Int64;
+      case ParseByteRange(Ranges[0], Size, First, Last) of
+        TFileRangeKind.frSingle:
+          Result := THttpServerResponse.Stream(TFileRangeStream.Create(Stream, First,
+            Last - First + 1), ContentType, THttpStatus.PartialContent)
+            .WithHeader('Content-Range', 'bytes ' + IntToStr(First) + '-' + IntToStr(Last) + '/' +
+            IntToStr(Size));
+        TFileRangeKind.frUnsatisfiable:
+          begin
+            Stream.Close;
+            Exit(THttpServerResponse.Text('Range Not Satisfiable', THttpStatus.RangeNotSatisfiable)
+              .WithHeader('Content-Range', 'bytes */' + IntToStr(Size)));
+          end;
+      end;
+    end;
+    if Result = nil then
+      Result := THttpServerResponse.Stream(Stream, ContentType);
+  end;
+  if Info.HasModified then
+  begin
+    Result.Headers.SetValue('Last-Modified', HttpDateOf(TInstant.FromUnixNanos(Info.Modified)));
+    Result.Headers.SetValue('ETag', ETag);
+  end;
+  Result.Headers.SetValue('Accept-Ranges', 'bytes');
+  AddCommonHeaders(Result);
+end;
+
+function TFileHandlerState.ServeListing(const FS: IFileSystem; const Directory: string;
+  const Parts: TArray<string>): THttpServerResponse;
+begin
+  var Directories: TArray<string> := [];
+  var Files: TArray<string> := [];
+  for var Entry in FS.ListDirectory(Directory) do
+  begin
+    if not IsServableName(Entry.Name) then
+      Continue;
+    var Kind := Entry.Kind;
+    if Kind = TFileKind.fkSymLink then
+      try
+        Kind := FS.GetInfo(JoinUnder(Directory, [Entry.Name]), True).Kind;
+      except
+        on EInOutError do
+          Continue;
+      end;
+    if Kind = TFileKind.fkDirectory then
+    begin
+      SetLength(Directories, Length(Directories) + 1);
+      Directories[High(Directories)] := Entry.Name;
+    end
+    else if Kind = TFileKind.fkFile then
+    begin
+      SetLength(Files, Length(Files) + 1);
+      Files[High(Files)] := Entry.Name;
+    end;
+  end;
+  TArray.Sort<string>(Directories);
+  TArray.Sort<string>(Files);
+  var Title: string := '/';
+  for var Part in Parts do
+    Title := Title + Part + '/';
+  Title := 'Index of ' + HtmlEscape(Title);
+  var Html := '<!DOCTYPE html>'#10'<html>'#10'<head>'#10'<meta charset="utf-8">'#10 +
+    '<title>' + Title + '</title>'#10'</head>'#10'<body>'#10'<h1>' + Title + '</h1>'#10'<ul>'#10;
+  if Length(Parts) > 0 then
+    Html := Html + '<li><a href="../">../</a></li>'#10;
+  for var Name in Directories do
+    Html := Html + '<li><a href="' + TURI.URLEncode(Name) + '/">' + HtmlEscape(Name) +
+      '/</a></li>'#10;
+  for var Name in Files do
+    Html := Html + '<li><a href="' + TURI.URLEncode(Name) + '">' + HtmlEscape(Name) +
+      '</a></li>'#10;
+  Html := Html + '</ul>'#10'</body>'#10'</html>'#10;
+  Result := THttpServerResponse.Html(Html);
+  AddCommonHeaders(Result);
+end;
+
+{ THttpFileHandlerOptions }
+
+// Default inside the record names THttpFileHandlerOptions.Default.
+function ZeroFileHandlerOptions: THttpFileHandlerOptions;
+begin
+  Result := Default(THttpFileHandlerOptions);
+end;
+
+class function THttpFileHandlerOptions.Default: THttpFileHandlerOptions;
+begin
+  Result := ZeroFileHandlerOptions;
+  Result.Listing := False;
+  Result.IndexFile := 'index.html';
+  Result.CacheControl := '';
+end;
+
+{ THttpFileHandler }
+
+class function THttpFileHandler.Create(const Root: string): THttpHandler;
+begin
+  Result := Create(Root, THttpFileHandlerOptions.Default);
+end;
+
+class function THttpFileHandler.Create(const Root: string;
+  const Options: THttpFileHandlerOptions): THttpHandler;
+begin
+  if Root = '' then
+    raise EArgumentException.Create('THttpFileHandler.Create: the root is empty');
+  if (Options.IndexFile <> '') and not IsServableName(Options.IndexFile) then
+    raise EArgumentException.Create('THttpFileHandlerOptions.IndexFile is not a name the handler serves: ' +
+      Options.IndexFile);
+  if Options.CacheControl <> '' then
+    // The same checks as a field of a response
+    THttpHeaders.Create.SetValue('Cache-Control', Options.CacheControl);
+  var State := TFileHandlerState.Create(Root, Options);
+  Result :=
+    function(const Request: THttpServerRequest): THttpServerResponse
+    begin
+      Result := State.Handle(Request);
+    end;
+end;

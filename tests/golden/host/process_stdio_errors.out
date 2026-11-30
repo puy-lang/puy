@@ -1,0 +1,11 @@
+EArgumentException: TStdio.FromFile: the path is empty
+EArgumentException: TStdio.FromFile: the path contains #0
+EArgumentException: TStdio.FromStream: the stream is nil
+EArgumentException: TStdio.FromChild: the child is nil
+EArgumentException: TCommand.Stdin: TStdio.ToStdout is only for the standard error
+EArgumentException: TCommand.Stdout: TStdio.ToStdout is only for the standard error
+EArgumentException: TCommand.Stdin: the stream is not the read end of a pipe
+EArgumentException: TCommand.Stdout: the stream is not the write end of a pipe
+EArgumentException: TCommand.Stderr: the stream is not the write end of a pipe
+EInOutError: cannot start `puy-no-such-program`: program not found
+EStreamError: the stream is closed

@@ -1,0 +1,18 @@
+-1
+A: hello
+EInvalidOperation: the receive case was not chosen by the last TTask.Select
+0 got 42
+1
+1 value 5
+each chosen: TRUE, total 300
+0 42
+first got 1
+second got 2
+0 taken 5, left FALSE 0
+0
+EChannelClosed: the channel is closed
+EChannelClosed: the channel is closed
+ETimeoutError: the time limit of 20 ms was exceeded
+EArgumentException: TTask.Select needs at least one case
+EArgumentNilException: TTask.TrySelect: element 1 is nil
+EDeadlockError: all tasks in the isolate are waiting for each other

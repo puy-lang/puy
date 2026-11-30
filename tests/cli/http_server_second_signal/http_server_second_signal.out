@@ -1,0 +1,6 @@
+signal then signal
+handler: ECanceledError
+returned
+shutdown then signal
+handler: ECanceledError
+returned

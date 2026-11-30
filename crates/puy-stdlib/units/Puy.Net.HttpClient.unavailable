@@ -1,0 +1,20 @@
+// Members of THTTPClient in Delphi that Puy does not provide; using one is E3022
+// (docs/spec/stdlib/Puy.Net.HttpClient/README.md, which has the same table; docs/design/http.md
+// 4.1). One per line: `<class>.<member>`, `:`, and what to use instead (the note of E3022 is
+// `use … instead`).
+THTTPClient.BeginDelete: `Delete` in a task (`TTask.Future`)
+THTTPClient.BeginExecute: `Execute` in a task (`TTask.Future`)
+THTTPClient.BeginGet: `Get` in a task (`TTask.Future`)
+THTTPClient.BeginHead: `Head` in a task (`TTask.Future`)
+THTTPClient.BeginOptions: `Options` in a task (`TTask.Future`)
+THTTPClient.BeginPatch: `Patch` in a task (`TTask.Future`)
+THTTPClient.BeginPost: `Post` in a task (`TTask.Future`)
+THTTPClient.BeginPut: `Put` in a task (`TTask.Future`)
+THTTPClient.EndAsyncHTTP: `Value` of the task (`IFuture<IHTTPResponse>`)
+THTTPClient.OnAuthEvent: an `Authorization` header or the user name and password in the URL
+THTTPClient.OnNeedClientCertificate: `ClientCertificatePem` and `ClientPrivateKeyPem` of `TlsOptions`
+THTTPClient.OnReceiveData: `OpenStream` and `Read` of `ContentStream`
+THTTPClient.OnRequestCompleted: the result of the call in a task (`TTask.Future`)
+THTTPClient.OnRequestError: `try` … `except` around the call in a task (`TTask.Future`)
+THTTPClient.OnSendData: a `TStream` of your own as `Source`
+THTTPClient.OnValidateServerCertificate: `Trust` of `TlsOptions`

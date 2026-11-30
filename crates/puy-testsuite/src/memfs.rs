@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use puy_host::{
     DirEntry, DirReader, File, FileTimes, FileType, Fs, HostError, HostErrorKind, HostFuture,
-    Metadata, OpenOptions, Os, OsVersion, SeekFrom, ready,
+    Metadata, OpenOptions, Os, OsVersion, SeekFrom, UserInfo, ready,
 };
 
 enum Node {
@@ -494,6 +494,30 @@ impl Os for FixedOs {
 
     fn home_dir(&mut self) -> Result<String, HostError> {
         Ok("/home/puy".into())
+    }
+
+    fn user_info(&mut self) -> Result<UserInfo, HostError> {
+        Ok(UserInfo {
+            name: "puy".into(),
+            user_id: Some(1000),
+            group_id: Some(1000),
+            home_dir: self.home_dir()?,
+            sid: String::new(),
+        })
+    }
+
+    fn host_name(&mut self) -> Result<String, HostError> {
+        Ok("puy-host".into())
+    }
+
+    /// A link to the real file, so the cases can tell whether `resolve_links` reached the host.
+    fn executable_path(&mut self, resolve_links: bool) -> Result<String, HostError> {
+        Ok(if resolve_links {
+            "/opt/puy/bin/puy"
+        } else {
+            "/usr/local/bin/puy"
+        }
+        .into())
     }
 
     /// Fails, as on Unix, once the working directory has been removed.

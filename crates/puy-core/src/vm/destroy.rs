@@ -458,6 +458,14 @@ impl Isolate {
                 }
                 Some(Step::Throw(x))
             }
+            JobOrigin::TaskEnd => {
+                // Nothing is left to catch an exception of those destructors: it goes with the
+                // task (`task.rs`)
+                if let Err(b) = self.heap.release(x) {
+                    return Some(Step::Fatal(b.message));
+                }
+                Some(Step::Boundary)
+            }
             JobOrigin::RetLast => Some(if x == 0 {
                 self.frames_empty_after_return()
             } else {

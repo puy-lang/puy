@@ -45,7 +45,7 @@ fn fold(c: char) -> char {
 }
 
 /// Whether two names name the same variable.
-fn same_name(a: &str, b: &str, ignore_case: bool) -> bool {
+pub fn same_env_name(a: &str, b: &str, ignore_case: bool) -> bool {
     if ignore_case {
         a.chars().map(fold).eq(b.chars().map(fold))
     } else {
@@ -53,12 +53,29 @@ fn same_name(a: &str, b: &str, ignore_case: bool) -> bool {
     }
 }
 
+/// Validates a name and optional value for assignment, with the isolate environment's errors.
+pub fn check_env_var(name: &str, value: Option<&str>) -> Result<(), PasError> {
+    if !is_env_name(name) {
+        return Err(PasError::argument(format!(
+            "invalid environment variable name {}",
+            quoted(name)
+        )));
+    }
+    if value.is_some_and(|v| v.contains('\0')) {
+        return Err(PasError::argument(format!(
+            "the value of the environment variable {} contains #0",
+            quoted(name)
+        )));
+    }
+    Ok(())
+}
+
 impl EnvTable {
     /// The change of `name`, if the isolate made one.
     fn change(&self, name: &str, ignore_case: bool) -> Option<&Option<String>> {
         self.changes
             .iter()
-            .find(|(n, _)| same_name(n, name, ignore_case))
+            .find(|(n, _)| same_env_name(n, name, ignore_case))
             .map(|(_, v)| v)
     }
 
@@ -81,24 +98,13 @@ impl EnvTable {
     /// name a variable ([`is_env_name`]), or a value with `#0`, is `PasError::argument`
     /// (`EArgumentException`; the name in the message is quoted as `QuotedStr` does).
     pub fn set(&mut self, host: &HostSet, name: &str, value: Option<&str>) -> Result<(), PasError> {
-        if !is_env_name(name) {
-            return Err(PasError::argument(format!(
-                "invalid environment variable name {}",
-                quoted(name)
-            )));
-        }
-        if value.is_some_and(|v| v.contains('\0')) {
-            return Err(PasError::argument(format!(
-                "the value of the environment variable {} contains #0",
-                quoted(name)
-            )));
-        }
+        check_env_var(name, value)?;
         let ignore_case = ignores_case(host);
         let value = value.map(str::to_owned);
         match self
             .changes
             .iter_mut()
-            .find(|(n, _)| same_name(n, name, ignore_case))
+            .find(|(n, _)| same_env_name(n, name, ignore_case))
         {
             Some((_, v)) => *v = value,
             None => self.changes.push((name.to_owned(), value)),
@@ -121,7 +127,7 @@ impl EnvTable {
             match self
                 .changes
                 .iter()
-                .position(|(n, _)| same_name(n, &name, ignore_case))
+                .position(|(n, _)| same_env_name(n, &name, ignore_case))
             {
                 Some(i) => {
                     seen[i] = true;
@@ -153,7 +159,7 @@ mod tests {
             Ok(self
                 .0
                 .iter()
-                .find(|(k, _)| same_name(k, name, ic))
+                .find(|(k, _)| same_env_name(k, name, ic))
                 .map(|(_, v)| v.clone()))
         }
 
@@ -204,8 +210,8 @@ mod tests {
         t.set(&h, "PATH", Some("/usr/bin")).unwrap();
         assert_eq!(t.get(&mut h, "Path").unwrap().as_deref(), Some("/bin"));
         // A character whose upper case is several characters is not folded
-        assert!(!same_name("STRASSE", "straße", true));
-        assert!(same_name("ÄRGER", "ärger", true));
+        assert!(!same_env_name("STRASSE", "straße", true));
+        assert!(same_env_name("ÄRGER", "ärger", true));
         assert_eq!(
             names(&t.vars(&mut h).unwrap()),
             "Path=/bin;HOME=/h;PATH=/usr/bin"

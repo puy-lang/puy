@@ -1,0 +1,24 @@
+backend: TRUE
+idle:
+connecting: 1r
+accepted:
+no data:
+data: 2r
+read: 5
+drained:
+more data: 2r
+read: 4
+closed by the peer: 2r
+read: 0
+udp idle:
+datagram: 3r
+received: 1 from itself: TRUE
+udp drained:
+writable: 4w
+empty pipe:
+written: 5r
+read: 3
+end: 5r
+closed while waiting: 5w
+count: 0
+nothing to wait for:

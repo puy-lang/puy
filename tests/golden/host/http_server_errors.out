@@ -1,0 +1,54 @@
+OnError: GET /fail: EConvertError: the handler failed
+HTTP/1.1 500 Internal Server Error|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 21|
+|
+Internal Server Error
+--
+OnError: GET /nil: EInvalidOperation: the HTTP handler returned nil
+HTTP/1.1 500 Internal Server Error|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 21|
+|
+Internal Server Error
+--
+OnError: GET /writer: EInvalidOperation: the writer failed
+HTTP/1.1 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Transfer-Encoding: chunked|
+|
+7|
+partial|
+
+--
+(no answer)
+--
+HTTP/1.1 500 Internal Server Error|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 21|
+|
+Internal Server Error
+--
+HTTP/1.0 500 Internal Server Error|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 21|
+|
+Internal Server Error
+--
+Create nil: EArgumentNilException: THttpServer.Create: the handler is nil
+defaults: 10000 60000 60000 60000 10000 10485760
+IdleTimeout: EArgumentOutOfRangeException: THttpServerOptions.IdleTimeout must be -1 or more
+MaxConnections: EArgumentOutOfRangeException: THttpServerOptions.MaxConnections must be 1 or more
+Limits: EArgumentOutOfRangeException: THttpLimits.MaxHeaderCount must be 1 or more
+Zero options: EArgumentOutOfRangeException: THttpLimits.MaxStartLine must be 1 or more
+Run: EInvalidOperation: THttpServer.Run: the server has no listener; call Listen first
+ServeConnection nil: EArgumentNilException: THttpServer.ServeConnection: the connection is nil

@@ -22,6 +22,20 @@ pub fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// A uniform SplitMix64 draw below `bound`, which must be positive.
+pub fn splitmix64_below(state: &mut u64, bound: u64) -> u64 {
+    assert!(bound > 0);
+    // Reject the short interval at the top so that each remainder is equally likely.
+    let limit = u64::MAX - u64::MAX % bound;
+    loop {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let x = mix64(*state);
+        if x < limit {
+            return x % bound;
+        }
+    }
+}
+
 /// The hash seed for a run whose random seed is fixed to `r` (`PUY_RANDOM_SEED`, `puy test
 /// --seed`; `docs/spec/equality.md` 7.1). The isolate's number is not mixed in: the seed is one per
 /// process.

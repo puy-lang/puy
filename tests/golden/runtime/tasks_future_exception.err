@@ -1,0 +1,5 @@
+error: uncaught exception EConvertError: 'x' is not a valid integer
+  at TasksFutureException.Parse (tasks_future_exception.pas:12)
+  at TasksFutureException.<main>.<anon1> (tasks_future_exception.pas:21)
+  --- task boundary ---
+  at TasksFutureException.<main> (tasks_future_exception.pas:43)

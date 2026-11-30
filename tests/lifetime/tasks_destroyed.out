@@ -1,0 +1,9 @@
+destroy captured
+value captured
+future gone
+main runs while the destructor waits
+dtor before yield
+dtor after yield
+task after dtor
+main ends
+destroy held

@@ -4,6 +4,6 @@ error[E2500]: unit `System.Variants` not found
  5 | uses System.Variants;
    |      ^^^^^^^^^^^^^^^
    |
-   = note: the standard library of this release has only `Puy.Console`, `Puy.Lazy`, `Puy.OS`, `Puy.Paths`, `Puy.Platform`, `Puy.Random`, `Puy.Runtime`, `Puy.Testing`, `System.Character`, `System.Classes`, `System.Contnrs`, `System.DateUtils`, `System.Diagnostics`, `System.Generics.Collections`, `System.Generics.Defaults`, `System.IOUtils`, `System.Math`, `System.RegularExpressions`, `System.Rtti`, `System.StrUtils`, `System.SysUtils`, `System.TimeSpan`, `System.TypInfo`; more units come with later releases
+   = note: the standard library of this release has only `Puy.Collections`, `Puy.Console`, `Puy.IO.Pipes`, `Puy.IO.Poll`, `Puy.IO`, `Puy.Isolates`, `Puy.Lazy`, `Puy.Net.Http`, `Puy.Net.HttpClient`, `Puy.Net.HttpServer`, `Puy.Net.Sockets`, `Puy.Net.Tls`, `Puy.OS`, `Puy.Paths`, `Puy.Platform`, `Puy.Process`, `Puy.Random`, `Puy.Runtime`, `Puy.Service`, `Puy.Signals`, `Puy.Tasks`, `Puy.Testing`, `System.Character`, `System.Classes`, `System.Contnrs`, `System.DateUtils`, `System.Diagnostics`, `System.Generics.Collections`, `System.Generics.Defaults`, `System.IOUtils`, `System.Math`, `System.RegularExpressions`, `System.Rtti`, `System.StrUtils`, `System.SysUtils`, `System.TimeSpan`, `System.TypInfo`; more units come with later releases
 
 error: aborting due to 1 error

@@ -1,0 +1,2 @@
+main
+finalization: EInvalidOperation: cannot start a task during finalization

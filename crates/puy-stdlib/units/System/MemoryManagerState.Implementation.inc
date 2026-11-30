@@ -1,5 +1,3 @@
-uses System.Native;
-
 procedure GetMemoryManagerState(out AMemoryManagerState: TMemoryManagerState);
 begin
   AMemoryManagerState := Default(TMemoryManagerState);

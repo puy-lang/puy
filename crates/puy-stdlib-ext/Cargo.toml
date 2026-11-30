@@ -7,6 +7,17 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 
+[features]
+tls = ["dep:rustls", "dep:puy-tls-roots"]
+
 [dependencies]
 puy-ext.workspace = true
 regex.workspace = true
+rustls = { workspace = true, optional = true }
+puy-tls-roots = { workspace = true, optional = true, features = ["pem"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+rcgen.workspace = true

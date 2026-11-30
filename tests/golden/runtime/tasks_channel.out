@@ -1,0 +1,28 @@
+capacity 0, closed FALSE
+send 1
+send 2
+received 1
+received 2
+send 3
+closed
+received 3
+closed TRUE
+second close does nothing
+EChannelClosed: the channel is closed
+EChannelClosed: the channel is closed
+TRUE TRUE FALSE
+TRUE a
+b d
+FALSE
+EChannelClosed: the channel is closed
+got 1
+second value sent
+got 2
+receive got 9
+EChannelClosed: the channel is closed
+ETimeoutError: the time limit of 50 ms was exceeded
+kept 7
+canceled at the next wait
+value 7
+EArgumentOutOfRangeException: TChannel.Create: capacity -1 is negative
+EDeadlockError: all tasks in the isolate are waiting for each other

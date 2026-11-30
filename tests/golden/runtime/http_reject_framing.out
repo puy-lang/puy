@@ -1,0 +1,12 @@
+both: EHttpProtocolError 400 the HTTP message has both Content-Length and Transfer-Encoding
+duplicate: EHttpProtocolError 400 the HTTP message has more than one Content-Length
+joined: EHttpProtocolError 400 the Content-Length `5, 5` is not a valid length
+non-digit: EHttpProtocolError 400 the Content-Length `+5` is not a valid length
+int64 overflow: EHttpProtocolError 400 the Content-Length `9223372036854775808` is not a valid length
+gzip: EHttpProtocolError 501 the transfer coding `gzip` is not supported
+gzip chunked: EHttpProtocolError 501 the transfer coding `gzip` is not supported
+repeated chunked: EHttpProtocolError 400 the HTTP message applies chunked more than once
+empty: EHttpProtocolError 400 the Transfer-Encoding is empty
+http 1.0: EHttpProtocolError 400 an HTTP/1.0 message must not use Transfer-Encoding
+order: EHttpProtocolError 400 the Content-Length `bad` is not a valid length
+split: ok

@@ -1,0 +1,3 @@
+EInvalidOperation: cannot wait inside a callback from an extension
+42 at 20
+task woke at 20

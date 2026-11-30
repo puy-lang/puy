@@ -1,0 +1,14 @@
+client: NoDelay TRUE, KeepAlive 15, buffers 65536 65536
+server: NoDelay TRUE, KeepAlive 15, buffers 65536 65536
+changed: NoDelay FALSE, KeepAlive -1, buffers 1000 2000
+1 32767
+EArgumentOutOfRangeException: TTcpClient.KeepAlive: the time must be -1 or from 1 to 32767 seconds
+EArgumentOutOfRangeException: TTcpClient.KeepAlive: the time must be -1 or from 1 to 32767 seconds
+EArgumentOutOfRangeException: TTcpClient.KeepAlive: the time must be -1 or from 1 to 32767 seconds
+EArgumentOutOfRangeException: TTcpClient.SendBufferSize: the size must be 1 or more
+EArgumentOutOfRangeException: TTcpClient.ReceiveBufferSize: the size must be 1 or more
+unchanged: NoDelay FALSE, KeepAlive 32767, buffers 1000 2000
+EStreamError: the stream is closed
+EStreamError: the stream is closed
+ENotSupportedException ekUnsupported: cannot read the socket option NoDelay: not supported
+ENotSupportedException ekUnsupported: cannot set the socket option KeepAlive: not supported

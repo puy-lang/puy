@@ -25,6 +25,11 @@ puy-runtime-wasi.workspace = true
 [dev-dependencies]
 puy-testsuite.workspace = true
 
+# A TLS client for the HTTPS test of `puy serve` (where the native runtime has TLS)
+[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+rcgen.workspace = true
+rustls.workspace = true
+
 [[bin]]
 name = "puy"
 path = "src/main.rs"

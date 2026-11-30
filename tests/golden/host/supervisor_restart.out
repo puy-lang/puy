@@ -1,0 +1,15 @@
+0 10000 1000 0
+5 60000 1000 30000 TRUE
+always Stopped restarts=0 exit code 0 pid=FALSE
+on-failure Stopped restarts=0 exit code 0 pid=FALSE
+never Stopped restarts=0 exit code 0 pid=FALSE
+missing Stopped restarts=0 exit code 0 pid=FALSE
+ESupervisorError: the supervisor gave up on `always` (exit code 3), `missing` (cannot start `puy-no-such-program`: program not found)
+always Fatal restarts=3 exit code 3 pid=TRUE
+on-failure Exited restarts=0 exit code 0 pid=TRUE
+never Exited restarts=0 exit code 4 pid=TRUE
+missing Fatal restarts=0 exit code 0 pid=FALSE
+returned
+done Exited restarts=0 exit code 0 pid=TRUE
+failed Exited restarts=0 exit code 1 pid=TRUE
+empty returned

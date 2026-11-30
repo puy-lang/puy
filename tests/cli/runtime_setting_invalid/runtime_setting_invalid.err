@@ -1,0 +1,1 @@
+fatal[F0006]: invalid runtime setting `PUY_STDOUT_BUFFERING`: expected `auto`, `line`, `full` or `none`, found `bogus`

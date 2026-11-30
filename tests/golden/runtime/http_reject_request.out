@@ -1,0 +1,12 @@
+no Host: EHttpProtocolError 400 the HTTP/1.1 request has no Host header
+duplicate Host: EHttpProtocolError 400 the HTTP request has more than one Host header
+duplicate 1.0: EHttpProtocolError 400 the HTTP request has more than one Host header
+HTTP/2.0: EHttpProtocolError 505 HTTP version `HTTP/2.0` is not supported
+HTTP/0.9: EHttpProtocolError 400 the HTTP request line is malformed
+HTTP/1.10: EHttpProtocolError 400 the HTTP request line is malformed
+http/1.1: EHttpProtocolError 400 the HTTP request line is malformed
+partial line: EHttpProtocolError 400 the connection closed in the middle of the HTTP message head
+partial CRLF: EHttpProtocolError 400 the connection closed in the middle of the HTTP message head
+partial head: EHttpProtocolError 400 the connection closed in the middle of the HTTP message head
+only leading line: EHttpProtocolError 400 the connection closed in the middle of the HTTP message head
+clean EOF: ok

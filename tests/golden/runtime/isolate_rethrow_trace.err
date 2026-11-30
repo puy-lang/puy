@@ -1,0 +1,12 @@
+error: uncaught exception EInvalidOperation: failed in a task
+  at IsolateRethrowTrace.Fail (isolate_rethrow_trace.pas:17)
+  at IsolateRethrowTrace.WaitTask.<anon1> (isolate_rethrow_trace.pas:35)
+  --- task boundary ---
+  at IsolateRethrowTrace.WaitTask (isolate_rethrow_trace.pas:38)
+  at IsolateRethrowTrace.WaitIsolate.<anon1> (isolate_rethrow_trace.pas:64)
+  --- isolate boundary ---
+  at IsolateRethrowTrace.WaitIsolate (isolate_rethrow_trace.pas:61)
+  at IsolateRethrowTrace.<main>.<anon2> (isolate_rethrow_trace.pas:82)
+  --- task boundary ---
+  at IsolateRethrowTrace.WaitHere (isolate_rethrow_trace.pas:56)
+  at IsolateRethrowTrace.<main> (isolate_rethrow_trace.pas:79)

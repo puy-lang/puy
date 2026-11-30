@@ -1,0 +1,5 @@
+error: 1 task did not finish within the 3 s grace period
+  task 1 waiting in Sleep
+    at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:634)
+    at TasksGrace.Stuck (tasks_grace.pas:16)
+    at TasksGrace.<main>.<anon1> (tasks_grace.pas:21)

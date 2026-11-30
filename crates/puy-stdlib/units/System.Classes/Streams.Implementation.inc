@@ -15,9 +15,13 @@ type
   // Which exception a failure of the host becomes
   TStreamFailure = (sfStream, sfRead, sfWrite, sfOpen, sfCreate);
 
-// The stream exception for the host's failure E (its message, kind and code).
+// The stream exception for the host's failure E (its message, kind and code). An operation on a
+// file whose earlier operation a deadline abandoned fails with BrokenMessage
+// (docs/spec/tasks.md 5.4), an EStreamError whatever the operation.
 function StreamError(const E: EInOutError; Failure: TStreamFailure): EStreamError;
 begin
+  if E.Message = BrokenMessage then
+    Exit(EStreamError.Create(E.Message));
   case Failure of
     TStreamFailure.sfRead:
       Result := EReadError.Create(E.Message);
@@ -342,8 +346,10 @@ begin
     try
       F.Flush;
     except
+      // A broken file is let go of without writing out (its abandoned operation closes it)
       on E: EInOutError do
-        raise StreamError(E, TStreamFailure.sfWrite);
+        if E.Message <> BrokenMessage then
+          raise StreamError(E, TStreamFailure.sfWrite);
     end;
   finally
     F.Close;

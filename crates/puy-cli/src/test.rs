@@ -1,12 +1,13 @@
 //! `puy test` (`docs/spec/test.md`): finds the test units, compiles them into one module, runs
 //! each test in an isolate of its own and reports the results.
 
+#[cfg(not(target_os = "wasi"))]
+mod parallel;
 mod report;
 mod snapshot;
 
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use puy_core::bytecode::{FIRST_TYPE_INDEX, Module, TYPE_CLASS, exc};
@@ -17,11 +18,11 @@ use puy_core::vm::{
     ExceptionReport, ExitKind, ExitStatus, HashSeed, Isolate, IsolateConfig, IsolateError,
     RunOutcome, StdoutBuffering, VerifiedModule, hash, render_leaks,
 };
-use puy_host::{HostFuture, OutStream};
+use puy_host::{HostFuture, HostSet, OutStream, Random};
 
 use crate::args::{Format, Options, TestArgs};
 use crate::{metadata, output, runtime};
-use snapshot::{SnapshotCounts, Snapshots, TestSnapshots};
+use snapshot::{SharedSnapshots, SnapshotCounts, Snapshots, TestSnapshots};
 
 /// The result of a test (`docs/spec/test.md` 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,23 @@ struct TestReport {
     last: Option<ExitStatus>,
 }
 
+impl TestReport {
+    fn new(module: &Module, index: usize, outcome: Outcome, details: String) -> Self {
+        let entry = &module.tests[index];
+        Self {
+            name: entry.name.clone(),
+            outcome,
+            elapsed: Duration::ZERO,
+            details,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            location: TestLocation::new(module, entry),
+            program: None,
+            last: None,
+        }
+    }
+}
+
 struct TestLocation {
     unit: String,
     file: String,
@@ -87,19 +105,33 @@ impl TestLocation {
     }
 }
 
+/// What a test writes: shared with the isolates it starts, which write there too.
+type Capture = Arc<Mutex<Vec<u8>>>;
+
 /// A console that keeps what the test writes and gives it an empty standard input
 /// (`docs/spec/test.md` 3).
+#[derive(Clone, Default)]
 struct CaptureConsole {
-    stdout: Rc<RefCell<Vec<u8>>>,
-    stderr: Rc<RefCell<Vec<u8>>>,
+    stdout: Capture,
+    stderr: Capture,
+}
+
+impl CaptureConsole {
+    fn record(&self, report: &mut TestReport) {
+        report.stdout = std::mem::take(&mut *self.stdout.lock().unwrap_or_else(|e| e.into_inner()));
+        report.stderr = std::mem::take(&mut *self.stderr.lock().unwrap_or_else(|e| e.into_inner()));
+    }
 }
 
 impl puy_host::Console for CaptureConsole {
     fn write(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()> {
-        match stream {
-            OutStream::Stdout => self.stdout.borrow_mut().extend_from_slice(bytes),
-            OutStream::Stderr => self.stderr.borrow_mut().extend_from_slice(bytes),
-        }
+        let to = match stream {
+            OutStream::Stdout => &self.stdout,
+            OutStream::Stderr => &self.stderr,
+        };
+        to.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend_from_slice(bytes);
         puy_host::ready(Ok(()))
     }
 
@@ -109,6 +141,14 @@ impl puy_host::Console for CaptureConsole {
 }
 
 pub fn test(args: &TestArgs, opts: &Options) -> u8 {
+    let shutdown_grace =
+        match crate::shutdown_grace_from(std::env::var_os(crate::SHUTDOWN_GRACE_VAR).as_deref()) {
+            Ok(grace) => grace.unwrap_or(IsolateConfig::default().shutdown_grace),
+            Err(message) => {
+                output::emit_fatal("F0006", &message, opts);
+                return 101;
+            }
+        };
     let root = metadata::find_package_root("<eval>");
     let prefix = root.as_ref().map(|r| root_prefix("", r.levels));
     let files = match collect(args, root.as_ref(), prefix.as_deref(), opts) {
@@ -116,7 +156,7 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
         Err(code) => return code,
     };
     let mut provider = runtime::FileSourceProvider;
-    let snapshots = Snapshots::new(args.update, &files);
+    let snapshots = Arc::new(Mutex::new(Snapshots::new(args.update, &files)));
     let mut sources = Vec::new();
     for (path, rel) in files {
         match provider.read(&path) {
@@ -135,12 +175,19 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
             }
         },
     };
+    let mut summary = RunSummary {
+        seed,
+        jobs: 1,
+        shuffle: args.shuffle,
+        duration: Duration::ZERO,
+        interrupted: None,
+    };
     let Some(out) = compile_tests(sources, prefix, &mut provider, &co) else {
         // No test unit: the same report as when no test is chosen (`docs/spec/test.md` 1, 5)
         if opts.format == Format::Text {
             print_running(0, seed);
         }
-        return emit_results(&[], 0, seed, None, None, args, opts);
+        return emit_results(&[], 0, &summary, None, None, args, opts);
     };
     let has_errors = out.diagnostics.iter().any(|d| d.is_error());
     let diagnostics = (opts.format == Format::Json && !out.diagnostics.is_empty())
@@ -156,7 +203,7 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
     }
     let Some(bytes) = out.module.filter(|_| !has_errors) else {
         if opts.format == Format::Json {
-            report::print_json(&[], 0, seed, diagnostics.as_deref(), None);
+            report::print_json(&[], 0, &summary, diagnostics.as_deref(), None);
         }
         if let Some(path) = &args.junit {
             let text = puy_core::diagnostics::render::render_all(&out.diagnostics, &out.sources);
@@ -178,7 +225,6 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
     };
     runtime::set_running();
     let tests = &module.module().tests;
-    let skip_class = skip_test_class(module.module());
     let chosen: Vec<usize> = (0..tests.len())
         .filter(|&i| selected(&tests[i].name, args))
         .collect();
@@ -186,61 +232,205 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
     if opts.format == Format::Text {
         print_running(chosen.len(), seed);
     }
-    let mut reports = Vec::new();
-    for i in chosen {
-        let entry = &tests[i];
-        let report = if let Some(reason) = &entry.skip {
-            TestReport {
-                name: entry.name.clone(),
-                outcome: Outcome::Skip,
-                elapsed: Duration::ZERO,
-                details: reason.clone(),
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-                location: TestLocation::new(module.module(), entry),
-                program: None,
-                last: None,
-            }
+    let mut reports = OrderedReports::new(chosen.len(), opts.format == Format::Text);
+    let mut queue = Vec::new();
+    for (position, index) in chosen.into_iter().enumerate() {
+        if let Some(reason) = &tests[index].skip {
+            reports.record(
+                position,
+                TestReport::new(module.module(), index, Outcome::Skip, reason.clone()),
+            );
         } else {
-            match run_one(&module, i, seed, args.timeout, skip_class, &snapshots) {
-                Ok(r) => r,
-                Err(Fatal::Vm(m)) => {
-                    output::emit_fatal("F0001", &format!("internal error: {m}"), opts);
-                    return 101;
-                }
-                Err(Fatal::Isolate(e)) => {
-                    let code = match e {
-                        IsolateError::HostFunction(_) => "F0005",
-                        IsolateError::InvalidModule(_) => "F0004",
-                        IsolateError::Extension(_) => "F0007",
-                        _ => "F0001",
-                    };
-                    output::emit_fatal(code, &e.to_string(), opts);
-                    return 101;
-                }
-            }
-        };
-        if opts.format == Format::Text {
-            print_line(&report);
+            queue.push(TestWork {
+                position,
+                index,
+                console: CaptureConsole::default(),
+            });
         }
-        reports.push(report);
     }
-    let counts = snapshots.borrow().counts();
-    emit_results(
-        &reports,
-        filtered_out,
+    if args.shuffle {
+        shuffle(&mut queue, seed);
+    }
+    summary.jobs = job_count(args, queue.len());
+    let run = TestRun {
+        skip_class: skip_test_class(module.module()),
+        module,
         seed,
+        timeout: args.timeout,
+        snapshots: Arc::clone(&snapshots),
+        config: IsolateConfig {
+            shutdown_grace,
+            parallel_tests: summary.jobs > 1,
+            stdout_buffering: StdoutBuffering::Full,
+            leak_check: true,
+            extensions: runtime::extensions(),
+            ..Default::default()
+        },
+        make_host: Arc::new(test_host),
+    };
+    let port = Arc::new(InterruptPort::default());
+    // SIGINT / SIGTERM nobody watches interrupt the run (`docs/design/process.md` 7.4)
+    #[cfg(not(target_os = "wasi"))]
+    {
+        let port = Arc::clone(&port);
+        let _ = runtime::install_process_shutdown(move |signal| {
+            port.interrupt(signal);
+            shutdown_grace
+        });
+    }
+    let end = match run_tests(run, queue, summary.jobs, &mut reports, &port) {
+        Ok(result) => result,
+        Err(fatal) => fatal.exit(opts),
+    };
+    summary.duration = end.duration;
+    summary.interrupted = end.interrupted;
+    let counts = snapshots.lock().unwrap_or_else(|e| e.into_inner()).counts();
+    let code = emit_results(
+        &reports.finished,
+        filtered_out,
+        &summary,
         diagnostics.as_deref(),
         counts.as_ref(),
         args,
         opts,
-    )
+    );
+    // Interrupted by a signal: the process ends by it (`docs/design/process.md` 7.4)
+    #[cfg(not(target_os = "wasi"))]
+    if let Some(info) = &summary.interrupted {
+        runtime::exit_by_signal(info.signal);
+    }
+    if end.abandoned {
+        std::process::exit(i32::from(code));
+    }
+    code
+}
+
+/// How the tests ran.
+struct RunEnd {
+    duration: Duration,
+    /// A worker was given up (past the time limit of a test): the process exits without
+    /// waiting for it.
+    abandoned: bool,
+    interrupted: Option<Interrupted>,
+}
+
+/// Where the default end of the program passes a signal to the run of the tests
+/// (`docs/design/process.md` 7.4): [`test`] installs the handler, the runner connects to it.
+#[derive(Default)]
+struct InterruptPort(Mutex<Option<Box<InterruptSink>>>);
+
+type InterruptSink = dyn Fn(puy_host::Signal) + Send + Sync;
+
+impl InterruptPort {
+    #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    fn connect(&self, sink: Box<InterruptSink>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    fn interrupt(&self, signal: puy_host::Signal) {
+        if let Some(sink) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            sink(signal);
+        }
+    }
+}
+
+/// A signal interrupted the run (`docs/design/process.md` 7.4).
+struct Interrupted {
+    signal: puy_host::Signal,
+    /// The tests that were running then, by their position in the test table and their names:
+    /// not results.
+    running: Vec<(usize, String)>,
+}
+
+struct RunSummary {
+    seed: i64,
+    jobs: usize,
+    shuffle: bool,
+    duration: Duration,
+    interrupted: Option<Interrupted>,
+}
+
+/// Buffers out-of-order results and prints each newly completed prefix of the test table.
+struct OrderedReports {
+    waiting: Vec<Option<TestReport>>,
+    finished: Vec<TestReport>,
+    text: bool,
+}
+
+impl OrderedReports {
+    fn new(count: usize, text: bool) -> Self {
+        Self {
+            waiting: (0..count).map(|_| None).collect(),
+            finished: Vec::with_capacity(count),
+            text,
+        }
+    }
+
+    fn record(&mut self, position: usize, report: TestReport) {
+        self.waiting[position] = Some(report);
+        while let Some(Some(report)) = self.waiting.get_mut(self.finished.len()).map(Option::take) {
+            if self.text {
+                print_line(&report);
+            }
+            self.finished.push(report);
+        }
+    }
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn job_count(args: &TestArgs, runnable: usize) -> usize {
+    args.jobs
+        .unwrap_or_else(runtime::parallel_threads)
+        .min(runnable)
+        .max(1)
+}
+
+#[cfg(target_os = "wasi")]
+fn job_count(_args: &TestArgs, _runnable: usize) -> usize {
+    1
+}
+
+fn shuffle(queue: &mut [TestWork], seed: i64) {
+    let mut state = hash::mix64(seed as u64 ^ 0xD6E8_FEB8_6659_FD93);
+    for i in (1..queue.len()).rev() {
+        let j = hash::splitmix64_below(&mut state, (i + 1) as u64) as usize;
+        queue.swap(i, j);
+    }
+}
+
+#[cfg(not(target_os = "wasi"))]
+use parallel::run_tests;
+
+#[cfg(target_os = "wasi")]
+fn run_tests(
+    run: TestRun,
+    queue: Vec<TestWork>,
+    _jobs: usize,
+    reports: &mut OrderedReports,
+    _port: &InterruptPort,
+) -> Result<RunEnd, Fatal> {
+    let start = Instant::now();
+    let mut duration = Duration::ZERO;
+    for test in queue {
+        let mut result = run
+            .run_one(&test, Instant::now(), |_| true)?
+            .expect("WASI does not abandon workers");
+        test.console.record(&mut result);
+        duration = start.elapsed();
+        reports.record(test.position, result);
+    }
+    Ok(RunEnd {
+        duration,
+        abandoned: false,
+        interrupted: None,
+    })
 }
 
 fn emit_results(
     reports: &[TestReport],
     filtered_out: usize,
-    seed: i64,
+    summary: &RunSummary,
     diagnostics: Option<&str>,
     snapshots: Option<&SnapshotCounts>,
     args: &TestArgs,
@@ -249,9 +439,9 @@ fn emit_results(
     match opts.format {
         Format::Text => {
             print_details(reports, args.show_output);
-            print_summary(reports, filtered_out, seed, snapshots);
+            print_summary(reports, filtered_out, summary, snapshots);
         }
-        Format::Json => report::print_json(reports, filtered_out, seed, diagnostics, snapshots),
+        Format::Json => report::print_json(reports, filtered_out, summary, diagnostics, snapshots),
     }
     if let Some(path) = &args.junit
         && !report::write_junit(path, &report::junit_xml(reports), opts)
@@ -379,12 +569,7 @@ fn cannot_read(path: &str, e: &puy_host::HostError, opts: &Options) -> u8 {
 
 /// The seed of the run when `--seed` is not given: from the random source (§8.9).
 fn run_seed() -> Result<i64, String> {
-    let mut host = runtime::host_set();
-    let random = host
-        .random
-        .as_mut()
-        .ok_or_else(|| "no random source".to_string())?;
-    random
+    runtime::OsRandom
         .hash_seed()
         .map(|s| s as i64)
         .map_err(|e| e.message.clone())
@@ -414,88 +599,156 @@ fn test_seed(run: i64, name: &str) -> u64 {
     hash::mix64(run as u64 ^ puy_core::ext::fingerprint(name))
 }
 
+#[derive(Debug)]
 enum Fatal {
     Vm(String),
     Isolate(IsolateError),
 }
 
-/// Runs the test `index` in a new isolate to the end of its finishing stage, within the time
-/// limit (`docs/spec/test.md` 3, 4).
-fn run_one(
-    module: &VerifiedModule,
-    index: usize,
-    run: i64,
-    timeout: u64,
-    skip_class: Option<u32>,
-    snapshots: &Rc<RefCell<Snapshots>>,
-) -> Result<TestReport, Fatal> {
-    let entry = &module.module().tests[index];
-    let location = TestLocation::new(module.module(), entry);
-    let stdout = Rc::new(RefCell::new(Vec::new()));
-    let stderr = Rc::new(RefCell::new(Vec::new()));
-    let mut host = runtime::host_set();
-    host.console = Some(Box::new(CaptureConsole {
-        stdout: stdout.clone(),
-        stderr: stderr.clone(),
-    }));
-    let unit_path = module
-        .module()
-        .units
-        .iter()
-        .find(|u| u.name == location.unit)
-        .map_or(location.file.as_str(), |u| u.path.as_str());
-    host.test = Some(Box::new(TestSnapshots::new(
-        snapshots,
-        &location.unit,
-        unit_path,
-        &entry.name,
-        entry.case,
-    )));
-    let config = IsolateConfig {
-        stdout_buffering: StdoutBuffering::Full,
-        hash_seed: HashSeed::Fixed(hash::seed_from_fixed_random_seed(test_seed(
-            run,
-            &entry.name,
-        ))),
-        leak_check: true,
-        extensions: runtime::extensions(),
-        ..Default::default()
-    };
-    let budget = config.budget_default;
-    let start = Instant::now();
-    let limit = (timeout > 0).then(|| Duration::from_secs(timeout));
-    let mut iso = Isolate::from_verified(module, host, config).map_err(Fatal::Isolate)?;
-    iso.start_test(index, vec![String::new()])
-        .map_err(Fatal::Isolate)?;
-    let mut program: Option<ExitStatus> = None;
-    let last = loop {
-        match iso.run(budget) {
-            RunOutcome::Finished(st) if program.is_none() => {
-                program = Some(st);
-                iso.finish();
+impl Fatal {
+    fn exit(self, opts: &Options) -> ! {
+        match self {
+            Self::Vm(message) => {
+                output::emit_fatal("F0001", &format!("internal error: {message}"), opts);
             }
-            RunOutcome::Finished(st) => break Some(st),
-            RunOutcome::BudgetExhausted | RunOutcome::Waiting => {}
-            RunOutcome::Fatal(e) => return Err(Fatal::Vm(e.message)),
+            Self::Isolate(error) => {
+                let code = match error {
+                    IsolateError::HostFunction(_) => "F0005",
+                    IsolateError::InvalidModule(_) => "F0004",
+                    IsolateError::Extension(_) => "F0007",
+                    _ => "F0001",
+                };
+                output::emit_fatal(code, &error.to_string(), opts);
+            }
         }
-        if limit.is_some_and(|l| start.elapsed() > l) {
-            break None;
+        std::process::exit(101);
+    }
+}
+
+#[derive(Clone)]
+struct TestWork {
+    position: usize,
+    index: usize,
+    console: CaptureConsole,
+}
+
+type MakeTestHost = dyn Fn(&Rc<runtime::Reactor>, CaptureConsole) -> HostSet + Send + Sync;
+
+struct TestRun {
+    module: VerifiedModule,
+    seed: i64,
+    timeout: u64,
+    snapshots: SharedSnapshots,
+    skip_class: Option<u32>,
+    config: IsolateConfig,
+    make_host: Arc<MakeTestHost>,
+}
+
+impl TestRun {
+    fn limit(&self) -> Option<Duration> {
+        (self.timeout != 0).then(|| Duration::from_secs(self.timeout))
+    }
+
+    /// Runs a test on the current thread. The watcher can refuse to start a VM that took
+    /// too long to create.
+    fn run_one(
+        &self,
+        test: &TestWork,
+        start: Instant,
+        begin: impl FnOnce(&Isolate) -> bool,
+    ) -> Result<Option<TestReport>, Fatal> {
+        let module = self.module.module();
+        let entry = &module.tests[test.index];
+        let location = TestLocation::new(module, entry);
+        let reactor = runtime::Reactor::new()
+            .map_err(|e| Fatal::Vm(format!("cannot create I/O reactor: {e}")))?;
+        let mut host = (self.make_host)(&reactor, test.console.clone());
+        let unit_path = module
+            .units
+            .iter()
+            .find(|u| u.name == location.unit)
+            .map_or(location.file.as_str(), |u| u.path.as_str());
+        host.test = Some(Box::new(TestSnapshots::new(
+            &self.snapshots,
+            &location.unit,
+            unit_path,
+            &entry.name,
+            entry.case,
+        )));
+        // The test's seed is its random seed too (docs/spec/isolates.md 15.3).
+        let seed = test_seed(self.seed, &entry.name);
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(hash::seed_from_fixed_random_seed(seed)),
+            random_seed: Some(seed),
+            ..self.config.clone()
+        };
+        let budget = config.budget_default;
+        let deadline = self.limit().and_then(|limit| start.checked_add(limit));
+        let mut iso = Isolate::from_verified(&self.module, host, config).map_err(Fatal::Isolate)?;
+        if !begin(&iso) {
+            return Ok(None);
         }
-    };
-    let elapsed = start.elapsed();
-    drop(iso);
-    let (outcome, details) = judge(program.as_ref(), last.as_ref(), timeout, skip_class);
-    Ok(TestReport {
-        name: entry.name.clone(),
-        outcome,
-        elapsed,
-        details,
-        stdout: stdout.take(),
-        stderr: stderr.take(),
-        location,
-        program,
-        last,
-    })
+        iso.start_test(test.index, vec![String::new()])
+            .map_err(Fatal::Isolate)?;
+        // The time limit cuts a wait on the real clock short too (docs/spec/test.md 8).
+        let waiter = runtime::Waiter::new(&iso, reactor);
+        let timed_out = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
+        let mut program: Option<ExitStatus> = None;
+        let last = loop {
+            if timed_out() {
+                break None;
+            }
+            match iso.run(budget) {
+                RunOutcome::Finished(st) if program.is_none() => {
+                    program = Some(st);
+                    iso.finish();
+                }
+                RunOutcome::Finished(st) => break (!timed_out()).then_some(st),
+                RunOutcome::BudgetExhausted => {}
+                RunOutcome::Waiting => waiter
+                    .wait(&mut iso, deadline)
+                    .map_err(|e| Fatal::Vm(e.message))?,
+                RunOutcome::Fatal(e) => return Err(Fatal::Vm(e.message)),
+            }
+        };
+        let elapsed = start.elapsed();
+        if last.is_none() {
+            iso.handle().abort();
+        }
+        drop(iso);
+        let (outcome, details) = judge(
+            program.as_ref(),
+            last.as_ref(),
+            self.timeout,
+            self.skip_class,
+        );
+        Ok(Some(TestReport {
+            name: entry.name.clone(),
+            outcome,
+            elapsed,
+            details,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            location,
+            program,
+            last,
+        }))
+    }
+}
+
+fn test_host(reactor: &Rc<runtime::Reactor>, console: CaptureConsole) -> HostSet {
+    let mut host = runtime::host_set(Some(reactor));
+    host.console = Some(Box::new(console.clone()));
+    // The isolates the test starts write where it does (docs/spec/isolates.md 12.8).
+    if host.isolates.is_some() {
+        host.isolates = Some(runtime::isolate_host(Box::new(move |reactor| {
+            // The VM sets the child's `isolates`.
+            let mut child = runtime::host_set(reactor);
+            child.console = Some(Box::new(console.clone()));
+            child
+        })));
+    }
+    host
 }
 
 /// The type index of `Puy.Testing.ESkipTest` in the module, if a test can raise it (the class
@@ -552,6 +805,10 @@ fn judge(
         }
         for r in &p.halt_exceptions {
             details.push_str(&r.render_halt());
+        }
+        if let Some(r) = &p.unfinished {
+            details.push_str(&r.render());
+            worse(Outcome::Error);
         }
         if p.halted {
             details.push_str(&format!(
@@ -628,8 +885,8 @@ fn print_line(r: &TestReport) {
     }
 }
 
-/// The details of the failed tests (and of every run test with `--show-output`), in the order
-/// they ran (`docs/spec/test.md` 5).
+/// The details of the failed tests (and of every run test with `--show-output`), in test
+/// table order (`docs/spec/test.md` 5, 13).
 fn print_details(reports: &[TestReport], show_output: bool) {
     for r in reports {
         let failed = r.outcome.failed();
@@ -659,7 +916,7 @@ fn print_details(reports: &[TestReport], show_output: bool) {
 fn print_summary(
     reports: &[TestReport],
     filtered_out: usize,
-    seed: i64,
+    summary: &RunSummary,
     snapshots: Option<&SnapshotCounts>,
 ) {
     let counts = report::Counts::of(reports);
@@ -684,14 +941,28 @@ fn print_summary(
         println!();
         println!("to run a failed test again:");
         for r in reports.iter().filter(|r| r.outcome.failed()) {
-            println!("  {}", repro_command(seed, &r.name));
+            println!("  {}", repro_command(summary, &r.name));
+        }
+    }
+    if let Some(info) = &summary.interrupted {
+        println!();
+        let count = info.running.len();
+        println!(
+            "interrupted by {}: {count} running test{} not reported",
+            info.signal.name(),
+            if count == 1 { "" } else { "s" }
+        );
+        for (_, name) in &info.running {
+            println!("  {name}");
         }
     }
 }
 
-fn repro_command(seed: i64, name: &str) -> String {
+fn repro_command(summary: &RunSummary, name: &str) -> String {
+    let shuffle = if summary.shuffle { " --shuffle" } else { "" };
     format!(
-        "puy test --seed {seed} --filter {} --exact",
+        "puy test --seed {}{shuffle} --filter {} --exact",
+        summary.seed,
         shell_quote(name)
     )
 }
@@ -704,6 +975,177 @@ fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs two tests with a replaceable console so host calls can block inside a VM turn.
+    #[cfg(not(target_os = "wasi"))]
+    fn run_console_tests(
+        jobs: usize,
+        timeout: u64,
+        make_console: impl Fn(CaptureConsole) -> Box<dyn puy_host::Console> + Send + Sync + 'static,
+    ) -> (Vec<TestReport>, bool) {
+        let config = IsolateConfig {
+            shutdown_grace: Duration::from_millis(100),
+            stdout_buffering: StdoutBuffering::Full,
+            extensions: runtime::extensions(),
+            ..Default::default()
+        };
+        let source = TestSource {
+            path: "Console_test.pas".into(),
+            rel: None,
+            bytes: br#"
+unit Console_test;
+interface
+implementation
+[Test]
+procedure First;
+begin
+  WriteLn('first');
+end;
+[Test]
+procedure Second;
+begin
+  WriteLn('second');
+end;
+end.
+"#
+            .to_vec(),
+        };
+        let mut provider = runtime::FileSourceProvider;
+        let options = puy_core::driver::CompileOptions {
+            extensions: config.extensions.clone(),
+            ..Default::default()
+        };
+        let compiled = compile_tests(vec![source], None, &mut provider, &options).unwrap();
+        let bytes = compiled.module.expect("the test unit compiles");
+        let module = Module::decode(&bytes, puy_core::VERSION).unwrap();
+        let run = TestRun {
+            module: VerifiedModule::new(Arc::new(module)).unwrap(),
+            seed: 1,
+            timeout,
+            snapshots: Arc::new(Mutex::new(Snapshots::new(false, &[]))),
+            skip_class: None,
+            config,
+            make_host: Arc::new(move |reactor, capture| {
+                let mut host = test_host(reactor, capture.clone());
+                host.console = Some(make_console(capture));
+                host
+            }),
+        };
+        let queue = (0..2)
+            .map(|index| TestWork {
+                index,
+                position: index,
+                console: CaptureConsole::default(),
+            })
+            .collect();
+        let mut reports = OrderedReports::new(2, false);
+        let end = run_tests(run, queue, jobs, &mut reports, &InterruptPort::default()).unwrap();
+        (reports.finished, end.abandoned)
+    }
+
+    // A blocked console write in a one-worker run times out, preserves captured output,
+    // and leaves the next test for a replacement worker.
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn abandoned_worker_does_not_block_the_next_test() {
+        use std::sync::mpsc;
+
+        struct BlockedConsole {
+            capture: CaptureConsole,
+            release: Arc<Mutex<mpsc::Receiver<()>>>,
+        }
+
+        impl puy_host::Console for BlockedConsole {
+            fn write(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()> {
+                let written = self.capture.write(stream, bytes);
+                if bytes == b"first\n" {
+                    // The timeout here only bounds the test if the watchdog regresses.
+                    let _ = self
+                        .release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10));
+                }
+                written
+            }
+
+            fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
+                self.capture.read(max)
+            }
+        }
+
+        let (unblock, release) = mpsc::channel();
+        let release = Arc::new(Mutex::new(release));
+        let (reports, abandoned) = run_console_tests(1, 1, move |capture| {
+            Box::new(BlockedConsole {
+                capture,
+                release: Arc::clone(&release),
+            })
+        });
+        assert!(abandoned);
+        let blocked = &reports[0];
+        assert_eq!(blocked.outcome, Outcome::Error);
+        assert!(blocked.elapsed >= Duration::from_millis(1100));
+        assert_eq!(
+            blocked.details,
+            "error: the test did not finish within 1 second\n"
+        );
+        assert_eq!(blocked.stdout, b"first\n");
+        let next = &reports[1];
+        assert_eq!(next.outcome, Outcome::Ok);
+        assert_eq!(next.stdout, b"second\n");
+        // Let the detached worker return once the watchdog's result has been checked.
+        let _ = unblock.send(());
+    }
+
+    // Both tests must reach their console write before either can finish, which requires
+    // two workers executing at the same time.
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn two_workers_run_tests_concurrently() {
+        use std::sync::Condvar;
+
+        struct RendezvousConsole {
+            capture: CaptureConsole,
+            rendezvous: Arc<(Mutex<usize>, Condvar)>,
+        }
+
+        impl puy_host::Console for RendezvousConsole {
+            fn write(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()> {
+                let (arrived, both_arrived) = &*self.rendezvous;
+                let mut arrived = arrived.lock().unwrap();
+                *arrived += 1;
+                both_arrived.notify_all();
+                let (arrived, _) = both_arrived
+                    .wait_timeout_while(arrived, Duration::from_secs(5), |count| *count < 2)
+                    .unwrap();
+                let output = if *arrived == 2 {
+                    bytes
+                } else {
+                    b"rendezvous timed out\n"
+                };
+                self.capture.write(stream, output)
+            }
+
+            fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
+                self.capture.read(max)
+            }
+        }
+
+        let rendezvous = Arc::new((Mutex::new(0), Condvar::new()));
+        let (reports, abandoned) = run_console_tests(2, 15, move |capture| {
+            Box::new(RendezvousConsole {
+                capture,
+                rendezvous: Arc::clone(&rendezvous),
+            })
+        });
+        assert!(!abandoned);
+        assert_eq!(reports.len(), 2);
+        for (report, output) in reports.iter().zip([b"first\n".as_slice(), b"second\n"]) {
+            assert_eq!(report.outcome, Outcome::Ok, "{}", report.name);
+            assert_eq!(report.stdout, output, "{}", report.name);
+        }
+    }
 
     // The seed of a test depends on the run's seed and the test's name only, so filtering does
     // not change it (values worked out apart from the implementation, from the definition in

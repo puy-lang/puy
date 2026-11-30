@@ -61,7 +61,7 @@ jobs:
     secrets: inherit
 
   puy-stdlib-ext:
-    needs: [puy-ext]
+    needs: [puy-ext, puy-tls-roots]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-stdlib-ext}
     secrets: inherit
@@ -84,8 +84,14 @@ jobs:
     with: {crate: puy-fmt}
     secrets: inherit
 
+  puy-tls-roots:
+    needs: [version]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-tls-roots}
+    secrets: inherit
+
   puy-runtime-native:
-    needs: [puy-core, puy-host, puy-stdlib-ext]
+    needs: [puy-core, puy-host, puy-stdlib-ext, puy-tls-roots]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-runtime-native}
     secrets: inherit

@@ -1,0 +1,10 @@
+main: ETimeoutError
+Run under a deadline: canceled: the task was canceled (status 1)
+Detached under a deadline: not canceled (status 1)
+Run in a canceled group: canceled: the task was canceled (status 1)
+Detached, Cancel: canceled: the task was canceled (status 1)
+Run, Cancel: ECanceledError (status 3)
+main: ETimeoutError
+a wait given up: canceled: the task was canceled (status 1)
+main: ETimeoutError
+WaitForAll given up: not canceled (status 1)

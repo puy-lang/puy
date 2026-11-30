@@ -1,0 +1,11 @@
+9 ekConnectionRefused
+10 ekConnectionReset
+11 ekConnectionAborted
+12 ekNotConnected
+13 ekAddrInUse
+14 ekAddrNotAvailable
+15 ekBrokenPipe
+16 ekTimedOut
+17 ekHostNotFound
+18 ekNetworkUnreachable
+19 ekHostUnreachable

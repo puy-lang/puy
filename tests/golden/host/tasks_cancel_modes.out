@@ -1,0 +1,13 @@
+drop: ETimeoutError: the time limit of 100 ms was exceeded
+  dropped 1, done abandoned 0, done 0; abandoned now 0
+detach: ETimeoutError: the time limit of 100 ms was exceeded
+  dropped 1, done abandoned 0, done 0; abandoned now 1
+after a wait: dropped 1, done abandoned 1, done 0; abandoned now 0
+complete: ETimeoutError: the time limit of 100 ms was exceeded
+  dropped 1, done abandoned 1, done 1; abandoned now 0
+complete, abandoned: ETimeoutError: the time limit of 100 ms was exceeded
+  dropped 1, done abandoned 1, done 1; abandoned now 1
+after a wait: dropped 1, done abandoned 2, done 1; abandoned now 0
+  got 42
+done in time: no exception
+  dropped 1, done abandoned 2, done 2; abandoned now 0

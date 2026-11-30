@@ -3,7 +3,8 @@
 use super::hash::HashKeys;
 use super::sort;
 use crate::bytecode::{
-    SLOT_OBJ, SLOT_PLAIN, SLOT_REF, TYPE_ARRAY, TYPE_DYNARRAY, TYPE_SET, TypeEntry,
+    SLOT_OBJ, SLOT_PLAIN, SLOT_REF, STDLIB_EXCEPTIONS, TYPE_ARRAY, TYPE_CLASS, TYPE_DYNARRAY,
+    TYPE_SET, TypeEntry,
 };
 use crate::sema::types::MAX_STRING_LEN;
 use std::any::Any;
@@ -22,6 +23,45 @@ pub enum PStr {
     Ascii(Vec<u8>),
     Utf16(Vec<u16>),
     Short(ShortStr),
+    /// A string of a frozen value, borrowed (`docs/spec/isolates.md` 7.3): read as it is,
+    /// copied into a buffer of its own in place before anything rewrites it ([`PStr::own`]).
+    Borrowed(Borrowed),
+}
+
+/// A string inside a frozen value ([`super::transfer::Frozen`]), which the borrowing string
+/// keeps alive by holding the frozen value's root.
+#[derive(Debug, Clone)]
+pub struct Borrowed {
+    frozen: std::sync::Arc<super::transfer::Frozen>,
+    item: u32,
+}
+
+impl Borrowed {
+    /// The string of item `item` of `frozen`, borrowed (`None` when the item is no string).
+    pub fn new(frozen: &std::sync::Arc<super::transfer::Frozen>, item: u32) -> Option<Borrowed> {
+        frozen.str_item(item)?;
+        Some(Borrowed {
+            frozen: frozen.clone(),
+            item,
+        })
+    }
+
+    /// The code units of the string borrowed, read in place: no call and no panic, so that the
+    /// functions reading a string (the execution loop among them) are compiled as before the
+    /// borrowed form was added (a call there changed the registers of the whole loop; M5-93).
+    /// The constructor checked that the item is a string; anything else reads as empty.
+    #[inline(always)]
+    fn view(&self) -> View<'_> {
+        match self.frozen.items().get(self.item as usize) {
+            Some(super::transfer::Item::Str(s)) => match s {
+                PStr::Ascii(a) => View::Ascii(a),
+                PStr::Short(x) => View::Ascii(x.bytes()),
+                PStr::Utf16(u) => View::Utf16(u),
+                PStr::Borrowed(_) => View::Ascii(&[]),
+            },
+            _ => View::Ascii(&[]),
+        }
+    }
 }
 
 /// The most characters of a one-byte string kept in place: what fits beside the length without
@@ -371,12 +411,15 @@ impl PStr {
         }
     }
 
-    /// The code units, borrowed.
+    /// The code units, borrowed. Always inlined: with the borrowed form it grew past what the
+    /// compiler inlines by itself, and a call on every string read cost 4% of `strings`.
+    #[inline(always)]
     fn view(&self) -> View<'_> {
         match self {
             PStr::Ascii(a) => View::Ascii(a),
             PStr::Short(s) => View::Ascii(s.bytes()),
             PStr::Utf16(u) => View::Utf16(u),
+            PStr::Borrowed(b) => b.view(),
         }
     }
 
@@ -385,7 +428,35 @@ impl PStr {
             PStr::Ascii(a) => a.len(),
             PStr::Utf16(u) => u.len(),
             PStr::Short(s) => s.len(),
+            PStr::Borrowed(b) => match b.view() {
+                View::Ascii(a) => a.len(),
+                View::Utf16(u) => u.len(),
+            },
         }
+    }
+
+    /// Whether the string is borrowed from a frozen value.
+    pub fn is_borrowed(&self) -> bool {
+        matches!(self, PStr::Borrowed(_))
+    }
+
+    /// A copy of the text in a string of its own (a borrowed one is copied; any other is
+    /// copied as it is).
+    pub fn to_owned_str(&self) -> Result<PStr, OutOfMemory> {
+        match self.view() {
+            View::Ascii(a) => PStr::ascii(a),
+            View::Utf16(u) => Ok(PStr::Utf16(try_join(&[u])?)),
+        }
+    }
+
+    /// Copies a borrowed string into a buffer of its own, in place, before it is rewritten
+    /// (`docs/spec/isolates.md` 7.3); any other string is left alone. On `OutOfMemory` the
+    /// string is unchanged.
+    fn own(&mut self) -> Result<(), OutOfMemory> {
+        if self.is_borrowed() {
+            *self = self.to_owned_str()?;
+        }
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -431,7 +502,8 @@ impl PStr {
         match self {
             PStr::Ascii(a) => a.capacity(),
             PStr::Utf16(u) => u.capacity() * 2,
-            PStr::Short(_) => 0,
+            // A frozen value counts toward the usage of the process (`docs/spec/isolates.md` 5.5)
+            PStr::Short(_) | PStr::Borrowed(_) => 0,
         }
     }
 
@@ -440,12 +512,13 @@ impl PStr {
         match self {
             PStr::Ascii(a) => a.shrink_to_fit(),
             PStr::Utf16(u) => u.shrink_to_fit(),
-            PStr::Short(_) => {}
+            PStr::Short(_) | PStr::Borrowed(_) => {}
         }
     }
 
     /// Appends the string to itself in place ([`append_within`]).
     fn append_self(&mut self, room: usize) -> Result<(), OutOfMemory> {
+        self.own()?;
         match self {
             PStr::Ascii(a) => append_within(a, room),
             PStr::Utf16(u) => append_within(u, room),
@@ -453,6 +526,7 @@ impl PStr {
                 let copy = PStr::Short(*s);
                 self.append(&copy, room)
             }
+            PStr::Borrowed(_) => unreachable!("owned above"),
         }
     }
 
@@ -462,6 +536,7 @@ impl PStr {
     /// result no longer fits in place (with room to spare too). On `OutOfMemory` the string is
     /// unchanged.
     fn append(&mut self, other: &PStr, room: usize) -> Result<(), OutOfMemory> {
+        self.own()?;
         match (&mut *self, other.view()) {
             (PStr::Short(s), View::Ascii(b)) if s.fits(b.len()) => s.push(b),
             (PStr::Short(s), View::Ascii(b)) => {
@@ -496,6 +571,7 @@ impl PStr {
                 grow_within(u, other.len(), room)?;
                 other.append_units(u);
             }
+            (PStr::Borrowed(_), _) => unreachable!("owned above"),
         }
         Ok(())
     }
@@ -514,6 +590,7 @@ impl PStr {
     /// holds no capacity to spare: `docs/spec/types.md` 9.1). An ASCII string becomes UTF-16 when
     /// `other` is not ASCII. On `OutOfMemory` the string is unchanged.
     fn append_exact(&mut self, other: &PStr) -> Result<(), OutOfMemory> {
+        self.own()?;
         match (&mut *self, other.view()) {
             (PStr::Short(s), View::Ascii(b)) if s.fits(b.len()) => s.push(b),
             (PStr::Ascii(a), View::Ascii(b)) => {
@@ -618,7 +695,8 @@ impl PStr {
                 s.bytes_mut()[i] = c as u8;
                 true
             }
-            PStr::Ascii(_) | PStr::Short(_) => false,
+            // A borrowed string is never written: the caller makes a new value
+            PStr::Ascii(_) | PStr::Short(_) | PStr::Borrowed(_) => false,
             PStr::Utf16(u) => {
                 u[i] = c;
                 true
@@ -781,6 +859,15 @@ enum Body {
         func: u32,
         caps: Caps,
     },
+    /// A reference to a frozen value (`TShared<T>`; `docs/spec/isolates.md` 7.2): the block holds
+    /// one count of its root. Copies of the value count the block, as any other.
+    Frozen(std::sync::Arc<super::transfer::Frozen>),
+    /// The body of an isolate the program started (`docs/spec/isolates.md` 8.1, 14.2): where
+    /// its result is placed, shared with the isolate's thread.
+    Isolate(std::sync::Arc<super::isolate::IsolateBody>),
+    /// The body of a channel moved out of the heap (`docs/spec/isolates.md` 14.1), which the
+    /// first field of a `TChannel<T>` refers to: one of its holders.
+    Channel(super::channel::ChannelRef),
     /// A cell of a captured variable (`docs/spec/objects.md` 14.9): the kind of its value (0, 1 or
     /// 2, as a slot's), the value, and where it was made (the function and the register, whose
     /// local name the leak report shows).
@@ -924,7 +1011,12 @@ impl Body {
                     + extra.as_ref().map_or(0, |x| x.size())
                     + std::mem::size_of::<Body>()
             }
-            Body::Callable(_) | Body::Cell { .. } => std::mem::size_of::<Body>(),
+            // A frozen value counts toward the usage of the process (`docs/spec/isolates.md` 5.5)
+            Body::Callable(_)
+            | Body::Cell { .. }
+            | Body::Frozen(_)
+            | Body::Isolate(_)
+            | Body::Channel(_) => std::mem::size_of::<Body>(),
             Body::Closure { caps, .. } => caps.heap_size() + std::mem::size_of::<Body>(),
         }
     }
@@ -932,7 +1024,9 @@ impl Body {
 
 /// The stack trace of an exception object (`docs/spec/exceptions.md` 6.1): (function index, line)
 /// from the innermost frame (an inlined call is a frame of its own), at most 32 (16 innermost +
-/// 16 outermost), and the number of frames omitted between them.
+/// 16 outermost), and the number of frames omitted between them. A boundary element
+/// (`TASK_FN` or `ISOLATE_BOUNDARY`) stores the number of omitted frames on its inner side
+/// in place of a line number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trace {
     pub frames: Vec<(u32, u32)>,
@@ -1157,10 +1251,29 @@ pub struct Heap {
     /// marked block can forget it.
     loans: Vec<Loan>,
     loan_containers: Vec<LoanContainer>,
+    /// The lending tables of the tasks not running that lend something ([`Heap::park_loans`]).
+    parked_loans: Vec<ParkedLoans>,
     /// The loans whose flat places move out of a block being freed (kept empty between calls
     /// and reused; [`Heap::forget_loaned_block`]).
     evacuating: Vec<(usize, usize)>,
+    /// The type index of `Puy.Isolates.TChannelCore`, the class of every channel
+    /// (`docs/spec/isolates.md` 14.1; `None` when the program does not use it).
+    channel_class: Option<u32>,
+    /// A channel moved out of the heap since the VM last looked: the tasks waiting on a channel
+    /// of this isolate are woken to do their operation again (`docs/spec/isolates.md` 14.1).
+    exported: bool,
 }
+
+/// The lending table of a task not running ([`Heap::park_loans`]).
+struct ParkedLoans {
+    task: i64,
+    loans: Vec<Loan>,
+    containers: Vec<LoanContainer>,
+}
+
+/// The position [`Heap::loan_after`] gives a loan of a task not running: not one of the running
+/// task's table (so never the same call).
+pub const PARKED_LOAN: usize = usize::MAX;
 
 /// One value of a release job's work (`docs/design/objects.md` 3.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1198,6 +1311,20 @@ pub enum JobOrigin {
     /// A job made while another job was being run (by the VM, not an instruction): its
     /// exception goes to the job below.
     Nested,
+    /// The end of a task (`task.rs`): letting go of what its frames held ran destructors; the
+    /// task finishes when they end.
+    TaskEnd,
+}
+
+/// The release jobs of a task not running ([`Heap::swap_jobs`]).
+#[derive(Default)]
+pub struct JobStack(Vec<Job>);
+
+impl JobStack {
+    /// Whether a job holds the exception `x` ([`Heap::jobs_hold`]).
+    pub fn holds(&self, x: i64) -> bool {
+        self.0.iter().any(|j| j.exc == x)
+    }
 }
 
 /// A release job: values to let go of, from the back; the exception recorded so far (holding its
@@ -1287,6 +1414,10 @@ impl Heap {
             .iter()
             .map(|t| t.kind == TYPE_DYNARRAY && t.elem_width() == 1)
             .collect();
+        let channel_class = types
+            .iter()
+            .rposition(|t| t.kind == TYPE_CLASS && t.name == super::channel::CHANNEL_CLASS)
+            .map(|i| i as u32);
         Heap {
             blocks: Vec::new(),
             types,
@@ -1305,7 +1436,10 @@ impl Heap {
             open: false,
             loans: Vec::new(),
             loan_containers: Vec::new(),
+            parked_loans: Vec::new(),
             evacuating: Vec::new(),
+            channel_class,
+            exported: false,
         }
     }
 
@@ -1319,6 +1453,12 @@ impl Heap {
 
     pub fn limit(&self) -> Option<usize> {
         self.limit
+    }
+
+    /// Changes the usage limit (`TMemory.SetIsolateLimit`): below the usage is allowed, and the
+    /// next allocation fails.
+    pub fn set_limit(&mut self, limit: Option<usize>) {
+        self.limit = limit;
     }
 
     pub fn reset_peak(&mut self) {
@@ -1363,6 +1503,84 @@ impl Heap {
         }
         s.fit();
         self.alloc(Body::Str(s))
+    }
+
+    /// A block referring to the frozen value `f` (`docs/spec/isolates.md` 7.2), holding one
+    /// reference; it holds one count of the root.
+    pub fn alloc_frozen(
+        &mut self,
+        f: std::sync::Arc<super::transfer::Frozen>,
+    ) -> Result<StrRef, OutOfMemory> {
+        self.alloc(Body::Frozen(f))
+    }
+
+    /// A block referring to the body of an isolate (`docs/spec/isolates.md` 8.1), holding one
+    /// reference.
+    pub fn alloc_isolate(
+        &mut self,
+        b: std::sync::Arc<super::isolate::IsolateBody>,
+    ) -> Result<StrRef, OutOfMemory> {
+        self.alloc(Body::Isolate(b))
+    }
+
+    /// The body of an isolate the block `r` refers to.
+    pub fn isolate_body(
+        &self,
+        r: StrRef,
+    ) -> Result<&std::sync::Arc<super::isolate::IsolateBody>, BadRef> {
+        match self.block(r, "read")?.body.as_ref() {
+            Some(Body::Isolate(b)) => Ok(b),
+            _ => Err(BadRef {
+                message: format!("heap block {r} is not the body of an isolate"),
+            }),
+        }
+    }
+
+    /// A block referring to the body of a channel (`docs/spec/isolates.md` 14.1), holding one
+    /// reference.
+    pub fn alloc_channel(&mut self, c: super::channel::ChannelRef) -> Result<StrRef, OutOfMemory> {
+        self.alloc(Body::Channel(c))
+    }
+
+    /// The body of a channel the block `r` refers to.
+    pub fn channel(&self, r: StrRef) -> Result<&super::channel::ChannelRef, BadRef> {
+        match self.block(r, "read")?.body.as_ref() {
+            Some(Body::Channel(c)) => Ok(c),
+            _ => Err(BadRef {
+                message: format!("heap block {r} is not the body of a channel"),
+            }),
+        }
+    }
+
+    /// Whether `ty` is a class of channels (`TChannel<T>`; `docs/spec/isolates.md` 14.1).
+    pub fn is_channel_class(&self, ty: u32) -> bool {
+        self.channel_class.is_some_and(|c| self.class_is(ty, c))
+    }
+
+    /// Notes that a channel moved out of the heap ([`Heap::take_exported`]).
+    pub fn set_exported(&mut self) {
+        self.exported = true;
+    }
+
+    /// Whether a channel moved out of the heap since the last call.
+    pub fn take_exported(&mut self) -> bool {
+        std::mem::take(&mut self.exported)
+    }
+
+    /// The frozen value the block `r` refers to.
+    pub fn frozen(&self, r: StrRef) -> Result<&std::sync::Arc<super::transfer::Frozen>, BadRef> {
+        match self.block(r, "read")?.body.as_ref() {
+            Some(Body::Frozen(f)) => Ok(f),
+            _ => Err(BadRef {
+                message: format!("heap block {r} is not a frozen value"),
+            }),
+        }
+    }
+
+    /// A string block borrowing the string `b` of a frozen value (`docs/spec/isolates.md` 7.3),
+    /// holding one reference: no text is copied.
+    pub fn alloc_borrowed(&mut self, b: Borrowed) -> Result<StrRef, OutOfMemory> {
+        self.alloc(Body::Str(PStr::Borrowed(b)))
     }
 
     /// Puts a `UTF8String` on the heap (the empty one is 0). Checks the length limit (in bytes,
@@ -3321,7 +3539,70 @@ impl Heap {
 
     /// Whether any location is lent: every check below is skipped while none is.
     pub fn lending(&self) -> bool {
+        !self.loans.is_empty() || !self.parked_loans.is_empty()
+    }
+
+    /// Whether the running task lends anything (what `Unlend` gives back; the check on every
+    /// return, kept to one comparison).
+    #[inline]
+    pub fn lending_own(&self) -> bool {
         !self.loans.is_empty()
+    }
+
+    /// Whether a loan of the running task or of a task not running holds a location `f` tells.
+    #[inline]
+    fn any_loan(&self, f: impl Fn(&Loan) -> bool) -> bool {
+        self.loans.iter().any(&f) || (!self.parked_loans.is_empty() && self.parked_any(&f))
+    }
+
+    /// [`Heap::any_loan`] for the tasks not running (kept out of the paths it is inlined in).
+    #[cold]
+    #[inline(never)]
+    fn parked_any(&self, f: &dyn Fn(&Loan) -> bool) -> bool {
+        self.parked_loans.iter().any(|p| p.loans.iter().any(f))
+    }
+
+    /// Puts the lending table of the running task aside when the task `task` stops running
+    /// (`docs/spec/tasks.md` 2.2): its loans still refuse other tasks touching what they lend
+    /// (2.3), and freeing or shrinking a block forgets them as it does the running task's.
+    pub fn park_loans(&mut self, task: i64) {
+        if self.loans.is_empty() && self.loan_containers.is_empty() {
+            return;
+        }
+        let loans = std::mem::take(&mut self.loans);
+        let containers = std::mem::take(&mut self.loan_containers);
+        self.parked_loans.push(ParkedLoans {
+            task,
+            loans,
+            containers,
+        });
+    }
+
+    /// Takes back the lending table of the task `task`, which runs again ([`Heap::park_loans`]).
+    pub fn unpark_loans(&mut self, task: i64) {
+        debug_assert!(self.loans.is_empty() && self.loan_containers.is_empty());
+        if let Some(k) = self.parked_loans.iter().position(|p| p.task == task) {
+            let p = self.parked_loans.swap_remove(k);
+            self.loans = p.loans;
+            self.loan_containers = p.containers;
+        }
+    }
+
+    /// Runs `f` with the lending table of each task not running in place of the running one's.
+    fn each_parked_loans(&mut self, mut f: impl FnMut(&mut Self)) {
+        for k in 0..self.parked_loans.len() {
+            std::mem::swap(&mut self.loans, &mut self.parked_loans[k].loans);
+            std::mem::swap(
+                &mut self.loan_containers,
+                &mut self.parked_loans[k].containers,
+            );
+            f(self);
+            std::mem::swap(&mut self.loans, &mut self.parked_loans[k].loans);
+            std::mem::swap(
+                &mut self.loan_containers,
+                &mut self.parked_loans[k].containers,
+            );
+        }
     }
 
     /// The lending table, oldest first.
@@ -3428,7 +3709,7 @@ impl Heap {
         if i >= slots.len() || (block.rc != 1 && !self.is_dyn_type(ty)) || self.width_of(ty) != 1 {
             return None;
         }
-        if block.lent != 0 && self.loans.iter().any(|l| l.covers(r, i)) {
+        if block.lent != 0 && self.any_loan(|l| l.covers(r, i)) {
             return None;
         }
         let Some(Body::Agg { slots, .. }) = &mut self.blocks[index].body else {
@@ -3489,12 +3770,7 @@ impl Heap {
         if start + width > slots.len() {
             return None;
         }
-        if block.lent != 0
-            && self
-                .loans
-                .iter()
-                .any(|l| l.overlaps(r, start, start + width))
-        {
+        if block.lent != 0 && self.any_loan(|l| l.overlaps(r, start, start + width)) {
             return None;
         }
         loan.containers = self.loan_containers.len();
@@ -3628,6 +3904,21 @@ impl Heap {
     /// are `body`'s: the slots of a flat place lent from it move to a block of their own
     /// ([`Heap::forget_lent_slots`]).
     fn forget_loaned_block(&mut self, r: StrRef, body: &mut Body) {
+        self.forget_loaned_block_of_task(r, body);
+        if !self.parked_loans.is_empty() {
+            self.forget_parked_loaned_block(r, body);
+        }
+    }
+
+    /// [`Heap::forget_loaned_block`] for the tasks not running.
+    #[cold]
+    #[inline(never)]
+    fn forget_parked_loaned_block(&mut self, r: StrRef, body: &mut Body) {
+        self.each_parked_loans(|h| h.forget_loaned_block_of_task(r, body));
+    }
+
+    /// [`Heap::forget_loaned_block`] for the lending table in place.
+    fn forget_loaned_block_of_task(&mut self, r: StrRef, body: &mut Body) {
         for c in &mut self.loan_containers {
             if c.block == Some(r) {
                 c.block = None;
@@ -3659,6 +3950,21 @@ impl Heap {
     /// `SetLength` dropped from a dynamic array resized in place): a value lent from one is lent
     /// no more, and a flat place lent from them moves to a block of its own.
     fn forget_lent_slots(&mut self, r: StrRef, from: usize, dropped: &mut [i64]) {
+        self.forget_lent_slots_of_task(r, from, dropped);
+        if !self.parked_loans.is_empty() {
+            self.forget_parked_lent_slots(r, from, dropped);
+        }
+    }
+
+    /// [`Heap::forget_lent_slots`] for the tasks not running.
+    #[cold]
+    #[inline(never)]
+    fn forget_parked_lent_slots(&mut self, r: StrRef, from: usize, dropped: &mut [i64]) {
+        self.each_parked_loans(|h| h.forget_lent_slots_of_task(r, from, dropped));
+    }
+
+    /// [`Heap::forget_lent_slots`] for the lending table in place.
+    fn forget_lent_slots_of_task(&mut self, r: StrRef, from: usize, dropped: &mut [i64]) {
         // Newest first, as in `forget_loaned_block`
         for k in (0..self.loans.len()).rev() {
             let loan = self.loans[k];
@@ -3707,24 +4013,41 @@ impl Heap {
     /// the loans up to `j` holding the slot are `j` and the places it was lent from, so only
     /// the loans after `j` refuse it.
     pub fn loan_after(&self, r: StrRef, i: usize, after: Option<usize>) -> Option<(usize, &Loan)> {
-        if self.loans.is_empty() || r == 0 {
+        if !self.lending() || r == 0 {
             return None;
         }
         if self.block(r, "read").ok()?.lent == 0 && after.is_none() {
             return None;
         }
         let first = after.map_or(0, |j| j + 1);
-        self.loans
+        let own = self
+            .loans
             .iter()
             .enumerate()
             .skip(first)
             .rev()
-            .find(|(_, l)| l.covers(r, i))
+            .find(|(_, l)| l.covers(r, i));
+        // A task not running holds it: [`PARKED_LOAN`] in place of a position of the table
+        match own {
+            None if !self.parked_loans.is_empty() => self.parked_loan_of(r, i),
+            own => own,
+        }
+    }
+
+    /// The loan of a task not running holding slot `i` of the block `r` ([`Heap::loan_after`]).
+    #[cold]
+    #[inline(never)]
+    fn parked_loan_of(&self, r: StrRef, i: usize) -> Option<(usize, &Loan)> {
+        self.parked_loans
+            .iter()
+            .flat_map(|p| p.loans.iter())
+            .find(|l| l.covers(r, i))
+            .map(|l| (PARKED_LOAN, l))
     }
 
     /// Refuses reading or writing slot `i` of the container `r` while it is lent.
     pub fn check_slot(&self, r: StrRef, i: i64) -> Result<(), Aliased> {
-        if self.loans.is_empty() {
+        if !self.lending() {
             return Ok(());
         }
         match usize::try_from(i).ok().and_then(|i| self.loan_of(r, i)) {
@@ -3736,7 +4059,7 @@ impl Heap {
     /// [`Heap::check_slot`] for each slot `lo..hi` of the block `r` (nothing to look at when no
     /// element is lent).
     pub fn check_slots(&self, r: StrRef, lo: i64, hi: i64) -> Result<(), Aliased> {
-        if self.loans.is_empty() {
+        if !self.lending() {
             return Ok(());
         }
         (lo..hi).try_for_each(|i| self.check_slot(r, i))
@@ -3768,7 +4091,7 @@ impl Heap {
     /// location (a copy would not see the value given back; `AssignRef` and the like). A dynamic
     /// array is shared, so counting it is not copying.
     pub fn check_share(&self, r: StrRef) -> Result<(), Aliased> {
-        if self.loans.is_empty() || !is_block_ref(r) {
+        if !self.lending() || !is_block_ref(r) {
             return Ok(());
         }
         match self.block(r, "add_ref") {
@@ -3784,7 +4107,7 @@ impl Heap {
     /// Refuses copying or moving the elements `start..end` of the array `r` when one of them is
     /// lent or contains a lent location (`Copy`, `+`, `Insert`, `SetLength` of a shared array).
     pub fn check_copy(&self, r: StrRef, start: usize, end: usize) -> Result<(), Aliased> {
-        if self.loans.is_empty() || r == 0 || start >= end {
+        if !self.lending() || r == 0 || start >= end {
             return Ok(());
         }
         let Ok(Block {
@@ -3801,13 +4124,13 @@ impl Heap {
     /// Refuses copying the slots `start..end` of the record or array block `r` when one of them
     /// is lent or holds a value containing a lent location (`AggLoad`, `check_copy`).
     pub fn check_copy_slots(&self, r: StrRef, start: usize, end: usize) -> Result<(), Aliased> {
-        if self.loans.is_empty() || r == 0 || start >= end {
+        if !self.lending() || r == 0 || start >= end {
             return Ok(());
         }
         let Ok(block) = self.block(r, "copy") else {
             return Ok(());
         };
-        if block.lent != 0 && self.loans.iter().any(|l| l.overlaps(r, start, end)) {
+        if block.lent != 0 && self.any_loan(|l| l.overlaps(r, start, end)) {
             return Err(Aliased::Copy);
         }
         let ty = match &block.body {
@@ -3835,7 +4158,7 @@ impl Heap {
     /// Refuses copying the whole block `r` (`Unique` of a shared block) while it contains a lent
     /// location.
     pub fn check_copy_block(&self, r: StrRef) -> Result<(), Aliased> {
-        if self.loans.is_empty() || r == 0 {
+        if !self.lending() || r == 0 {
             return Ok(());
         }
         let ty = self.agg_type(r).unwrap_or(0);
@@ -4444,6 +4767,30 @@ impl Heap {
 
     // ---- Release jobs (`docs/design/objects.md` 3.8) ----
 
+    /// Exchanges the release jobs of the running task with `other`, those of the task that runs
+    /// next (`docs/spec/tasks.md` 2.2). No job is open between instructions.
+    pub fn swap_jobs(&mut self, other: &mut JobStack) {
+        debug_assert!(!self.open, "a task switch between instructions");
+        std::mem::swap(&mut self.jobs, &mut other.0);
+    }
+
+    /// Whether a release job of the running task holds the exception `x` (it is being unwound
+    /// while the job's destructors run; `docs/spec/tasks.md` 5.3).
+    pub fn jobs_hold(&self, x: i64) -> bool {
+        self.jobs.iter().any(|j| j.exc == x)
+    }
+
+    /// Lets go of the job stack of a task that finished (empty), uncounting its capacity.
+    pub fn drop_jobs(&mut self, jobs: JobStack) {
+        debug_assert!(jobs.0.is_empty(), "a finished task has no job left");
+        self.count_capacity::<Job>(jobs.0.capacity(), 0);
+    }
+
+    /// Uncounts `bytes` counted by [`Heap::account`] (the registers of a task that finished).
+    pub fn unaccount(&mut self, bytes: usize) {
+        self.change_used(bytes, 0);
+    }
+
     /// Whether there is a job (stamped or open).
     pub fn has_jobs(&self) -> bool {
         !self.jobs.is_empty()
@@ -4654,6 +5001,9 @@ impl Heap {
                 Body::Cell { func, reg, .. } => {
                     Cow::Owned(format!("<cell {}>", cell_name(*func, *reg)))
                 }
+                Body::Frozen(_) => Cow::Borrowed("<frozen value>"),
+                Body::Isolate(_) => Cow::Borrowed("<isolate>"),
+                Body::Channel(_) => Cow::Borrowed("<channel>"),
             };
             (name, body.size())
         })
@@ -4728,6 +5078,20 @@ impl Heap {
             return Err(self.not_a_cell(r));
         }
         Ok(self.cell_value_mut(r).expect("checked just above"))
+    }
+
+    /// The cell `r` as made: the kind of its value, the value, and where it was made (the
+    /// function and the register).
+    pub fn cell_info(&self, r: StrRef) -> Result<(u8, i64, u32, u16), BadRef> {
+        match self.live_body(r) {
+            Some(Body::Cell {
+                kind,
+                value,
+                func,
+                reg,
+            }) => Ok((*kind, *value, *func, *reg)),
+            _ => Err(self.not_a_cell(r)),
+        }
     }
 
     /// The value of the cell `r`.
@@ -4869,11 +5233,13 @@ impl Heap {
     /// Records the stack trace of an exception object (counted toward usage without the limit,
     /// like the objects of VM exceptions).
     pub fn set_exc_trace(&mut self, h: i64, t: Trace) -> Result<(), BadRef> {
-        self.change_used(0, t.frames.len() * 8);
-        match self.exc_mut(h)? {
-            Body::Obj { extra, .. } => extra.get_or_insert_with(Box::default).trace = Some(t),
+        let after = t.frames.len() * 8;
+        let old = match self.exc_mut(h)? {
+            Body::Obj { extra, .. } => extra.get_or_insert_with(Box::default).trace.replace(t),
             _ => unreachable!("exc_mut returns instances"),
-        }
+        };
+        // A trace replaced (`TaskRethrowTrace`) is uncounted
+        self.change_used(old.map_or(0, |o| o.frames.len() * 8), after);
         Ok(())
     }
 
@@ -4978,6 +5344,180 @@ impl Heap {
         let s = PStr::from_text(s).expect("test strings are small");
         self.alloc_str(s).expect("test strings fit the limit")
     }
+
+    // ---- Copies between isolates (`transfer.rs`; `docs/spec/isolates.md` 3, 7.1) ----
+
+    /// What the live block of the non-zero reference or handle `r` holds, as a copy reads it.
+    pub fn contents(&self, r: i64) -> Result<Seen<'_>, BadRef> {
+        let block = if (r as u64) >> 32 != 0 {
+            let index = self.obj_index(r).map_err(|e| BadRef {
+                message: format!("handle {r} is not a live instance: {e:?}"),
+            })?;
+            &self.blocks[index]
+        } else {
+            self.block(r, "copy")?
+        };
+        let contents = match block.body.as_ref().expect("live blocks have a body") {
+            Body::Str(s) => Contents::Str(s),
+            Body::U8(b) => Contents::U8(b),
+            Body::Agg { ty, slots } => Contents::Agg { ty: *ty, slots },
+            Body::Bytes { ty, bytes } => Contents::Bytes { ty: *ty, bytes },
+            Body::Obj {
+                ty, slots, extra, ..
+            } => Contents::Obj {
+                ty: *ty,
+                slots,
+                trace: extra.as_ref().and_then(|x| x.trace.as_ref()),
+                suppressed: extra.as_ref().map_or(&[][..], |x| &x.suppressed),
+                values: extra.as_ref().map_or(&[][..], |x| &x.values),
+                ext: extra.as_ref().is_some_and(|x| x.ext.is_some()),
+            },
+            Body::Frozen(f) => Contents::Frozen(f),
+            Body::Callable(_)
+            | Body::Closure { .. }
+            | Body::Cell { .. }
+            | Body::Isolate(_)
+            | Body::Channel(_) => Contents::Other,
+        };
+        Ok(Seen {
+            contents,
+            rc: block.rc,
+            lent: block.lent != 0,
+        })
+    }
+
+    /// Takes the contents of the string, `UTF8String`, dynamic array or dynamic array of bytes
+    /// block `r` out, leaving it empty (its only reference is about to be let go; `docs/spec/
+    /// isolates.md` 3.2). The usage no longer counts them.
+    pub fn take_contents(&mut self, r: StrRef) -> Result<Taken, BadRef> {
+        let block = self.block_mut(r, "move")?;
+        let body = block
+            .body_to_rewrite()
+            .as_mut()
+            .expect("block_mut returns live blocks");
+        let before = body.size();
+        let taken = match body {
+            Body::Str(s) => Taken::Str(std::mem::replace(s, PStr::Ascii(Vec::new()))),
+            Body::U8(b) => Taken::U8(std::mem::take(b)),
+            Body::Agg { slots, .. } => Taken::Slots(std::mem::take(slots)),
+            Body::Bytes { bytes, .. } => Taken::Bytes(std::mem::take(bytes)),
+            _ => return Err(Self::bad("move", r)),
+        };
+        let after = body.size();
+        self.change_used(before, after);
+        Ok(taken)
+    }
+
+    /// A block of type `ty` (unused for a string) that takes the contents `t` as they are, holding
+    /// one reference (0 for an empty string or dynamic array of bytes), or the contents back when
+    /// they do not fit the usage limit.
+    pub fn place_contents(&mut self, ty: u32, t: Taken) -> Result<StrRef, (Taken, OutOfMemory)> {
+        let body = match t {
+            Taken::Str(s) if s.is_empty() => return Ok(0),
+            Taken::U8(b) | Taken::Bytes(b) if b.is_empty() => return Ok(0),
+            Taken::Str(s) => Body::Str(s),
+            Taken::U8(b) => Body::U8(b),
+            Taken::Slots(slots) => Body::Agg { ty, slots },
+            Taken::Bytes(bytes) => Body::Bytes { ty, bytes },
+        };
+        if self.fits(body.size()) {
+            return Ok(self.place(body));
+        }
+        Err((
+            match body {
+                Body::Str(s) => Taken::Str(s),
+                Body::U8(b) => Taken::U8(b),
+                Body::Agg { slots, .. } => Taken::Slots(slots),
+                Body::Bytes { bytes, .. } => Taken::Bytes(bytes),
+                _ => unreachable!("made from contents above"),
+            },
+            OutOfMemory,
+        ))
+    }
+
+    /// Frees the block `r` (a reference or a handle) that was just made and holds no reference,
+    /// without letting go of anything or running a destructor (a copy from another isolate given
+    /// up half way; `docs/spec/isolates.md` 3.3), and gives back what it held. 0 gives nothing.
+    pub fn discard_fresh(&mut self, r: i64) -> Option<Taken> {
+        let index = slab_index(r)?;
+        let body = self.blocks[index].body.take()?;
+        self.change_used(body.size(), 0);
+        self.retire(index);
+        match body {
+            Body::Str(s) => Some(Taken::Str(s)),
+            Body::U8(b) => Some(Taken::U8(b)),
+            Body::Agg { slots, .. } => Some(Taken::Slots(slots)),
+            Body::Bytes { bytes, .. } => Some(Taken::Bytes(bytes)),
+            _ => None,
+        }
+    }
+
+    /// The type index of the type whose fully qualified name is `name` (`None` when the module's
+    /// type section has none).
+    pub fn find_type(&self, name: &str) -> Option<u32> {
+        self.types
+            .iter()
+            .position(|t| t.name == name)
+            .map(|i| i as u32)
+    }
+
+    /// The type index of the exception class at `k` of [`STDLIB_EXCEPTIONS`], found by its
+    /// fully qualified name (`None` if its unit is absent; `docs/spec/exceptions.md` 2.4).
+    /// The compiler emits these entries at the end of the type section.
+    pub(super) fn stdlib_exception(&self, k: usize) -> Option<u32> {
+        let name = STDLIB_EXCEPTIONS.get(k)?;
+        self.types
+            .iter()
+            .rposition(|t| t.kind == TYPE_CLASS && t.name == *name)
+            .map(|i| i as u32)
+    }
+}
+
+/// A live block as [`Heap::contents`] sees it: what it holds, its reference count, and whether
+/// it holds or contains a lent location.
+pub struct Seen<'a> {
+    pub contents: Contents<'a>,
+    pub rc: u32,
+    pub lent: bool,
+}
+
+/// What a block holds ([`Heap::contents`]).
+pub enum Contents<'a> {
+    Str(&'a PStr),
+    U8(&'a [u8]),
+    /// A record, static array, dynamic array or big set.
+    Agg {
+        ty: u32,
+        slots: &'a [i64],
+    },
+    /// A dynamic array of bytes.
+    Bytes {
+        ty: u32,
+        bytes: &'a [u8],
+    },
+    /// An instance: its class, slots, and an exception object's stack trace, `Suppressed` and
+    /// recorded `Assert` values; `ext` when it holds the Rust value of an extension class.
+    Obj {
+        ty: u32,
+        slots: &'a [i64],
+        trace: Option<&'a Trace>,
+        suppressed: &'a [i64],
+        values: &'a [(String, String)],
+        ext: bool,
+    },
+    /// A reference to a frozen value.
+    Frozen(&'a std::sync::Arc<super::transfer::Frozen>),
+    /// A callable value, a closure or a captured cell.
+    Other,
+}
+
+/// The contents taken out of a block ([`Heap::take_contents`], [`Heap::discard_fresh`]).
+#[derive(Debug)]
+pub enum Taken {
+    Str(PStr),
+    U8(Vec<u8>),
+    Slots(Vec<i64>),
+    Bytes(Vec<u8>),
 }
 
 #[cfg(test)]

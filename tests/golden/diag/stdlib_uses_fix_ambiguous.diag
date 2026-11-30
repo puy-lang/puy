@@ -1,0 +1,9 @@
+error[E0700]: undeclared identifier `TParamFlags`
+  --> stdlib_uses_fix_ambiguous.pas:2:15
+   |
+ 2 | type TFlags = TParamFlags;
+   |               ^^^^^^^^^^^
+   |
+   = note: declared in the units `System.Rtti`, `System.TypInfo`
+
+error: aborting due to 1 error

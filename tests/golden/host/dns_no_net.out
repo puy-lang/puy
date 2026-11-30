@@ -1,0 +1,4 @@
+FALSE NotPermitted
+example.test ekNoPermission: the network is not permitted by the host
+192.0.2.1 ekNoPermission: the network is not permitted by the host
+2001:db8::1 ekNoPermission: the network is not permitted by the host

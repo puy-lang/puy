@@ -94,6 +94,11 @@ pub enum Ty {
     /// string, an array, a box, an instance of a reference counted class, …), `nil` by default,
     /// counted. Only the part of `System` written in Pascal names it (`TValueRef`).
     ValueRef,
+    /// A reference to a frozen value (`docs/spec/isolates.md` 7.2): the one field of
+    /// `TShared<T>` (and of the frozen collections), a heap block holding the frozen value's
+    /// root, `nil` (empty) by default, counted. Only the standard library names it (`TFrozenRef`).
+    /// Its key equality is the identity of the frozen value (`docs/spec/equality.md`).
+    Frozen,
     /// An expression whose type could not be determined (e.g. one that already got a diagnostic). Passes every check.
     Error,
 }
@@ -157,6 +162,7 @@ impl Ty {
                 | Ty::BigSet(_)
                 | Ty::Callable(_)
                 | Ty::ValueRef
+                | Ty::Frozen
         )
     }
 
@@ -242,6 +248,7 @@ impl Ty {
             | Ty::Distinct(_) => "<type>",
             Ty::TypeInfo => "PTypeInfo",
             Ty::ValueRef => "TValueRef",
+            Ty::Frozen => "TFrozenRef",
             Ty::Error => "<error>",
         }
     }
@@ -1021,6 +1028,9 @@ pub enum KeyKind {
     /// A record, a static array or a dynamic array: a call of a routine (the generated
     /// `<eq:…>` / `<hash:…>`, or a record's own `Equal` and `GetHashCode`).
     Call,
+    /// A reference to a frozen value (`Ty::Frozen`): the identity of the frozen value
+    /// (`FrozenId`, then as `Int`).
+    Frozen,
 }
 
 /// How `KeyCompare` orders the values of a type (`docs/spec/collections.md` 10.2).
@@ -2165,6 +2175,8 @@ impl TypeTable {
             // A type parameter may stand for a reference counted class, and the managed part of a
             // `TValue` may hold an instance of one (`docs/spec/rtti.md` 3.1)
             Ty::Param(_) | Ty::ValueRef => true,
+            // A frozen value holds no instance (`docs/spec/isolates.md` 1.3)
+            Ty::Frozen => false,
             Ty::Record(_) => self
                 .fields(ty)
                 .iter()
@@ -2802,6 +2814,7 @@ impl TypeTable {
             Ty::Utf8String => KeyKind::Utf8,
             Ty::BigSet(_) => KeyKind::BigSet,
             Ty::Callable(_) => KeyKind::Callable,
+            Ty::Frozen => KeyKind::Frozen,
             Ty::Class(_) | Ty::Intf(_) | Ty::Weak(_) => KeyKind::Object,
             Ty::Record(_) | Ty::Array(_) | Ty::DynArray(_) | Ty::OpenArray(_) => KeyKind::Call,
             Ty::Subrange(_) => match &self.get(ty.type_id().expect("a subrange")).kind {

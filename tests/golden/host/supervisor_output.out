@@ -1,0 +1,14 @@
+web       | hello
+web       | dos
+web       | no newline
+db    | oops
+db    | again
+cb stderr: two
+cb stdout: one
+cb stdout: three
+cb stdout: 65535 characters
+cb stdout: é
+cb stdout: 65536 characters
+cb stdout: end
+EConvertError: rejected bad
+TRUE

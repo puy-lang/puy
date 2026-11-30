@@ -1,0 +1,23 @@
+defaults: TRUE 10000
+zero: FALSE 0
+200 [] /idle
+200 [] /idle
+200 [] body: x
+shutdown returned
+idle closed: 0
+silent closed: 0
+cannot connect to 127.0.0.1:49152: connection refused
+200 [close] /partial
+chunked pipeline closed: TRUE
+200 [close] /partial
+fixed pipeline closed: TRUE
+200 [close] /active
+active closed: 0
+Run returned
+200 [close] /stop
+pipeline closed: TRUE
+writer head: 200 []
+writer body: finished
+writer body ended: 0
+writer closed: TRUE
+THttpServerOptions.ShutdownTimeout must be -1 or more

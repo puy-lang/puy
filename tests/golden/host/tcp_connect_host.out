@@ -1,0 +1,16 @@
+127.0.0.1: 127.0.0.1:49152 after 0 ms
+::1: [::1]:49152 after 0 ms
+localhost: 127.0.0.1:49152 after 0 ms
+ipv6-first.test: [::1]:49152 after 0 ms
+silent-first.test: [::1]:49152 after 250 ms
+silent-pair.test: [::1]:49152 after 250 ms
+unreachable-first.test: 127.0.0.1:49152 after 0 ms
+localhost after 0 ms: ESocketError ekConnectionRefused: cannot connect to 127.0.0.1:49152: connection refused (tried 2 addresses)
+ipv6-first.test after 0 ms: ESocketError ekConnectionRefused: cannot connect to [::1]:49152: connection refused (tried 2 addresses)
+127.0.0.1 after 0 ms: ESocketError ekConnectionRefused: cannot connect to 127.0.0.1:49152: connection refused
+silent.test after 400 ms: ETimeoutError: the time limit of 400 ms was exceeded
+silent.test after 0 ms: ETimeoutError: the time limit of 0 ms was exceeded
+nowhere.test after 0 ms: ESocketError ekHostNotFound: cannot resolve host 'nowhere.test': host not found
+empty.test after 0 ms: ESocketError ekHostNotFound: cannot resolve host 'empty.test': host not found
+ after 0 ms: EArgumentException: TTcpClient.Connect: the host name is empty
+localhost after 0 ms: EArgumentOutOfRangeException: TTcpClient.Connect: the timeout must be -1 or more

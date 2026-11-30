@@ -1,0 +1,13 @@
+ENotSupportedException: TPoll.Create: the Epoll backend is not available on this host
+EArgumentException: TPoll.Create: Unavailable is not a backend
+EInOutError: TPoll.Add: the item is already registered
+EInOutError: TPoll.Modify: the item is not registered
+EInOutError: TPoll.Remove: the item is not registered
+EArgumentNilException: TPoll.Add: the item is nil
+EArgumentOutOfRangeException: TPoll.Wait: the timeout must be -1 or more
+EInOutError: the listener is closed
+EStreamError: the stream is closed
+EInOutError: TPoll.Remove: the item is not registered
+ENotSupportedException: the stream cannot be polled
+ENotSupportedException: the TCP stream cannot be polled on this host
+count: 0

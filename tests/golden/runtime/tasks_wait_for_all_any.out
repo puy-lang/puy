@@ -1,0 +1,9 @@
+any: 1
+all: 3 1
+any of done ones: 0
+EArgumentException: d failed
+  suppressed EInvalidOperation: c failed
+again: d failed, suppressed 1
+first finished: 1
+EArgumentException: TTask.WaitForAny needs at least one task
+EArgumentNilException: TTask.WaitForAll: element 1 is nil

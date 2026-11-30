@@ -13,12 +13,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use puy_ext::{PasError, Value};
+use puy_ext::{CancelMode, ExtFuture, PasError, Value};
 use puy_host::{HostFuture, HostSet, OutStream};
 
+use super::ext::CallWait;
 use super::heap::{OutOfMemory, PStr};
-use super::task::Pending;
-use super::{Extra, HostFn, Isolate, PollError, RtError, Slot, Step, noop_waker, oom, rt};
+use super::task::{HostWait, Pending, Watch};
+use super::{Extra, HostFn, Isolate, PollError, RtError, Slot, Step, oom, rt};
 use crate::bytecode::exc;
 use crate::sema::types::MAX_STRING_LEN;
 
@@ -86,8 +87,8 @@ impl Isolate {
     /// Writes out the standard output buffer through the host and goes on at `resume_pc` once it
     /// is written (at once when the buffer is empty or there is no `Console`; §9.5).
     pub(super) fn flush_out(&mut self, resume_pc: u32) -> Step {
-        match self.take_stdout() {
-            Some(fut) => self.await_host(fut, Deliver::Drop, resume_pc),
+        match self.host_call(Isolate::take_stdout) {
+            Some(fut) => self.await_host(fut, Deliver::Drop, resume_pc, "Console.Write"),
             None => {
                 self.set_pc(resume_pc);
                 Step::Continue
@@ -117,12 +118,15 @@ impl Isolate {
             Step::Continue => {}
             step => return step,
         }
-        let Some(console) = self.host.console.as_mut() else {
+        let fut = self.host_call(|iso| {
+            let console = iso.host.console.as_mut()?;
+            Some(console.write(OutStream::Stderr, bytes))
+        });
+        let Some(fut) = fut else {
             self.set_pc(next);
             return Step::Continue;
         };
-        let fut = console.write(OutStream::Stderr, bytes);
-        self.await_host(fut, Deliver::Drop, next)
+        self.await_host(fut, Deliver::Drop, next, "Console.WriteError")
     }
 
     /// Asks the host for more input; the instruction at `pc` runs again once it is in the buffer
@@ -134,7 +138,7 @@ impl Isolate {
             Step::Continue => {}
             step => return step,
         }
-        let Some(console) = self.host.console.as_mut() else {
+        let Some(fut) = self.host_call(Isolate::stdin_read) else {
             let kind = puy_ext::io_error_kind(self.host.absent.console.error("Console.Read").kind);
             return Step::Error(RtError {
                 class: exc::NOT_SUPPORTED,
@@ -142,8 +146,9 @@ impl Isolate {
                 extra: Extra::Host { code: 0, kind },
             });
         };
-        let fut = console.read(super::input::READ_CHUNK);
-        self.await_host(fut, Deliver::Input, pc)
+        // A deadline stops the wait at once: the read goes on, owned by the isolate, and its
+        // bytes are for the next read (`docs/spec/tasks.md` 11.1)
+        self.await_host_mode(fut, Deliver::Input, pc, "Console.Read", CancelMode::Drop)
     }
 
     /// The offset of the local time from UTC in seconds at the instant `nanos` (`LocalOffset`,
@@ -162,14 +167,29 @@ impl Isolate {
     /// The path of every suspendable host call: polls `fut` once; if it is done, delivers the
     /// result and goes on at `resume_pc`; if not, the task keeps it and the run waits
     /// ([`Isolate::poll_pending`] polls it again). A failure leaves `pc` at the instruction, so
-    /// that the exception is reported there.
+    /// that the exception is reported there. `operation` names the call in the warning of a
+    /// long operation; the VM's own calls complete before a deadline raises
+    /// (`docs/spec/tasks.md` 3).
     pub(super) fn await_host<T: Into<Value> + 'static>(
+        &mut self,
+        fut: HostFuture<T>,
+        deliver: Deliver,
+        resume_pc: u32,
+        operation: &'static str,
+    ) -> Step {
+        self.await_host_mode(fut, deliver, resume_pc, operation, CancelMode::Complete)
+    }
+
+    /// [`Isolate::await_host`] with what a deadline does to the call (`mode`).
+    fn await_host_mode<T: Into<Value> + 'static>(
         &mut self,
         mut fut: HostFuture<T>,
         deliver: Deliver,
         resume_pc: u32,
+        operation: &'static str,
+        mode: CancelMode,
     ) -> Step {
-        let waker = noop_waker();
+        let waker = self.task.cold.waker.clone();
         let mut cx = Context::from_waker(&waker);
         match fut.as_mut().poll(&mut cx) {
             Poll::Ready(r) => self.host_done(
@@ -182,14 +202,51 @@ impl Isolate {
                 Step::Error(rt(exc::INVALID_OPERATION, WAIT_IN_CALLBACK))
             }
             Poll::Pending => {
-                self.task.pending = Some(Pending {
-                    fut: Box::pin(Erased(fut)),
+                self.set_pending(
+                    Box::pin(Erased(fut)),
                     deliver,
                     resume_pc,
-                });
+                    mode,
+                    || operation.to_string(),
+                    CallWait::default(),
+                );
                 Step::Waiting
             }
         }
+    }
+
+    /// The running task keeps the call `fut` while it waits for it, watched for the warning of
+    /// a long operation unless that is off (`IsolateConfig::long_host_operation`) or the host has
+    /// no clock.
+    pub(super) fn set_pending(
+        &mut self,
+        fut: ExtFuture,
+        deliver: Deliver,
+        resume_pc: u32,
+        mode: CancelMode,
+        operation: impl FnOnce() -> String,
+        wait: CallWait,
+    ) {
+        let operation = operation();
+        let watch = self.watch_due().map(|due| Watch {
+            operation: operation.clone(),
+            target: wait.target,
+            due,
+        });
+        self.task.cold.host_wait = Some(Box::new(HostWait {
+            mode,
+            abandon: wait.abandon,
+            operation,
+            watch,
+            isolate: None,
+            spawned: wait.spawned,
+            awaits: Vec::new(),
+        }));
+        self.task.pending = Some(Pending {
+            fut,
+            deliver,
+            resume_pc,
+        });
     }
 
     /// A host call is done: delivers its result and goes on at `resume_pc`.
@@ -208,7 +265,7 @@ impl Isolate {
         }
     }
 
-    fn deliver(
+    pub(super) fn deliver(
         &mut self,
         result: Result<Value, PasError>,
         deliver: Deliver,
@@ -279,7 +336,7 @@ impl Isolate {
         let Some(p) = self.task.pending.as_mut() else {
             return Ok(true);
         };
-        let waker = noop_waker();
+        let waker = self.task.cold.waker.clone();
         let mut cx = Context::from_waker(&waker);
         let Poll::Ready(result) = p.fut.as_mut().poll(&mut cx) else {
             return Ok(false);

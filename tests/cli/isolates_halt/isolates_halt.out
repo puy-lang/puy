@@ -1,0 +1,3 @@
+ExitCode of the main isolate: 0
+isolate: finally
+main: finally, ExitCode 3

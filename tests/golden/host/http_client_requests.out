@@ -1,0 +1,95 @@
+defaults: 60000 60000 60000 TRUE 10 [] [] -1
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=79 x-answer=yes
+GET /a/b?x=1&y=%20
+  Host: 127.0.0.1:49152
+  User-Agent: Puy/<version>
+  body: 
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=73 x-answer=yes
+GET /?only=query
+  Host: [::1]:49153
+  User-Agent: Puy/<version>
+  body: 
+--
+custom: one []
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=138 x-answer=yes
+GET /headers
+  Host: 127.0.0.1:49152
+  Accept: text/plain
+  X-Client: one
+  X-Both: call 1
+  X-Both: call 2
+  User-Agent: Agent/1
+  body: 
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=139 x-answer=yes
+POST /post
+  Host: 127.0.0.1:49152
+  Content-Type: text/plain; charset=utf-8
+  Content-Length: 6
+  User-Agent: Puy/<version>
+  body: héllo
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=135 x-answer=yes
+PUT /put
+  Host: 127.0.0.1:49152
+  Content-Type: text/plain; charset=utf-8
+  Content-Length: 4
+  User-Agent: Puy/<version>
+  body: rest
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=152 x-answer=yes
+PATCH /patch
+  Host: 127.0.0.1:49152
+  Content-Type: text/plain; charset=utf-8
+  Transfer-Encoding: chunked
+  User-Agent: Puy/<version>
+  body: streamed
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=92 x-answer=yes
+POST /empty
+  Host: 127.0.0.1:49152
+  Content-Length: 0
+  User-Agent: Puy/<version>
+  body: 
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=75 x-answer=yes
+DELETE /delete
+  Host: 127.0.0.1:49152
+  User-Agent: Puy/<version>
+  body: 
+--
+200 OK HTTP/1.1 mime=text/plain charset=utf-8 length=77 x-answer=yes
+OPTIONS /options
+  Host: 127.0.0.1:49152
+  User-Agent: Puy/<version>
+  body: 
+--
+HEAD: 200 length=71 body=[]
+404 Not Found HTTP/1.1 mime=text/plain charset=utf-8 length=12 x-answer=
+no such page
+--
+200 OK HTTP/1.1 mime=text/plain charset=UTF-16LE length=4 x-answer=
+AB
+--
+200 OK HTTP/1.1 mime=text/plain charset=us-ascii length=2 x-answer=
+a?
+--
+200 OK HTTP/1.1 mime=application/octet-stream charset= length=2 x-answer=
+ü
+--
+ENetHTTPClientException: the charset `ISO-8859-1` is not supported; read the body with ContentAsBytes
+bytes: 4 as UTF-8: caf�
+stream: 4 at 0
+given: 200 same stream: TRUE size: TRUE
+EInvalidOperation: the response body was written to the stream given to the request; read that stream
+EInvalidOperation: the response body was written to the stream given to the request; read that stream
+delete into: DELETE /delete-into
+  Host: 127.0.0.1:49152
+  User-Agent: Puy/<version>
+  body: 
+options into: OPTIONS /options-into
+  Host: 127.0.0.1:49152
+  User-Agent: Puy/<version>
+  body: 
+server stopped

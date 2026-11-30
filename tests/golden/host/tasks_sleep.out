@@ -1,0 +1,13 @@
+main sleeps 150
+a sleeps 300
+b sleeps 100
+c sleeps 200
+d sleeps 100
+b woke at 100
+d woke at 100
+main woke at 150
+c woke at 200
+a woke at 300
+all done at 300
+e runs
+after sleep 0 at 300

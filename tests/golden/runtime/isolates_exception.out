@@ -1,0 +1,17 @@
+EParse: bad header at line 12
+  at IsolatesException.Parse (isolates_exception.pas:32)
+  at IsolatesException.<main>.<anon1> (isolates_exception.pas:55)
+  --- isolate boundary ---
+  at IsolatesException.<main> (isolates_exception.pas:60)
+TRUE
+  at IsolatesException.Parse (isolates_exception.pas:32)
+  at IsolatesException.<main>.<anon1> (isolates_exception.pas:55)
+  --- isolate boundary ---
+  at IsolatesException.WaitHere (isolates_exception.pas:48)
+  at IsolatesException.<main> (isolates_exception.pas:70)
+2 TRUE
+EIsolateError: held
+EHeld
+EArgumentNilException: TIsolate.Run: the procedure is nil
+EArgumentOutOfRangeException: TIsolate.Run: memory limit -1 is negative
+EOutOfMemory: out of memory

@@ -1,0 +1,39 @@
+ESocketError ekAddrInUse: cannot bind to 127.0.0.1:49152: address in use
+ESocketError ekAddrNotAvailable: cannot bind to 192.0.2.1:0: address not available
+ESocketError ekNetworkUnreachable: cannot send to 192.0.2.1:9: network unreachable
+ESocketError ekAddrNotAvailable: cannot send to [::1]:9: address not available
+ESocketError ekAddrNotAvailable: cannot send to 127.0.0.1:9: address not available
+ESocketError ekAddrNotAvailable: cannot connect to 127.0.0.1:9: address not available
+sent to a closed port
+ESocketError ekConnectionRefused: cannot receive from socket: connection refused
+ESocketError ekNetworkUnreachable: cannot connect to 192.0.2.1:9: network unreachable
+EInOutError ekNotConnected: the socket is not connected
+EInOutError ekNotConnected: the socket is not connected
+EInOutError ekNone: the socket is connected; use Send
+EArgumentOutOfRangeException: TUdpSocket.ReceiveFrom: the size must be 1 or more
+EArgumentOutOfRangeException: TUdpSocket.Receive: the size must be 1 or more
+EArgumentOutOfRangeException: TUdpSocket.Ttl: the value must be from 1 to 255
+EArgumentOutOfRangeException: TUdpSocket.Ttl: the value must be from 1 to 255
+EArgumentOutOfRangeException: TUdpSocket.MulticastTtl: the value must be from 0 to 255
+EArgumentOutOfRangeException: TUdpSocket.MulticastTtl: the value must be from 0 to 255
+EArgumentOutOfRangeException: TUdpSocket.ReadTimeout: the timeout must be -1 or more
+EArgumentOutOfRangeException: TUdpSocket.WriteTimeout: the timeout must be -1 or more
+Ttl=64 MulticastTtl=1 ReadTimeout=-1
+EArgumentException: TUdpSocket.JoinMulticastGroup: 192.0.2.1 is not a multicast address
+EArgumentException: TUdpSocket.JoinMulticastGroup: an IPv6 group needs an IPv6 socket
+EArgumentException: TUdpSocket.JoinMulticastGroup: an IPv4 group needs an IPv4 socket
+EArgumentOutOfRangeException: TUdpSocket.JoinMulticastGroup: the interface index must be 0 or more
+ESocketError ekAddrNotAvailable: cannot join the multicast group 239.1.2.3: address not available
+ESocketError ekAddrInUse: cannot join the multicast group 239.1.2.3: address in use
+ESocketError ekAddrNotAvailable: cannot leave the multicast group 239.1.2.4: address not available
+EArgumentException: TUdpSocket.LeaveMulticastGroup: 10.0.0.1 is not a multicast address
+ETimeoutError: the time limit of 50 ms was exceeded
+waiting: EInOutError the socket is closed
+EInOutError ekNone: the socket is closed
+EInOutError ekNone: the socket is closed
+EInOutError ekNone: the socket is closed
+EInOutError ekNone: the socket is closed
+EInOutError ekNone: the socket is closed
+EInOutError ekNone: the socket is closed
+EInOutError ekNone: the socket is closed
+rebound 127.0.0.1:49152

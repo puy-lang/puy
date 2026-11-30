@@ -1,0 +1,26 @@
+error[E2500]: unit `System.SyncObjs` not found
+  --> locks_unavailable.pas:6:3
+   |
+ 6 |   System.SyncObjs;
+   |   ^^^^^^^^^^^^^^^
+   |
+   = note: Puy has no threads that share memory, so it has no `System.Threading` or `System.SyncObjs`
+   = note: use `Puy.Tasks` for tasks and locks (`TTask`, `TMutex`) and `Puy.Isolates` for channels and parallel work
+
+error[E3022]: `System.TCriticalSection` is not supported in Puy
+  --> locks_unavailable.pas:9:7
+   |
+ 9 |   CS: TCriticalSection;
+   |       ^^^^^^^^^^^^^^^^
+   |
+   = note: use `TMutex` in `Puy.Tasks` instead
+
+error[E3022]: `System.TMonitor` is not supported in Puy
+   --> locks_unavailable.pas:11:3
+    |
+ 11 |   TMonitor.Enter(nil);
+    |   ^^^^^^^^
+    |
+    = note: use `TMutex` in `Puy.Tasks` instead
+
+error: aborting due to 3 errors

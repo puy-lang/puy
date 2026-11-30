@@ -342,7 +342,8 @@ fn zero_text(ty: Ty, types: &TypeTable) -> Option<String> {
         | Ty::Proc(_)
         | Ty::Callable(_)
         | Ty::TypeInfo
-        | Ty::ValueRef => "nil".into(),
+        | Ty::ValueRef
+        | Ty::Frozen => "nil".into(),
         // `docs/spec/types.md` 8.3
         Ty::Set(_) | Ty::BigSet(_) => "[]".into(),
         // The lowest value, since an ordinal `0` may not be one of its values

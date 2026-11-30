@@ -1,14 +1,24 @@
 unit Puy.OS;
 
 // The OS functions Delphi's units do not have (docs/spec/stdlib/Puy.OS/README.md): the process
-// ID, the number of processors, and writing, removing and listing environment variables. The
-// values come from the host through Puy.OS.Native (crates/puy-stdlib-ext). A variable written
-// here is the isolate's own: GetEnvironmentVariable (System.SysUtils) in the same isolate sees
-// it, the process's variables and other isolates do not (docs/design/stdlib.md 3.4.3).
+// ID, the number of processors, the executable's path, the process user and host name, and the
+// environment. The values come from the host through Puy.OS.Native (crates/puy-stdlib-ext). A
+// variable written here is the isolate's own: GetEnvironmentVariable (System.SysUtils) in the
+// same isolate sees it, the process's variables and other isolates do not
+// (docs/design/stdlib.md 3.4.3).
 
 interface
 
 type
+  // The user the process runs as (GetCurrentUser).
+  TUserInfo = record
+    Name: string;
+    UserId: Int64;   // POSIX uid, or -1 if unavailable.
+    GroupId: Int64;  // POSIX primary gid, or -1 if unavailable.
+    HomeDir: string;
+    Sid: string;    // Windows SID as text, empty on other targets.
+  end;
+
   // One environment variable of GetEnvironmentVariables.
   TEnvironmentVariable = record
     Name: string;
@@ -20,6 +30,20 @@ function GetProcessId: Cardinal;
 
 // The number of logical processors the process may use; at least 1.
 function GetProcessorCount: Integer;
+
+// The absolute path of the running executable (the puy binary under `puy run`, or the program
+// `puy build` made); empty where the host cannot supply it. Without ResolveLinks it is the path
+// the OS reports, which may still be a symbolic link; with it, symbolic links are resolved.
+function GetExecutablePath(ResolveLinks: Boolean = False): string;
+
+// Strings are empty and IDs are -1 where the host cannot supply them.
+function GetCurrentUser: TUserInfo;
+
+// The same login name as GetCurrentUser.Name.
+function GetUserName: string;
+
+// The host name, empty where the host cannot supply it.
+function GetHostName: string;
 
 // Sets the environment variable Name to Value for this isolate. EArgumentException if Name is
 // empty or contains '=' or #0, or Value contains #0.
@@ -47,6 +71,33 @@ end;
 function GetProcessorCount: Integer;
 begin
   Result := ProcessorCount;
+end;
+
+function GetExecutablePath(ResolveLinks: Boolean): string;
+begin
+  Result := ExecutablePath(ResolveLinks);
+end;
+
+function GetCurrentUser: TUserInfo;
+begin
+  var User := UserInfo;
+  Result := Default(TUserInfo);
+  Result.Name := User.Name;
+  Result.UserId := User.UserId;
+  Result.GroupId := User.GroupId;
+  Result.HomeDir := User.HomeDir;
+  Result.Sid := User.Sid;
+end;
+
+function GetUserName: string;
+begin
+  var User := GetCurrentUser;
+  Result := User.Name;
+end;
+
+function GetHostName: string;
+begin
+  Result := HostName;
 end;
 
 // The name and the value are checked by EnvTable.set in crates/puy-ext/src/env.rs (through

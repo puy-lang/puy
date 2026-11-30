@@ -1,1 +1,1 @@
-test Broken_test.pas --seed 1 --format json --junit report.xml
+test Broken_test.pas --seed 1 --jobs 4 --shuffle --format json --junit report.xml

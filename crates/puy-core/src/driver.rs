@@ -274,6 +274,8 @@ struct UnitEntry {
     parts: Vec<bool>,
     /// The unit of an extension (`docs/spec/extensions.md` 1).
     ext: Option<&'static crate::ext::Extension>,
+    /// The runtime marked this extension as internal when registering it.
+    internal_extension: bool,
     /// A unit under `tests/` (`docs/spec/units.md` 2.5): only the units under `tests/` see it.
     in_tests: bool,
 }
@@ -380,6 +382,7 @@ impl Units<'_> {
                     stdlib: None,
                     parts: Vec::new(),
                     ext: None,
+                    internal_extension: false,
                     in_tests,
                 });
             }
@@ -428,6 +431,7 @@ impl Units<'_> {
             stdlib: Some(*unit),
             parts: vec![false; unit.parts.len()],
             ext: None,
+            internal_extension: false,
             in_tests: false,
         });
         self.stdlib_by_name.insert(lower.to_string(), idx);
@@ -451,6 +455,7 @@ impl Units<'_> {
             stdlib: None,
             parts: Vec::new(),
             ext: Some(ext),
+            internal_extension: self.extensions.is_internal(lower),
             in_tests: false,
         });
         self.stdlib_by_name.insert(lower.to_string(), idx);
@@ -1395,8 +1400,10 @@ fn compile_inner(
                     script_name: &script_name,
                     uses: &resolutions,
                     has_root,
+                    from_tests: units.tests_files.contains(&o.front.file),
                     stdlib: false,
                     extension: None,
+                    internal_extension: false,
                     test: Some(sema::TestUnit {
                         pair: o.pair.and_then(|i| units.entries[i].iface),
                     }),
@@ -1416,8 +1423,10 @@ fn compile_inner(
                     script_name: &script_name,
                     uses: &resolutions,
                     has_root,
+                    from_tests: units.tests_files.contains(&file),
                     stdlib: false,
                     extension: None,
+                    internal_extension: false,
                     test: is_test.then(|| sema::TestUnit {
                         pair: pair_entry.and_then(|i| units.entries[i].iface),
                     }),
@@ -1608,8 +1617,10 @@ fn unit_input<'a>(
         script_name,
         uses,
         has_root,
+        from_tests: e.in_tests,
         stdlib: e.stdlib.is_some(),
         extension: e.ext.map(|x| x.fingerprint),
+        internal_extension: e.internal_extension,
         test: None,
     }
 }
@@ -2371,7 +2382,9 @@ end.
     // The names of the parts of the units of the standard library, which the build of
     // `puy-stdlib` reads from the sources line by line, are the names the parser finds declared
     // at the top level of each part's files: a name missing from the table would leave a part
-    // unread where a program uses it (`docs/spec/collections.md` 1.2).
+    // unread where a program uses it (`docs/spec/collections.md` 1.2). The public index for E0700
+    // similarly follows the parser, with `<` keys for generic declarations and no scoped enum
+    // values or implementation names.
     #[test]
     fn part_names_match_the_parser() {
         use SyntaxKind::*;
@@ -2381,7 +2394,7 @@ end.
                 .filter(|t| t.kind() == IDENT)
                 .map(|t| t.text().to_ascii_lowercase())
         }
-        for unit in puy_stdlib::UNITS.iter().filter(|u| !u.parts.is_empty()) {
+        for unit in puy_stdlib::UNITS {
             let mut sources = SourceMap::new();
             let file = sources.add(SourceFile::new(
                 unit.name,
@@ -2410,12 +2423,15 @@ end.
                     .expect("a position in the source")
             };
             let mut found: Vec<Vec<String>> = vec![Vec::new(); unit.parts.len()];
+            let mut public = std::collections::BTreeSet::new();
             let sections = fr
                 .root
                 .descendants()
                 .filter(|n| matches!(n.kind(), INTERFACE_SECTION | IMPLEMENTATION_SECTION));
-            for decl in sections.flat_map(|s| s.children().collect::<Vec<_>>()) {
-                let k = part_at(decl.text_range().start().into());
+            for (is_public, decl) in sections.flat_map(|s| {
+                let is_public = s.kind() == INTERFACE_SECTION;
+                s.children().map(move |decl| (is_public, decl))
+            }) {
                 let mut keys: Vec<String> = Vec::new();
                 let both = |n: String, keys: &mut Vec<String>| {
                     keys.push(format!("{n}<"));
@@ -2425,7 +2441,16 @@ end.
                     TYPE_SECTION => {
                         for t in decl.children().filter(|n| n.kind() == TYPE_DECL) {
                             let name = idents(&t).next().expect("a type name");
-                            if t.children().any(|n| n.kind() == TYPE_PARAMS) {
+                            let generic = t.children().any(|n| n.kind() == TYPE_PARAMS);
+                            if is_public {
+                                let key = if generic {
+                                    format!("{name}<")
+                                } else {
+                                    name.clone()
+                                };
+                                public.insert(key);
+                            }
+                            if generic {
                                 both(name, &mut keys);
                             } else {
                                 keys.push(name);
@@ -2447,24 +2472,40 @@ end.
                                 )
                                 .collect();
                             for n in names {
+                                if is_public {
+                                    public.insert(n.clone());
+                                }
                                 both(n, &mut keys);
                             }
                         }
                     }
                     ROUTINE_HEADER_DECL | ROUTINE_DECL => {
-                        let q = decl
+                        let header = decl
                             .children()
                             .find(|n| n.kind() == ROUTINE_HEADER)
-                            .and_then(|h| h.children().find(|n| n.kind() == QUALIFIED_NAME))
+                            .expect("a routine header");
+                        let q = header
+                            .children()
+                            .find(|n| n.kind() == QUALIFIED_NAME)
                             .expect("a routine name");
                         let names: Vec<String> = idents(&q).collect();
                         if let [name] = names.as_slice() {
+                            if is_public {
+                                public.insert(name.clone());
+                                if q.children().any(|n| n.kind() == TYPE_PARAMS) {
+                                    public.insert(format!("{name}<"));
+                                }
+                            }
                             both(name.clone(), &mut keys);
                         }
                     }
                     _ => {}
                 }
-                // The unit's own file is always read
+                // The unit's own file is always read (a unit without parts has no pieces)
+                if unit.parts.is_empty() {
+                    continue;
+                }
+                let k = part_at(decl.text_range().start().into());
                 if k == puy_stdlib::NO_PART {
                     continue;
                 }
@@ -2473,6 +2514,15 @@ end.
                         found[k as usize].push(key);
                     }
                 }
+            }
+            let exports: std::collections::BTreeSet<_> = puy_stdlib::PUBLIC_EXPORTS
+                .iter()
+                .filter(|(_, units)| units.contains(&unit.name))
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
+            assert_eq!(public, exports, "{}: public names", unit.name);
+            if unit.parts.is_empty() {
+                continue;
             }
             for (part, mut found) in unit.parts.iter().zip(found) {
                 let mut table: Vec<String> = part.names.iter().map(|n| n.to_string()).collect();
@@ -2623,5 +2673,90 @@ end.
     fn normalized_paths() {
         assert_eq!(normalize_path("./src/../src/A.pas"), "src/A.pas");
         assert_eq!(normalize_path("..\\x/./A.pas"), "../x/A.pas");
+    }
+
+    // Every exception class of the standard library has only fields that can be passed between
+    // isolates (`docs/spec/isolates.md` 4.2): a program naming each of them gets the mark on all
+    // of them, the built-in ones included, in its module.
+    #[test]
+    fn stdlib_exception_classes_are_transferable() {
+        let mut names: Vec<String> = Vec::new();
+        for unit in puy_stdlib::UNITS {
+            for line in unit.source().lines() {
+                let t = line.trim_start();
+                let Some((name, _)) = t.split_once(" = class(") else {
+                    continue;
+                };
+                if name.starts_with('E') && name.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        assert!(names.len() > 10, "{names:?}");
+        let units: Vec<&str> = puy_stdlib::UNITS
+            .iter()
+            .map(|u| u.name)
+            .filter(|n| *n != "System")
+            .collect();
+        let mut src = format!(
+            "program P;\nuses {};\nvar T: PTypeInfo;\nbegin\n",
+            units.join(", ")
+        );
+        for n in &names {
+            src.push_str(&format!("  T := TypeInfo({n});\n"));
+        }
+        src.push_str("  WriteLn(T <> nil);\nend.\n");
+        let out = compile(
+            "p.pas",
+            src.into_bytes(),
+            &mut crate::source::MemorySourceProvider::new(),
+            &test_options(),
+        );
+        assert!(
+            out.diagnostics.iter().all(|d| !d.is_error()),
+            "{:?}",
+            out.diagnostics
+        );
+        let types = &out.stages.hir.as_ref().expect("analyzed").types;
+        let mut seen = Vec::new();
+        for i in 0..types.defs.len() as u32 {
+            let id = crate::sema::types::TypeId(i);
+            if types.is_exception_class(id) {
+                let name = types.get(id).name.clone().unwrap_or_default();
+                assert!(
+                    crate::sema::transferable::transferable_exception(types, id),
+                    "{name}"
+                );
+                seen.push(name);
+            }
+        }
+        for n in &names {
+            assert!(seen.contains(n), "{n} was not analyzed");
+        }
+        let module = crate::bytecode::Module::decode(
+            out.module.as_deref().expect("a module"),
+            crate::VERSION,
+        )
+        .expect("a valid module");
+        let mut marked = 0;
+        for i in 0..module.types.len() as u32 + crate::bytecode::FIRST_TYPE_INDEX {
+            let Some(t) = module.type_entry(i) else {
+                continue;
+            };
+            if t.kind == crate::bytecode::TYPE_CLASS
+                && module.class_descends(i, crate::bytecode::exc::EXCEPTION)
+            {
+                assert_ne!(
+                    t.flags & crate::bytecode::CLASS_TRANSFERABLE,
+                    0,
+                    "{}",
+                    t.name
+                );
+                marked += 1;
+            }
+        }
+        assert!(marked >= names.len(), "{marked}");
     }
 }

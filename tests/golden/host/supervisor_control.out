@@ -1,0 +1,9 @@
+fatal: 1 exit code 2
+restarted: TRUE TRUE
+crasher: 3
+signaled: 2 TRUE
+EInvalidOperation: TSupervisor.Signal: the child `crasher` is not running
+returned
+server Stopped
+crasher Fatal
+TRUE

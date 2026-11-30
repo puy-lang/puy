@@ -18,7 +18,14 @@ puy-ext.workspace = true
 puy-stdlib-ext.workspace = true
 
 [dev-dependencies]
+# How the isolates of the cases start (on threads natively, in turns on wasm32)
+puy-runtime-native.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
+
+[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+rcgen.workspace = true
+ring.workspace = true
+rustls.workspace = true
 
 # Records FPC output (native only; docs/design/testing.md 3.4)
 [[bin]]
@@ -29,3 +36,8 @@ path = "src/bin/record_fpc.rs"
 [[bin]]
 name = "check-dcc"
 path = "src/bin/check_dcc.rs"
+
+# Child process fixture for native golden cases.
+[[bin]]
+name = "puy-test-child"
+path = "src/bin/test_child.rs"

@@ -1,0 +1,13 @@
+h2: EArgumentException: THttpServer.ListenTls: TTlsServerOptions.Alpn may hold only http/1.1
+empty name: EArgumentException: THttpServer.ListenTls: TTlsServerOptions.Alpn may hold only http/1.1
+no certificate: EArgumentException: TTlsServerOptions.CertificatePem: the PEM text contains no certificates
+other key: EArgumentException: TTlsServerOptions.PrivateKeyPem: the private key does not match the certificate
+no client trust: EArgumentException: TTlsServerOptions.ClientTrust must not be nil when ClientAuth is not None
+listeners after the failures: 0
+http/1.1: listening
+silent client: 0 bytes, closed within the timeout: TRUE
+quiet TLS client: 408
+THttpServer.ListenTls: the server is running
+changed trust: 0 bytes
+plain listener still serves: 200
+Run returned; waiting client: 0 bytes

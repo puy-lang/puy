@@ -3,6 +3,8 @@ error[E0700]: undeclared identifier `TList`
     |
  10 |   A: TList<Integer>.TEnumerator;
     |      ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `TOuter`
    --> generic_nested_type_ref_syntax.pas:11:6
@@ -55,5 +57,7 @@ error[E0700]: undeclared identifier `TList`
     |
  18 |   P := TList<TOuter<Integer>.TInner<string>.TPair>.Create;
     |        ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error: aborting due to 9 errors

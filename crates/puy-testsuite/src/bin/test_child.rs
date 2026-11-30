@@ -1,0 +1,127 @@
+//! A deterministic child for the process golden cases.
+
+use std::io::{self, Read, Write};
+use std::time::Duration;
+
+fn line(mut writer: impl Write, text: &str) -> io::Result<()> {
+    writeln!(writer, "{text}")?;
+    writer.flush()
+}
+
+/// Writes `count` bytes of `fill` with a newline every 64 bytes, so a parent that does not read
+/// the stream fills the pipe.
+fn spew(mut writer: impl Write, count: usize, fill: u8) -> io::Result<()> {
+    let mut bytes = vec![fill; count];
+    for (idx, byte) in bytes.iter_mut().enumerate() {
+        if idx % 64 == 63 {
+            *byte = b'\n';
+        }
+    }
+    writer.write_all(&bytes)?;
+    writer.flush()
+}
+
+fn main() -> io::Result<()> {
+    let mut args = std::env::args().skip(1);
+    while let Some(step) = args.next() {
+        match step.as_str() {
+            "args" => {
+                for arg in args {
+                    line(io::stdout(), &format!("[{arg}]"))?;
+                }
+                break;
+            }
+            "cwd" => line(io::stdout(), &std::env::current_dir()?.to_string_lossy())?,
+            "cat" => {
+                let mut stdout = io::stdout().lock();
+                let mut stdin = io::stdin().lock();
+                let mut bytes = [0; 8192];
+                loop {
+                    let count = stdin.read(&mut bytes)?;
+                    if count == 0 {
+                        break;
+                    }
+                    stdout.write_all(&bytes[..count])?;
+                    stdout.flush()?;
+                }
+            }
+            _ => {
+                let (name, value) = step.split_once('=').unwrap_or(("", ""));
+                match name {
+                    "out" => line(io::stdout(), value)?,
+                    "err" => line(io::stderr(), value)?,
+                    "env" => match std::env::var(value) {
+                        Ok(var) => line(io::stdout(), &format!("{value}={var}"))?,
+                        Err(_) => line(io::stdout(), &format!("{value} is not set"))?,
+                    },
+                    "spew" => {
+                        let count: usize = value.parse().expect("spew takes a byte count");
+                        spew(io::stderr().lock(), count, b'e')?;
+                        spew(io::stdout().lock(), count, b'o')?;
+                    }
+                    "crlf" => {
+                        let mut stdout = io::stdout().lock();
+                        write!(stdout, "{value}\r\n")?;
+                        stdout.flush()?;
+                    }
+                    "tail" => {
+                        let mut stdout = io::stdout().lock();
+                        write!(stdout, "{value}")?;
+                        stdout.flush()?;
+                    }
+                    "long" => {
+                        // `count` ASCII bytes and a two-byte character, so a reader that cuts
+                        // the line after `count + 1` bytes splits the character.
+                        let count: usize = value.parse().expect("long takes a byte count");
+                        let mut stdout = io::stdout().lock();
+                        stdout.write_all(&vec![b'x'; count])?;
+                        stdout.write_all("é\n".as_bytes())?;
+                        stdout.flush()?;
+                    }
+                    "crsplit" => {
+                        // `count` bytes and a CR, then the LF in a later write: a reader sees
+                        // the CR at the end of what it has before the line ends.
+                        let count: usize = value.parse().expect("crsplit takes a byte count");
+                        let mut stdout = io::stdout().lock();
+                        stdout.write_all(&vec![b'x'; count])?;
+                        stdout.write_all(b"\r")?;
+                        stdout.flush()?;
+                        std::thread::sleep(Duration::from_millis(100));
+                        stdout.write_all(b"\n")?;
+                        stdout.flush()?;
+                    }
+                    "spawn" => {
+                        // The descendant deliberately outlives this step and owns the same stdio.
+                        let started = std::env::current_exe().and_then(|program| {
+                            std::process::Command::new(program).arg(value).spawn()
+                        });
+                        if started.is_err() {
+                            line(
+                                io::stderr(),
+                                &format!("puy-test-child: cannot spawn {value}"),
+                            )?;
+                            std::process::exit(101);
+                        }
+                    }
+                    "sleep" | "ready_sleep" => {
+                        if name == "ready_sleep" {
+                            line(io::stdout(), "ready")?;
+                        }
+                        std::thread::sleep(Duration::from_millis(
+                            value.parse().expect("sleep takes milliseconds"),
+                        ));
+                    }
+                    "exit" => std::process::exit(value.parse().expect("exit takes a code")),
+                    _ => {
+                        line(
+                            io::stderr(),
+                            &format!("puy-test-child: unknown step {step}"),
+                        )?;
+                        std::process::exit(101);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

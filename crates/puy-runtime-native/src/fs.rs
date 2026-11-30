@@ -2,22 +2,63 @@
 //! WASI runtimes: on WASI only the preopened directories are reachable, and a path outside them
 //! fails with `NotFound` or `PermissionDenied`.
 //!
-//! Every operation is done at once and returns a completed `Future` (M5a; M5c moves them to a
-//! runtime thread).
+//! An operation runs on a thread of the runtime's pool (`pool.rs`; `docs/spec/tasks.md` 3), so
+//! that other tasks run while it waits, unless the host's mark says it may be done at once (the
+//! isolate has no other task; on WASI, always).
 
 use std::io::{Read, Seek, Write};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use puy_host::{
     DirEntry, DirReader, File, FileTimes, FileType, Fs, HostError, HostErrorKind, HostFuture,
-    Metadata, OpenOptions, SeekFrom, ready,
+    InlineHint, Metadata, OpenOptions, SeekFrom,
 };
 
-/// The file system of the OS.
-pub struct StdFs;
+use crate::pool;
 
-fn io<T: 'static>(r: std::io::Result<T>) -> HostFuture<T> {
-    ready(r.map_err(|e| HostError::from_io(&e)))
+/// The file system of the OS.
+#[derive(Default)]
+pub struct StdFs {
+    inline: InlineHint,
+}
+
+impl StdFs {
+    /// A file system that reads the isolate's mark `inline` (`HostSet::inline`).
+    pub fn new(inline: InlineHint) -> StdFs {
+        StdFs { inline }
+    }
+
+    /// Does `f` (at once, or on the pool), its result made into a `HostFuture`.
+    fn run<T: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+    ) -> HostFuture<T> {
+        run(&self.inline, move || {
+            f().map_err(|e| HostError::from_io(&e))
+        })
+    }
+}
+
+/// Does `f` at once if `inline` says so, else on the pool.
+fn run<T: Send + 'static>(
+    inline: &InlineHint,
+    f: impl FnOnce() -> Result<T, HostError> + Send + 'static,
+) -> HostFuture<T> {
+    Box::pin(pool::blocking(inline.get(), f))
+}
+
+/// [`run`], the result then made into a value that stays on the isolate's thread.
+fn run_map<R: Send + 'static, T: 'static>(
+    inline: &InlineHint,
+    f: impl FnOnce() -> Result<R, HostError> + Send + 'static,
+    map: impl FnOnce(R) -> T + 'static,
+) -> HostFuture<T> {
+    if inline.get() {
+        return puy_host::ready(f().map(map));
+    }
+    let work = pool::blocking(false, f);
+    Box::pin(async move { work.await.map(map) })
 }
 
 fn is_directory() -> HostError {
@@ -71,7 +112,99 @@ fn metadata(m: &std::fs::Metadata) -> Metadata {
     }
 }
 
-fn open(path: &str, o: OpenOptions) -> Result<Box<dyn File>, HostError> {
+#[cfg(windows)]
+pub(crate) fn open_unix_socket_file(
+    path: &std::path::Path,
+) -> std::io::Result<Option<std::fs::File>> {
+    use std::mem::size_of;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
+    use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_AF_UNIX;
+
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: the handle is open and info is writable for the indicated class and size.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((info.ReparseTag == IO_REPARSE_TAG_AF_UNIX).then_some(file))
+}
+
+#[cfg(windows)]
+fn path_metadata(path: &std::path::Path, follow_links: bool) -> std::io::Result<Metadata> {
+    let entry = if follow_links {
+        std::fs::metadata(path)
+    } else {
+        std::fs::symlink_metadata(path)
+    };
+    if entry.as_ref().map_or(follow_links, is_reparse_point)
+        && let Some(file) = unix_socket_metadata(path, follow_links)
+    {
+        return Ok(file);
+    }
+    entry.map(|entry| metadata(&entry))
+}
+
+#[cfg(windows)]
+fn is_reparse_point(entry: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    entry.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(windows)]
+fn unix_socket_metadata(path: &std::path::Path, follow_links: bool) -> Option<Metadata> {
+    use std::borrow::Cow;
+
+    // Following the final component of a socket path fails. Resolve terminal links with
+    // read_link only for this fallback and keep the original result for other paths.
+    let mut path = Cow::Borrowed(path);
+    // Windows limits path resolution to 63 reparse points.
+    for _ in 0..=63 {
+        if !is_reparse_point(&std::fs::symlink_metadata(&path).ok()?) {
+            return None;
+        }
+        if let Some(file) = open_unix_socket_file(&path).ok()? {
+            let mut info = metadata(&file.metadata().ok()?);
+            info.file_type = FileType::Other;
+            return Some(info);
+        }
+        if !follow_links {
+            return None;
+        }
+        let target = std::fs::read_link(&path).ok()?;
+        path = Cow::Owned(path.with_file_name(target));
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn path_metadata(path: &std::path::Path, follow_links: bool) -> std::io::Result<Metadata> {
+    let entry = if follow_links {
+        std::fs::metadata(path)
+    } else {
+        std::fs::symlink_metadata(path)
+    }?;
+    Ok(metadata(&entry))
+}
+
+fn open(path: &str, o: OpenOptions) -> Result<std::fs::File, HostError> {
     let opened = std::fs::OpenOptions::new()
         .read(o.read)
         .write(o.write)
@@ -84,7 +217,7 @@ fn open(path: &str, o: OpenOptions) -> Result<Box<dyn File>, HostError> {
     match opened {
         // Unix opens a directory for reading; the error comes only at the first read
         Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => Err(is_directory()),
-        Ok(f) => Ok(Box::new(StdFile(f))),
+        Ok(f) => Ok(f),
         // Windows refuses a directory with `PermissionDenied`, or with `NotFound` when the path
         // ends in a separator (`docs/design/host-interface.md` 3.3), so any failure on a
         // directory is `IsDirectory`
@@ -186,127 +319,187 @@ fn ordinary_path(p: String) -> String {
 
 impl Fs for StdFs {
     fn open(&mut self, path: &str, options: OpenOptions) -> HostFuture<Box<dyn File>> {
-        ready(open(path, options))
+        let path = path.to_string();
+        let inline = self.inline.clone();
+        run_map(
+            &self.inline,
+            move || open(&path, options),
+            move |f| {
+                Box::new(StdFile {
+                    file: Arc::new(Mutex::new(f)),
+                    inline,
+                }) as Box<dyn File>
+            },
+        )
     }
 
     fn metadata(&mut self, path: &str, follow_links: bool) -> HostFuture<Metadata> {
-        let m = if follow_links {
-            std::fs::metadata(path)
-        } else {
-            std::fs::symlink_metadata(path)
-        };
-        io(m.map(|m| metadata(&m)))
+        let path = path.to_string();
+        self.run(move || path_metadata(path.as_ref(), follow_links))
     }
 
     fn read_dir(&mut self, path: &str) -> HostFuture<Box<dyn DirReader>> {
-        io(std::fs::read_dir(path).map(|r| Box::new(StdDirReader(r)) as Box<dyn DirReader>))
+        let path = path.to_string();
+        let inline = self.inline.clone();
+        run_map(
+            &self.inline,
+            move || std::fs::read_dir(path).map_err(|e| HostError::from_io(&e)),
+            move |r| {
+                Box::new(StdDirReader {
+                    dir: Arc::new(Mutex::new(r)),
+                    inline,
+                }) as Box<dyn DirReader>
+            },
+        )
     }
 
     fn create_dir(&mut self, path: &str, recursive: bool) -> HostFuture<()> {
-        io(if recursive {
-            std::fs::create_dir_all(path)
-        } else {
-            std::fs::create_dir(path)
+        let path = path.to_string();
+        self.run(move || {
+            if recursive {
+                std::fs::create_dir_all(path)
+            } else {
+                std::fs::create_dir(path)
+            }
         })
     }
 
     fn remove_dir(&mut self, path: &str) -> HostFuture<()> {
-        io(std::fs::remove_dir(path))
+        let path = path.to_string();
+        self.run(move || std::fs::remove_dir(path))
     }
 
     fn remove_file(&mut self, path: &str) -> HostFuture<()> {
-        io(std::fs::remove_file(path))
+        let path = path.to_string();
+        self.run(move || std::fs::remove_file(path))
     }
 
     fn rename(&mut self, from: &str, to: &str) -> HostFuture<()> {
-        io(std::fs::rename(from, to))
+        let (from, to) = (from.to_string(), to.to_string());
+        self.run(move || std::fs::rename(from, to))
     }
 
     fn copy(&mut self, from: &str, to: &str) -> HostFuture<u64> {
-        io(std::fs::copy(from, to))
+        let (from, to) = (from.to_string(), to.to_string());
+        self.run(move || std::fs::copy(from, to))
     }
 
     fn set_times(&mut self, path: &str, times: FileTimes) -> HostFuture<()> {
-        ready(set_times(path, times))
+        let path = path.to_string();
+        run(&self.inline, move || set_times(&path, times))
     }
 
     fn set_readonly(&mut self, path: &str, readonly: bool) -> HostFuture<()> {
-        io(set_readonly(path, readonly))
+        let path = path.to_string();
+        self.run(move || set_readonly(&path, readonly))
     }
 
     fn canonicalize(&mut self, path: &str) -> HostFuture<String> {
-        io(std::fs::canonicalize(path).map(|p| ordinary_path(path_text(p))))
+        let path = path.to_string();
+        self.run(move || std::fs::canonicalize(path).map(|p| ordinary_path(path_text(p))))
     }
 
     fn read_link(&mut self, path: &str) -> HostFuture<String> {
-        io(std::fs::read_link(path).map(path_text))
+        let path = path.to_string();
+        self.run(move || std::fs::read_link(path).map(path_text))
     }
 }
 
-/// An open file of the OS.
-struct StdFile(std::fs::File);
+/// An open file of the OS. The file is shared with the work on it running on the pool: an
+/// operation abandoned by its task keeps it open until the operation ends
+/// (`docs/spec/tasks.md` 5.4).
+struct StdFile {
+    file: Arc<Mutex<std::fs::File>>,
+    inline: InlineHint,
+}
+
+impl StdFile {
+    /// Does `f` on the file (at once, or on the pool).
+    fn run<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut std::fs::File) -> std::io::Result<T> + Send + 'static,
+    ) -> HostFuture<T> {
+        let file = Arc::clone(&self.file);
+        run(&self.inline, move || {
+            let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut file).map_err(|e| HostError::from_io(&e))
+        })
+    }
+}
 
 impl File for StdFile {
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
-        // The buffer grows with what is read, not with `max`; a refused allocation is an error
-        // (`OutOfMemory`), not the end of the process (`docs/design/host-interface.md` 3.8)
-        let mut buf = Vec::new();
-        let r = puy_host::alloc::fallible(|| {
-            (&mut self.0)
-                .take(u64::try_from(max).unwrap_or(u64::MAX))
-                .read_to_end(&mut buf)
-        });
-        io(r.map(|_| buf))
+        self.run(move |f| {
+            // The buffer grows with what is read, not with `max`; a refused allocation is an
+            // error (`OutOfMemory`), not the end of the process
+            // (`docs/design/host-interface.md` 3.8)
+            let mut buf = Vec::new();
+            puy_host::alloc::fallible(|| {
+                f.take(u64::try_from(max).unwrap_or(u64::MAX))
+                    .read_to_end(&mut buf)
+            })?;
+            Ok(buf)
+        })
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
-        io(self.0.write_all(bytes))
+        let bytes = bytes.to_vec();
+        self.run(move |f| f.write_all(&bytes))
     }
 
     fn seek(&mut self, pos: SeekFrom) -> HostFuture<u64> {
-        io(self.0.seek(match pos {
-            SeekFrom::Start(n) => std::io::SeekFrom::Start(n),
-            SeekFrom::End(n) => std::io::SeekFrom::End(n),
-            SeekFrom::Current(n) => std::io::SeekFrom::Current(n),
-        }))
+        self.run(move |f| {
+            f.seek(match pos {
+                SeekFrom::Start(n) => std::io::SeekFrom::Start(n),
+                SeekFrom::End(n) => std::io::SeekFrom::End(n),
+                SeekFrom::Current(n) => std::io::SeekFrom::Current(n),
+            })
+        })
     }
 
     fn set_len(&mut self, len: u64) -> HostFuture<()> {
-        io(self.0.set_len(len))
+        self.run(move |f| f.set_len(len))
     }
 
     fn flush(&mut self) -> HostFuture<()> {
-        io(self.0.flush())
+        self.run(|f| f.flush())
     }
 
     fn sync(&mut self) -> HostFuture<()> {
-        io(self.0.sync_all())
+        self.run(|f| f.sync_all())
     }
 
     fn metadata(&mut self) -> HostFuture<Metadata> {
-        io(self.0.metadata().map(|m| metadata(&m)))
+        self.run(|f| f.metadata().map(|m| metadata(&m)))
     }
 }
 
 /// A directory of the OS being listed.
-struct StdDirReader(std::fs::ReadDir);
+struct StdDirReader {
+    dir: Arc<Mutex<std::fs::ReadDir>>,
+    inline: InlineHint,
+}
 
 impl DirReader for StdDirReader {
     fn next_batch(&mut self, max: usize) -> HostFuture<Vec<DirEntry>> {
-        let mut out = Vec::new();
-        while out.len() < max {
-            let Some(e) = self.0.next() else { break };
-            let entry = e.and_then(|e| {
-                Ok(DirEntry {
-                    name: e.file_name().to_string_lossy().into_owned(),
-                    file_type: file_type(e.file_type()?),
-                })
-            });
-            match entry {
-                Ok(entry) => out.push(entry),
-                Err(e) => return io(Err(e)),
+        let dir = Arc::clone(&self.dir);
+        run(&self.inline, move || {
+            let mut dir = dir.lock().unwrap_or_else(|e| e.into_inner());
+            let mut out = Vec::new();
+            while out.len() < max {
+                let Some(e) = dir.next() else { break };
+                let entry = e.and_then(|e| {
+                    Ok(DirEntry {
+                        name: e.file_name().to_string_lossy().into_owned(),
+                        file_type: file_type(e.file_type()?),
+                    })
+                });
+                match entry {
+                    Ok(entry) => out.push(entry),
+                    Err(e) => return Err(HostError::from_io(&e)),
+                }
             }
-        }
-        ready(Ok(out))
+            Ok(out)
+        })
     }
 }

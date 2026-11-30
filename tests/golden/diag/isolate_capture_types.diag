@@ -1,0 +1,81 @@
+error[E0790]: captured variable `Order` of type `TOrder` cannot be passed to another isolate
+   --> isolate_capture_types.pas:68:15
+    |
+ 43 |   Order: TOrder;
+    |   ----- declared here
+...
+ 68 |       WriteLn(Order.Id, List.Count);
+    |               ^^^^^
+    |
+    = note: `TOrder` is not transferable because of `.Items[].Customer` of type `TCustomer`
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0790]: captured variable `List` of type `TList<Integer>` cannot be passed to another isolate
+   --> isolate_capture_types.pas:68:25
+    |
+ 44 |   List: TList<Integer>;
+    |   ---- declared here
+...
+ 68 |       WriteLn(Order.Id, List.Count);
+    |                         ^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0790]: captured variable `Intf` of type `IInterface` cannot be passed to another isolate
+   --> isolate_capture_types.pas:74:10
+    |
+ 45 |   Intf: IInterface;
+    |   ---- declared here
+...
+ 74 |       if Intf <> nil then
+    |          ^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0790]: captured variable `Proc` of type `TProc` cannot be passed to another isolate
+   --> isolate_capture_types.pas:75:9
+    |
+ 46 |   Proc: TProc;
+    |   ---- declared here
+...
+ 75 |         Proc();
+    |         ^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0790]: captured variable `Proc` of type `TProc` cannot be passed to another isolate
+   --> isolate_capture_types.pas:85:7
+    |
+ 46 |   Proc: TProc;
+    |   ---- declared here
+...
+ 85 |       Proc := nil;
+    |       ^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0791]: captured variable `Proc` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_types.pas:85:7
+    |
+ 46 |   Proc: TProc;
+    |   ---- declared here
+...
+ 85 |       Proc := nil;
+    |       ^^^^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0790]: captured variable `Order` of type `TOrder` cannot be passed to another isolate
+   --> isolate_capture_types.pas:86:60
+    |
+ 43 |   Order: TOrder;
+    |   ----- declared here
+...
+ 86 |       var Q: TProc := procedure begin WriteLn(Inner = nil, Order.Id) end;
+    |                                                            ^^^^^
+    |
+    = note: `TOrder` is not transferable because of `.Items[].Customer` of type `TCustomer`
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error: aborting due to 7 errors

@@ -1,0 +1,10 @@
+initialization: EInvalidOperation: cannot start an isolate during initialization
+EConvertError: finalization failed, suppressed 0
+EIsolateInitError: unit `Broken` failed to initialize in a new isolate: EConvertError: no settings
+unit Broken, inner EConvertError: no settings
+  --- isolate boundary ---
+  at Main.Show (main.pas:14)
+  at Main.<main> (main.pas:31)
+EArgumentException: entry failed, suppressed 1
+no exception
+finalization: EInvalidOperation: cannot start an isolate during finalization

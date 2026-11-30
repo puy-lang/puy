@@ -1,0 +1,43 @@
+1 writes [GET / HTTP/1.1\r\nHost: example.test\r\nx-text: café\r\n\r\n]
+1 writes [POST / HTTP/1.1\r\nHost: example.test\r\nx-text: café\r\nContent-Length: 0\r\n\r\n]
+1 writes [PUT / HTTP/1.1\r\nHost: example.test\r\nx-text: café\r\nContent-Length: 0\r\n\r\n]
+1 writes [PATCH / HTTP/1.1\r\nHost: example.test\r\nx-text: café\r\nContent-Length: 0\r\n\r\n]
+3 writes [PATCH / HTTP/1.1\r\nHost: example.test\r\nx-text: café\r\nTransfer-Encoding: chunked\r\n\r\nf\r\n123456789abcdef\r\n0\r\n\r\n]
+EArgumentException: an HTTP/1.0 request needs a known body length
+EArgumentOutOfRangeException: the HTTP body length must be -1 or more
+EArgumentException: `GE T` is not a valid HTTP method
+EArgumentException: `/a b` is not a valid HTTP request target
+0 writes []
+1 writes [HTTP/1.1 100 Continue\r\n\r\n]
+1 writes [HTTP/1.1 204 No Content\r\n\r\n]
+2 writes [HTTP/1.1 304 Not Modified\r\nContent-Length: 4\r\n\r\nHTTP/1.1 304 Not Modified\r\n\r\n]
+2 writes [HTTP/1.1 299 \r\nContent-Length: 4\r\n\r\n1234]
+2 writes [HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nHTTP/1.1 200 OK\r\n\r\n]
+1 writes [HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n]
+3 writes [HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n]
+2 writes [HTTP/1.0 200 OK\r\n\r\nuntil close]
+EArgumentOutOfRangeException: the HTTP status code 600 is not in 100..599
+EArgumentException: the HTTP reason phrase contains a control character
+EStreamError: the HTTP body is longer than its Content-Length of 5 bytes
+EStreamError: the HTTP body ended after 3 of its 5 bytes
+EInvalidOperation: the previous HTTP message body has not been closed
+EStreamError: the HTTP body is write-only
+EStreamError: the stream cannot seek
+EStreamError: the stream is closed
+3 writes [HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n12345]
+EStreamError: the HTTP message has no body
+1 writes [HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n]
+2 writes [HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n]
+first failure: EWriteError: transport write failed
+retry head: EStreamError: the HTTP writer is broken: an earlier write failed
+calls 1
+first failure: EWriteError: transport write failed
+retry write: EStreamError: the HTTP body is broken: an earlier write failed
+retry close: EStreamError: the HTTP body is broken: an earlier write failed
+retry head: EStreamError: the HTTP writer is broken: an earlier write failed
+calls 2
+first failure: EWriteError: transport write failed
+retry write: EStreamError: the HTTP body is broken: an earlier write failed
+retry close: EStreamError: the HTTP body is broken: an earlier write failed
+retry head: EStreamError: the HTTP writer is broken: an earlier write failed
+calls 3

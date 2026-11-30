@@ -3,6 +3,8 @@ error[E0700]: undeclared identifier `TList`
     |
  17 |   TIntList = class(TList<Integer>)
     |                    ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `IEnumerable`
    --> generics_unsupported.pas:19:32
@@ -15,6 +17,8 @@ error[E0700]: undeclared identifier `TList`
     |
  21 |   TListClass = class of TList<Integer>;
     |                         ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `IEnumerable`
    --> generics_unsupported.pas:22:26
@@ -27,6 +31,8 @@ error[E0700]: undeclared identifier `TList`
     |
  27 |   L: TList<string>;
     |      ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `EWrapped`
    --> generics_unsupported.pas:50:11

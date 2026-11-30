@@ -1,0 +1,12 @@
+server got 'ping' from the client: TRUE
+client got 'pong'
+waited for late 1 from the client: True
+waited for late 2 from the client: True
+cut: '0123'
+whole: 'abc'
+unconnected got 'after'
+connected: ekConnectionRefused
+server got 'hello'
+connected got 'reply'
+Broadcast=FALSE MulticastTtl=1 MulticastLoopback=TRUE
+Broadcast=TRUE Ttl=5 MulticastTtl=2 MulticastLoopback=FALSE

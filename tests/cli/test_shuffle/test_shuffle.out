@@ -1,0 +1,29 @@
+running 4 tests (seed 1)
+FAIL  Shuffle_test.First (Nms)
+ok    Shuffle_test.Second (Nms)
+ok    Shuffle_test.Third (Nms)
+ok    Shuffle_test.Fourth (Nms)
+
+---- Shuffle_test.First ----
+error: uncaught exception EAssertionFailed: assertion failed: False (expected failure for the repro command)
+  at Shuffle_test.First (Shuffle_test.pas:18)
+  at Shuffle_test.<test:First> (Shuffle_test.pas:13)
+stdout:
+first
+
+---- Shuffle_test.Second ----
+stdout:
+second
+
+---- Shuffle_test.Third ----
+stdout:
+third
+
+---- Shuffle_test.Fourth ----
+stdout:
+fourth
+
+test result: FAILED. 3 ok; 1 failed; 0 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --shuffle --filter 'Shuffle_test.First' --exact

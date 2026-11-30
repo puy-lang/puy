@@ -1,0 +1,9 @@
+EArgumentException: TCommand.Create: the program name is empty
+EArgumentException: TCommand.Create: the program name contains #0
+EArgumentException: TCommand.Arg: the argument contains #0
+EArgumentException: TCommand.Arg: the argument contains #0
+EArgumentException: invalid environment variable name 'A=B'
+EArgumentException: invalid environment variable name 'A=B'
+EArgumentException: the value of the environment variable 'X' contains #0
+EArgumentException: TCommand.Dir: the path is empty
+EArgumentException: TCommand.Dir: the path contains #0

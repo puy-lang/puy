@@ -1,0 +1,5 @@
+listening on ./echo.sock
+server got first and second
+echo: first
+echo: second
+listening again on ./echo.sock

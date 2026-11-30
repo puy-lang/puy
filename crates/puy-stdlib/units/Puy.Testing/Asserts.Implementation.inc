@@ -24,7 +24,7 @@ var
   Diff: Double;
 begin
   if not (Tolerance >= 0) then
-    raise EArgumentException.Create('the tolerance of AssertNear is negative or NaN: ' + FloatToStr(Tolerance));
+    raise EArgumentException.Create('the tolerance of AssertNear is negative or NaN: ' + DisplayFloat(Tolerance));
   // Equal infinities are near; a NaN is near nothing (every comparison with it is False)
   if Actual = Expected then
     Exit;
@@ -32,6 +32,6 @@ begin
   // An infinite difference (an infinity and another value) is near nothing, even within an
   // infinite tolerance
   if not (Diff <= Tolerance) or (Diff > MaxDoubleValue) then
-    raise EAssertionFailed.Create('expected ' + FloatToStr(Actual) + ' to be within ' + FloatToStr(Tolerance) +
-      ' of ' + FloatToStr(Expected) + ', but the difference is ' + FloatToStr(Diff));
+    raise EAssertionFailed.Create('expected ' + DisplayFloat(Actual) + ' to be within ' + DisplayFloat(Tolerance) +
+      ' of ' + DisplayFloat(Expected) + ', but the difference is ' + DisplayFloat(Diff));
 end;

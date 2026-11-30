@@ -1,0 +1,10 @@
+other-ca: UnknownIssuer
+other-ca: handshake ok
+echo: handshake ok
+other-ca: handshake ok
+echo: Excluded
+other-ca: handshake ok
+other-ca: UnknownIssuer
+echo: handshake ok
+other-ca: UnknownIssuer
+TTlsTrust.SetDefault: the trust is nil

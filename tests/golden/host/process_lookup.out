@@ -1,0 +1,3 @@
+TRUE
+EInOutError ekNotFound: cannot start `puy-test-child`: program not found
+EInOutError ekNotFound: cannot start `puy-no-such-program`: program not found

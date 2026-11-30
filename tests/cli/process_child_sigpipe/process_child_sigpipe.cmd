@@ -1,0 +1,1 @@
+run process_child_sigpipe.pas

@@ -1,0 +1,28 @@
+-- OpenStream
+200 length=-1 can seek: FALSE
+first read: piec
+the rest: e1;piece2;piece3;
+again: e1;piece2;piece3;
+read after the end: 0
+EStreamError: the HTTP body is read-only
+POST: hello
+EStreamError: the stream is closed
+-- in memory
+size=21 position=0 can seek: TRUE
+piece1;piece2;piece3; 21
+-- MaxBodySize
+200 OK length=10 [ten chars!]
+ENetHTTPClientException: the HTTP message body is larger than 10 bytes
+ENetHTTPClientException: the HTTP message body is larger than 10 bytes
+OpenStream: ENetHTTPClientException: the HTTP message body is larger than 10 bytes
+-- the answer of a raw server
+200 OK length=-1 [until the end]
+200 Fine length=5 [after]
+200 OK length=4 [five]
+EHttpProtocolError: the server sent more than 5 informational (1xx) responses
+101 Switching Protocols length=-1 []
+EHttpProtocolError: the server closed the connection before sending a response
+EHttpProtocolError: the server closed the connection before sending a response
+EHttpProtocolError: the HTTP message has both Content-Length and Transfer-Encoding (400)
+EHttpProtocolError: the message body ended before Content-Length
+server stopped

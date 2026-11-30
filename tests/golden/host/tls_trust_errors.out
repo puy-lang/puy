@@ -1,0 +1,8 @@
+EArgumentException: TTlsTrust.AddCertificates: the PEM text contains no certificates
+EArgumentException: TTlsTrust.AddCertificates: certificate 1 cannot be read: it is not a valid X.509 certificate
+EArgumentException: TTlsTrust.AddCertificates: the PEM text cannot be read: a block is not valid base64
+EArgumentException: TTlsTrust.ReplaceWith: the PEM text contains no certificates
+EArgumentException: TTlsTrust.ExcludeCertificate: `abc` is not a SHA-256 in hex
+EArgumentException: TTlsTrust.ExcludePublicKey: `gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg` is not a SHA-256 in hex
+no error
+no error

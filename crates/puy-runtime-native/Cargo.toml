@@ -12,3 +12,42 @@ puy-core.workspace = true
 puy-host.workspace = true
 puy-stdlib-ext.workspace = true
 getrandom.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+mio.workspace = true
+
+[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dependencies]
+puy-stdlib-ext = { workspace = true, features = ["tls"] }
+rustls.workspace = true
+rustls-webpki.workspace = true
+rustls-pki-types.workspace = true
+ring.workspace = true
+rustls-native-certs.workspace = true
+webpki-roots.workspace = true
+puy-tls-roots = { workspace = true, features = ["fingerprints", "pem"] }
+
+[target.'cfg(any(all(windows, not(target_arch = "aarch64")), target_os = "macos"))'.dependencies]
+rustls-platform-verifier.workspace = true
+
+[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+rcgen.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Networking_WinSock",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+] }

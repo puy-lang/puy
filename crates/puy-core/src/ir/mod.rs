@@ -514,6 +514,10 @@ pub struct Module {
     pub exts: Vec<ExtFn>,
     /// The extension units of the program.
     pub ext_units: Vec<ExtUnit>,
+    /// The exception classes of the standard library the VM raises
+    /// (`bytecode::STDLIB_EXCEPTIONS`) declared by the program's units: put in the type section
+    /// whether used or not, so that the VM finds them by name.
+    pub raised: Vec<Ty>,
     /// In function table order (`bytecode.md` 3.2, `units.md` 6.1).
     pub funcs: Vec<Function>,
     /// The units in initialization order, the program last (`units.md` 6.3).

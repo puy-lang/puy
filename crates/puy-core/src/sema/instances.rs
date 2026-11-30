@@ -102,6 +102,8 @@ pub(super) struct InstanceRoutines {
     /// placed after (the unit that asked for the instantiation first; `docs/design/generics.md`
     /// 3.2), in the order they were made.
     pub inst_globals: Vec<(GlobalId, u32)>,
+    /// What the checks of the values passed between isolates keep (`transferable.rs`).
+    pub isolate: super::transferable::IsolateState,
 }
 
 /// An instantiation in the order of [`InstanceRoutines::asked`].
@@ -532,7 +534,14 @@ impl Inst<'_> {
             {
                 let (def, args) = self.types.generic_key(id).expect("checked above");
                 let args: Vec<Ty> = args.into_iter().map(|a| self.subst(a, env)).collect();
-                self.instantiate(def, args, None, env.from)
+                let made = self.instantiate(def, args, None, env.from);
+                // Where a generic definition wrote the instantiation (`docs/spec/isolates.md` 1.3)
+                if let Some(m) = made.type_id()
+                    && self.types.instance_of(id).is_some()
+                {
+                    self.inst.isolate.made_from.entry(m).or_insert(id);
+                }
+                made
             }
             Ty::Weak(id) => match self.subst(Ty::Class(id), env) {
                 Ty::Class(c) => Ty::Weak(c),
@@ -1137,6 +1146,10 @@ impl Inst<'_> {
             closure_info: Default::default(),
             ..src
         };
+        // The instantiations of the types of its signature are asked for where it is
+        // (`docs/spec/isolates.md` 1.3)
+        let saved_origin = self.cur_origin;
+        self.cur_origin = origin;
         for p in &mut info.params {
             p.ty = self.subst(p.ty, &env);
             if let Some(d) = &mut p.default {
@@ -1149,6 +1162,7 @@ impl Inst<'_> {
             }
         }
         info.ret = info.ret.map(|t| self.subst(t, &env));
+        self.cur_origin = saved_origin;
         let id = RoutineId(self.routines.len() as u32);
         self.routines.push(info);
         self.inst.rkeys.insert((base, args.clone()), id);

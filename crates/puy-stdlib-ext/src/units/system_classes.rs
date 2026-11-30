@@ -8,13 +8,28 @@
 //! (or the `ENotSupportedException` of a missing file system) with its kind and code, whose
 //! message names the operation and the file; the Pascal unit raises its stream exceptions from
 //! it. Closing drops the handle, which closes the file.
+//!
+//! An operation a deadline abandoned (`AbandonBlocking`; `docs/spec/tasks.md` 5.4) leaves the
+//! handle broken: it lets go of the file, which closes once the operation ends, and every later
+//! operation fails with the message `BrokenMessage` gives, which the Pascal unit raises as
+//! `EStreamError`.
 
 #[puy_ext::pascal_module(unit = "System.Classes.Native")]
 pub mod native {
     use std::future::Future;
 
     use puy_ext::prelude::*;
-    use puy_ext::{File, HostError, OpenOptions, SeekFrom};
+    use puy_ext::{AbandonToken, File, HostError, OpenOptions, SeekFrom};
+
+    /// The message of an operation on a file whose earlier operation was abandoned.
+    const BROKEN: &str = "the stream is broken: an operation on it was abandoned";
+
+    /// The message an operation fails with on a broken file (`EInOutError`), which the Pascal
+    /// unit raises as `EStreamError` instead. Asked only once an operation failed.
+    #[pascal_function]
+    pub fn broken_message() -> String {
+        BROKEN.to_string()
+    }
 
     /// The ways `OpenFile` opens a file.
     const OPEN_READ: i32 = 0;
@@ -27,6 +42,8 @@ pub mod native {
     pub struct FileHandle {
         file: Option<Box<dyn File>>,
         path: String,
+        /// The token of the last operation, which tells if it was abandoned.
+        last: Option<AbandonToken>,
     }
 
     /// The exception of the host's failure `e` in `what` (`read`, `write`, …) of the file `path`.
@@ -57,20 +74,39 @@ pub mod native {
         };
         let what = if mode == CREATE { "create" } else { "open" };
         let path = path.to_string();
+        if !ctx.host().inline.get() {
+            ctx.set_wait_target(&path);
+        }
         let call = ctx.host().fs().map(|fs| fs.open(&path, options));
         async move {
             let file = call?.await.map_err(|e| failed(&e, what, &path))?;
             Ok(FileHandle {
                 file: Some(file),
                 path,
+                last: None,
             })
         }
     }
 
     #[pascal_methods]
     impl FileHandle {
-        /// The open file, or the error of a closed one (the Pascal unit checks first).
-        fn file(&mut self) -> Result<&mut Box<dyn File>, PasError> {
+        /// The open file for an operation whose call is `ctx`, or the error of a closed or
+        /// broken one (the Pascal unit checks that it is open first, and makes the error of a
+        /// broken one its `EStreamError`).
+        fn file(&mut self, ctx: &mut CallCtx<'_>) -> Result<&mut Box<dyn File>, PasError> {
+            if self.last.as_ref().is_some_and(AbandonToken::is_abandoned) {
+                // Let go of the file: it closes once the abandoned operation ends
+                self.file = None;
+                return Err(PasError::in_out(BROKEN, 0));
+            }
+            // A call done where it is made (no other task) never waits: nothing to watch or
+            // abandon
+            if ctx.host().inline.get() {
+                self.last = None;
+            } else {
+                ctx.set_wait_target(&self.path);
+                self.last = Some(ctx.abandon_token());
+            }
             self.file.as_mut().ok_or_else(|| {
                 PasError::new("EInvalidOperation", format!("the file '{}' is closed", self.path))
             })
@@ -79,12 +115,12 @@ pub mod native {
         /// Up to `Count` bytes from the position (fewer at the end of the file; none past it).
         #[pascal_function(cancel = "complete")]
         pub fn read(
-            &mut self,
+            &mut self, ctx: &mut CallCtx<'_>,
             count: i32,
         ) -> impl Future<Output = Result<Vec<u8>, PasError>> + 'static {
             let path = self.path.clone();
             let call = self
-                .file()
+                .file(ctx)
                 .map(|f| f.read(usize::try_from(count).unwrap_or(0)));
             async move { call?.await.map_err(|e| failed(&e, "read", &path)) }
         }
@@ -92,7 +128,7 @@ pub mod native {
         /// Writes the `Count` bytes of `Bytes` at `Offset` (the Pascal unit checked the range).
         #[pascal_function(cancel = "complete")]
         pub fn write(
-            &mut self,
+            &mut self, ctx: &mut CallCtx<'_>,
             bytes: &[u8],
             offset: i32,
             count: i32,
@@ -103,7 +139,7 @@ pub mod native {
                 .zip(usize::try_from(count).ok())
                 .and_then(|(o, c)| bytes.get(o..o.checked_add(c)?));
             let call = match part {
-                Some(part) => self.file().map(|f| f.write(part)),
+                Some(part) => self.file(ctx).map(|f| f.write(part)),
                 None => Err(PasError::new(
                     "ERangeError",
                     format!("bytes {offset}..+{count} out of {} bytes", bytes.len()),
@@ -116,7 +152,7 @@ pub mod native {
         /// Returns the new position. (The Pascal unit refuses a negative offset from the start.)
         #[pascal_function(cancel = "complete")]
         pub fn seek(
-            &mut self,
+            &mut self, ctx: &mut CallCtx<'_>,
             offset: i64,
             origin: i32,
         ) -> impl Future<Output = Result<i64, PasError>> + 'static {
@@ -126,7 +162,7 @@ pub mod native {
                 1 => SeekFrom::Current(offset),
                 _ => SeekFrom::End(offset),
             };
-            let call = self.file().map(|f| f.seek(pos));
+            let call = self.file(ctx).map(|f| f.seek(pos));
             async move {
                 let at = call?.await.map_err(|e| failed(&e, "seek in", &path))?;
                 Ok(i64::try_from(at).unwrap_or(i64::MAX))
@@ -135,9 +171,9 @@ pub mod native {
 
         /// The size of the file in bytes.
         #[pascal_function(cancel = "complete")]
-        pub fn size(&mut self) -> impl Future<Output = Result<i64, PasError>> + 'static {
+        pub fn size(&mut self, ctx: &mut CallCtx<'_>) -> impl Future<Output = Result<i64, PasError>> + 'static {
             let path = self.path.clone();
-            let call = self.file().map(|f| f.metadata());
+            let call = self.file(ctx).map(|f| f.metadata());
             async move {
                 let m = call?.await.map_err(|e| failed(&e, "read the size of", &path))?;
                 Ok(i64::try_from(m.len).unwrap_or(i64::MAX))
@@ -146,17 +182,17 @@ pub mod native {
 
         /// Cuts or extends the file to `Size` bytes (extended with zeros).
         #[pascal_function(cancel = "complete")]
-        pub fn set_size(&mut self, size: i64) -> impl Future<Output = Result<(), PasError>> + 'static {
+        pub fn set_size(&mut self, ctx: &mut CallCtx<'_>, size: i64) -> impl Future<Output = Result<(), PasError>> + 'static {
             let path = self.path.clone();
-            let call = self.file().map(|f| f.set_len(size.max(0) as u64));
+            let call = self.file(ctx).map(|f| f.set_len(size.max(0) as u64));
             async move { call?.await.map_err(|e| failed(&e, "resize", &path)) }
         }
 
         /// Writes out what the host buffers.
         #[pascal_function(cancel = "complete")]
-        pub fn flush(&mut self) -> impl Future<Output = Result<(), PasError>> + 'static {
+        pub fn flush(&mut self, ctx: &mut CallCtx<'_>) -> impl Future<Output = Result<(), PasError>> + 'static {
             let path = self.path.clone();
-            let call = self.file().map(|f| f.flush());
+            let call = self.file(ctx).map(|f| f.flush());
             async move { call?.await.map_err(|e| failed(&e, "write", &path)) }
         }
 

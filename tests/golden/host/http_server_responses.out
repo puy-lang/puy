@@ -1,0 +1,152 @@
+HTTP/1.1 201 Created|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 6|
+|
+héllo
+--
+HTTP/1.1 200 OK|
+Content-Type: text/html; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 9|
+|
+<p>hi</p>
+--
+HTTP/1.1 200 OK|
+Content-Type: application/octet-stream|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 3|
+|
+raw
+--
+HTTP/1.1 200 OK|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 0|
+|
+
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 6|
+|
+456789
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Transfer-Encoding: chunked|
+|
+e|
+unknown length|
+0|
+|
+
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Transfer-Encoding: chunked|
+|
+8|
+part 1, |
+6|
+part 2|
+0|
+|
+
+--
+HTTP/1.1 204 No Content|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+|
+
+--
+HTTP/1.1 200 OK|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 0|
+|
+
+--
+HTTP/1.1 304 Not Modified|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 7|
+|
+
+--
+HTTP/1.1 304 Not Modified|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+|
+
+--
+HTTP/1.1 302 Found|
+Location: /elsewhere?x=1|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 0|
+|
+
+--
+HTTP/1.1 418 |
+content-type: text/csv|
+X-Trace: a|
+Date: Thu, 01 Jan 1970 00:00:00 GMT|
+Set-Cookie: a=1|
+Set-Cookie: b=2|
+Connection: close|
+Content-Length: 1|
+|
+x
+--
+HTTP/1.1 201 Created|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 6|
+|
+
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+|
+
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+|
+
+--
+HTTP/1.0 304 Not Modified|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: keep-alive|
+|
+
+--
+HTTP/1.0 200 OK|
+Content-Type: text/plain|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+|
+part 1, part 2
+--
+Text 199: EArgumentOutOfRangeException: the HTTP status code 199 is not in 200..599
+Empty 600: EArgumentOutOfRangeException: the HTTP status code 600 is not in 200..599
+Status 101: EArgumentOutOfRangeException: the HTTP status code 101 is not in 200..599
+Stream nil: EArgumentNilException: THttpServerResponse.Stream: the stream is nil
+Writer nil: EArgumentNilException: THttpServerResponse.Writer: the procedure is nil
+WithHeader: EArgumentException: `Bad Name` is not a valid HTTP header name

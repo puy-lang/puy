@@ -1,4 +1,4 @@
-// puy-test: test-fs, no-env, absent=unsupported
+// puy-test: test-fs, no-process, no-net, no-env, absent=unsupported
 program CapabilitiesUnsupported;
 
 // A target that lacks a capability reports it as Unsupported rather than NotPermitted

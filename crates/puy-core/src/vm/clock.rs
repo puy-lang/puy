@@ -1,20 +1,85 @@
 //! The isolate's clock layer (requirements §8.8; `docs/design/test-framework.md` 3.12,
-//! `docs/spec/bytecode.md` 2.22).
+//! `docs/spec/bytecode.md` 2.22) and the timers of the program's clock (`docs/spec/tasks.md`
+//! 2.1, 12.2, 13; `docs/design/tasks.md` 3.2 B).
 //!
 //! Every time a program reads (`ClockNow`, `ClockMono`) and every wait on time (`ClockSleep`)
 //! goes through here. The layer is real (the host's `Clock`) until a test freezes it
 //! (`ClockControl`); then it is virtual and holds both clocks in the isolate, without calling the
 //! host. The time the runtime watches with (the time limit of `puy test`, …) does not come here,
 //! so it stays real.
+//!
+//! A wait on time is a timer of the isolate: the task waits until the program's monotonic clock
+//! reaches it. On the real clock the runtime waits until then ([`Isolate::next_timer`]); on the
+//! virtual clock nothing waits: when no task can run and none waits for the host, the clock moves
+//! on to the first timer.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 use puy_host::HostSet;
 
-use super::host::host_rt_error;
-use super::{Isolate, RtError, Step};
+use super::host::{WAIT_IN_CALLBACK, host_rt_error};
+use super::task::{TaskId, TaskState};
+use super::{Isolate, RtError, Step, exc, rt};
 use crate::bytecode::{
     CLOCK_ADVANCE, CLOCK_FREEZE, CLOCK_FREEZE_AT, CLOCK_NOT_FROZEN, CLOCK_OK, CLOCK_OUT_OF_RANGE,
     CLOCK_SET_NOW,
 };
+
+const MIN_TIMER_HEAP_LIMIT: usize = 64;
+
+/// The timers of the program's clock: (the monotonic time to wake at, the serial number of the
+/// wait it was set for, which also keeps the order timers of the same time were set in, the
+/// task), the first to wake on top. A timer is live while its task is still in that wait (a
+/// `Sleep`, or any wait a deadline watches; `cancel.rs`); the others are dropped at the head
+/// or when the heap exceeds its limit.
+pub(super) struct Timers {
+    heap: BinaryHeap<Reverse<(u64, u64, TaskId)>>,
+    next_seq: u64,
+    limit: usize,
+}
+
+impl Default for Timers {
+    fn default() -> Self {
+        Self {
+            heap: BinaryHeap::new(),
+            next_seq: 0,
+            limit: MIN_TIMER_HEAP_LIMIT,
+        }
+    }
+}
+
+impl Timers {
+    /// A new serial number of a wait.
+    pub(super) fn next_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        seq
+    }
+
+    /// Sets a timer at `at` for the wait `seq` of the task `id`. When the heap exceeds its
+    /// limit, keeps only the timers `waits` reports as live. The new limit is twice the number
+    /// of timers left, with a minimum of `MIN_TIMER_HEAP_LIMIT`, so the cleanup cost is
+    /// amortized O(1) per push.
+    pub(super) fn push(
+        &mut self,
+        at: u64,
+        seq: u64,
+        id: TaskId,
+        waits: impl Fn(TaskId, u64) -> bool,
+    ) {
+        self.heap.push(Reverse((at, seq, id)));
+        if self.heap.len() > self.limit {
+            self.heap.retain(|&Reverse((_, seq, id))| waits(id, seq));
+            self.limit = MIN_TIMER_HEAP_LIMIT.max(self.heap.len().saturating_mul(2));
+        }
+    }
+
+    /// Whether no timer, live or not, is left.
+    pub(super) fn is_empty(&self) -> bool {
+        self.heap.is_empty()
+    }
+}
 
 /// Where the isolate's time comes from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -83,6 +148,24 @@ impl ClockLayer {
         }
     }
 
+    /// Whether moving the virtual clocks `nanos` on stays within their ranges.
+    fn can_advance(&self, nanos: i64) -> bool {
+        let mut c = *self;
+        c.advance(nanos) == CLOCK_OK
+    }
+
+    /// Moves the virtual clocks on until the monotonic one reads `at` (the wall clock moves as
+    /// far; it stops at the end of its range). Nothing happens if `at` is not ahead.
+    fn advance_to(&mut self, at: u64) {
+        if let ClockLayer::Virtual { wall, mono } = self
+            && at > *mono
+        {
+            let step = i64::try_from(at - *mono).unwrap_or(i64::MAX);
+            *wall = wall.saturating_add(step);
+            *mono = at;
+        }
+    }
+
     /// `ClockControl` (`I151`): what `kind` does with `value`, and its status.
     pub(super) fn control(
         &mut self,
@@ -130,33 +213,205 @@ impl ClockLayer {
 }
 
 impl Isolate {
-    /// `ClockSleep` (`I152`): waits `nanos` nanoseconds. On the virtual clock it does not wait and
-    /// moves both clocks on (the form for one task of "move on to the next timer when every task
-    /// waits for time"; M5c widens it); `rA :=` its status. On the real clock, standard output
-    /// is written out and the host's `Clock::sleep` waits; `rA := CLOCK_OK`. If writing out
-    /// standard output waits, the instruction at `pc` runs again once it is written.
-    pub(super) fn clock_sleep(&mut self, ra: usize, nanos: i64, pc: u32, next: u32) -> Step {
-        if let ClockLayer::Virtual { .. } = self.clock {
-            self.task.regs[ra] = self.clock.advance(nanos);
-            self.set_pc(next);
-            return Step::Continue;
+    #[cfg(test)]
+    pub(super) fn timer_heap_len(&self) -> usize {
+        self.sched.timers.heap.len()
+    }
+
+    /// `ClockControl` (`I151`): [`ClockLayer::control`]; moving the virtual clock on with
+    /// `Advance` wakes the timers it reaches (`docs/spec/tasks.md` 13). The running task goes on.
+    pub(super) fn clock_control(&mut self, kind: i64, value: i64) -> Result<i64, RtError> {
+        let status = self.clock.control(&mut self.host, kind, value)?;
+        if kind == CLOCK_ADVANCE && status == CLOCK_OK {
+            self.fire_timers();
         }
-        let Ok(nanos) = u64::try_from(nanos) else {
+        Ok(status)
+    }
+
+    /// `ClockSleep` (`I152`): the running task waits `nanos` nanoseconds on a timer of the
+    /// program's clock, and goes on at `next` with `rA :=` the status (`docs/spec/tasks.md` 3).
+    /// `Sleep(0)` waits as `TTask.Yield` does. On the real clock, standard output is written out
+    /// first (if that waits, the instruction at `pc` runs again once it is written). On the
+    /// virtual clock, a time past the clock's range does not wait (`CLOCK_OUT_OF_RANGE`), and in
+    /// a callback from an extension, where no task can wait, the clock moves on at once.
+    pub(super) fn clock_sleep(&mut self, ra: usize, nanos: i64, pc: u32, next: u32) -> Step {
+        let Ok(wait) = u64::try_from(nanos) else {
             self.task.regs[ra] = CLOCK_OUT_OF_RANGE;
             self.set_pc(next);
             return Step::Continue;
         };
-        match self.flush_out(pc) {
-            Step::Continue => {}
-            step => return step,
-        }
-        self.task.regs[ra] = CLOCK_OK;
-        let absent = self.host.absent.clock;
-        let Some(clock) = self.host.clock.as_mut() else {
-            return Step::Error(host_rt_error(&absent.error("the clock")));
+        let now = match self.clock {
+            ClockLayer::Virtual { mono, .. } => {
+                if !self.clock.can_advance(nanos) {
+                    self.task.regs[ra] = CLOCK_OUT_OF_RANGE;
+                    self.set_pc(next);
+                    return Step::Continue;
+                }
+                self.task.regs[ra] = CLOCK_OK;
+                if self.ext_depth() > 0 {
+                    self.clock.advance(nanos);
+                    self.fire_timers();
+                    self.set_pc(next);
+                    return Step::Continue;
+                }
+                mono
+            }
+            ClockLayer::Real => {
+                if self.ext_depth() > 0 {
+                    return Step::Error(rt(exc::INVALID_OPERATION, WAIT_IN_CALLBACK));
+                }
+                match self.flush_out(pc) {
+                    Step::Continue => {}
+                    step => return step,
+                }
+                let now = match host_mono(&mut self.host) {
+                    Ok(n) => n,
+                    Err(e) => return Step::Error(e),
+                };
+                self.task.regs[ra] = CLOCK_OK;
+                now
+            }
         };
-        let fut = clock.sleep(nanos);
-        self.await_host(fut, super::host::Deliver::Drop, next)
+        if wait == 0 {
+            return self.yield_task(next);
+        }
+        let deadline = match self.wait_check() {
+            Ok(d) => d,
+            Err(e) => return Step::Error(e),
+        };
+        let at = now.saturating_add(wait);
+        let id = self.sched.current;
+        let seq = self.sched.next_wait(id);
+        self.task.cold.resume_pc = Some(next);
+        self.sched.set_state(id, TaskState::Timer { seq });
+        self.sched.push_timer(at, seq, id);
+        self.watch_deadline(seq, deadline.filter(|d| *d < at));
+        Step::Waiting
+    }
+
+    /// The time of the first live timer, dropping the timers whose tasks no longer wait on them.
+    fn first_timer(&mut self) -> Option<u64> {
+        while let Some(&Reverse((at, seq, id))) = self.sched.timers.heap.peek() {
+            if self.sched.waits(id, seq) {
+                return Some(at);
+            }
+            self.sched.timers.heap.pop();
+        }
+        None
+    }
+
+    /// Whether a task waits on a timer.
+    pub(super) fn has_timers(&mut self) -> bool {
+        !self.sched.timers.is_empty() && self.first_timer().is_some()
+    }
+
+    /// The program's monotonic clock now (`None`: the host's cannot be read). The host's clock
+    /// is read once into `read` and taken from there after, so that one choice of the next task
+    /// reads it once whatever the scheduler does (a test clock moves at each read;
+    /// `docs/design/testing.md` 3.2).
+    pub(super) fn program_mono(&mut self, read: &mut Option<u64>) -> Option<u64> {
+        match self.clock {
+            ClockLayer::Virtual { mono, .. } => Some(mono),
+            ClockLayer::Real => {
+                if read.is_none() {
+                    *read = host_mono(&mut self.host).ok();
+                }
+                *read
+            }
+        }
+    }
+
+    /// Makes the tasks whose timers the program's clock has reached runnable: at the end of the
+    /// queue, in the order of their times (and of when they were set, for the same time).
+    pub(super) fn fire_timers(&mut self) {
+        self.fire_timers_read(&mut None);
+    }
+
+    /// [`Isolate::fire_timers`] with the host's clock read once into `read`
+    /// ([`Isolate::program_mono`]).
+    pub(super) fn fire_timers_read(&mut self, read: &mut Option<u64>) {
+        if self.sched.timers.is_empty() {
+            return;
+        }
+        let Some(now) = self.program_mono(read) else {
+            return;
+        };
+        while let Some(at) = self.first_timer()
+            && at <= now
+        {
+            let Some(Reverse((_, _, id))) = self.sched.timers.heap.pop() else {
+                break;
+            };
+            self.sched.make_ready(id);
+        }
+    }
+
+    /// No task can run and none waits for the host, but some wait on timers: on the virtual
+    /// clock, the clock moves on to the first timer and wakes every timer of that time
+    /// (`docs/spec/tasks.md` 13; returns `true`). On the real clock nothing moves (`false`): the
+    /// run waits for the runtime.
+    pub(super) fn advance_to_timer(&mut self) -> bool {
+        if self.clock == ClockLayer::Real {
+            return false;
+        }
+        let Some(at) = self.first_timer() else {
+            return false;
+        };
+        self.clock.advance_to(at);
+        self.fire_timers();
+        true
+    }
+
+    /// The time the runtime has to run the isolate again at, on the host's monotonic clock in
+    /// nanoseconds (`Clock::monotonic_nanos`; `docs/spec/tasks.md` 12.2): the first timer of the
+    /// program, unless the clock is virtual (its timers move on without waiting), or the time to
+    /// warn of a long call of the host at (`warn.rs`), whichever comes first. `None`: no time;
+    /// only a `Waker` wakes the isolate. A root that runs isolates in turns with itself also
+    /// counts their times (`local.rs`; the same monotonic clock).
+    pub fn next_timer(&mut self) -> Option<u64> {
+        let own = self.own_next_timer();
+        match (own, self.turns_next_timer()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// [`Isolate::next_timer`] of this isolate alone.
+    pub(super) fn own_next_timer(&mut self) -> Option<u64> {
+        let watch = self.sched.watch_due.filter(|_| self.sched.hosts > 0);
+        // The grace period of the tasks canceled at the end (`shutdown.rs`)
+        let watch = match (watch, self.sched.grace_due) {
+            (Some(w), Some(g)) => Some(w.min(g)),
+            (w, g) => w.or(g),
+        };
+        let timer = if self.clock != ClockLayer::Real || self.sched.timers.is_empty() {
+            None
+        } else {
+            self.first_timer()
+        };
+        match (timer, watch) {
+            (Some(t), Some(w)) => Some(t.min(w)),
+            (t, w) => t.or(w),
+        }
+    }
+
+    /// How long the runtime may wait before running the isolate again: the nanoseconds from the
+    /// host's monotonic clock now until [`Isolate::next_timer`] (0 if it has passed). `None`: no
+    /// time.
+    pub fn until_next_timer(&mut self) -> Option<u64> {
+        let at = self.next_timer()?;
+        let now = host_mono(&mut self.host).ok()?;
+        Some(at.saturating_sub(now))
+    }
+
+    /// Whether this isolate's own next time ([`Isolate::own_next_timer`]) has come. Without a
+    /// clock to tell, it has not: only a wake brings the isolate back (its times are read on the
+    /// clock, so one without a clock has none to wait for).
+    pub(super) fn own_timer_due(&mut self) -> bool {
+        let Some(at) = self.own_next_timer() else {
+            return false;
+        };
+        host_mono(&mut self.host).is_ok_and(|now| at <= now)
     }
 }
 

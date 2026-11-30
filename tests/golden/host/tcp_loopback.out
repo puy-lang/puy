@@ -1,0 +1,12 @@
+listening on [::]:49152
+local 127.0.0.1:49153 remote 127.0.0.1:49152
+server got: hello, 127.0.0.1:49152 from TTcpClient
+client got: echo: hello, 127.0.0.1:49152
+end again: 0
+local [::1]:49154 remote [::1]:49152
+server got: hello, [::1]:49152 from TTcpClient
+client got: echo: hello, [::1]:49152
+end again: 0
+accepted 127.0.0.1:49155 at 127.0.0.1:49152
+ab
+listening on 127.0.0.1:8080

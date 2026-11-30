@@ -3,6 +3,8 @@ error[E0700]: undeclared identifier `TList`
     |
  14 |   O := TList<Integer>.Create;
     |        ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `Max`
    --> generic_expr_type_args.pas:15:8

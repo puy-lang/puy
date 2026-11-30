@@ -24,49 +24,51 @@
   0007  StoreGlobalRef r1, g2
   0008  ReadLnEnd
   .line 15
-  0009  ReadWord     r2
-  000a  StrToF64IO   r13, r2
-  000b  StoreGlobal  r13, g3
-  000c  ReadWord     r3
-  000d  StrToIntIO   r14, r3, 4
-  000e  StoreGlobal  r14, g0
-  000f  ReadWord     r4
-  0010  StrToCurrIO  r15, r4
-  0011  StoreGlobal  r15, g4
+  0009  ReadBegin
+  000a  ReadWord     r2
+  000b  StrToF64IO   r13, r2
+  000c  StoreGlobal  r13, g3
+  000d  ReadWord     r3
+  000e  StrToIntIO   r14, r3, 4
+  000f  StoreGlobal  r14, g0
+  0010  ReadWord     r4
+  0011  StrToCurrIO  r15, r4
+  0012  StoreGlobal  r15, g4
+  0013  ReadEnd
   .line 16
-  0012  ReadLnBegin
-  0013  ReadLnEnd
+  0014  ReadLnBegin
+  0015  ReadLnEnd
   .line 17
-  0014  LoadConst    r5, k0
-  0015  LoadGlobal   r13, g0
-  0016  IntToStr     r6, r13
-  0017  ConcatStr    r5, r5, r6
-  0018  LoadConst    r7, k1
-  0019  ConcatStr    r5, r5, r7
-  001a  CallHost     r5, h0
+  0016  LoadConst    r5, k0
+  0017  LoadGlobal   r13, g0
+  0018  IntToStr     r6, r13
+  0019  ConcatStr    r5, r5, r6
+  001a  LoadConst    r7, k1
+  001b  ConcatStr    r5, r5, r7
+  001c  CallHost     r5, h0
   .line 18
-  001b  LoadGlobal   r13, g1
-  001c  StrFromChar  r8, r13
-  001d  LoadGlobal   r14, g3
-  001e  F64ToStr     r9, r14
-  001f  ConcatStr    r8, r8, r9
-  0020  LoadGlobal   r15, g4
-  0021  CurrToStr    r10, r15
-  0022  ConcatStr    r8, r8, r10
-  0023  CallHost     r8, h1
+  001d  LoadGlobal   r13, g1
+  001e  StrFromChar  r8, r13
+  001f  LoadGlobal   r14, g3
+  0020  F64ToStr     r9, r14
+  0021  ConcatStr    r8, r8, r9
+  0022  LoadGlobal   r15, g4
+  0023  CurrToStr    r10, r15
+  0024  ConcatStr    r8, r8, r10
+  0025  CallHost     r8, h1
   .line 19
-  0024  FlushOut
+  0026  FlushOut
   .line 21
-  0025  InEof        r13
-  0026  JmpIfTrue    r13, -> 0029
-  0027  InEoln       r13
-  0028  JmpIfFalse   r13, -> 002e
+  0027  InEof        r13
+  0028  JmpIfTrue    r13, -> 002b
+  0029  InEoln       r13
+  002a  JmpIfFalse   r13, -> 0030
   .line 22
-  0029  LoadGlobalRef r11, g2
-  002a  LoadConst    r12, k1
-  002b  ConcatStr    r11, r11, r12
-  002c  CallHost     r11, h1
-  002d  Release      r11
+  002b  LoadGlobalRef r11, g2
+  002c  LoadConst    r12, k1
+  002d  ConcatStr    r11, r11, r12
+  002e  CallHost     r11, h1
+  002f  Release      r11
   .line 23
-  002e  RetVoid
+  0030  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12

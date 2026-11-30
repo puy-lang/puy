@@ -1,0 +1,22 @@
+EArgumentException: TSignals.Watch: the set of signals is empty
+EArgumentException: TSignals.Watch: sigKill cannot be watched
+EArgumentException: TSignals.Watch: sigStop cannot be watched
+EArgumentException: TSignals.Watch: sigSegv cannot be watched
+EArgumentException: TSignals.Watch: sigBus cannot be watched
+EArgumentException: TSignals.Watch: sigFpe cannot be watched
+EArgumentException: TSignals.Watch: sigIll cannot be watched
+EArgumentException: TSignals.Watch: sigTrap cannot be watched
+EArgumentException: TSignals.Watch: sigAbrt cannot be watched
+EArgumentException: TSignals.Watch: sigPipe cannot be watched
+EArgumentException: TSignals.Watch: sigAlrm cannot be watched
+EArgumentException: TSignals.Watch: sigCont cannot be watched
+EArgumentException: TSignals.Watch: sigOther cannot be watched
+FALSE TRUE
+-1
+EInvalidOperation: the receive case was not chosen by the last TTask.Select
+1
+Receive: EInvalidOperation: the signal watcher is closed
+TryReceive: EInvalidOperation: the signal watcher is closed
+Receiving: EInvalidOperation: the signal watcher is closed
+0
+Value: EInvalidOperation: the signal watcher is closed

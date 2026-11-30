@@ -1,0 +1,16 @@
+running 1
+ECanceledError: the task was canceled
+stopped 1
+EBadItem: bad item 3 suppressed 0
+ran 1 2 3
+EArgumentException: first
+  suppressed EInvalidOperation: second, after the cancellation
+  at ParallelExceptions.Main.<anon3> (parallel_exceptions.pas:120)
+  --- isolate boundary ---
+  at ParallelExceptions.Main (parallel_exceptions.pas:107)
+  at ParallelExceptions.<main> (parallel_exceptions.pas:192)
+EArgumentException: only suppressed 0
+EArgumentNilException: TParallel.Map: the function is nil
+EArgumentNilException: TParallel.For: the procedure is nil
+EArgumentOutOfRangeException: TParallel.For: MaxIsolates -1 is negative
+EArgumentOutOfRangeException: TParallel.Map: ChunkSize -2 is negative

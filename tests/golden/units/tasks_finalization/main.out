@@ -1,0 +1,5 @@
+main
+started in initialization
+main ends
+canceled at the end of main
+finalization: cannot start a task during finalization

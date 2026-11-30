@@ -25,13 +25,16 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 
 > **Status: early development.** The current release covers the core of the language:
 > records and arrays, exceptions, units, classes and interfaces, anonymous methods,
-> operator overloading, generics and `System.Generics.Collections`, together with the
-> first part of the standard library: strings, files and streams, paths and OS basics,
-> regular expressions, math and dates, runtime type information (`TValue` and
-> `System.Rtti`) and the testing framework (`puy test`) (see [`examples/`](#example)).
-> Lightweight tasks and isolates, networking, JSON, HTTP, `puy build`, package
-> dependencies, the formatter and running in the browser are not implemented yet; using
-> a feature that is not implemented reports a "not supported yet" error (E3200).
+> operator overloading, generics and `System.Generics.Collections`, together with a
+> growing standard library: strings, files and streams, paths and OS basics, regular
+> expressions, math and dates, runtime type information (`TValue` and `System.Rtti`), the
+> testing framework (`puy test`), lightweight tasks with channels and deadlines, isolates
+> for using several cores, and (natively) TCP / UDP / Unix domain sockets, I/O
+> multiplexing, TLS, child processes and signals, a process supervisor, an HTTP/1.1 client
+> and a simple HTTP server (`puy serve`) (see [`examples/`](#example)).
+> JSON and other data formats, `puy build`, package dependencies, the formatter, networking
+> on WASI and running in the browser are not implemented yet; using a feature that is not
+> implemented reports a "not supported yet" error (E3200).
 
 ## Compatibility
 
@@ -116,6 +119,11 @@ More samples are in [`examples/`](examples/):
 | `reflection.pas` | `TValue`, `array of const`, published properties, attributes and method invocation with `System.Rtti` and `System.TypInfo` |
 | `memory_usage.pas` | Isolate and process memory usage, live heap blocks by type, `GetMemoryManagerState` and shutdown leak reporting |
 | `legacy_objects.pas` | The non-generic `System.Contnrs.TObjectList` with ownership and `Extract` |
+| `pipeline.pas` | Lightweight tasks: futures, a pipeline of buffered channels, a pool of workers in a task group, a failing child canceling its siblings, `TTask.Select` with a timer, `TTask.WithTimeout` |
+| `parallel.pas` | Isolates for several cores: `TIsolate.Run<T>` futures, `TParallel.Map`, a channel between isolates, `TShared<T>` |
+| `sockets.pas` | A line-based TCP key-value server with a task per connection and concurrent clients, UDP datagrams, waiting on several sockets with `TPoll` |
+| `http_service.pas` | A small HTTP service with `THttpServer` (routing on method and path, query parameters, bodies, cookies, redirects, status codes) called by `THTTPClient`, and a graceful `Shutdown` |
+| `processes.pas` | Child processes of Puy itself (`GetExecutablePath`): output and exit status, standard input, `ECommandFailed`, a pipe between two children, stopping a child, and a `TSupervisor` restarting a failing child |
 | `test_report/` | A package with a paired test unit, parameterized tests, exception checks and a committed output snapshot |
 
 Run the report and its tests from `examples/test_report/`:
@@ -149,6 +157,7 @@ The `puy` command:
 | `puy check <file\|->` | Type-check only; `--dump tokens\|cst\|hir\|ir\|bytecode` prints a compiler stage |
 | `puy fix <file>` | Apply the safe fixes suggested by diagnostics |
 | `puy test [paths...]` | Run the tests of the package, or of the test files given (`--filter`, `--junit`, `--update` and more) |
+| `puy serve [directory]` | Serve a directory over HTTP or HTTPS for development (`127.0.0.1:8000` by default; `--port`, `--bind`, `--no-listing`, `--tls-cert` / `--tls-key`) |
 | `puy explain <code>` | Explain an error code (explanations are not included in this release yet) |
 | `puy -e '<statements>'` | Run statements given on the command line |
 
@@ -164,6 +173,10 @@ cargo build -p puy --target wasm32-wasip2
 # Browser (build only for now)
 cargo build -p puy-core -p puy-runtime-web --target wasm32-unknown-unknown
 ```
+
+On WASI, sockets, TLS and child processes are not available yet (sockets are planned), and
+the native build for Windows on ARM64 has no TLS for now. `TCapabilities` in `Puy.Platform`
+tells a program what the host provides.
 
 ## Testing
 
@@ -191,8 +204,9 @@ crates/
   puy-cli/             The puy command (crate `puy`)
   puy-stdlib/          Pascal sources of the standard library units (embedded; no I/O)
   puy-stdlib-ext/      The Rust parts of the standard library, written as extensions (no I/O)
+  puy-tls-roots/       Metadata of the bundled TLS trust store (root fingerprints, blocklist)
   puy-testsuite/       Test runner for the cases under tests/ (not published)
-tests/                 Differential, lifetime, golden and CLI test cases
+tests/                 Differential, lifetime, golden, CLI and fuzzing test cases
 examples/              Sample programs
 ```
 

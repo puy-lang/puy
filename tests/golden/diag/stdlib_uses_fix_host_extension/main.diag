@@ -1,0 +1,9 @@
+error[E0700]: undeclared identifier `Add`
+  --> main.pas:4:9
+   |
+ 4 | WriteLn(Add(1, 2));
+   |         ^^^
+   |
+   = fix: add `uses TestExt`
+
+error: aborting due to 1 error

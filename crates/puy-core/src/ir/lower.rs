@@ -13,6 +13,7 @@
 //! owns its old value or is a zeroed call argument, and every instruction that writes a managed
 //! value there releases the old one (`docs/design/lifetime.md` 3.1, 3.5).
 
+mod frozen;
 mod tvalue;
 
 use super::*;
@@ -216,6 +217,7 @@ pub fn lower(
         hosts: ml.hosts,
         exts: ml.exts,
         ext_units,
+        raised: raised_classes(p),
         funcs,
         units,
         included: ml.included,
@@ -228,6 +230,17 @@ pub fn lower(
     // types they ask type information for (`docs/spec/rtti.md` 1.5)
     super::reach::drop_unreachable(&mut m, p);
     m
+}
+
+/// The exception classes of the standard library the VM raises (`bytecode::STDLIB_EXCEPTIONS`)
+/// that the program's units declare (`docs/spec/exceptions.md` 2.4).
+fn raised_classes(p: &Program) -> Vec<Ty> {
+    (0..p.types.defs.len() as u32)
+        .map(crate::sema::types::TypeId)
+        .filter(|&id| p.types.is_exception_class(id))
+        .map(Ty::Class)
+        .filter(|&t| crate::bytecode::STDLIB_EXCEPTIONS.contains(&p.types.full_name(t).as_str()))
+        .collect()
 }
 
 /// The extension units of the program (`docs/spec/extensions.md` 4), and the index among them of
@@ -437,6 +450,10 @@ struct FuncLower<'m, 'a> {
     /// in creation order: a statement lets go of the ones it created when it ends
     /// (`docs/design/lifetime.md` 3.4).
     owned: Vec<Reg>,
+    /// The `for..in` loops over a dynamic array in a frozen value, by the hidden variable of the
+    /// collection (which holds the frozen value): the registers keeping the cursor at the array's
+    /// slot for the whole loop (`docs/spec/isolates.md` 5.3).
+    frozen_loops: Vec<(VarId, Reg, Reg)>,
     line: u32,
     /// (`Break` target, `Continue` target, `cleanup.len()` at the loop) of the enclosing loops.
     loops: Vec<(BlockId, BlockId, usize)>,
@@ -491,6 +508,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             temps: Vec::new(),
             next_slot: 0,
             owned: Vec::new(),
+            frozen_loops: Vec::new(),
             line: 1,
             loops: Vec::new(),
             cleanup: Vec::new(),
@@ -1150,6 +1168,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     self.clear_value(t, r);
                 }
             }
+            // `docs/spec/isolates.md` 5.3: read slot by slot through the frozen value
+            _ if let Some(p) = frozen::frozen_path(value) => self.frozen_spread(&p, &dst),
             _ => self.read_field_with(value, |this, h, c| this.hop_spread(h, c, &dst)),
         }
     }
@@ -4033,6 +4053,13 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     return self.root_borrowed(&Place::Var(*v, e.span));
                 }
                 ExprKind::Global(g) => return self.root_borrowed(&Place::Global(*g)),
+                ExprKind::Field { .. } | ExprKind::Elem { .. }
+                    if frozen::frozen_path(e).is_some() =>
+                {
+                    let t = self.alloc(e.ty);
+                    self.read_field(e, t, true);
+                    return t;
+                }
                 ExprKind::Field { .. } | ExprKind::Elem { .. } | ExprKind::ObjField { .. }
                     if !self.is_flat(e.ty) =>
                 {
@@ -4059,6 +4086,12 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// Reads a field, element or instance's field expression into `dst` (counted when
     /// `counted`; a flat value always is).
     fn read_field(&mut self, e: &Expr, dst: Reg, counted: bool) {
+        // A path through a frozen value makes what it reads: callers that read without counting
+        // go to an owning temporary first (`borrowed_value`, `borrowed_into`)
+        if let Some(p) = frozen::frozen_path(e) {
+            debug_assert!(counted, "a frozen value's read is always counted");
+            return self.frozen_read(&p, e.ty, dst);
+        }
         match &e.kind {
             ExprKind::ObjField { base, slot, .. } if !self.is_flat(e.ty) => {
                 let b = self.borrowed_value(base);
@@ -4171,15 +4204,27 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
         let c = self.reg_of(f.coll_var);
         let i = self.reg_of(f.idx_var);
-        self.expr_into_var(coll, c);
+        let frozen = f
+            .coll_ty
+            .is_dyn_indexed()
+            .then(|| frozen::frozen_path(coll))
+            .flatten();
         let len = self.alloc_borrow(Ty::Int64);
-        let first = if f.coll_ty == Ty::String {
+        let first = if let Some(p) = &frozen {
+            // A dynamic array in a frozen value is read element by element, not copied: the
+            // hidden variable holds the frozen value
+            self.for_in_frozen(f, p, c, len);
+            0
+        } else if f.coll_ty == Ty::String {
+            self.expr_into_var(coll, c);
             self.op2(op::STR_LEN, len, c);
             1
         } else if f.coll_ty.is_dyn_indexed() {
+            self.expr_into_var(coll, c);
             self.op2(op::ARR_LEN, len, c);
             0
         } else {
+            self.expr_into_var(coll, c);
             let (_, lo, hi, _) = self
                 .program
                 .types
@@ -4425,7 +4470,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             Some(Conversion::CharToStr) => self.alloc_borrow(f.elem),
             _ => dst,
         };
-        if f.coll_ty.is_set() {
+        if let Some(&(_, pos, container)) =
+            self.frozen_loops.iter().find(|(v, _, _)| *v == f.coll_var)
+        {
+            self.frozen_loop_elem(f, pos, container, i, raw);
+        } else if f.coll_ty.is_set() {
             // The position is the element
             self.op2(op::MOVE, raw, i);
         } else if f.coll_ty == Ty::String {
@@ -5163,9 +5212,12 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// `Read` / `ReadLn` (`docs/spec/semantics.md` 6.2): each variable from the input line buffer
     /// (`docs/spec/bytecode.md` 2.17), then `ReadLn` drops the rest of the line.
     fn read(&mut self, targets: &[Place], newline: bool) {
-        if newline {
-            self.intrinsic(op::intr::READ_LN_BEGIN, &[]);
-        }
+        let (begin, end) = if newline {
+            (op::intr::READ_LN_BEGIN, op::intr::READ_LN_END)
+        } else {
+            (op::intr::READ_BEGIN, op::intr::READ_END)
+        };
+        self.intrinsic(begin, &[]);
         for (i, p) in targets.iter().enumerate() {
             let last = i + 1 == targets.len();
             // The indices of the target come first (the place to read into)
@@ -5218,9 +5270,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 None => self.store_place(p, v),
             }
         }
-        if newline {
-            self.intrinsic(op::intr::READ_LN_END, &[]);
-        }
+        self.intrinsic(end, &[]);
     }
 
     fn write(&mut self, args: &[WriteArg], newline: bool, err: bool) {
@@ -5597,6 +5647,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             ExprKind::IndexRange { first, last } => {
                 self.index_range(first.as_deref(), last.as_deref(), e.ty, dst)
+            }
+            ExprKind::Call { routine, args, .. }
+                if let Some(x) = self.shared_create_temp(*routine, args) =>
+            {
+                self.shared_create_record(x, e.ty, dst)
             }
             ExprKind::Call {
                 routine,
@@ -6299,7 +6354,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         match &e.kind {
             // A constant once the type is known: no instruction (`docs/spec/bytecode.md` 2.23)
             ExprKind::Builtin {
-                func: func @ (Builtin::IsPlainKey | Builtin::IsPlainOrder),
+                func: func @ (Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey),
                 args,
             } => {
                 if self.is_plain(*func, args[0].ty) == jump_if {
@@ -7503,7 +7558,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     fn fixed_cond(&self, e: &Expr) -> Option<bool> {
         match &e.kind {
             ExprKind::Builtin {
-                func: func @ (Builtin::IsPlainKey | Builtin::IsPlainOrder),
+                func: func @ (Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey),
                 args,
             } => Some(self.is_plain(*func, args[0].ty)),
             ExprKind::Unary {
@@ -7519,6 +7574,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     fn is_plain(&self, func: Builtin, ty: Ty) -> bool {
         match func {
             Builtin::IsPlainKey => self.is_plain_key(ty),
+            Builtin::IsFrozenKey => self.frozen_key(ty).is_some(),
             _ => self.sort_kind(ty).is_some(),
         }
     }
@@ -7597,7 +7653,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             e.kind,
             ExprKind::Field { .. } | ExprKind::Elem { .. } | ExprKind::ObjField { .. }
         );
-        if e.value.is_none() && field && !self.is_flat(e.ty) {
+        if e.value.is_none() && field && !self.is_flat(e.ty) && frozen::frozen_path(e).is_none() {
             self.read_field(e, dst, false);
         } else if !self.program.types.managed(e.ty) && !matches!(e.kind, ExprKind::Var(_)) {
             self.expr(e, dst);
@@ -7658,6 +7714,13 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                         dst,
                         [(ra, a.ty), (rb, b.ty)],
                     ),
+                    // The identity of the frozen value (`docs/spec/isolates.md` 5.1)
+                    KeyKind::Frozen => {
+                        let (x, y) = (self.alloc(Ty::Int64), self.alloc(Ty::Int64));
+                        self.intrinsic(op::intr::FROZEN_ID, &[x, ra]);
+                        self.intrinsic(op::intr::FROZEN_ID, &[y, rb]);
+                        self.op3(op::EQ_INT, dst, x, y);
+                    }
                     _ => self.op3(op::EQ_INT, dst, ra, rb),
                 }
             }
@@ -7722,6 +7785,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     KeyKind::Utf8 => self.intrinsic(op::intr::HASH_UTF8, &[dst, rx]),
                     KeyKind::BigSet => self.intrinsic(op::intr::HASH_SET_BIG, &[dst, rx]),
                     KeyKind::Callable => self.intrinsic(op::intr::CALLABLE_HASH, &[dst, rx]),
+                    KeyKind::Frozen => {
+                        let x = self.alloc(Ty::Int64);
+                        self.intrinsic(op::intr::FROZEN_ID, &[x, rx]);
+                        self.op2(op::HASH_INT, dst, x);
+                    }
                     _ => self.op2(op::HASH_INT, dst, rx),
                 }
             }
@@ -7761,6 +7829,19 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// A built-in function of result type `ty`.
     fn builtin(&mut self, func: Builtin, args: &[Expr], ty: Ty, dst: Reg) {
         match func {
+            Builtin::Length | Builtin::High if let Some(p) = frozen::frozen_path(&args[0]) => {
+                self.frozen_len(&p, func == Builtin::High, dst)
+            }
+            // `docs/spec/isolates.md` 5.2, 5.3
+            Builtin::SharedValue => {
+                let p = frozen::frozen_path_of_value(args, ty);
+                self.frozen_read(&p, ty, dst)
+            }
+            Builtin::SharedCreate => self.shared_create(&args[0], false, dst),
+            Builtin::FrozenId => {
+                let r = self.expr_any(&args[0]);
+                self.intrinsic(op::intr::FROZEN_ID, &[dst, r]);
+            }
             Builtin::Length | Builtin::High => {
                 // Read without counting: a counted copy held to the end of the statement would
                 // make `SetLength(A, Length(A) + 1)` copy the array (`docs/spec/types.md` 9.1)
@@ -7814,7 +7895,14 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             Builtin::HashFind => self.hash_find(args, dst),
             Builtin::HashLookup => self.hash_lookup(args, dst),
-            Builtin::IsPlainKey | Builtin::IsPlainOrder => {
+            Builtin::FrozenFind => self.frozen_find(args, dst),
+            Builtin::FrozenLookup => self.frozen_lookup(args, dst),
+            Builtin::FullTypeName => {
+                // A constant of the type (`X` is not evaluated)
+                let name = self.program.types.full_name(args[0].ty);
+                self.load_text(dst, &name);
+            }
+            Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey => {
                 // `docs/spec/bytecode.md` 2.22, 2.23: a constant of the type (`X` is not
                 // evaluated)
                 let plain = self.is_plain(func, args[0].ty);
@@ -7956,6 +8044,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     op::intr::MATH_F64X2
                 };
                 self.intrinsic(id, &regs);
+            }
+            Builtin::DisplayFloat => {
+                let x = self.expr_any(&args[0]);
+                self.intrinsic(op::intr::DISPLAY_FLOAT, &[dst, x]);
             }
             Builtin::HashCombine => {
                 let h = self.expr_any(&args[0]);
@@ -8101,6 +8193,155 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             Builtin::ClockSleep => {
                 let x = self.expr_any(&args[0]);
                 self.intrinsic(op::intr::CLOCK_SLEEP, &[dst, x]);
+            }
+            // `docs/spec/bytecode.md` 2.25
+            Builtin::WaitTokenWaitFor
+            | Builtin::ScopePush
+            | Builtin::TaskUnretrieved
+            | Builtin::IsolateUnretrieved
+            | Builtin::WaitTokenWaitLock => {
+                let x = self.expr_any(&args[0]);
+                let y = self.expr_any(&args[1]);
+                let id = match func {
+                    Builtin::ScopePush => op::intr::SCOPE_PUSH,
+                    Builtin::TaskUnretrieved => op::intr::TASK_UNRETRIEVED,
+                    Builtin::IsolateUnretrieved => op::intr::ISOLATE_UNRETRIEVED,
+                    Builtin::WaitTokenWaitLock => op::intr::WAIT_TOKEN_WAIT_LOCK,
+                    _ => op::intr::WAIT_TOKEN_WAIT_FOR,
+                };
+                self.intrinsic_pair(id, dst, [(x, args[0].ty), (y, args[1].ty)]);
+            }
+            // `docs/spec/bytecode.md` 2.26: the entry, the memory limit, and the kind of the
+            // entry's result (-1: a procedure)
+            Builtin::IsolateSpawn => {
+                let entry = self.alloc_arg(Some(args[0].ty));
+                let limit = self.alloc_arg(Some(Ty::Int64));
+                let trace = self.alloc_arg(Some(Ty::Boolean));
+                let name = self.alloc_arg(Some(Ty::String));
+                let kind = self.alloc_arg(Some(Ty::Int64));
+                self.borrowed_into(&args[0], entry);
+                self.borrowed_into(&args[1], limit);
+                self.borrowed_into(&args[2], trace);
+                self.borrowed_into(&args[3], name);
+                let result = self
+                    .program
+                    .types
+                    .proc_sig(args[0].ty)
+                    .and_then(|(_, _, ret)| ret);
+                let k = result.map_or(-1, |t| i64::from(self.program.types.slot_kind(t)));
+                self.load_int(kind, k);
+                self.intrinsic(
+                    op::intr::ISOLATE_SPAWN,
+                    &[dst, entry, limit, trace, name, kind],
+                );
+            }
+            // The body, and the kind of the value (the type of `X`, not evaluated)
+            Builtin::IsolateGetResult => {
+                let body = self.alloc_arg(Some(Ty::Frozen));
+                let kind = self.alloc_arg(Some(Ty::Int64));
+                self.borrowed_into(&args[0], body);
+                let k = i64::from(self.program.types.slot_kind(args[1].ty));
+                self.load_int(kind, k);
+                self.intrinsic(op::intr::ISOLATE_GET_RESULT, &[dst, body, kind]);
+            }
+            // The body, and the kind of the value (the type of `X`, not evaluated)
+            Builtin::ChannelTake => {
+                let body = self.alloc_arg(Some(Ty::Frozen));
+                let kind = self.alloc_arg(Some(Ty::Int64));
+                self.borrowed_into(&args[0], body);
+                let k = i64::from(self.program.types.slot_kind(args[1].ty));
+                self.load_int(kind, k);
+                self.intrinsic(op::intr::CHANNEL_TAKE, &[dst, body, kind]);
+            }
+            // The chunk's index and kind of value, and the batch (`X` only gives the type)
+            Builtin::PoolTake => {
+                let which = self.alloc_arg(Some(Ty::Integer));
+                let batch = self.alloc_arg(Some(Ty::Int64));
+                self.borrowed_into(&args[0], which);
+                self.borrowed_into(&args[1], batch);
+                self.intrinsic(op::intr::POOL_TAKE, &[dst, which, batch]);
+            }
+            Builtin::TaskSpawn
+            | Builtin::WaitTokenWaitTasks
+            | Builtin::WaitTokenSelect
+            | Builtin::LockOwner
+            | Builtin::ChannelOp
+            | Builtin::ChannelSend
+            | Builtin::PoolSubmit
+            | Builtin::PoolOp
+            | Builtin::PoolPut => {
+                // The arguments in the consecutive registers from `B`, read without counting
+                let regs: Vec<Reg> = args.iter().map(|e| self.alloc_arg(Some(e.ty))).collect();
+                for (e, r) in args.iter().zip(&regs) {
+                    self.borrowed_into(e, *r);
+                }
+                let id = match func {
+                    Builtin::TaskSpawn => op::intr::TASK_SPAWN,
+                    Builtin::WaitTokenSelect => op::intr::WAIT_TOKEN_SELECT,
+                    Builtin::LockOwner => op::intr::LOCK_OWNER,
+                    Builtin::ChannelOp => op::intr::CHANNEL_OP,
+                    Builtin::ChannelSend => op::intr::CHANNEL_SEND,
+                    Builtin::PoolSubmit => op::intr::POOL_SUBMIT,
+                    Builtin::PoolOp => op::intr::POOL_OP,
+                    Builtin::PoolPut => op::intr::POOL_PUT,
+                    _ => op::intr::WAIT_TOKEN_WAIT_TASKS,
+                };
+                let mut operands = vec![dst];
+                operands.extend(regs);
+                self.intrinsic(id, &operands);
+            }
+            Builtin::TaskCurrent
+            | Builtin::WaitTokenNew
+            | Builtin::TaskYield
+            | Builtin::ScopePop
+            | Builtin::TaskCheckCanceled
+            | Builtin::TaskDump
+            | Builtin::IsolateName => {
+                let id = match func {
+                    Builtin::TaskCurrent => op::intr::TASK_CURRENT,
+                    Builtin::WaitTokenNew => op::intr::WAIT_TOKEN_NEW,
+                    Builtin::ScopePop => op::intr::SCOPE_POP,
+                    Builtin::TaskCheckCanceled => op::intr::TASK_CHECK_CANCELED,
+                    Builtin::TaskDump => op::intr::TASK_DUMP,
+                    Builtin::IsolateName => op::intr::ISOLATE_NAME,
+                    _ => op::intr::TASK_YIELD,
+                };
+                self.intrinsic(id, &[dst]);
+            }
+            Builtin::WaitTokenWait
+            | Builtin::WaitTokenWake
+            | Builtin::SelectRandom
+            | Builtin::TaskAlive
+            | Builtin::TaskCancel
+            | Builtin::TaskStat
+            | Builtin::ScopeCancel
+            | Builtin::TaskRethrowTrace
+            | Builtin::IsolateAwait
+            | Builtin::PoolAwait
+            | Builtin::IsolateRethrowTrace
+            | Builtin::IsolateCancel
+            | Builtin::IsolateSetLimit
+            | Builtin::ProcessSetLimit
+            | Builtin::IsolateInfo => {
+                let x = self.expr_any(&args[0]);
+                let id = match func {
+                    Builtin::IsolateAwait => op::intr::ISOLATE_AWAIT,
+                    Builtin::PoolAwait => op::intr::POOL_AWAIT,
+                    Builtin::IsolateRethrowTrace => op::intr::ISOLATE_RETHROW_TRACE,
+                    Builtin::IsolateInfo => op::intr::ISOLATE_INFO,
+                    Builtin::IsolateCancel => op::intr::ISOLATE_CANCEL,
+                    Builtin::IsolateSetLimit => op::intr::ISOLATE_SET_LIMIT,
+                    Builtin::ProcessSetLimit => op::intr::PROCESS_SET_LIMIT,
+                    Builtin::WaitTokenWait => op::intr::WAIT_TOKEN_WAIT,
+                    Builtin::WaitTokenWake => op::intr::WAIT_TOKEN_WAKE,
+                    Builtin::SelectRandom => op::intr::SELECT_RANDOM,
+                    Builtin::TaskAlive => op::intr::TASK_ALIVE,
+                    Builtin::TaskCancel => op::intr::TASK_CANCEL,
+                    Builtin::TaskStat => op::intr::TASK_STAT,
+                    Builtin::ScopeCancel => op::intr::SCOPE_CANCEL,
+                    _ => op::intr::TASK_RETHROW_TRACE,
+                };
+                self.intrinsic(id, &[dst, x]);
             }
             // No value: `dst` is left as it is
             Builtin::AddSuppressed => {

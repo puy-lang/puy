@@ -1,0 +1,9 @@
+error[E0700]: undeclared identifier `TList`
+  --> stdlib_uses_fix_generic.pas:2:12
+   |
+ 2 | var Items: TList<Integer> := nil;
+   |            ^^^^^
+   |
+   = fix: add `uses System.Generics.Collections`
+
+error: aborting due to 1 error

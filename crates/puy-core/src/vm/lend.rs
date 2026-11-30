@@ -204,8 +204,8 @@ impl Isolate {
             ncontainers,
         };
         let Some(pty) = place else {
-            if let Some((_, l)) = self.heap.loan_after(r, i, after) {
-                let twice = l.depth == depth;
+            if let Some((j, l)) = self.heap.loan_after(r, i, after) {
+                let twice = j != heap::PARKED_LOAN && l.depth == depth;
                 return Err(self.heap.aliased_slot(r, i as i64, twice).into());
             }
             // The compiler made a record or static array container unique (`any_replace`
@@ -221,8 +221,8 @@ impl Isolate {
             )));
         }
         for k in i..i + width {
-            if let Some((_, l)) = self.heap.loan_after(r, k, after) {
-                let twice = l.depth == depth;
+            if let Some((j, l)) = self.heap.loan_after(r, k, after) {
+                let twice = j != heap::PARKED_LOAN && l.depth == depth;
                 return Err(self.heap.aliased_slot(r, k as i64, twice).into());
             }
         }
@@ -285,8 +285,8 @@ impl Isolate {
                     return Ok(((r, i), after));
                 }
                 // A slot on the way lent to this same call is passed twice
-                if let Some((_, l)) = self.heap.loan_after(r, i, after) {
-                    let twice = l.depth == depth;
+                if let Some((j, l)) = self.heap.loan_after(r, i, after) {
+                    let twice = j != heap::PARKED_LOAN && l.depth == depth;
                     return Err(self.heap.aliased_slot(r, i as i64, twice).into());
                 }
                 v = self.heap.any_slot(r, i)?;
@@ -430,7 +430,7 @@ impl Isolate {
     /// `raise`, returns the first `ERangeError` (or `EOutOfMemory`) of a location that could not
     /// be found again; otherwise (unwinding) those values are only let go.
     pub(super) fn give_back(&mut self, raise: bool) -> Result<Option<RtError>, BadRef> {
-        if !self.heap.lending() || self.give_back_fast() {
+        if !self.heap.lending_own() || self.give_back_fast() {
             return Ok(None);
         }
         let mut loans = std::mem::take(&mut self.loan_buf);

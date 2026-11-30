@@ -1,0 +1,9 @@
+Exited 0 sigHup 0
+exit code 0 TRUE
+exit code 1 FALSE
+exit code 2147483647 FALSE
+exit code 0x80000000 FALSE
+exit code 0xC000013A FALSE
+signal SIGKILL FALSE
+signal SIGTERM FALSE
+signal 34 FALSE

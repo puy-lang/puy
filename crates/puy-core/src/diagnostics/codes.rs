@@ -184,6 +184,12 @@ pub const CODES: &[CodeInfo] = &[
     e(786, 5),
     e(787, 5),
     e(788, 5),
+    e(790, 5),
+    e(791, 5),
+    e(792, 5),
+    e(793, 5),
+    e(794, 5),
+    e(795, 5),
     // 4.5 Control flow
     e(2000, 1),
     e(2001, 1),
@@ -223,6 +229,7 @@ pub const CODES: &[CodeInfo] = &[
     e(3020, 3),
     e(3021, 3),
     e(3022, 5),
+    e(3023, 5),
     // 4.8 Unsupported features and code generation limits
     e(3200, 1),
     e(3400, 1),
@@ -257,6 +264,13 @@ pub const CODES: &[CodeInfo] = &[
     w(25, 3, "unknown-attribute"),
     w(26, 3, "unneeded-reintroduce"),
     w(27, 5, "duplicate-test-case"),
+    w(28, 5, "non-transferable-exception"),
+    // Given by the VM while the program runs (`docs/spec/tasks.md` chapter 10)
+    w(29, 5, "long-host-operation"),
+    w(30, 5, "unretrieved-task-exception"),
+    w(31, 5, "isolate-still-running"),
+    w(32, 5, "unretrieved-isolate-exception"),
+    w(33, 5, "tls-verification-disabled"),
     // 4.9 Fatal errors
     f(1, 1),
     f(2, 1),

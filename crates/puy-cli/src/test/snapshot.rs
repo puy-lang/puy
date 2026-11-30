@@ -2,10 +2,9 @@
 //! which alone reads and writes their files. Each test's isolate gets a [`TestSnapshots`] as its
 //! `HostSet::test`; they share the [`Snapshots`] of the run.
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use puy_host::{HostError, HostErrorKind, TestRunner};
 
@@ -33,21 +32,23 @@ pub(super) struct SnapshotCounts {
     pub unused: usize,
 }
 
+pub(super) type SharedSnapshots = Arc<Mutex<Snapshots>>;
+
 impl Snapshots {
     /// `files`: the test files compiled, as (path from the working directory, path from the
     /// package root).
-    pub fn new(update: bool, files: &[(String, Option<String>)]) -> Rc<RefCell<Snapshots>> {
+    pub fn new(update: bool, files: &[(String, Option<String>)]) -> Self {
         let disk = files
             .iter()
             .map(|(path, rel)| (rel.clone().unwrap_or_else(|| path.clone()), path.clone()))
             .collect();
-        Rc::new(RefCell::new(Snapshots {
+        Self {
             update,
             disk,
             used: HashSet::new(),
             units: BTreeSet::new(),
             written: 0,
-        }))
+        }
     }
 
     /// The counts of an `--update` run: the snapshots written, and the snapshot files of the
@@ -96,7 +97,7 @@ impl Snapshots {
 
 /// The snapshots of one test.
 pub(super) struct TestSnapshots {
-    shared: Rc<RefCell<Snapshots>>,
+    shared: SharedSnapshots,
     /// The folder of the snapshots, from the working directory and as reported.
     dir: PathBuf,
     shown_dir: String,
@@ -113,7 +114,7 @@ impl TestSnapshots {
     /// The snapshots of the test `name` (`case`: its position among the `[TestCase]`s of its
     /// routine) of the unit `unit` whose file the module names `unit_path`.
     pub fn new(
-        shared: &Rc<RefCell<Snapshots>>,
+        shared: &SharedSnapshots,
         unit: &str,
         unit_path: &str,
         name: &str,
@@ -122,19 +123,19 @@ impl TestSnapshots {
         let file = file_name_of(unit_path);
         let stem = stem_of(file);
         let shown_dir = format!("{}{DIR}", &unit_path[..unit_path.len() - file.len()]);
-        let disk_unit = shared
-            .borrow()
-            .disk
-            .get(unit_path)
-            .cloned()
-            .unwrap_or_else(|| unit_path.to_string());
-        let dir = snapshot_dir(&disk_unit);
-        shared
-            .borrow_mut()
-            .units
-            .insert((dir.clone(), stem.to_string()));
+        let dir = {
+            let mut snapshots = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = snapshot_dir(
+                snapshots
+                    .disk
+                    .get(unit_path)
+                    .map_or(unit_path, String::as_str),
+            );
+            snapshots.units.insert((dir.clone(), stem.to_string()));
+            dir
+        };
         TestSnapshots {
-            shared: Rc::clone(shared),
+            shared: Arc::clone(shared),
             dir,
             shown_dir,
             base: format!("{stem}.{}", test_part(unit, name, case)),
@@ -210,8 +211,12 @@ impl TestRunner for TestSnapshots {
             )));
         }
         let actual = to_lf(actual);
-        let mut shared = self.shared.borrow_mut();
-        shared.used.insert(path.clone());
+        // File I/O can block. Hold the lock only to update the run's shared bookkeeping.
+        let update = {
+            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.used.insert(path.clone());
+            shared.update
+        };
         let stored = match std::fs::read(&path) {
             Ok(bytes) => Some(stored_value(&bytes, &shown)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -220,11 +225,14 @@ impl TestRunner for TestSnapshots {
         if stored.as_deref() == Some(actual.as_str()) {
             return Ok(None);
         }
-        if shared.update {
+        if update {
             std::fs::create_dir_all(&self.dir).map_err(|e| io_error(&e, "write", &shown))?;
             let text = format!("// {file}:{line}\n{actual}");
             std::fs::write(&path, text).map_err(|e| io_error(&e, "write", &shown))?;
-            shared.written += 1;
+            self.shared
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .written += 1;
             return Ok(None);
         }
         let what = format!("snapshot `{}{suffix}`", self.base);

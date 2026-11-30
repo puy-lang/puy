@@ -7,6 +7,21 @@ pub struct StackFrame {
     pub function: String,
     pub file: String,
     pub line: u32,
+    /// The line between the frames of a task and those of the place that waited for it
+    /// (`"task"`; `docs/spec/tasks.md` 4): not a frame, and not counted by the 32 frames rule.
+    pub boundary: Option<&'static str>,
+}
+
+impl StackFrame {
+    /// The boundary line of `kind` (`"task"`).
+    pub fn boundary(kind: &'static str) -> StackFrame {
+        StackFrame {
+            function: String::new(),
+            file: String::new(),
+            line: 0,
+            boundary: Some(kind),
+        }
+    }
 }
 
 /// A property of an exception class shown in the JSON report (`docs/spec/exceptions.md` 2, 7.1).
@@ -118,15 +133,7 @@ impl ExceptionReport {
     fn json_fields(&self, w: &mut JsonWriter) {
         w.field_string("class", &self.class);
         w.field_string("message", &self.message);
-        w.field_array("stack");
-        for f in &self.stack {
-            w.begin_object();
-            w.field_string("function", &f.function);
-            w.field_string("file", &f.file);
-            w.field_number("line", f.line);
-            w.end_object();
-        }
-        w.end_array().end_field();
+        stack_json(w, &self.stack);
         w.field_number("omitted", self.omitted);
         w.field_object("properties");
         for (k, v) in &self.properties {
@@ -169,15 +176,21 @@ impl ExceptionReport {
 /// The `  at …` lines of a stack trace, with the `  ... N more frames` line between the 16
 /// innermost and the 16 outermost when frames were omitted (`docs/spec/diagnostics.md` 8).
 pub fn trace_lines(stack: &[StackFrame], omitted: usize) -> Vec<String> {
-    let inner = if omitted > 0 { 16 } else { stack.len() };
     let mut lines = Vec::with_capacity(stack.len() + 1);
-    for (i, f) in stack.iter().enumerate() {
-        if omitted > 0 && i == inner {
+    // The frames before the omitted ones (a boundary line is not a frame)
+    let mut inner = if omitted > 0 { 16 } else { usize::MAX };
+    for f in stack {
+        if let Some(kind) = f.boundary {
+            lines.push(format!("  --- {kind} boundary ---"));
+            continue;
+        }
+        if inner == 0 {
             lines.push(format!(
                 "  ... {omitted} more frame{}",
                 if omitted == 1 { "" } else { "s" }
             ));
         }
+        inner = inner.wrapping_sub(1);
         lines.push(format!("  at {} ({}:{})", f.function, f.file, f.line));
     }
     lines
@@ -256,11 +269,13 @@ mod tests {
                     function: "Hello.Second".into(),
                     file: "src/Hello.pas".into(),
                     line: 9,
+                    boundary: None,
                 },
                 StackFrame {
                     function: "Hello.<main>".into(),
                     file: "src/Hello.pas".into(),
                     line: 14,
+                    boundary: None,
                 },
             ],
             omitted: 0,
@@ -279,11 +294,46 @@ mod tests {
         );
     }
 
+    // A task boundary is a line of its own in the text and an element `{"boundary": "task"}` in
+    // the JSON, and the 32 frames rule does not count it (docs/spec/tasks.md 4).
+    #[test]
+    fn task_boundary_in_text_and_json() {
+        let r = report(
+            "EConvertError",
+            "bad",
+            vec![
+                frame("Hello.Parse", 9),
+                StackFrame::boundary("task"),
+                frame("Hello.<main>", 18),
+            ],
+        );
+        assert_eq!(
+            r.render(),
+            "error: uncaught exception EConvertError: bad\n  at Hello.Parse (app.pas:9)\n  --- task boundary ---\n  at Hello.<main> (app.pas:18)\n"
+        );
+        assert!(
+            r.to_json().contains(
+                "\"stack\":[{\"function\":\"Hello.Parse\",\"file\":\"app.pas\",\"line\":9},{\"boundary\":\"task\"},{\"function\":\"Hello.<main>\""
+            ),
+            "{}",
+            r.to_json()
+        );
+        // 16 frames before the gap, the boundary among them not counted
+        let mut stack: Vec<StackFrame> = (0..5).map(|i| frame("T", i)).collect();
+        stack.push(StackFrame::boundary("task"));
+        stack.extend((5..32).map(|i| frame("W", i)));
+        let lines = trace_lines(&stack, 7);
+        assert_eq!(lines[5], "  --- task boundary ---");
+        assert_eq!(lines[17], "  ... 7 more frames");
+        assert_eq!(lines[18], "  at W (app.pas:16)");
+    }
+
     fn frame(function: &str, line: u32) -> StackFrame {
         StackFrame {
             function: function.into(),
             file: "app.pas".into(),
             line,
+            boundary: None,
         }
     }
 
@@ -333,4 +383,307 @@ mod tests {
             "{\"schema\":\"puy.exception/1\",\"class\":\"EIOError\",\"message\":\"connection reset\",\"stack\":[{\"function\":\"App.Close\",\"file\":\"app.pas\",\"line\":20}],\"omitted\":0,\"properties\":{\"ErrorCode\":2},\"suppressed\":[{\"class\":\"EParseError\",\"message\":\"bad input\",\"stack\":[{\"function\":\"App.Parse\",\"file\":\"app.pas\",\"line\":9}],\"omitted\":0,\"properties\":{},\"suppressed\":[],\"inner\":null}],\"inner\":{\"class\":\"EConvertError\",\"message\":\"line one\\nline two\",\"stack\":[{\"function\":\"App.ReadPort\",\"file\":\"app.pas\",\"line\":4}],\"omitted\":0,\"properties\":{},\"suppressed\":[],\"inner\":null}}"
         );
     }
+}
+
+/// A warning the VM gives while the program runs (`docs/spec/tasks.md` chapter 10): written to
+/// standard error as it happens, as text or as one line of JSON (`puy.runtime-warning/1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeWarning {
+    /// `W0029`.
+    pub code: &'static str,
+    /// `long-host-operation`.
+    pub name: &'static str,
+    pub message: String,
+    /// The fields the warning adds to its JSON, after `message` (`stack` and `omitted` follow
+    /// them).
+    pub fields: Vec<(&'static str, WarningField)>,
+    /// Innermost first, as an exception's.
+    pub stack: Vec<StackFrame>,
+    pub omitted: usize,
+    /// The exception the warning is about (W0030): shown in place of `stack` and `omitted`.
+    pub exception: Option<Box<ExceptionReport>>,
+    /// Where the task or the isolate the warning is about was started (W0030, W0031, W0032),
+    /// innermost first: shown after the exception, or in place of the stack. A frame without a
+    /// file (`file` empty) is a function alone (a release build).
+    pub started: Vec<StackFrame>,
+    /// What [`RuntimeWarning::started`] is the start of (`task`, `isolate`); `None`: the
+    /// warning shows its stack instead (W0029).
+    pub started_by: Option<&'static str>,
+}
+
+/// The value of a field of a [`RuntimeWarning`]'s JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WarningField {
+    Str(Option<String>),
+    Int(u64),
+}
+
+impl RuntimeWarning {
+    /// Text: `warning[code]: message` and the stack trace (including the trailing newline).
+    pub fn render(&self) -> String {
+        let mut out = format!("warning[{}]: {}\n", self.code, self.message);
+        if let Some(e) = &self.exception {
+            e.render_body(&mut out, "");
+        }
+        let Some(by) = self.started_by else {
+            for line in trace_lines(&self.stack, self.omitted) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            return out;
+        };
+        out.push_str(&format!("  {by} started at:\n"));
+        for f in &self.started {
+            if f.file.is_empty() {
+                out.push_str(&format!("  at {}\n", f.function));
+            } else {
+                out.push_str(&format!("  at {} ({}:{})\n", f.function, f.file, f.line));
+            }
+        }
+        out
+    }
+
+    /// JSON (`puy.runtime-warning/1`; one line, no trailing newline).
+    pub fn to_json(&self) -> String {
+        let mut w = JsonWriter::new();
+        w.begin_object();
+        w.field_string("schema", "puy.runtime-warning/1");
+        w.field_string("code", self.code);
+        w.field_string("name", self.name);
+        w.field_string("message", &self.message);
+        for (k, v) in &self.fields {
+            match v {
+                WarningField::Str(Some(s)) => w.field_string(k, s),
+                WarningField::Str(None) => w.field_null(k),
+                WarningField::Int(n) => w.field_number(k, n),
+            };
+        }
+        if let Some(e) = &self.exception {
+            w.field_object("exception");
+            e.json_fields(&mut w);
+            w.end_object().end_field();
+        }
+        if self.started_by.is_some() {
+            started_json(&mut w, &self.started);
+        } else {
+            stack_json(&mut w, &self.stack);
+            w.field_number("omitted", self.omitted);
+        }
+        w.end_object();
+        w.finish()
+    }
+}
+
+/// The tasks that did not finish within the grace period after the program ended
+/// (`docs/spec/tasks.md` 8.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShutdownReport {
+    /// The grace period in milliseconds.
+    pub grace_ms: u64,
+    pub tasks: Vec<TaskReport>,
+    /// The isolates that had not ended (`docs/spec/isolates.md` 13.6), in the order of their
+    /// numbers.
+    pub isolates: Vec<IsolateReport>,
+}
+
+/// An isolate that did not end within the grace period (`docs/spec/isolates.md` 13.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsolateReport {
+    /// Its number (`docs/spec/isolates.md` 12.7).
+    pub isolate: u64,
+    /// Its name, if it has one.
+    pub name: Option<String>,
+    /// Where it was started, innermost first (a frame without a file: a release build).
+    pub started: Vec<StackFrame>,
+    /// Its tasks as it last wrote them after it was canceled (`None`: it never did).
+    pub tasks: Option<Vec<TaskReport>>,
+}
+
+/// `isolate 2`, or `` isolate 2 (`worker`) `` with a name (`docs/spec/isolates.md` 12.7).
+pub(super) fn isolate_text(number: u64, name: Option<&str>) -> String {
+    match name {
+        Some(n) => format!("isolate {number} (`{n}`)"),
+        None => format!("isolate {number}"),
+    }
+}
+
+/// `n things` / `1 thing`.
+fn count_text(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The `started` field of a report: each frame, a frame of a release build without its file
+/// and line.
+fn started_json(w: &mut JsonWriter, started: &[StackFrame]) {
+    w.field_array("started");
+    for f in started {
+        w.begin_object();
+        w.field_string("function", &f.function);
+        if f.file.is_empty() {
+            w.field_null("file");
+            w.field_null("line");
+        } else {
+            w.field_string("file", &f.file);
+            w.field_number("line", f.line);
+        }
+        w.end_object();
+    }
+    w.end_array().end_field();
+}
+
+/// One task of a report (`puy.shutdown/1`).
+fn task_json(w: &mut JsonWriter, t: &TaskReport) {
+    w.begin_object();
+    w.field_number("task", t.task);
+    w.field_string("state", t.state);
+    match &t.operation {
+        Some(op) => w.field_string("operation", op),
+        None => w.field_null("operation"),
+    };
+    stack_json(w, &t.stack);
+    w.field_number("omitted", t.omitted);
+    w.end_object();
+}
+
+/// A task and what it does (`docs/spec/tasks.md` 9.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskReport {
+    /// The task's number (in the order the tasks started; the program task is 0).
+    pub task: u64,
+    /// `running`, or what it waits for (`Sleep`, `Future`, `Group`, `Host`, …).
+    pub state: &'static str,
+    /// The host's operation it waits for (`Host`).
+    pub operation: Option<String>,
+    /// Innermost first, as an exception's.
+    pub stack: Vec<StackFrame>,
+    pub omitted: usize,
+}
+
+impl TaskReport {
+    /// `task 3 waiting in Sleep` and the stack trace, each line after `indent` (including the
+    /// trailing newline).
+    pub fn render(&self, indent: &str) -> String {
+        let mut out = format!("{indent}task {}", self.task);
+        match (self.state, &self.operation) {
+            ("running", _) => out.push_str(" running"),
+            (s, Some(op)) => out.push_str(&format!(" waiting in {s} `{op}`")),
+            (s, None) => out.push_str(&format!(" waiting in {s}")),
+        }
+        out.push('\n');
+        for line in trace_lines(&self.stack, self.omitted) {
+            out.push_str(indent);
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// A period as the reports write it: whole seconds, or milliseconds below a second.
+pub(super) fn period_text(ms: u64) -> String {
+    if ms >= 1000 {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{ms} ms")
+    }
+}
+
+impl ShutdownReport {
+    /// Text (including the trailing newline).
+    pub fn render(&self) -> String {
+        let (n, m) = (self.tasks.len(), self.isolates.len());
+        let what = match (n, m) {
+            (_, 0) => count_text(n, "task"),
+            (0, _) => count_text(m, "isolate"),
+            _ => format!("{} and {}", count_text(n, "task"), count_text(m, "isolate")),
+        };
+        let mut out = format!(
+            "error: {what} did not finish within the {} grace period\n",
+            period_text(self.grace_ms)
+        );
+        for t in &self.tasks {
+            out.push_str(&t.render("  "));
+        }
+        for i in &self.isolates {
+            out.push_str("  ");
+            out.push_str(&isolate_text(i.isolate, i.name.as_deref()));
+            match i.started.first() {
+                Some(f) if f.file.is_empty() => {
+                    out.push_str(&format!(" started at {}", f.function))
+                }
+                Some(f) => out.push_str(&format!(
+                    " started at {} ({}:{})",
+                    f.function, f.file, f.line
+                )),
+                None => {}
+            }
+            out.push('\n');
+            match &i.tasks {
+                Some(tasks) => {
+                    for t in tasks {
+                        out.push_str(&t.render("    "));
+                    }
+                }
+                None => out.push_str("    (no state reported)\n"),
+            }
+        }
+        out
+    }
+
+    /// JSON (`puy.shutdown/1`; one line, no trailing newline).
+    pub fn to_json(&self) -> String {
+        let mut w = JsonWriter::new();
+        w.begin_object();
+        w.field_string("schema", "puy.shutdown/1");
+        w.field_number("grace_ms", self.grace_ms);
+        w.field_array("tasks");
+        for t in &self.tasks {
+            task_json(&mut w, t);
+        }
+        w.end_array().end_field();
+        w.field_array("isolates");
+        for i in &self.isolates {
+            w.begin_object();
+            w.field_number("isolate", i.isolate);
+            match &i.name {
+                Some(n) => w.field_string("name", n),
+                None => w.field_null("name"),
+            };
+            started_json(&mut w, &i.started);
+            match &i.tasks {
+                Some(tasks) => {
+                    w.field_array("tasks");
+                    for t in tasks {
+                        task_json(&mut w, t);
+                    }
+                    w.end_array().end_field();
+                }
+                None => {
+                    w.field_null("tasks");
+                }
+            }
+            w.end_object();
+        }
+        w.end_array().end_field();
+        w.end_object();
+        w.finish()
+    }
+}
+
+/// The `stack` field of a report: its frames, a boundary as `{"boundary": kind}`.
+fn stack_json(w: &mut JsonWriter, stack: &[StackFrame]) {
+    w.field_array("stack");
+    for f in stack {
+        w.begin_object();
+        if let Some(kind) = f.boundary {
+            w.field_string("boundary", kind);
+            w.end_object();
+            continue;
+        }
+        w.field_string("function", &f.function);
+        w.field_string("file", &f.file);
+        w.field_number("line", f.line);
+        w.end_object();
+    }
+    w.end_array().end_field();
 }

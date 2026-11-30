@@ -1,0 +1,5 @@
+read: array element 1 is passed to a var parameter of a call in progress
+write: array element 1 is passed to a var parameter of a call in progress
+lend: array element 1 is passed to a var parameter of a call in progress
+other element: 1
+after: 42

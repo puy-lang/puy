@@ -1,0 +1,31 @@
+length 6
+length 3
+length 10
+length 20
+length 30
+capacity 4, closed TRUE
+pong 2
+pong 4
+pong 6
+pong closed TRUE TRUE
+closed channel: 1 2 EChannelClosed
+EChannelClosed: the channel is closed
+try send full: FALSE
+try receive: TRUE 5
+try receive empty: FALSE 0
+try send: TRUE then 7
+EChannelClosed: the channel is closed
+exception EArgumentException: sent as a value
+points (1, 2, first) (3, 2, second) 
+reply from isolate 6
+from the result: 7 8, capacity 2
+the waiting task got 42
+select chose 1: 10
+try select: -1
+local received 5
+select chose 1
+select chose 1: 20
+select chose 1 closed
+EOutOfMemory, then 2000000
+back 2
+EDeadlockError: all tasks in the isolate are waiting for each other

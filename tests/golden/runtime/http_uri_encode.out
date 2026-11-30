@@ -1,0 +1,12 @@
+A-z_9.~%20%2F%3F%2B%25%20caf%C3%A9%20%E7%8C%AB%20%F0%9F%98%80
+a+b%2Bc
+a+b+c d
+a b+c d
+café 猫 😀
+café/猫
+��(
+[] []
+EArgumentException: `%zz` is not a valid percent-encoding
+EArgumentException: `%` is not a valid percent-encoding
+EArgumentException: `%a` is not a valid percent-encoding
+EArgumentException: `%xy` is not a valid percent-encoding

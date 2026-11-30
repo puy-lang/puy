@@ -1,0 +1,32 @@
+-- in a row
+#1 /a
+#1 /b
+#1 /c body=body
+-- Connection: close
+#1 /close
+#2 /after-close
+-- a response left unread
+#3 /after-unread
+#4 /after-closed
+-- six at once, four kept
+#4 /many0
+#5 /many1
+#6 /many2
+#7 /many3
+#8 /many4
+#9 /many5
+#7 /again0
+#6 /again1
+#5 /again2
+#4 /again3
+#10 /again4
+-- idle for 90 seconds, then for longer
+#4 /after-90s
+#11 /after-90.001s
+-- the server closed an idle connection
+#1 /first
+#2 /get-again
+#3 /delete-again
+#4 /put-again body=sent twice
+EHttpProtocolError: the server closed the connection before sending a response
+#5 /post-new body=body

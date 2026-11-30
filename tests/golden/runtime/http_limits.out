@@ -1,0 +1,22 @@
+start line: ok
+header line: ok
+header bytes: ok
+header count: ok
+chunk size line: ok
+fixed body: ok
+chunked body: ok
+close body: ok
+trailer count: ok
+start line: head: EHttpProtocolError 414 the HTTP request line is longer than 13 bytes
+header line: head: EHttpProtocolError 431 an HTTP header line is longer than 6 bytes
+header bytes: head: EHttpProtocolError 431 the HTTP message head is larger than 26 bytes
+header count: head: EHttpProtocolError 431 the HTTP message has more than 1 headers
+chunk size line: read: EHttpProtocolError 400 an HTTP chunk size line is longer than 2 bytes
+fixed body: open: EHttpProtocolError 413 the HTTP message body is larger than 2 bytes
+chunked body: read: EHttpProtocolError 413 the HTTP message body is larger than 2 bytes
+close body: read: EHttpProtocolError 413 the HTTP message body is larger than 2 bytes
+trailer count: read: EHttpProtocolError 431 the HTTP message has more than 2 headers
+trailer bytes and line: ok
+trailer bytes: read: EHttpProtocolError 431 the HTTP message head is larger than 79 bytes
+trailer line before total: read: EHttpProtocolError 431 an HTTP header line is longer than 75 bytes
+line before total: head: EHttpProtocolError 414 the HTTP request line is longer than 13 bytes

@@ -1,0 +1,13 @@
+runtime: IOCP
+backend: Select
+TPoll.Create: the Poll backend is not available on this OS
+idle:
+connecting: 1r
+no data:
+data: 2r
+read: 5
+drained:
+datagram: 3r
+select on Windows supports only sockets
+closed while waiting: 2r
+count: 0

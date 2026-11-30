@@ -1,0 +1,12 @@
+CertificateExpired: TLS handshake with localhost failed: the certificate has expired
+ekOther
+the stream is broken: an operation on it was abandoned
+CertificateNotYetValid: TLS handshake with localhost failed: the certificate is not valid yet
+ekOther
+the stream is broken: an operation on it was abandoned
+NameMismatch: TLS handshake with localhost failed: the certificate is not valid for localhost
+ekOther
+the stream is broken: an operation on it was abandoned
+UnknownIssuer: TLS handshake with localhost failed: the certificate was issued by an unknown authority
+ekOther
+the stream is broken: an operation on it was abandoned

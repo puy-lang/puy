@@ -1,0 +1,20 @@
+4 3
+3 TRUE FALSE
+four = 4
+FALSE 0
+EKeyNotFound: key not found in `TFrozenDictionary<string,Integer>`
+one => 1
+three => 3
+four => 4
+one,three,four 3 4
+3 one=1
+0 FALSE 0 0
+key not found in `TFrozenDictionary<string,Integer>`
+0
+b,a 1
+EListError: duplicate key in `TFrozenDictionary<string,Integer>`
+2
+ann ann! 40 FALSE
+42 1 FALSE
+42
+EAccessViolation: access to a nil reference

@@ -1,0 +1,11 @@
+deadline: caller ETimeoutError
+  task 0: ETimeoutError
+deadline: ETimeoutError
+  task 1: ECanceledError
+  task 2: ECanceledError
+  caller: ECanceledError
+canceled
+  dropped task 3: ECanceledError
+detached: caller ETimeoutError
+  detached task 4 done
+main ends

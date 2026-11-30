@@ -1,0 +1,12 @@
+1 200 [] 0
+1 100 [Continue] TRUE
+1 200 [] TRUE
+[]
+1 204 [] TRUE
+1 304 [Cached] TRUE
+[]
+1 200 [Tunnel] TRUE
+[]
+0 200 [café] FALSE
+[EOF body]
+TRUE

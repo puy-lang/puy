@@ -11,8 +11,12 @@
 //! writes a name the part declares; the table lists those names and the names of other parts
 //! each part writes.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+#[path = "src/scan.rs"]
+mod scan;
 
 /// A piece of the source of a unit: the bytes `start..end` of a file, of the part `part` (an
 /// included file) or of the unit's own file (`None`).
@@ -44,6 +48,7 @@ struct Unit {
     /// Empty when the unit includes no file (its source is the whole of its own file).
     pieces: Vec<Piece>,
     parts: Vec<Part>,
+    exports: BTreeSet<String>,
 }
 
 fn main() {
@@ -136,6 +141,7 @@ fn main() {
         writeln!(out, "        ],\n    }},").unwrap();
     }
     out.push_str("];\n");
+    write_public_exports(&mut out, &units);
     out.push_str(&unavailable_table(&dir, &units));
     out.push_str(
         "/// The members the part of `System` written in Pascal declares in each helper, with the\n\
@@ -178,7 +184,7 @@ fn main() {
                     .into_iter()
                     .map(|(h, _)| h.to_ascii_lowercase())
                     .collect();
-                let names = top_level_names(&text, false);
+                let names = top_level_names(text.lines(), NamesIn::InterfacePart);
                 for n in &names.keys {
                     if !n.ends_with('<') && !helpers.contains(n) {
                         writeln!(out, "    ({n:?}, {k}),").unwrap();
@@ -197,6 +203,24 @@ fn main() {
     out.push_str("];\n");
     let target = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("units.rs");
     std::fs::write(target, out).expect("cannot write the table of units");
+}
+
+fn write_public_exports(out: &mut String, units: &[Unit]) {
+    let mut by_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for unit in units {
+        for name in &unit.exports {
+            by_name.entry(name).or_default().push(&unit.name);
+        }
+    }
+    out.push_str(
+        "/// Lowercase names declared in unit interfaces, with their units, sorted by name.\n\
+         /// A key ending in `<` names a declaration that accepts type arguments.\n\
+         pub const PUBLIC_EXPORTS: &[(&str, &[&str])] = &[\n",
+    );
+    for (name, units) in by_name {
+        writeln!(out, "    ({name:?}, &{units:?}),").unwrap();
+    }
+    out.push_str("];\n");
 }
 
 /// The extension of a unit's list of names not provided (`docs/spec/stdlib/README.md`).
@@ -297,6 +321,12 @@ fn read(dir: &Path, rel: &str) -> String {
 fn read_unit(dir: &Path, name: &str, included: &mut Vec<String>) -> Unit {
     let own = format!("{name}.pas");
     let text = read(dir, &own);
+    let interface = text
+        .lines()
+        .skip_while(|line| !line.trim().eq_ignore_ascii_case("interface"))
+        .skip(1)
+        .take_while(|line| !line.trim().eq_ignore_ascii_case("implementation"));
+    let mut exports = public_names(interface).collect::<BTreeSet<_>>();
     let mut files = vec![own.clone()];
     let mut pieces: Vec<Piece> = Vec::new();
     let mut parts: Vec<Part> = Vec::new();
@@ -316,6 +346,14 @@ fn read_unit(dir: &Path, name: &str, included: &mut Vec<String>) -> Unit {
                 body.lines().all(|l| include_arg(l).is_none()),
                 "units/{path}: an included file cannot include another"
             );
+            // The units a part uses are in the `uses` of the unit's own file, which is always read
+            // (docs/spec/collections.md 1.2)
+            if let Some(line) = scan::uses_line(&body) {
+                panic!(
+                    "units/{path}:{line}: an included file cannot have a `uses` clause; \
+                     write it in units/{own}"
+                );
+            }
             if from < at {
                 pieces.push(Piece {
                     file: 0,
@@ -340,10 +378,18 @@ fn read_unit(dir: &Path, name: &str, included: &mut Vec<String>) -> Unit {
                 }
             };
             parts[k].files.push(file);
-            for n in top_level_names(&body, section == "Implementation").keys {
+            let scope = if section == "Implementation" {
+                NamesIn::ImplementationPart
+            } else {
+                NamesIn::InterfacePart
+            };
+            for n in top_level_names(body.lines(), scope).keys {
                 if !parts[k].names.contains(&n) {
                     parts[k].names.push(n);
                 }
+            }
+            if section == "Interface" {
+                exports.extend(public_names(body.lines()));
             }
             pieces.push(Piece {
                 file,
@@ -371,6 +417,7 @@ fn read_unit(dir: &Path, name: &str, included: &mut Vec<String>) -> Unit {
         files,
         pieces,
         parts,
+        exports,
     }
 }
 
@@ -433,51 +480,14 @@ fn find_refs(dir: &Path, units: &mut [Unit]) {
 /// program in the same way.
 fn identifiers(text: &str, out: &mut std::collections::HashSet<String>) {
     let b = text.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if c == b'/' && b.get(i + 1) == Some(&b'/') {
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
-            }
-        } else if c == b'{' {
-            while i < b.len() && b[i] != b'}' {
-                i += 1;
-            }
-            i += 1;
-        } else if c == b'(' && b.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b')') {
-                i += 1;
-            }
-            i += 2;
-        } else if c == b'\'' {
-            i += 1;
-            while i < b.len() && b[i] != b'\'' {
-                i += 1;
-            }
-            i += 1;
-        } else if c.is_ascii_alphabetic() || c == b'_' {
-            let start = i;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
-                i += 1;
-            }
-            let mut lower = text[start..i].to_ascii_lowercase();
-            let j = skip_trivia(b, i);
-            // `Name<` that is not `Name <=` or `Name <>`: a generic name with its type arguments
-            if b.get(j) == Some(&b'<') && !matches!(b.get(j + 1), Some(b'=' | b'>')) {
-                lower.push('<');
-            }
-            out.insert(lower);
-        } else if c.is_ascii_digit() || c == b'$' || c == b'#' {
-            // A number (`$FF`, `1e5`) or a character (`#$0A`): not an identifier
-            i += 1;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'$') {
-                i += 1;
-            }
-        } else {
-            i += 1;
+    for (at, word) in scan::identifiers(text) {
+        let mut lower = word.to_ascii_lowercase();
+        let j = skip_trivia(b, at + word.len());
+        // `Name<` that is not `Name <=` or `Name <>`: a generic name with its type arguments
+        if b.get(j) == Some(&b'<') && !matches!(b.get(j + 1), Some(b'=' | b'>')) {
+            lower.push('<');
         }
+        out.insert(lower);
     }
 }
 
@@ -513,6 +523,19 @@ struct TopLevelNames {
     non_generic_types: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamesIn {
+    PublicInterface,
+    InterfacePart,
+    ImplementationPart,
+}
+
+fn public_names<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = String> {
+    top_level_names(lines, NamesIn::PublicInterface)
+        .keys
+        .into_iter()
+}
+
 /// The names declared at the top level of an included file, as the keys a use of them is written
 /// with ([`identifiers`]): the types, constants and variables of its `type` / `const` / `var`
 /// sections, the values of its enumerated types and its routines that are not methods. A name is
@@ -522,9 +545,10 @@ struct TopLevelNames {
 /// units are written so that this can be read line by line: a section keyword and a routine
 /// heading start at the first column, a name of a section is indented by 2 spaces, and in the
 /// `implementation` section the body of a routine ends at a line that starts with `end;`.
-/// `puy-core` checks the keys against its parser. The non-generic type names are also collected
-/// for lookup in a type position in the Pascal part of `System`.
-fn top_level_names(text: &str, implementation: bool) -> TopLevelNames {
+/// `puy-core` checks the keys against its parser. The public interface index omits scoped enum
+/// values. Its `<` keys denote generic declarations; generic types have only that key. The
+/// non-generic type names are also collected for lookup in the Pascal part of `System`.
+fn top_level_names<'a>(lines: impl Iterator<Item = &'a str>, scope: NamesIn) -> TopLevelNames {
     #[derive(PartialEq)]
     enum Section {
         None,
@@ -548,7 +572,16 @@ fn top_level_names(text: &str, implementation: bool) -> TopLevelNames {
             add(lower, out);
         }
     };
-    for line in text.lines() {
+    let push_plain = |name: &str, out: &mut Vec<String>| {
+        if scope == NamesIn::PublicInterface {
+            if !name.is_empty() {
+                add(name.to_ascii_lowercase(), out);
+            }
+        } else {
+            push(name, out);
+        }
+    };
+    for line in lines {
         let code = line.split("//").next().expect("split yields one piece");
         let t = code.trim();
         if t.is_empty() || t.starts_with('{') {
@@ -576,7 +609,7 @@ fn top_level_names(text: &str, implementation: bool) -> TopLevelNames {
                 };
                 let rest = t[first.len()..].trim();
                 if !rest.is_empty() {
-                    push(&leading_ident(rest), &mut keys);
+                    push_plain(&leading_ident(rest), &mut keys);
                 }
                 continue;
             }
@@ -595,15 +628,23 @@ fn top_level_names(text: &str, implementation: bool) -> TopLevelNames {
                 let after_orig = &t[t.len() - after.len()..];
                 let name = leading_ident(after_orig);
                 let tail = after_orig[name.len()..].trim_start();
-                let tail = if tail.starts_with('<') {
+                let generic = tail.starts_with('<');
+                let tail = if generic {
                     tail.split_once('>').map_or("", |(_, r)| r)
                 } else {
                     tail
                 };
                 if !tail.starts_with('.') {
-                    push(&name, &mut keys);
+                    if generic {
+                        push(&name, &mut keys);
+                    } else {
+                        push_plain(&name, &mut keys);
+                    }
                 }
-                if implementation && !lower.contains("forward;") && !lower.contains("external") {
+                if scope == NamesIn::ImplementationPart
+                    && !lower.contains("forward;")
+                    && !lower.contains("external")
+                {
                     in_body = true;
                 }
             }
@@ -625,16 +666,21 @@ fn top_level_names(text: &str, implementation: bool) -> TopLevelNames {
             }
             let generic = t[head.len()..].starts_with('<');
             for n in names {
-                if section == Section::Type && !generic {
+                if section == Section::Type && generic && scope == NamesIn::PublicInterface {
+                    add(format!("{}<", n.to_ascii_lowercase()), &mut keys);
+                } else if section == Section::Type && !generic {
                     let name = n.to_ascii_lowercase();
                     add(name.clone(), &mut keys);
                     add(name, &mut non_generic_types);
-                } else {
+                } else if section == Section::Type {
                     push(n, &mut keys);
+                } else {
+                    push_plain(n, &mut keys);
                 }
             }
             // The values of an enumerated type are names of the unit too
-            if let Some((_, rhs)) = t.split_once('=')
+            if scope != NamesIn::PublicInterface
+                && let Some((_, rhs)) = t.split_once('=')
                 && let Some(values) = rhs.trim().strip_prefix('(')
             {
                 let values = values

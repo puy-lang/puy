@@ -1,0 +1,47 @@
+; puy ir 1
+.global
+  g0 A: Integer
+  g1 B: Integer
+.func f0 DumpReadScope.<main> params=0
+  .reg t0: string temp
+  .reg t1: Integer temp
+  .reg t2: string temp
+  .reg t3: Integer temp
+  .reg t4: string temp
+  .reg t5: Integer temp
+  .reg t6: string temp
+  .reg t7: Integer temp
+  .reg t8: string temp
+  .reg t9: string temp
+  .reg t10: Integer temp
+  .reg t11: string temp
+bb0:
+  .line 7
+  ReadBegin
+  ReadWord     t0
+  StrToIntIO   t1, t0, 4
+  StoreGlobal  t1, g0
+  ReadWord     t2
+  StrToIntIO   t3, t2, 4
+  StoreGlobal  t3, g1
+  ReadEnd
+  .line 8
+  ReadBegin
+  ReadWord     t4
+  StrToIntIO   t5, t4, 4
+  StoreGlobal  t5, g0
+  ReadEnd
+  .line 9
+  LoadGlobal   t7, g0
+  IntToStr     t6, t7
+  LoadConst    t8, " "
+  ConcatStr    t6, t6, t8
+  LoadGlobal   t10, g1
+  IntToStr     t9, t10
+  ConcatStr    t6, t6, t9
+  LoadConst    t11, "\n"
+  ConcatStr    t6, t6, t11
+  CallHost     -, h0(t6)
+  .line 10
+  RetVoid
+.finally t0, t2, t4, t6, t8, t9, t11

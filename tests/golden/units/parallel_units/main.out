@@ -1,0 +1,11 @@
+TRUE
+EIsolateInitError: unit `Broken` failed to initialize in a new isolate: EConvertError: no settings
+unit Broken, inner EConvertError: no settings
+  --- isolate boundary ---
+  at Main.Show (main.pas:18)
+  at Main.<main> (main.pas:37)
+EIsolateInitError: unit `Broken` failed to initialize in a new isolate: EConvertError: no settings
+unit Broken, inner EConvertError: no settings
+  --- isolate boundary ---
+  at Main.Show (main.pas:18)
+  at Main.<main> (main.pas:38)

@@ -3,6 +3,8 @@ error[E0700]: undeclared identifier `TList`
     |
  34 |     Items: TList<TList<Integer>>;
     |            ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E2001]: function `TStack<T>.Map` may return without assigning `Result`
    --> generic_decl_syntax.pas:44:10

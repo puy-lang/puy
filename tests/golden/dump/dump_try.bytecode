@@ -6,7 +6,7 @@
   3: str "wrapped "
   4: str "other\n"
 .type
-  64: class DumpTry.EAppError ref slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  64: class DumpTry.EAppError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .global
 .host
   0: Console.Write params=1 ret=0

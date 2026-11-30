@@ -1,0 +1,10 @@
+server got hello, client got HELLO
+listen: ekAddrInUse
+connect: ekConnectionRefused
+connect: ekConnectionRefused
+listen: ekAddrInUse
+connect: ekNotFound
+listen: ekNotFound
+relative path removed
+replacement kept
+last reference removed the socket

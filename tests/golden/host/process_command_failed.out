@@ -1,0 +1,9 @@
+`<child> 'err=went wrong' exit=3` failed with exit code 3
+Exited 3 [went wrong]
+`<child> 'out=it''s' '' 'a b' 'say "hi"'` failed with exit code 101
+Exited 101 [puy-test-child: unknown step]
+no exception
+4096 TRUE e
+4095 TRUE
+TRUE []
+`tool --flag` failed with exit code 0 detail

@@ -1,0 +1,7 @@
+TRUE TRUE
+one
+two
+TRUE TRUE TRUE
+piped
+EInvalidOperation: TStdio.FromChild: the child has no standard output pipe
+EInvalidOperation: TStdio.FromChild: the child has no standard output pipe

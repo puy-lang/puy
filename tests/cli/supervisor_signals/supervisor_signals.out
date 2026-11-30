@@ -1,0 +1,7 @@
+after SIGHUP: Running
+second: stopping
+first: stopping
+returned
+first Stopped exit code 0
+second Stopped exit code 0
+stubborn Stopped signal SIGKILL

@@ -47,26 +47,37 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub use puy_ext_macros::{
     pascal_callback, pascal_class, pascal_const, pascal_constructor, pascal_enum, pascal_exception,
     pascal_function, pascal_methods, pascal_module, pascal_record,
 };
 pub use puy_host::{
-    Absent, CancelMode, Capability, File, FileTimes, FileType, HostError, HostErrorKind,
-    HostFuture, HostSet, MemoryStats, OpenOptions, SeekFrom, TestRunner,
+    Absent, BorrowedOsHandle, ByteStream, CancelMode, Capability, Child, ClientVerification,
+    ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind, HostFuture, HostSet,
+    IoBackend, KillHow, MAX_UNIX_SOCKET_PATH, MemoryStats, NamedPipeListener, OpenOptions,
+    OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace, PollHandle, PollSets, PollSource,
+    Readiness, SeekFrom, ServerVerification, Signal, SignalWatch, SilentSignalWatch, SocketOption,
+    SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec, TcpListener, TcpStream, TestRunner,
+    TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings, TlsVerifyError,
+    UdpSocket, UnixListener, UnixStream,
 };
 
 mod env;
-pub use env::{EnvTable, is_env_name};
+pub use env::{EnvTable, check_env_var, is_env_name, same_env_name};
+
+pub mod os_handle;
+pub use os_handle::{OsHandle, OsHandleRef};
 
 /// What an extension module uses: `use puy_ext::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        CallCtx, CancelMode, PasChar, PasError, PasFn, PasObj, PasRef, PasStr, PasString,
-        PascalException, Utf8String, Value, pascal_callback, pascal_class, pascal_const,
-        pascal_constructor, pascal_enum, pascal_exception, pascal_function, pascal_methods,
-        pascal_module, pascal_record,
+        AbandonToken, CallCtx, CancelMode, PasChar, PasError, PasFn, PasObj, PasRef, PasStr,
+        PasString, PascalException, TaskCall, Utf8String, Value, pascal_callback, pascal_class,
+        pascal_const, pascal_constructor, pascal_enum, pascal_exception, pascal_function,
+        pascal_methods, pascal_module, pascal_record,
     };
 }
 
@@ -192,7 +203,13 @@ pub const fn fingerprint(source: &str) -> u64 {
 /// The extensions a runtime carries (`docs/design/extensions.md` 2).
 #[derive(Clone, Default)]
 pub struct ExtensionSet {
-    list: Vec<&'static Extension>,
+    list: Vec<Registration>,
+}
+
+#[derive(Clone)]
+struct Registration {
+    extension: &'static Extension,
+    internal: bool,
 }
 
 impl ExtensionSet {
@@ -204,8 +221,21 @@ impl ExtensionSet {
     /// Adds an extension. A unit of the same name that is already in the set stays and the new
     /// one is not added (the first registration wins).
     pub fn add(&mut self, ext: &'static Extension) -> &mut ExtensionSet {
-        if self.find(ext.unit).is_none() {
-            self.list.push(ext);
+        self.register(ext, false)
+    }
+
+    /// Adds an internal extension. The compiler omits it from suggestions that add a `uses`.
+    /// The first registration still wins.
+    pub fn add_internal(&mut self, ext: &'static Extension) -> &mut ExtensionSet {
+        self.register(ext, true)
+    }
+
+    fn register(&mut self, extension: &'static Extension, internal: bool) -> &mut ExtensionSet {
+        if self.registration(extension.unit).is_none() {
+            self.list.push(Registration {
+                extension,
+                internal,
+            });
         }
         self
     }
@@ -218,14 +248,22 @@ impl ExtensionSet {
 
     /// The extension of the unit `unit` (compared ignoring ASCII case).
     pub fn find(&self, unit: &str) -> Option<&'static Extension> {
+        self.registration(unit).map(|entry| entry.extension)
+    }
+
+    /// Whether the unit was registered as internal (compared ignoring ASCII case).
+    pub fn is_internal(&self, unit: &str) -> bool {
+        self.registration(unit).is_some_and(|entry| entry.internal)
+    }
+
+    fn registration(&self, unit: &str) -> Option<&Registration> {
         self.list
             .iter()
-            .copied()
-            .find(|e| e.unit.eq_ignore_ascii_case(unit))
+            .find(|entry| entry.extension.unit.eq_ignore_ascii_case(unit))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &'static Extension> + '_ {
-        self.list.iter().copied()
+        self.list.iter().map(|entry| entry.extension)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -235,9 +273,7 @@ impl ExtensionSet {
 
 impl fmt::Debug for ExtensionSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list()
-            .entries(self.list.iter().map(|e| e.unit))
-            .finish()
+        f.debug_list().entries(self.iter().map(|e| e.unit)).finish()
     }
 }
 
@@ -248,7 +284,7 @@ impl PartialEq for ExtensionSet {
                 .list
                 .iter()
                 .zip(&other.list)
-                .all(|(a, b)| std::ptr::eq(*a, *b))
+                .all(|(a, b)| a.internal == b.internal && std::ptr::eq(a.extension, b.extension))
     }
 }
 
@@ -650,7 +686,7 @@ pub enum ErrorExtra {
 
 /// The values of `TIOErrorKind` (`System.SysUtils`; `docs/spec/exceptions.md` 2.2), in ordinal
 /// order: the kind of a host error that `EInOutError` and `ENotSupportedException` carry.
-pub const IO_ERROR_KINDS: [&str; 9] = [
+pub const IO_ERROR_KINDS: [&str; 20] = [
     "ekNone",
     "ekNotFound",
     "ekPermissionDenied",
@@ -660,6 +696,17 @@ pub const IO_ERROR_KINDS: [&str; 9] = [
     "ekNoPermission",
     "ekInterrupted",
     "ekOther",
+    "ekConnectionRefused",
+    "ekConnectionReset",
+    "ekConnectionAborted",
+    "ekNotConnected",
+    "ekAddrInUse",
+    "ekAddrNotAvailable",
+    "ekBrokenPipe",
+    "ekTimedOut",
+    "ekHostNotFound",
+    "ekNetworkUnreachable",
+    "ekHostUnreachable",
 ];
 
 /// What the exception of a host error carries (`docs/spec/bytecode.md` chapter 4): whether it
@@ -688,7 +735,18 @@ pub fn io_error_kind(kind: HostErrorKind) -> i64 {
         HostErrorKind::Unsupported => 5,
         HostErrorKind::NoPermission => 6,
         HostErrorKind::Interrupted => 7,
-        HostErrorKind::Other => 8,
+        HostErrorKind::Other | HostErrorKind::InvalidInput | HostErrorKind::InvalidOperation => 8,
+        HostErrorKind::ConnectionRefused => 9,
+        HostErrorKind::ConnectionReset => 10,
+        HostErrorKind::ConnectionAborted => 11,
+        HostErrorKind::NotConnected => 12,
+        HostErrorKind::AddrInUse => 13,
+        HostErrorKind::AddrNotAvailable => 14,
+        HostErrorKind::BrokenPipe => 15,
+        HostErrorKind::TimedOut => 16,
+        HostErrorKind::HostNotFound => 17,
+        HostErrorKind::NetworkUnreachable => 18,
+        HostErrorKind::HostUnreachable => 19,
     }
 }
 
@@ -793,19 +851,45 @@ pub enum RefKind {
 }
 
 /// The references Rust let go of, which the VM lets go of when it next can
-/// (`docs/design/extensions.md` 3.9): dropping a [`PasRef`] cannot touch the heap.
+/// (`docs/design/extensions.md` 3.9): dropping a [`PasRef`] cannot touch the heap. The futures of
+/// the tasks an extension started ([`TaskCall`]) are queued here too when dropped, for the VM to
+/// cancel their task or to warn of an exception never read (`docs/spec/extensions.md` 5.7).
 #[doc(hidden)]
 #[derive(Debug, Default)]
-pub struct ReleaseQueue(RefCell<Vec<(i64, RefKind)>>);
+pub struct ReleaseQueue {
+    refs: RefCell<Vec<(i64, RefKind)>>,
+    tasks: RefCell<Vec<DroppedTask>>,
+}
+
+/// The future of a task an extension started, dropped ([`ReleaseQueue::take_tasks`]).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DroppedTask {
+    /// The task's number.
+    pub id: i64,
+    /// Whether the task is to be canceled (the future of `spawn_call`, dropped before the task
+    /// finished).
+    pub cancel: bool,
+    /// Whether the task had finished (its result was given to the future).
+    pub done: bool,
+    /// The exception the task ended with, if the future never gave it out (0: none). Its
+    /// reference was queued after this, so it lives until the VM handles this.
+    pub unread: i64,
+}
 
 impl ReleaseQueue {
     /// Takes the references queued so far.
     pub fn take(&self) -> Vec<(i64, RefKind)> {
-        std::mem::take(&mut self.0.borrow_mut())
+        std::mem::take(&mut self.refs.borrow_mut())
+    }
+
+    /// Takes the futures of tasks dropped so far.
+    pub fn take_tasks(&self) -> Vec<DroppedTask> {
+        std::mem::take(&mut self.tasks.borrow_mut())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.borrow().is_empty()
+        self.refs.borrow().is_empty() && self.tasks.borrow().is_empty()
     }
 }
 
@@ -841,7 +925,7 @@ impl PasRef {
 
 impl Drop for PasRef {
     fn drop(&mut self) {
-        self.queue.0.borrow_mut().push((self.raw, self.kind));
+        self.queue.refs.borrow_mut().push((self.raw, self.kind));
     }
 }
 
@@ -897,6 +981,163 @@ impl<T: 'static> PasObj<T> {
 /// The message of a re-entered instance.
 const REENTERED: &str = "the extension object is in use by a call in progress";
 
+// ---- Tasks an extension starts ----
+
+/// What a task an extension started ([`CallCtx::spawn_call`]) shares with its future: the
+/// result once the task finished, and the `Waker` of the task awaiting it. The VM keeps one
+/// side, the [`TaskCall`] the other.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct TaskShared {
+    id: i64,
+    queue: Rc<ReleaseQueue>,
+    state: RefCell<TaskSharedState>,
+}
+
+#[derive(Debug, Default)]
+struct TaskSharedState {
+    /// The task finished, and `result` is its result (until the future gives it out).
+    done: bool,
+    result: Option<Result<Value, PasError>>,
+    waker: Option<std::task::Waker>,
+    /// The future was dropped.
+    dropped: bool,
+}
+
+impl TaskShared {
+    /// The state of the task numbered `id`, whose future, once dropped, is queued in `queue`.
+    pub fn new(id: i64, queue: Rc<ReleaseQueue>) -> Rc<TaskShared> {
+        Rc::new(TaskShared {
+            id,
+            queue,
+            state: RefCell::default(),
+        })
+    }
+
+    /// The task finished with `result`: the future gives it out, and the task awaiting it is
+    /// woken.
+    pub fn complete(&self, result: Result<Value, PasError>) {
+        let waker = {
+            let mut st = self.state.borrow_mut();
+            st.done = true;
+            st.result = Some(result);
+            st.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+
+    /// Whether the future was dropped.
+    pub fn is_dropped(&self) -> bool {
+        self.state.borrow().dropped
+    }
+
+    /// Whether the future, polled last with `waker` (the `Waker` of the task awaiting it), waits
+    /// for the task: it was not done then, and has not been dropped or polled with another since.
+    pub fn awaited_by(&self, waker: &std::task::Waker) -> bool {
+        let st = self.state.borrow();
+        !st.done && st.waker.as_ref().is_some_and(|w| w.will_wake(waker))
+    }
+}
+
+/// The future of a task an extension started with [`CallCtx::spawn_call`] or
+/// [`CallCtx::spawn_detached`]: done when the task is, with the result of the Pascal callable
+/// value it called (its uncaught exception as [`PasError::Pascal`]; `Halt` as
+/// [`PasError::Halt`]). It is `'static`: an `async` routine moves it into the future it returns.
+/// Dropped before the task finished, it cancels the task if `spawn_call` started it
+/// (`docs/spec/extensions.md` 5.7).
+#[must_use = "dropping the future of `spawn_call` cancels the task"]
+pub struct TaskCall {
+    inner: TaskCallInner,
+}
+
+enum TaskCallInner {
+    /// The task started.
+    Started {
+        shared: Rc<TaskShared>,
+        /// Dropping the future cancels the task (`spawn_call`).
+        cancel: bool,
+    },
+    /// The task could not start: the future gives out this failure.
+    Failed(Option<PasError>),
+}
+
+impl TaskCall {
+    /// The future of a task that started: dropped before the task finished, it cancels the task
+    /// if `cancel`.
+    #[doc(hidden)]
+    pub fn started(shared: Rc<TaskShared>, cancel: bool) -> TaskCall {
+        TaskCall {
+            inner: TaskCallInner::Started { shared, cancel },
+        }
+    }
+
+    /// The future of a task that could not start: it is done at once with `e`.
+    #[doc(hidden)]
+    pub fn failed(e: PasError) -> TaskCall {
+        TaskCall {
+            inner: TaskCallInner::Failed(Some(e)),
+        }
+    }
+}
+
+/// The failure of a future polled again after it gave out its result.
+const POLLED_AFTER_DONE: &str = "the task's result was already taken";
+
+impl Future for TaskCall {
+    type Output = Result<Value, PasError>;
+
+    fn poll(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        match &mut self.inner {
+            TaskCallInner::Failed(e) => std::task::Poll::Ready(Err(e
+                .take()
+                .unwrap_or_else(|| PasError::invalid_operation(POLLED_AFTER_DONE)))),
+            TaskCallInner::Started { shared, .. } => {
+                let mut st = shared.state.borrow_mut();
+                if st.done {
+                    return std::task::Poll::Ready(
+                        st.result
+                            .take()
+                            .unwrap_or_else(|| Err(PasError::invalid_operation(POLLED_AFTER_DONE))),
+                    );
+                }
+                st.waker = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        }
+    }
+}
+
+impl Drop for TaskCall {
+    fn drop(&mut self) {
+        let TaskCallInner::Started { shared, cancel } = &self.inner else {
+            return;
+        };
+        let result = {
+            let mut st = shared.state.borrow_mut();
+            st.dropped = true;
+            st.waker = None;
+            let unread = match &st.result {
+                Some(Err(PasError::Pascal(r))) => r.raw().0,
+                _ => 0,
+            };
+            shared.queue.tasks.borrow_mut().push(DroppedTask {
+                id: shared.id,
+                cancel: *cancel && !st.done,
+                done: st.done,
+                unread,
+            });
+            st.result.take()
+        };
+        // Its references are queued after the task, so they live until the VM handled it
+        drop(result);
+    }
+}
+
 // ---- Calls ----
 
 /// An argument that is an instance of an extension class: the value it holds, and the instance.
@@ -925,6 +1166,7 @@ pub trait Vm {
     /// A managed argument, counted (`None`: `nil`).
     fn arg_ref(&mut self, i: usize) -> Result<Option<PasRef>, PasError>;
     fn host(&mut self) -> &mut HostSet;
+    fn runtime_warning(&mut self, warning: ExtWarning);
     fn isolate_memory(&self) -> IsolateMemory;
     fn reset_isolate_peak(&mut self);
     fn isolate_live_types(&self) -> Vec<IsolateTypeUsage>;
@@ -935,8 +1177,48 @@ pub trait Vm {
     /// Calls a Pascal callable value with `args` and returns its result: runs the VM until it
     /// returns (`docs/design/extensions.md` 3.9).
     fn call(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError>;
+    /// Starts a task that calls the Pascal callable value `f` with `args`, and returns its
+    /// future: the task inherits the deadlines and the cancellation of the running task unless
+    /// `detached` (`docs/design/extensions.md` 3.9).
+    fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall;
     /// The Pascal routines running, innermost first.
     fn frames(&self) -> Vec<Frame>;
+    /// The token through which the VM tells the call's future that it was abandoned (made at the
+    /// first request; [`CallCtx::abandon_token`]).
+    fn abandon_token(&mut self) -> AbandonToken;
+    /// What the call's wait works on, for the warning of a long host operation
+    /// ([`CallCtx::set_wait_target`]).
+    fn set_wait_target(&mut self, target: String);
+    /// The grace period of the end of the program (`Duration::MAX`: no limit).
+    fn shutdown_grace(&self) -> std::time::Duration;
+    /// Sets the grace period of the ends of the program that start from now on; only in the
+    /// root isolate (elsewhere it does nothing).
+    fn set_shutdown_grace(&mut self, grace: std::time::Duration);
+}
+
+/// Tells the future of a suspendable call that the VM abandoned it (`docs/spec/tasks.md` 5.4):
+/// a deadline or a cancellation came while it ran under `[AbandonBlocking]`, the task went on
+/// with the exception, and the future runs to its end behind, its result dropped. A handle whose
+/// operation was abandoned marks itself broken when it sees the token set. The token is shared
+/// with the VM, which may set it from the isolate's thread while the future runs on another.
+#[derive(Debug, Clone, Default)]
+pub struct AbandonToken(Arc<AtomicBool>);
+
+impl AbandonToken {
+    /// A token not abandoned.
+    pub fn new() -> AbandonToken {
+        AbandonToken::default()
+    }
+
+    /// Whether the VM abandoned the call.
+    pub fn is_abandoned(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Marks the call abandoned (the VM does; a test may too).
+    pub fn abandon(&self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// Memory counted toward an isolate's VM heap limit, in bytes.
@@ -975,6 +1257,16 @@ pub struct Frame {
 pub struct CallCtx<'a> {
     vm: &'a mut dyn Vm,
 }
+
+/// Runtime warnings an extension can emit.
+#[non_exhaustive]
+pub enum ExtWarning {
+    /// W0033: TLS certificate verification is disabled for this connection.
+    TlsVerificationDisabled { server_name: String },
+}
+
+/// The result of work passed to [`CallCtx::offload`]. Dropping it discards the result.
+pub type Offloaded<T> = Pin<Box<dyn Future<Output = Result<T, PasError>> + 'static>>;
 
 impl<'a> CallCtx<'a> {
     #[doc(hidden)]
@@ -1089,6 +1381,37 @@ impl<'a> CallCtx<'a> {
         self.vm.host()
     }
 
+    /// Emits a runtime warning with the current task's Pascal stack trace.
+    pub fn runtime_warning(&mut self, warning: ExtWarning) {
+        self.vm.runtime_warning(warning);
+    }
+
+    /// Runs CPU-heavy or blocking Rust work through the host, or immediately without an
+    /// offload capability. The closure cannot capture the isolate's Pascal values.
+    pub fn offload<T: Send + 'static>(
+        &mut self,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> Offloaded<T> {
+        let Some(offload) = &self.host().offload else {
+            return Box::pin(std::future::ready(Ok(f())));
+        };
+        let result = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&result);
+        let done = offload.run(Box::new(move || {
+            let value = f();
+            *slot.lock().expect("only assigning a value under the lock") = Some(value);
+        }));
+        Box::pin(async move {
+            done.await.map_err(|e| PasError::host(&e, e.to_string()))?;
+            let value = result
+                .lock()
+                .expect("only moving a value under the lock")
+                .take()
+                .expect("successful offload ran the job before completing");
+            Ok(value)
+        })
+    }
+
     /// The current isolate's usage, peak and optional limit.
     pub fn isolate_memory(&self) -> IsolateMemory {
         self.vm.isolate_memory()
@@ -1143,11 +1466,56 @@ impl<'a> CallCtx<'a> {
         self.vm.frames()
     }
 
+    /// The token through which the VM tells the future this call returns that it abandoned it
+    /// (`docs/spec/extensions.md` 5.6): a function declared `cancel = "complete"` takes it when
+    /// the task may go on without waiting for the operation (`[AbandonBlocking]`), and moves it
+    /// into its future. Every call of this in one call gives the same token.
+    pub fn abandon_token(&mut self) -> AbandonToken {
+        self.vm.abandon_token()
+    }
+
+    /// What the call's wait works on (a path, a host name), shown by the warning of a long host
+    /// operation (W0029; `docs/spec/tasks.md` 10.1) after the function's name. Without it the
+    /// warning names the function only.
+    pub fn set_wait_target(&mut self, target: impl Into<String>) {
+        self.vm.set_wait_target(target.into());
+    }
+
+    /// The grace period of the end of the program (`docs/spec/tasks.md` 8.3; `Duration::MAX`:
+    /// no limit), as the root isolate has it.
+    pub fn shutdown_grace(&self) -> std::time::Duration {
+        self.vm.shutdown_grace()
+    }
+
+    /// Sets the grace period of the ends of the program that start from now on
+    /// (`TSignals.ShutdownGrace`). Only the root isolate's counts: elsewhere it does nothing.
+    pub fn set_shutdown_grace(&mut self, grace: std::time::Duration) {
+        self.vm.set_shutdown_grace(grace);
+    }
+
     /// Calls the Pascal callable value `f` with `args` and returns its result
     /// (`docs/design/extensions.md` 3.9). An exception the callback does not handle comes back
     /// as [`PasError::Pascal`]; returning it with `?` raises it on as it is.
     pub fn call<S>(&mut self, f: &PasFn<S>, args: Vec<Value>) -> Result<Value, PasError> {
         self.vm.call(&f.handle, args)
+    }
+
+    /// Starts a lightweight task that calls the Pascal callable value `f` with `args`, and
+    /// returns the future of its result (`docs/spec/extensions.md` 5.7). The task runs once the
+    /// running task waits, as a task `TTask.Future` starts does, and can wait itself (unlike a
+    /// callback of [`CallCtx::call`]). It inherits the deadlines and the cancellation of the task
+    /// that called the extension function. Dropping the future before the task finished cancels
+    /// the task. A failure to start (a wrong number of arguments, a start in the finishing stage)
+    /// is the future's result.
+    pub fn spawn_call<S>(&mut self, f: &PasFn<S>, args: Vec<Value>) -> TaskCall {
+        self.vm.spawn_call(&f.handle, args, false)
+    }
+
+    /// Starts a task as [`CallCtx::spawn_call`] does, but detached: it inherits no deadline or
+    /// cancellation, and runs on when its future is dropped (`TTask.Detached`). An exception it
+    /// ends with that the future never gave out is warned of (W0030).
+    pub fn spawn_detached<S>(&mut self, f: &PasFn<S>, args: Vec<Value>) -> TaskCall {
+        self.vm.spawn_call(&f.handle, args, true)
     }
 }
 
@@ -1560,6 +1928,29 @@ mod tests {
         assert_ne!(fingerprint("unit A;"), fingerprint("unit B;"));
     }
 
+    // The VM abandons a call through the token the call's future holds a clone of: every clone
+    // sees it, from any thread (`docs/spec/tasks.md` 5.4).
+    #[test]
+    fn abandon_token_is_shared_by_its_clones() {
+        let vm_side = AbandonToken::new();
+        let future_side = vm_side.clone();
+        assert!(!future_side.is_abandoned());
+        // WASI has no threads to spawn: the same thread looks there
+        #[cfg(not(target_family = "wasm"))]
+        let seen = {
+            let t = future_side.clone();
+            std::thread::spawn(move || {
+                while !t.is_abandoned() {
+                    std::thread::yield_now();
+                }
+            })
+        };
+        vm_side.abandon();
+        assert!(future_side.is_abandoned());
+        #[cfg(not(target_family = "wasm"))]
+        seen.join().expect("the thread sees the token");
+    }
+
     // A string of only ASCII characters is kept one byte per character, any other in UTF-16.
     #[test]
     fn pas_string_picks_the_representation() {
@@ -1622,6 +2013,17 @@ mod tests {
             (K::NoPermission, "ekNoPermission"),
             (K::Interrupted, "ekInterrupted"),
             (K::Other, "ekOther"),
+            (K::ConnectionRefused, "ekConnectionRefused"),
+            (K::ConnectionReset, "ekConnectionReset"),
+            (K::ConnectionAborted, "ekConnectionAborted"),
+            (K::NotConnected, "ekNotConnected"),
+            (K::AddrInUse, "ekAddrInUse"),
+            (K::AddrNotAvailable, "ekAddrNotAvailable"),
+            (K::BrokenPipe, "ekBrokenPipe"),
+            (K::TimedOut, "ekTimedOut"),
+            (K::HostNotFound, "ekHostNotFound"),
+            (K::NetworkUnreachable, "ekNetworkUnreachable"),
+            (K::HostUnreachable, "ekHostUnreachable"),
         ] {
             assert_eq!(
                 IO_ERROR_KINDS[io_error_kind(kind) as usize],
@@ -1638,5 +2040,117 @@ mod tests {
         drop(PasRef::from_raw(7, RefKind::Object, 0, Rc::clone(&q)));
         assert_eq!(q.take(), vec![(7, RefKind::Object)]);
         assert!(q.is_empty());
+    }
+
+    /// Polls `call` once with a `Waker` that counts its wakes in `wakes`.
+    fn poll_once(
+        call: &mut TaskCall,
+        wakes: &Arc<WakeCount>,
+    ) -> std::task::Poll<Result<Value, PasError>> {
+        let waker = std::task::Waker::from(Arc::clone(wakes));
+        let mut cx = std::task::Context::from_waker(&waker);
+        Pin::new(call).poll(&mut cx)
+    }
+
+    #[derive(Default)]
+    struct WakeCount(std::sync::atomic::AtomicUsize);
+
+    impl std::task::Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    // The future of a started task waits until the VM gives it the result, which wakes the
+    // task that polled it; it then gives the result out once.
+    #[test]
+    fn task_call_gives_out_the_result_once_complete() {
+        let q = Rc::new(ReleaseQueue::default());
+        let shared = TaskShared::new(5, Rc::clone(&q));
+        let mut call = TaskCall::started(Rc::clone(&shared), true);
+        let wakes = Arc::new(WakeCount::default());
+        assert!(poll_once(&mut call, &wakes).is_pending());
+        shared.complete(Ok(Value::Int(42)));
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            poll_once(&mut call, &wakes),
+            std::task::Poll::Ready(Ok(Value::Int(42)))
+        ));
+        assert!(matches!(
+            poll_once(&mut call, &wakes),
+            std::task::Poll::Ready(Err(PasError::Raise { ref message, .. })) if message == POLLED_AFTER_DONE
+        ));
+        drop(call);
+        assert!(shared.is_dropped());
+        assert_eq!(
+            q.take_tasks(),
+            vec![DroppedTask {
+                id: 5,
+                cancel: false,
+                done: true,
+                unread: 0
+            }]
+        );
+    }
+
+    // Dropped before its task finished, the future of `spawn_call` asks the VM to cancel the
+    // task, and that of `spawn_detached` does not (docs/spec/extensions.md 5.7).
+    #[test]
+    fn dropping_an_unfinished_task_call_cancels_only_an_attached_task() {
+        for (attached, cancel) in [(true, true), (false, false)] {
+            let q = Rc::new(ReleaseQueue::default());
+            let shared = TaskShared::new(9, Rc::clone(&q));
+            drop(TaskCall::started(Rc::clone(&shared), attached));
+            assert!(shared.is_dropped(), "{attached}");
+            assert_eq!(
+                q.take_tasks(),
+                vec![DroppedTask {
+                    id: 9,
+                    cancel,
+                    done: false,
+                    unread: 0
+                }],
+                "{attached}"
+            );
+            assert!(q.is_empty(), "{attached}");
+        }
+    }
+
+    // An exception the future never gave out is queued with the dropped future, and its
+    // reference after it, so that it lives until the VM looked at it (W0030).
+    #[test]
+    fn unread_exception_is_queued_before_its_reference() {
+        let q = Rc::new(ReleaseQueue::default());
+        let shared = TaskShared::new(3, Rc::clone(&q));
+        let call = TaskCall::started(Rc::clone(&shared), true);
+        shared.complete(Err(PasError::Pascal(PasRef::from_raw(
+            11,
+            RefKind::Object,
+            0,
+            Rc::clone(&q),
+        ))));
+        assert!(q.is_empty());
+        drop(call);
+        assert_eq!(
+            q.take_tasks(),
+            vec![DroppedTask {
+                id: 3,
+                cancel: false,
+                done: true,
+                unread: 11
+            }]
+        );
+        assert_eq!(q.take(), vec![(11, RefKind::Object)]);
+    }
+
+    // A task that could not start: its future is done at once with the failure.
+    #[test]
+    fn failed_task_call_is_done_at_once() {
+        let mut call = TaskCall::failed(PasError::argument("no"));
+        let wakes = Arc::new(WakeCount::default());
+        assert!(matches!(
+            poll_once(&mut call, &wakes),
+            std::task::Poll::Ready(Err(PasError::Raise { ref class, .. })) if class == "EArgumentException"
+        ));
     }
 }

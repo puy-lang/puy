@@ -1,0 +1,18 @@
+error[E3023]: unit `System.Net.HttpClient` is not supported in Puy
+  --> http_client_units_dedup.pas:7:3
+   |
+ 7 |   System.Net.HttpClient, Puy.Net.HttpClient, System.Net.URLClient as U;
+   |   ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+   = fix: remove `System.Net.HttpClient`
+
+error[E3023]: unit `System.Net.URLClient` is not supported in Puy
+  --> http_client_units_dedup.pas:7:46
+   |
+ 7 |   System.Net.HttpClient, Puy.Net.HttpClient, System.Net.URLClient as U;
+   |                                              ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+
+error: aborting due to 2 errors

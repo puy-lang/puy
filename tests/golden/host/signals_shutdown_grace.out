@@ -1,0 +1,6 @@
+3000
+250
+EArgumentOutOfRangeException: TSignals.ShutdownGrace: the grace period must be 0 or more
+250 EInvalidOperation: the shutdown grace period can only be changed in the main isolate
+3000
+main ends

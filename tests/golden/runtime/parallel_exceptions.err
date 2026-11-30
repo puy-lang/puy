@@ -1,0 +1,5 @@
+error: uncaught exception EBadItem: bad item
+  at ParallelExceptions.Check (parallel_exceptions.pas:29)
+  --- isolate boundary ---
+  at ParallelExceptions.Last (parallel_exceptions.pas:188)
+  at ParallelExceptions.<main> (parallel_exceptions.pas:193)

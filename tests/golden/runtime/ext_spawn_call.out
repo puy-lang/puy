@@ -1,0 +1,16 @@
+  task: 21
+  task woke
+spawn: 42
+  task: 1
+call: EInvalidOperation: cannot wait inside a callback from an extension
+  start 1
+  start 2
+  end 1
+  end 2
+both: 30
+string: [HéLLO!]
+exception: ETestError: failed in the task with 5
+arguments: EArgumentException: the callback takes 1 arguments, 2 given
+  task: 4
+  task woke
+detached: 8

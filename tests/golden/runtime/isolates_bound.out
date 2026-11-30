@@ -1,0 +1,28 @@
+main: TRUE 0 []
+ReadLn: EInOutError: standard input can only be read in the main isolate
+Read: EInOutError: standard input can only be read in the main isolate
+Eof: EInOutError: standard input can only be read in the main isolate
+Eoln: EInOutError: standard input can only be read in the main isolate
+TConsole.Input: EInOutError: standard input can only be read in the main isolate
+GetCurrentDir: done
+SetCurrentDir: EInvalidOperation: the working directory can only be changed in the main isolate
+TDirectory.SetCurrentDirectory: EInvalidOperation: the working directory can only be changed in the main isolate
+main read: first line
+main has: [/home/puy]
+child saw: before [] child
+main sees: after []
+3 [worker] 1000000
+raise: EInvalidOperation: the memory limit of this isolate cannot be raised above 1000000 bytes, the limit it was started with
+no limit: EInvalidOperation: the memory limit of this isolate cannot be raised above 1000000 bytes, the limit it was started with
+lower: done
+500000
+back: done
+1000000
+4 [] -1 3000000
+main: done
+50000000
+main no limit: done
+-1
+negative: EArgumentOutOfRangeException: TMemory.SetIsolateLimit: -1 is negative
+process: ENotSupportedException: the host does not allow changing the memory limit of the process
+process negative: EArgumentOutOfRangeException: TMemory.SetLimit: -5 is negative

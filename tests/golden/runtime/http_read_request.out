@@ -1,0 +1,10 @@
+GET / 1 TRUE
+GET /first?q 1 FALSE
+Host=[a]
+X-Text=[café �]
+Connection=[upgrade]
+connection=[clOSE]
+GET /second 0 TRUE
+Connection=[upgrade, KEEP-ALIVE]
+GET /last 0 FALSE
+TRUE

@@ -8,8 +8,18 @@
 //! The instructions are restartable: one that needs more bytes asks the host for them and runs
 //! again from the start once they are in the buffer (the position it reached is kept here).
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll};
+
+use puy_host::{HostError, HostFuture};
+
 use super::heap::{OutOfMemory, try_extend, try_reserve};
 use super::strconv::is_blank;
+use super::task::{TaskId, TaskState, TokenWait};
 use super::{Extra, Isolate, PStr, RtError, Step, oom, rt};
 use crate::bytecode::{exc, op};
 use crate::sema::types::MAX_STRING_LEN;
@@ -206,7 +216,7 @@ impl InputBuf {
         Ok(())
     }
 
-    /// Drops the rest of the current line (an exception left a `ReadLn` statement; [`super::task::Task::readln_left`]).
+    /// Drops the rest of the current line after an exception leaves a `ReadLn` statement.
     pub(super) fn drop_line(&mut self) {
         self.next_line();
     }
@@ -282,12 +292,59 @@ impl InputBuf {
     }
 }
 
+/// The message of a read of standard input in an isolate other than the main one
+/// (`docs/spec/isolates.md` 15.1).
+const STDIN_NOT_MAIN: &str = "standard input can only be read in the main isolate";
+
 /// `EInOutError` of a failed read (`ErrorCode` 0: not an OS error).
 pub(super) fn input_error(message: String) -> RtError {
     RtError {
         class: exc::IN_OUT_ERROR,
         message,
         extra: Extra::Int(0),
+    }
+}
+
+/// The number standard input is known by among the locks (`docs/spec/tasks.md` 11.1): the edges
+/// of the waits for it and the end of its owner follow the rules of a lock (7.2, 9.2). The
+/// numbers `Puy.Tasks` gives its locks are never negative.
+pub(super) const STDIN_LOCK: i64 = i64::MIN;
+
+/// The read of the host in flight, shared by the isolate and the task waiting for it.
+type SharedRead = Rc<RefCell<Option<HostFuture<Vec<u8>>>>>;
+
+/// Who reads standard input (`docs/spec/tasks.md` 11.1).
+#[derive(Default)]
+pub(super) struct Stdin {
+    /// The read of the host (`Console::read`) not done yet. The isolate owns it, not a task: a
+    /// task that stops waiting for it (a deadline) leaves it to go on, and the next read takes
+    /// its bytes.
+    read: SharedRead,
+    /// The task holding standard input through an input statement or a single input instruction.
+    owner: Option<TaskId>,
+    /// The tasks waiting for it, in turn, with the token each waits on (some may have stopped
+    /// waiting since).
+    waiters: VecDeque<(TaskId, i64)>,
+}
+
+/// A task's wait for the read in flight ([`Stdin::read`]): done when the read is, which then
+/// leaves the isolate. Dropped (a deadline), it leaves the read in flight.
+struct ReadWait(SharedRead);
+
+impl Future for ReadWait {
+    type Output = Result<Vec<u8>, HostError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut slot = self.0.borrow_mut();
+        // Only the task holding standard input waits for the read, and only until it is done
+        let read = slot
+            .as_mut()
+            .expect("a read is in flight while a task waits for it");
+        let r = read.as_mut().poll(cx);
+        if r.is_ready() {
+            *slot = None;
+        }
+        r
     }
 }
 
@@ -304,12 +361,21 @@ impl Isolate {
         if id == op::intr::FLUSH_OUT {
             return self.flush_out(next);
         }
+        if !self.is_main() {
+            return Step::Error(input_error(STDIN_NOT_MAIN.into()));
+        }
+        if let Some(step) = self.take_stdin(pc) {
+            return step;
+        }
         let depth = self.task.frames.len();
         let r: Result<Out, Need> = match id {
             op::intr::READ_WORD => self.input.word(!self.task.in_readln(depth)).map(Out::Str),
             op::intr::READ_REST => self.input.rest().map(Out::Str),
-            op::intr::READ_LN_BEGIN => {
-                self.task.readln.push(depth);
+            op::intr::READ_BEGIN | op::intr::READ_LN_BEGIN => {
+                self.task.read_scopes.push(super::task::ReadScope {
+                    depth,
+                    newline: id == op::intr::READ_LN_BEGIN,
+                });
                 Ok(Out::Nothing)
             }
             op::intr::READ_CHAR => match self.input.char(!self.task.in_readln(depth)) {
@@ -317,10 +383,17 @@ impl Isolate {
                 Ok(None) => return Step::Error(input_error("read past end of input".into())),
                 Err(n) => Err(n),
             },
-            op::intr::READ_LN_END => self.input.end_line().map(|()| {
-                self.task.readln.pop();
-                Out::Nothing
-            }),
+            op::intr::READ_END | op::intr::READ_LN_END => {
+                let finished = if id == op::intr::READ_LN_END {
+                    self.input.end_line()
+                } else {
+                    Ok(())
+                };
+                finished.map(|()| {
+                    self.task.read_scopes.pop();
+                    Out::Nothing
+                })
+            }
             op::intr::IN_EOF => self.input.at_eof().map(|b| Out::Int(b as i64)),
             op::intr::IN_EOLN => self.input.at_eoln().map(|b| Out::Int(b as i64)),
             _ => return Step::Fatal(format!("unknown input intrinsic {id}")),
@@ -341,6 +414,7 @@ impl Isolate {
                     }
                 }
                 self.task.frames.last_mut().expect("a frame runs").pc = next;
+                self.release_stdin();
                 Step::Continue
             }
             Err(need) => self.need(need, pc),
@@ -363,6 +437,12 @@ impl Isolate {
         let (index, count) = (index as usize, count as usize);
         let moved = match id {
             op::intr::CONSOLE_READ => {
+                if !self.is_main() {
+                    return Step::Error(input_error(STDIN_NOT_MAIN.into()));
+                }
+                if let Some(step) = self.take_stdin(pc) {
+                    return step;
+                }
                 let n = match self.input.available(count) {
                     Ok(n) => n,
                     Err(need) => return self.need(need, pc),
@@ -400,7 +480,77 @@ impl Isolate {
         };
         self.task.regs[ra] = moved as i64;
         self.task.frames.last_mut().expect("a frame runs").pc = next;
+        self.release_stdin();
         Step::Continue
+    }
+
+    /// Takes standard input for the running task before an input instruction at `pc`
+    /// (`docs/spec/tasks.md` 11.1): `None` when the task holds it. Otherwise the task waits in
+    /// turn and runs the instruction again once it is handed standard input.
+    fn take_stdin(&mut self, pc: u32) -> Option<Step> {
+        let me = self.sched.current;
+        let owner = match self.stdin.owner {
+            None => {
+                self.stdin.owner = Some(me);
+                return None;
+            }
+            Some(o) if o == me => return None,
+            Some(o) => o,
+        };
+        // Known as a lock while a task waits for it, so that the waits' edges reach its owner
+        self.sched.lock_owner(STDIN_LOCK, owner, true);
+        let token = self.sched.new_token();
+        let step = self.wait_lock(token, STDIN_LOCK, pc);
+        if matches!(step, Step::Waiting) {
+            self.stdin.waiters.push_back((me, token));
+        }
+        Some(step)
+    }
+
+    /// The running task lets go of standard input if it holds it outside an input statement
+    /// (an input instruction is done, the statement ended, or an exception left them), handing
+    /// it to the first task waiting for it.
+    pub(super) fn release_stdin(&mut self) {
+        if self.stdin.owner != Some(self.sched.current) || !self.task.read_scopes.is_empty() {
+            return;
+        }
+        self.stdin_left(self.sched.current);
+    }
+
+    /// The task `id` no longer holds standard input (it let go, or finished): the first task
+    /// still waiting for it gets it.
+    pub(super) fn stdin_left(&mut self, id: TaskId) {
+        if self.stdin.owner != Some(id) {
+            return;
+        }
+        self.stdin.owner = None;
+        self.sched.lock_owner(STDIN_LOCK, id, false);
+        while let Some((w, token)) = self.stdin.waiters.pop_front() {
+            let waits = self.sched.state(w)
+                == Some(TaskState::Token {
+                    token,
+                    wait: TokenWait::Lock(STDIN_LOCK),
+                });
+            if waits {
+                self.stdin.owner = Some(w);
+                if !self.stdin.waiters.is_empty() {
+                    self.sched.lock_owner(STDIN_LOCK, w, true);
+                }
+                self.sched.make_ready(w);
+                return;
+            }
+        }
+    }
+
+    /// The read of the host to wait for, started if none is in flight (`None`: there is no
+    /// `Console`).
+    pub(super) fn stdin_read(&mut self) -> Option<HostFuture<Vec<u8>>> {
+        let shared = Rc::clone(&self.stdin.read);
+        if shared.borrow().is_none() {
+            let console = self.host.console.as_mut()?;
+            *shared.borrow_mut() = Some(console.read(READ_CHUNK));
+        }
+        Some(Box::pin(ReadWait(shared)))
     }
 
     /// Goes on with what an instruction at `pc` needs: asks the host for more input (and runs the

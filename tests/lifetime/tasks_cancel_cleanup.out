@@ -1,0 +1,7 @@
+destroy timeout after a wait
+caught ETimeoutError
+destroy canceled after a wait
+caught ECanceledError
+swallowed ETimeoutError
+destroy after swallowing: ETimeoutError
+done

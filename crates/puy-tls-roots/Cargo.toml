@@ -1,0 +1,24 @@
+[package]
+name = "puy-tls-roots"
+description = "Bundle metadata for Puy's TLS trust store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[features]
+# Selected only by targets that provide TLS, including when cross-compiling.
+fingerprints = ["dep:ring", "dep:rustls-webpki", "dep:webpki-root-certs", "dep:webpki-roots"]
+# Reading PEM certificates, for targets that provide TLS.
+pem = ["dep:rustls-pki-types", "dep:rustls-webpki"]
+
+[dependencies]
+rustls-pki-types = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
+
+[build-dependencies]
+ring = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
+webpki-root-certs = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }

@@ -380,15 +380,45 @@ begin
 end;
 
 class function TFile.ReadAllBytes(const Path: string): TBytes;
+const
+  ChunkSize = 64 * 1024;
 begin
   var S := OpenToRead(Path, 'read file');
   try
+    // The reported size may be wrong. Use it only when it fits in an array.
     var Size := S.Size;
-    if Size > MaxInt then
-      raise EOutOfMemory.Create('the file ''' + Path + ''' has more than ' + IntToStr(MaxInt) +
-        ' bytes');
+    if (Size < 0) or (Size > MaxInt) then
+      Size := 0;
     SetLength(Result, Size);
-    S.ReadBuffer(Result, Size);
+
+    var NextByte: TBytes;
+    SetLength(NextByte, 1);
+    var Total := 0;
+    while True do
+    begin
+      if Total < Length(Result) then
+      begin
+        var Count := S.Read(Result, Total, Length(Result) - Total);
+        if Count = 0 then
+          Break;
+        Inc(Total, Count);
+        Continue;
+      end;
+
+      // Check for EOF before growing, including when exactly MaxInt bytes were read.
+      if S.Read(NextByte, 1) = 0 then
+        Break;
+      var Growth := MaxInt - Total;
+      if Growth = 0 then
+        raise EOutOfMemory.Create('the file ''' + Path + ''' has more than ' + IntToStr(MaxInt) +
+          ' bytes');
+      if Growth > ChunkSize then
+        Growth := ChunkSize;
+      SetLength(Result, Total + Growth);
+      Result[Total] := NextByte[0];
+      Inc(Total);
+    end;
+    SetLength(Result, Total);
   finally
     S.Close;
   end;

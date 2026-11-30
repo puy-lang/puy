@@ -4,7 +4,9 @@
 //! which calls `puy-core`'s `compile` and `Isolate` directly (no process is spawned).
 
 pub mod ext;
+pub mod loopback;
 pub mod memfs;
+pub mod pipes;
 
 /// One case (a set of files sharing the same stem).
 #[derive(Debug)]
@@ -87,6 +89,11 @@ pub struct CaseConfig {
     pub memory_limit: Option<usize>,
     /// `stdout-buffering=line|full|none` (`IsolateConfig.stdout_buffering`; `full` if not given).
     pub stdout_buffering: Option<String>,
+    /// `long-host-operation=MILLISECONDS`: the time a call of the host may wait before the
+    /// warning of a long operation (W0029; `IsolateConfig.long_host_operation`). Without it the
+    /// warning is off: the runner moves the fixed clock to the time to warn at whenever the
+    /// isolate waits.
+    pub long_host_operation_ms: Option<u64>,
     /// `merge-stderr`: standard error goes into the same capture as standard output, in the
     /// order of the host writes (`.out` shows the interleaving, like `2>&1`).
     pub merge_stderr: bool,
@@ -99,6 +106,25 @@ pub struct CaseConfig {
     /// `no-fs`: the case depends on `Fs` and `Os` being `None`, as the runner leaves them without
     /// `test-fs` (the `puy` command, which has them, does not run it).
     pub no_fs: bool,
+    /// `no-process`: the case depends on `Process` being `None` (the CLI skips it).
+    pub no_process: bool,
+    /// `test-net` or `test-net=resolve`: the case depends on the runner's network (the CLI skips it).
+    pub test_net: bool,
+    /// `test-net=resolve`: the runner's Net only implements name resolution.
+    pub resolve_only: bool,
+    /// `test-net=native`: the runner's Net is the native one (real sockets on the loopback).
+    pub native_net: bool,
+    /// `tls`: runs on TLS targets with a test CA in the native verifier (the CLI skips it).
+    pub tls: bool,
+    /// `no-net`: the case depends on `Net` being `None` (the CLI skips it).
+    pub no_net: bool,
+    /// `test-pipes` or `test-pipes=windows`: named pipes and FIFOs of the runner's `Process`
+    /// are in memory ([`pipes`]; the CLI skips the case).
+    pub test_pipes: bool,
+    /// Supply the native child fixture and its path to the case.
+    pub test_child: bool,
+    /// `test-pipes=windows`: the named pipes have the Windows namespace and there are no FIFOs.
+    pub windows_pipes: bool,
     /// `os=NAME`: the kind of OS the fixed `Os` of `test-fs` reports (`linux` if not given).
     pub os: Option<String>,
     /// `absent=unsupported`: a missing capability is one the target does not have
@@ -176,6 +202,24 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
             "test-ext" => cfg.test_ext = true,
             "test-fs" => cfg.test_fs = true,
             "no-fs" => cfg.no_fs = true,
+            "no-process" => cfg.no_process = true,
+            "test-net" => cfg.test_net = true,
+            "test-net=resolve" => {
+                cfg.test_net = true;
+                cfg.resolve_only = true;
+            }
+            "test-net=native" => {
+                cfg.test_net = true;
+                cfg.native_net = true;
+            }
+            "tls" => cfg.tls = true,
+            "no-net" => cfg.no_net = true,
+            "test-child" => cfg.test_child = true,
+            "test-pipes" => cfg.test_pipes = true,
+            "test-pipes=windows" => {
+                cfg.test_pipes = true;
+                cfg.windows_pipes = true;
+            }
             "no-clock" => cfg.no_clock = true,
             "no-random" => cfg.no_random = true,
             "absent=unsupported" => cfg.absent_unsupported = true,
@@ -208,6 +252,11 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
                     cfg.os = Some(v.to_string());
                 } else if let Some(v) = item.strip_prefix("random=") {
                     cfg.random = Some(v.parse().map_err(|_| format!("invalid random `{v}`"))?);
+                } else if let Some(v) = item.strip_prefix("long-host-operation=") {
+                    cfg.long_host_operation_ms = Some(
+                        v.parse()
+                            .map_err(|_| format!("invalid long-host-operation `{v}`"))?,
+                    );
                 } else if let Some(v) = item.strip_prefix("memory-limit=") {
                     cfg.memory_limit = Some(parse_size(v)?);
                 } else if let Some(v) = item.strip_prefix("stdout-buffering=") {
@@ -220,6 +269,9 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
                 }
             }
         }
+    }
+    if cfg.tls && (!cfg.test_ext || !cfg.native_net || cfg.no_net) {
+        return Err("tls needs test-ext and test-net=native".into());
     }
     // The settings of the fixed clock mean nothing without it: a slip of the case, not a choice
     let clock_settings = cfg.tz_offset.is_some()
@@ -235,27 +287,55 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
 /// A clock stopped at one instant (`clock=NANOS`, `tz-offset=SECONDS`, `tz-change=NANOS:SECONDS`,
 /// `mono=NANOS`, `mono-step=NANOS`; `docs/design/testing.md` 3.2): every read of the wall clock
 /// gives the same time, and the monotonic clock moves by a fixed step at each read, so that a case
-/// that prints the time is deterministic.
+/// that prints the time is deterministic. The runner waits for the isolate's timers by moving it
+/// on ([`FixedTime::reach`]), so that a case that sleeps on the real clock is quick.
 pub struct FixedClock {
-    pub nanos: i64,
+    /// The wall clock and the monotonic clock, shared with the runner
+    pub time: std::rc::Rc<FixedTime>,
     /// The offset before the first change (`None`: the clock cannot tell)
     pub offset: Option<i32>,
     /// The instants (UNIX nanoseconds) from which the offset is another
     pub changes: Vec<(i64, i32)>,
-    /// The next reading of the monotonic clock
-    pub mono: u64,
     /// How far the monotonic clock moves after each reading
     pub mono_step: u64,
 }
 
+/// The time of a [`FixedClock`].
+pub struct FixedTime {
+    /// The wall clock (UNIX nanoseconds)
+    pub nanos: std::cell::Cell<i64>,
+    /// The next reading of the monotonic clock
+    pub mono: std::cell::Cell<u64>,
+}
+
+impl FixedTime {
+    pub fn new(nanos: i64, mono: u64) -> std::rc::Rc<FixedTime> {
+        std::rc::Rc::new(FixedTime {
+            nanos: std::cell::Cell::new(nanos),
+            mono: std::cell::Cell::new(mono),
+        })
+    }
+
+    /// Waits for the isolate's next timer (`Isolate::next_timer`) without waiting: both clocks
+    /// move on until the monotonic one reads `at`, as if that time had passed.
+    pub fn reach(&self, at: u64) {
+        let now = self.mono.get();
+        if at > now {
+            self.nanos
+                .set(self.nanos.get().wrapping_add((at - now) as i64));
+            self.mono.set(at);
+        }
+    }
+}
+
 impl puy_host::Clock for FixedClock {
     fn wall_nanos(&mut self) -> Result<i64, puy_host::HostError> {
-        Ok(self.nanos)
+        Ok(self.time.nanos.get())
     }
 
     fn monotonic_nanos(&mut self) -> Result<u64, puy_host::HostError> {
-        let now = self.mono;
-        self.mono = now.wrapping_add(self.mono_step);
+        let now = self.time.mono.get();
+        self.time.mono.set(now.wrapping_add(self.mono_step));
         Ok(now)
     }
 
@@ -266,14 +346,6 @@ impl puy_host::Clock for FixedClock {
             .rev()
             .find(|(at, _)| *at <= utc_nanos)
             .map_or(self.offset, |(_, offset)| Some(*offset)))
-    }
-
-    // Does not wait: moves both clocks by the time asked, so that a case that sleeps on the
-    // host's clock is quick and deterministic
-    fn sleep(&mut self, nanos: u64) -> puy_host::HostFuture<()> {
-        self.nanos = self.nanos.wrapping_add(nanos as i64);
-        self.mono = self.mono.wrapping_add(nanos);
-        puy_host::ready(Ok(()))
     }
 }
 

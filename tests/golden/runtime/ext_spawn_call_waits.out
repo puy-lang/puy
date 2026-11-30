@@ -1,0 +1,13 @@
+slept 1 at 1000
+detached slept 4 at 2000
+started: EDeadlockError: waiting for task 3 would never finish: the tasks wait for each other in a cycle
+caller got 2
+main: EDeadlockError: all tasks in the isolate are waiting for each other
+joined 6: EDeadlockError: all tasks in the isolate are waiting for each other
+caller joined 11
+main: EDeadlockError: all tasks in the isolate are waiting for each other
+joined 8: EDeadlockError: all tasks in the isolate are waiting for each other
+joined 7: EDeadlockError: all tasks in the isolate are waiting for each other
+caller joined 15
+receiver: EDeadlockError: all tasks in the isolate are waiting for each other
+main got 3

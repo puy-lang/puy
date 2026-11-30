@@ -1,0 +1,18 @@
+#1 /one tls=True Host=good.test Proxy-Authorization=[]
+#1 /two tls=True Host=good.test Proxy-Authorization=[]
+#2 /port tls=True Host=good.test:8443 Proxy-Authorization=[]
+#3 /credentials tls=True Host=good.test Proxy-Authorization=[]
+#4 /caller tls=True Host=good.test:9443 Proxy-Authorization=[]
+https://refuse.test/: ENetHTTPClientException: the proxy `<proxy>` refused CONNECT to `refuse.test:443`: 403 Forbidden
+https://locked.test/: ENetHTTPClientException: the proxy `<proxy>` did not accept the user name and password: 407 Proxy Authentication Required
+https://silent.test/: EHttpProtocolError: the proxy closed the connection before answering CONNECT
+without credentials: ENetHTTPClientException: the proxy `<proxy>` requires a user name and password: 407 Proxy Authentication Required
+-- what the proxy saw
+CONNECT good.test:443 Host=good.test:443
+CONNECT good.test:8443 Host=good.test:8443
+CONNECT good.test:443 Host=good.test:443 Proxy-Authorization=Basic dXNlcjpwQHNz
+CONNECT good.test:9443 Host=good.test:9443 Proxy-Authorization=Basic Y2FsbGVyOmtleQ==
+CONNECT refuse.test:443 Host=refuse.test:443 Proxy-Authorization=Basic dXNlcjpwQHNz
+CONNECT locked.test:443 Host=locked.test:443 Proxy-Authorization=Basic dXNlcjpwQHNz
+CONNECT silent.test:443 Host=silent.test:443 Proxy-Authorization=Basic dXNlcjpwQHNz
+CONNECT locked.test:443 Host=locked.test:443

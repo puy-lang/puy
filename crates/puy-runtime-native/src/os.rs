@@ -1,8 +1,8 @@
 //! The OS and the process (`docs/design/stdlib.md` 3.4.1, 3.10). Shared by the native and the
-//! WASI runtimes; WASI has no process ID, home or temporary directory, and gives the values of
-//! requirements §5.8 (Q62) for them.
+//! WASI runtimes; WASI gives the fallback values of requirements §5.8 (Q62) for process ID,
+//! temporary and home directories, process user and host name.
 
-use puy_host::{HostError, Os, OsVersion};
+use puy_host::{HostError, Os, OsVersion, UserInfo};
 
 /// The OS of the process.
 pub struct StdOs;
@@ -13,6 +13,19 @@ fn io<T>(r: std::io::Result<T>) -> Result<T, HostError> {
 
 fn path_text(p: std::path::PathBuf) -> String {
     p.to_string_lossy().into_owned()
+}
+
+fn process_home_dir() -> String {
+    if cfg!(target_os = "wasi") {
+        String::new()
+    } else {
+        std::env::home_dir().map(path_text).unwrap_or_default()
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn process_env(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
 }
 
 impl Os for StdOs {
@@ -39,11 +52,19 @@ impl Os for StdOs {
     }
 
     fn home_dir(&mut self) -> Result<String, HostError> {
-        Ok(if cfg!(target_os = "wasi") {
-            String::new()
-        } else {
-            std::env::home_dir().map(path_text).unwrap_or_default()
-        })
+        Ok(process_home_dir())
+    }
+
+    fn user_info(&mut self) -> Result<UserInfo, HostError> {
+        Ok(identity::user_info())
+    }
+
+    fn host_name(&mut self) -> Result<String, HostError> {
+        Ok(identity::host_name())
+    }
+
+    fn executable_path(&mut self, resolve_links: bool) -> Result<String, HostError> {
+        Ok(executable_path(resolve_links))
     }
 
     fn current_dir(&mut self) -> Result<String, HostError> {
@@ -64,6 +85,286 @@ impl Os for StdOs {
             minor,
             build,
         })
+    }
+}
+
+/// The running executable as `std::env::current_exe` reports it, or with `resolve_links` its
+/// canonical path (falling back to the reported one if that fails). `''` where there is none.
+fn executable_path(resolve_links: bool) -> String {
+    if cfg!(target_os = "wasi") {
+        return String::new();
+    }
+    let Ok(path) = std::env::current_exe() else {
+        return String::new();
+    };
+    if resolve_links && let Ok(real) = std::fs::canonicalize(&path) {
+        return strip_verbatim(path_text(real));
+    }
+    path_text(path)
+}
+
+/// Removes the `\\?\` prefix Windows' canonical paths carry, for the drive and UNC forms
+/// (`\\?\C:\x` to `C:\x`, `\\?\UNC\server\share` to `\\server\share`). Other text is
+/// returned as it is; a canonical POSIX path never has the prefix.
+fn strip_verbatim(text: String) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return rest.to_string();
+        }
+    }
+    text
+}
+
+#[cfg(unix)]
+mod identity {
+    use std::ffi::CStr;
+    use std::mem::MaybeUninit;
+    use std::ptr;
+
+    use super::{UserInfo, process_env, process_home_dir};
+
+    pub fn user_info() -> UserInfo {
+        // SAFETY: getuid and getgid have no preconditions.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        user_info_with(uid, gid, passwd_entry, process_env, process_home_dir)
+    }
+
+    fn user_info_with(
+        uid: u32,
+        gid: u32,
+        lookup: impl FnOnce(u32) -> Option<(String, String)>,
+        env: impl Fn(&str) -> Option<String>,
+        home_dir: impl FnOnce() -> String,
+    ) -> UserInfo {
+        let (name, home_dir) = lookup(uid).unwrap_or_else(|| {
+            let name = env("USER").or_else(|| env("LOGNAME")).unwrap_or_default();
+            (name, home_dir())
+        });
+        UserInfo {
+            name,
+            user_id: Some(uid),
+            group_id: Some(gid),
+            home_dir,
+            sid: String::new(),
+        }
+    }
+
+    fn passwd_entry(uid: libc::uid_t) -> Option<(String, String)> {
+        // SAFETY: sysconf takes the name of a setting and has no pointer arguments.
+        let hint = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
+        // A negative hint means there is no fixed size.
+        let mut size = usize::try_from(hint).unwrap_or(1024).max(1);
+        let mut storage = Vec::<libc::c_char>::new();
+        loop {
+            storage.try_reserve_exact(size).ok()?;
+            let mut entry = MaybeUninit::<libc::passwd>::uninit();
+            let mut result = ptr::null_mut();
+            // SAFETY: entry and result are writable, and the storage has room for size bytes.
+            let status = unsafe {
+                libc::getpwuid_r(
+                    uid,
+                    entry.as_mut_ptr(),
+                    storage.as_mut_ptr(),
+                    size,
+                    &mut result,
+                )
+            };
+            if status == libc::ERANGE {
+                size = size.checked_mul(2)?;
+                continue;
+            }
+            if status != 0 || result.is_null() {
+                return None;
+            }
+            // SAFETY: On success result points to the initialized entry. Its name and directory
+            // are NUL-terminated strings in storage and are copied before storage is dropped.
+            return Some(unsafe {
+                let entry = entry.assume_init();
+                (
+                    CStr::from_ptr(entry.pw_name).to_string_lossy().into_owned(),
+                    CStr::from_ptr(entry.pw_dir).to_string_lossy().into_owned(),
+                )
+            });
+        }
+    }
+
+    pub fn host_name() -> String {
+        // Fits the Linux (64) and macOS (255) limits, including the terminator.
+        let mut name = [0u8; 256];
+        // SAFETY: name is writable for the supplied length.
+        if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+            return String::new();
+        }
+        CStr::from_bytes_until_nul(&name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        // When the passwd entry is missing, USER precedes LOGNAME and the numeric IDs survive.
+        #[test]
+        fn missing_passwd_entry_uses_process_environment() {
+            for (user, logname, expected) in [
+                (Some("login"), Some("other"), "login"),
+                (None, Some("other"), "other"),
+                (None, None, ""),
+            ] {
+                let env = |name: &str| match name {
+                    "USER" => user.map(str::to_owned),
+                    "LOGNAME" => logname.map(str::to_owned),
+                    _ => None,
+                };
+                let info = user_info_with(1000, 1001, |_| None, env, || "/home/fallback".into());
+                assert_eq!(
+                    info,
+                    UserInfo {
+                        name: expected.into(),
+                        user_id: Some(1000),
+                        group_id: Some(1001),
+                        home_dir: "/home/fallback".into(),
+                        sid: String::new(),
+                    },
+                    "USER={user:?}, LOGNAME={logname:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod identity {
+    use std::mem::{MaybeUninit, size_of};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::ptr;
+    use std::slice;
+
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Globalization::lstrlenW;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNameDnsHostname, GetComputerNameExW,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+
+    use super::{UserInfo, process_env, process_home_dir};
+
+    pub fn user_info() -> UserInfo {
+        UserInfo {
+            name: user_name()
+                .or_else(|| process_env("USERNAME"))
+                .unwrap_or_default(),
+            home_dir: process_home_dir(),
+            sid: user_sid().unwrap_or_default(),
+            ..UserInfo::default()
+        }
+    }
+
+    fn user_name() -> Option<String> {
+        // UNLEN (256) plus the terminating NUL.
+        let mut name = [0u16; 257];
+        let mut len = name.len() as u32;
+        // SAFETY: name is writable for len UTF-16 code units, and len is writable.
+        if unsafe { GetUserNameW(name.as_mut_ptr(), &mut len) } == 0 {
+            return None;
+        }
+        // GetUserNameW includes the terminator in the reported length.
+        Some(String::from_utf16_lossy(&name[..(len - 1) as usize]))
+    }
+
+    fn user_sid() -> Option<String> {
+        let mut token = ptr::null_mut();
+        // SAFETY: GetCurrentProcess returns a valid pseudo-handle, and token is writable.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return None;
+        }
+        // SAFETY: OpenProcessToken returned a new handle, owned by this function.
+        let token = unsafe { OwnedHandle::from_raw_handle(token) };
+        let mut size = 0;
+        // SAFETY: A null buffer and zero length ask for the required size in bytes.
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                ptr::null_mut(),
+                0,
+                &mut size,
+            );
+        }
+        if (size as usize) < size_of::<TOKEN_USER>() {
+            return None;
+        }
+        // The buffer has TOKEN_USER alignment and room for the structure and its SID.
+        let mut storage = Vec::<MaybeUninit<TOKEN_USER>>::with_capacity(
+            (size as usize).div_ceil(size_of::<TOKEN_USER>()),
+        );
+        let data = storage.as_mut_ptr().cast::<TOKEN_USER>();
+        // SAFETY: data is writable for size bytes and the token has TOKEN_QUERY access.
+        if unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                data.cast(),
+                size,
+                &mut size,
+            )
+        } == 0
+        {
+            return None;
+        }
+        let mut text = ptr::null_mut();
+        // SAFETY: The successful call initialized TOKEN_USER and its SID in storage, which
+        // remains live here. text is a writable out pointer.
+        if unsafe { ConvertSidToStringSidW((*data).User.Sid, &mut text) } == 0 {
+            return None;
+        }
+        // SAFETY: ConvertSidToStringSidW returned a NUL-terminated allocation to free with
+        // LocalFree. Copy its contents before releasing it.
+        let sid = unsafe {
+            let sid =
+                String::from_utf16_lossy(slice::from_raw_parts(text, lstrlenW(text) as usize));
+            LocalFree(text.cast());
+            sid
+        };
+        Some(sid)
+    }
+
+    pub fn host_name() -> String {
+        let mut len = 0;
+        // SAFETY: A null buffer and zero length ask for the required size in UTF-16 code units.
+        unsafe { GetComputerNameExW(ComputerNameDnsHostname, ptr::null_mut(), &mut len) };
+        if len == 0 {
+            return String::new();
+        }
+        let mut name = vec![0u16; len as usize];
+        // SAFETY: name is writable for len UTF-16 code units, and len is writable.
+        if unsafe { GetComputerNameExW(ComputerNameDnsHostname, name.as_mut_ptr(), &mut len) } == 0
+        {
+            return String::new();
+        }
+        // GetComputerNameExW excludes the terminator from the length on success.
+        String::from_utf16_lossy(&name[..len as usize])
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+mod identity {
+    use super::UserInfo;
+
+    pub fn user_info() -> UserInfo {
+        UserInfo::default()
+    }
+
+    pub fn host_name() -> String {
+        String::new()
     }
 }
 
@@ -183,6 +484,52 @@ mod version {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The reported POSIX user ID comes from the process, even without a passwd entry.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn user_id_matches_process_uid() {
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        assert_eq!(StdOs.user_info().unwrap().user_id, Some(uid));
+    }
+
+    // Linux provides a host name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_name_is_available() {
+        assert!(!StdOs.host_name().unwrap().is_empty());
+    }
+
+    // Both forms name the test binary itself: the reported path as std gives it, the resolved
+    // one as its canonical path.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn executable_path_names_the_running_binary() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(
+            StdOs.executable_path(false).unwrap(),
+            path_text(exe.clone())
+        );
+        let real = std::fs::canonicalize(&exe).unwrap();
+        let resolved = StdOs.executable_path(true).unwrap();
+        assert_eq!(std::fs::canonicalize(&resolved).unwrap(), real);
+        assert!(!resolved.starts_with(r"\\?\"), "{resolved}");
+    }
+
+    // Only the verbatim drive and UNC prefixes are removed; anything else is kept as it is.
+    #[test]
+    fn verbatim_prefixes_are_stripped() {
+        for (text, want) in [
+            (r"\\?\C:\Tools\puy.exe", r"C:\Tools\puy.exe"),
+            (r"\\?\UNC\server\share\puy.exe", r"\\server\share\puy.exe"),
+            (r"\\?\Volume{1234}\puy.exe", r"\\?\Volume{1234}\puy.exe"),
+            (r"\\?\", r"\\?\"),
+            ("/usr/local/bin/puy", "/usr/local/bin/puy"),
+        ] {
+            assert_eq!(strip_verbatim(text.to_string()), want, "{text}");
+        }
+    }
 
     // The leading numbers of a version text are read up to the first part that is not all
     // digits; what is missing is 0.

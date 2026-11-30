@@ -1,0 +1,5 @@
+ECanceledError: TRUE TRUE FALSE FALSE FALSE Exception
+ETimeoutError: TRUE FALSE TRUE FALSE FALSE Exception
+EInterrupted: TRUE FALSE FALSE TRUE FALSE Exception
+EDeadlockError: TRUE FALSE FALSE FALSE TRUE Exception
+caught as Exception: ETimeoutError: late

@@ -256,10 +256,58 @@ pub fn lookup_stdlib_only(lower: &str) -> Option<SystemName> {
         "numericvalue" => SystemName::Func(Builtin::NumericValue),
         "mathfunc1" => SystemName::Func(Builtin::MathFunc1),
         "mathfunc2" => SystemName::Func(Builtin::MathFunc2),
+        "displayfloat" => SystemName::Func(Builtin::DisplayFloat),
         "clocknow" => SystemName::Func(Builtin::ClockNow),
         "clockmono" => SystemName::Func(Builtin::ClockMono),
         "clockcontrol" => SystemName::Func(Builtin::ClockControl),
         "clocksleep" => SystemName::Func(Builtin::ClockSleep),
+        "addsuppressed" => SystemName::Func(Builtin::AddSuppressed),
+        "taskspawn" => SystemName::Func(Builtin::TaskSpawn),
+        "taskcurrent" => SystemName::Func(Builtin::TaskCurrent),
+        "waittokennew" => SystemName::Func(Builtin::WaitTokenNew),
+        "waittokenwait" => SystemName::Func(Builtin::WaitTokenWait),
+        "waittokenwaitfor" => SystemName::Func(Builtin::WaitTokenWaitFor),
+        "waittokenwake" => SystemName::Func(Builtin::WaitTokenWake),
+        "taskyield" => SystemName::Func(Builtin::TaskYield),
+        "taskalive" => SystemName::Func(Builtin::TaskAlive),
+        "taskrethrowtrace" => SystemName::Func(Builtin::TaskRethrowTrace),
+        "scopepush" => SystemName::Func(Builtin::ScopePush),
+        "scopepop" => SystemName::Func(Builtin::ScopePop),
+        "taskcancel" => SystemName::Func(Builtin::TaskCancel),
+        "taskcheckcanceled" => SystemName::Func(Builtin::TaskCheckCanceled),
+        "taskstat" => SystemName::Func(Builtin::TaskStat),
+        "scopecancel" => SystemName::Func(Builtin::ScopeCancel),
+        "taskunretrieved" => SystemName::Func(Builtin::TaskUnretrieved),
+        "taskdump" => SystemName::Func(Builtin::TaskDump),
+        "waittokenwaittasks" => SystemName::Func(Builtin::WaitTokenWaitTasks),
+        "selectrandom" => SystemName::Func(Builtin::SelectRandom),
+        "waittokenselect" => SystemName::Func(Builtin::WaitTokenSelect),
+        "lockowner" => SystemName::Func(Builtin::LockOwner),
+        "waittokenwaitlock" => SystemName::Func(Builtin::WaitTokenWaitLock),
+        "sharedcreate" => SystemName::Func(Builtin::SharedCreate),
+        "frozenid" => SystemName::Func(Builtin::FrozenId),
+        "isolatespawn" => SystemName::Func(Builtin::IsolateSpawn),
+        "isolateawait" => SystemName::Func(Builtin::IsolateAwait),
+        "isolategetresult" => SystemName::Func(Builtin::IsolateGetResult),
+        "isolaterethrowtrace" => SystemName::Func(Builtin::IsolateRethrowTrace),
+        "isolateinfo" => SystemName::Func(Builtin::IsolateInfo),
+        "isolatecancel" => SystemName::Func(Builtin::IsolateCancel),
+        "isolateunretrieved" => SystemName::Func(Builtin::IsolateUnretrieved),
+        "isolatename" => SystemName::Func(Builtin::IsolateName),
+        "isolatesetlimit" => SystemName::Func(Builtin::IsolateSetLimit),
+        "processsetlimit" => SystemName::Func(Builtin::ProcessSetLimit),
+        "channelop" => SystemName::Func(Builtin::ChannelOp),
+        "channelsend" => SystemName::Func(Builtin::ChannelSend),
+        "channeltake" => SystemName::Func(Builtin::ChannelTake),
+        "poolsubmit" => SystemName::Func(Builtin::PoolSubmit),
+        "poolawait" => SystemName::Func(Builtin::PoolAwait),
+        "poolop" => SystemName::Func(Builtin::PoolOp),
+        "pooltake" => SystemName::Func(Builtin::PoolTake),
+        "poolput" => SystemName::Func(Builtin::PoolPut),
+        "frozenfind" => SystemName::Func(Builtin::FrozenFind),
+        "frozenlookup" => SystemName::Func(Builtin::FrozenLookup),
+        "isfrozenkey" => SystemName::Func(Builtin::IsFrozenKey),
+        "fulltypename" => SystemName::Func(Builtin::FullTypeName),
         "localoffset" => SystemName::Func(Builtin::LocalOffset),
         "raiseconverterror" => SystemName::Func(Builtin::RaiseConvertError),
         "bytescopy" => SystemName::Func(Builtin::BytesCopy),
@@ -487,6 +535,156 @@ pub fn builtin_signature(func: Builtin) -> (&'static [(&'static str, Ty)], Ty) {
         Builtin::ClockMono => (&[], Ty::Int64),
         Builtin::ClockControl => (&[("Kind", Ty::Integer), ("Value", Ty::Int64)], Ty::Integer),
         Builtin::ClockSleep => (&[("Nanos", Ty::Int64)], Ty::Integer),
+        Builtin::TaskSpawn => (
+            &[
+                ("Proc", Ty::Callable(super::types::TPROC)),
+                ("Parent", Ty::Int64),
+                ("Trace", Ty::Boolean),
+            ],
+            Ty::Int64,
+        ),
+        Builtin::TaskCurrent | Builtin::WaitTokenNew => (&[], Ty::Int64),
+        Builtin::WaitTokenWait => (&[("Token", Ty::Int64)], Ty::Integer),
+        Builtin::WaitTokenWaitFor => (&[("Token", Ty::Int64), ("Task", Ty::Int64)], Ty::Integer),
+        Builtin::WaitTokenWake => (&[("Token", Ty::Int64)], Ty::Boolean),
+        Builtin::TaskYield => (&[], Ty::Integer),
+        Builtin::TaskAlive => (&[("Task", Ty::Int64)], Ty::Boolean),
+        Builtin::TaskRethrowTrace => (&[("E", Ty::Class(super::types::EXCEPTION))], Ty::Boolean),
+        Builtin::ScopePush => (&[("Nanos", Ty::Int64), ("Abandon", Ty::Boolean)], Ty::Int64),
+        Builtin::ScopePop | Builtin::TaskCheckCanceled => (&[], Ty::Integer),
+        Builtin::TaskCancel => (&[("Task", Ty::Int64)], Ty::Boolean),
+        Builtin::TaskStat => (&[("Kind", Ty::Integer)], Ty::Int64),
+        Builtin::ScopeCancel => (&[("Scope", Ty::Int64)], Ty::Boolean),
+        Builtin::TaskUnretrieved => (
+            &[
+                ("Task", Ty::Int64),
+                ("E", Ty::Class(super::types::EXCEPTION)),
+            ],
+            Ty::Boolean,
+        ),
+        Builtin::TaskDump => (&[], Ty::String),
+        Builtin::WaitTokenWaitTasks => (
+            &[
+                ("Token", Ty::Int64),
+                ("Tasks", Ty::Error),
+                ("All", Ty::Boolean),
+            ],
+            Ty::Integer,
+        ),
+        Builtin::SelectRandom => (&[("N", Ty::Integer)], Ty::Integer),
+        Builtin::WaitTokenSelect => (
+            &[
+                ("Token", Ty::Int64),
+                ("Tasks", Ty::Error),
+                ("At", Ty::Int64),
+            ],
+            Ty::Integer,
+        ),
+        Builtin::LockOwner => (
+            &[
+                ("Lock", Ty::Int64),
+                ("Task", Ty::Int64),
+                ("Hold", Ty::Boolean),
+            ],
+            Ty::Boolean,
+        ),
+        Builtin::WaitTokenWaitLock => (&[("Token", Ty::Int64), ("Lock", Ty::Int64)], Ty::Integer),
+        Builtin::SharedCreate => (&[("X", Ty::Error)], Ty::Frozen),
+        // Made by `property_read`, never called by name
+        Builtin::SharedValue => (&[("R", Ty::Frozen)], Ty::Error),
+        Builtin::FrozenId => (&[("R", Ty::Frozen)], Ty::Int64),
+        // The entry of any procedural type, read as a value (`isolate_call`)
+        Builtin::IsolateSpawn => (
+            &[
+                ("Entry", Ty::Error),
+                ("Limit", Ty::Int64),
+                ("Trace", Ty::Boolean),
+                ("Name", Ty::String),
+            ],
+            Ty::Frozen,
+        ),
+        Builtin::IsolateAwait => (&[("Body", Ty::Frozen)], Ty::Integer),
+        // Of the type of `X`, which is not evaluated (`isolate_call`)
+        Builtin::IsolateGetResult => (&[("Body", Ty::Frozen), ("X", Ty::Error)], Ty::Error),
+        Builtin::IsolateRethrowTrace => (&[("E", Ty::Class(super::types::EXCEPTION))], Ty::Boolean),
+        Builtin::IsolateInfo => (&[("Kind", Ty::Integer)], Ty::Int64),
+        Builtin::IsolateCancel => (&[("Body", Ty::Frozen)], Ty::Boolean),
+        Builtin::IsolateName => (&[], Ty::String),
+        Builtin::IsolateSetLimit | Builtin::ProcessSetLimit => {
+            (&[("Bytes", Ty::Int64)], Ty::Integer)
+        }
+        Builtin::ChannelOp => (
+            &[
+                ("Op", Ty::Integer),
+                ("R", Ty::Frozen),
+                ("Token", Ty::Int64),
+                ("Index", Ty::Integer),
+            ],
+            Ty::Int64,
+        ),
+        // A value of any type (`isolate_call`)
+        Builtin::ChannelSend => (
+            &[
+                ("R", Ty::Frozen),
+                ("Mode", Ty::Integer),
+                ("Token", Ty::Int64),
+                ("A", Ty::Error),
+            ],
+            Ty::Integer,
+        ),
+        // Of the type of `X`, which is not evaluated (`isolate_call`)
+        Builtin::ChannelTake => (&[("R", Ty::Frozen), ("X", Ty::Error)], Ty::Error),
+        // The procedural values and the array of any type (`isolate_call`)
+        Builtin::PoolSubmit => (
+            &[
+                ("Batch", Ty::Int64),
+                ("Index", Ty::Int64),
+                ("Main", Ty::Error),
+                ("Runner", Ty::Error),
+                ("Fn", Ty::Error),
+                ("Items", Ty::Error),
+            ],
+            Ty::Integer,
+        ),
+        Builtin::PoolAwait => (&[("Batch", Ty::Int64)], Ty::Int64),
+        Builtin::PoolOp => (&[("Op", Ty::Integer), ("X", Ty::Int64)], Ty::Int64),
+        // Of the type of `X`, which is not evaluated (`isolate_call`)
+        Builtin::PoolTake => (
+            &[
+                ("Which", Ty::Integer),
+                ("Batch", Ty::Int64),
+                ("X", Ty::Error),
+            ],
+            Ty::Error,
+        ),
+        // A value of any type (`isolate_call`)
+        Builtin::PoolPut => (&[("Mode", Ty::Integer), ("V", Ty::Error)], Ty::Integer),
+        Builtin::IsolateUnretrieved => (
+            &[
+                ("Body", Ty::Frozen),
+                ("E", Ty::Class(super::types::EXCEPTION)),
+            ],
+            Ty::Integer,
+        ),
+        // The table is a `TShared<…>`, the key of any type (`frozen_table_call`)
+        Builtin::FrozenFind => (
+            &[
+                ("Table", Ty::Error),
+                ("Hash", Ty::Int64),
+                ("Start", Ty::Integer),
+            ],
+            Ty::Integer,
+        ),
+        Builtin::FrozenLookup => (
+            &[
+                ("Table", Ty::Error),
+                ("Hash", Ty::Int64),
+                ("Key", Ty::Error),
+            ],
+            Ty::Integer,
+        ),
+        Builtin::IsFrozenKey => (&[("X", Ty::Error)], Ty::Boolean),
+        Builtin::FullTypeName => (&[("X", Ty::Error)], Ty::String),
         Builtin::AddSuppressed => (
             &[
                 ("E", Ty::Class(super::types::EXCEPTION)),
@@ -712,6 +910,7 @@ pub fn builtin_signature(func: Builtin) -> (&'static [(&'static str, Ty)], Ty) {
             &[("Kind", Ty::Integer), ("X", Ty::Double), ("Y", Ty::Double)],
             Ty::Double,
         ),
+        Builtin::DisplayFloat => (&[("X", Ty::Double)], Ty::String),
         Builtin::HashCombine => (&[("H", Ty::Int64), ("X", Ty::Int64)], Ty::Int64),
         Builtin::SameInstance => (&[("Self", Ty::Error), ("Obj", Ty::Error)], Ty::Boolean),
         Builtin::InstanceHash => (&[("Self", Ty::Error)], Ty::Int64),
@@ -816,6 +1015,53 @@ pub fn builtin_name(func: Builtin) -> &'static str {
         Builtin::ClockMono => "ClockMono",
         Builtin::ClockControl => "ClockControl",
         Builtin::ClockSleep => "ClockSleep",
+        Builtin::TaskSpawn => "TaskSpawn",
+        Builtin::TaskCurrent => "TaskCurrent",
+        Builtin::WaitTokenNew => "WaitTokenNew",
+        Builtin::WaitTokenWait => "WaitTokenWait",
+        Builtin::WaitTokenWaitFor => "WaitTokenWaitFor",
+        Builtin::WaitTokenWake => "WaitTokenWake",
+        Builtin::TaskYield => "TaskYield",
+        Builtin::TaskAlive => "TaskAlive",
+        Builtin::TaskRethrowTrace => "TaskRethrowTrace",
+        Builtin::ScopePush => "ScopePush",
+        Builtin::ScopePop => "ScopePop",
+        Builtin::TaskCancel => "TaskCancel",
+        Builtin::TaskCheckCanceled => "TaskCheckCanceled",
+        Builtin::TaskStat => "TaskStat",
+        Builtin::ScopeCancel => "ScopeCancel",
+        Builtin::TaskUnretrieved => "TaskUnretrieved",
+        Builtin::TaskDump => "TaskDump",
+        Builtin::WaitTokenWaitTasks => "WaitTokenWaitTasks",
+        Builtin::SelectRandom => "SelectRandom",
+        Builtin::WaitTokenSelect => "WaitTokenSelect",
+        Builtin::LockOwner => "LockOwner",
+        Builtin::WaitTokenWaitLock => "WaitTokenWaitLock",
+        Builtin::SharedCreate => "SharedCreate",
+        Builtin::SharedValue => "Value",
+        Builtin::FrozenId => "FrozenId",
+        Builtin::IsolateSpawn => "IsolateSpawn",
+        Builtin::IsolateAwait => "IsolateAwait",
+        Builtin::IsolateGetResult => "IsolateGetResult",
+        Builtin::IsolateRethrowTrace => "IsolateRethrowTrace",
+        Builtin::IsolateInfo => "IsolateInfo",
+        Builtin::IsolateCancel => "IsolateCancel",
+        Builtin::IsolateUnretrieved => "IsolateUnretrieved",
+        Builtin::IsolateName => "IsolateName",
+        Builtin::IsolateSetLimit => "IsolateSetLimit",
+        Builtin::ProcessSetLimit => "ProcessSetLimit",
+        Builtin::ChannelOp => "ChannelOp",
+        Builtin::ChannelSend => "ChannelSend",
+        Builtin::ChannelTake => "ChannelTake",
+        Builtin::PoolSubmit => "PoolSubmit",
+        Builtin::PoolAwait => "PoolAwait",
+        Builtin::PoolOp => "PoolOp",
+        Builtin::PoolTake => "PoolTake",
+        Builtin::PoolPut => "PoolPut",
+        Builtin::FrozenFind => "FrozenFind",
+        Builtin::FrozenLookup => "FrozenLookup",
+        Builtin::IsFrozenKey => "IsFrozenKey",
+        Builtin::FullTypeName => "FullTypeName",
         Builtin::AddSuppressed => "AddSuppressed",
         Builtin::LocalOffset => "LocalOffset",
         Builtin::RaiseConvertError => "RaiseConvertError",
@@ -876,6 +1122,7 @@ pub fn builtin_name(func: Builtin) -> &'static str {
         Builtin::Frac => "Frac",
         Builtin::MathFunc1 => "MathFunc1",
         Builtin::MathFunc2 => "MathFunc2",
+        Builtin::DisplayFloat => "DisplayFloat",
         Builtin::HashCombine => "HashCombine",
         Builtin::Sqr => "Sqr",
         Builtin::Pi => "Pi",
@@ -941,6 +1188,23 @@ pub fn proc_name(p: BuiltinProc) -> &'static str {
         BuiltinProc::FreeIfClass => "FreeIfClass",
         BuiltinProc::CheckDefaultOrder => "CheckDefaultOrder",
         BuiltinProc::CheckClassType => "CheckClassType",
+    }
+}
+
+/// Whether this is the name of a Delphi unit of threads and their locks (the `notes` variant of
+/// E2500; `docs/spec/tasks.md` 7.2).
+pub fn is_delphi_threading_unit(lower: &str) -> bool {
+    matches!(lower, "system.syncobjs" | "system.threading" | "syncobjs")
+}
+
+/// The units that replace a Delphi unit of the HTTP client that Puy does not have (E3023;
+/// `docs/spec/diagnostics.md` 4.7, `docs/design/http.md` 2.2): the client is in
+/// `Puy.Net.HttpClient`, and `TURI` and the headers are in `Puy.Net.Http`.
+pub fn moved_delphi_unit(lower: &str) -> Option<&'static [&'static str]> {
+    match lower {
+        "system.net.httpclient" | "system.net.httpclientcomponent" => Some(&["Puy.Net.HttpClient"]),
+        "system.net.urlclient" => Some(&["Puy.Net.HttpClient", "Puy.Net.Http"]),
+        _ => None,
     }
 }
 

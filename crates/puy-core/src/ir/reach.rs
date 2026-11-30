@@ -224,6 +224,9 @@ fn reachable(m: &Module, p: &crate::sema::hir::Program) -> (Vec<bool>, Vec<super
             walk.ty(*t);
         }
     }
+    for t in &m.raised {
+        walk.ty(*t);
+    }
     let mut exts = vec![false; m.exts.len()];
     loop {
         if let Some(i) = walk.funcs.pop() {

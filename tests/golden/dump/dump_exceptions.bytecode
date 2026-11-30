@@ -9,8 +9,8 @@
   6: str "!"
   7: str ": "
 .type
-  64: class DumpExceptions.EAppError ref slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  65: class DumpExceptions.EConfigError ref slots=2 refs=0,1 parent=ty64 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  64: class DumpExceptions.EAppError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  65: class DumpExceptions.EConfigError ref transferable slots=2 refs=0,1 parent=ty64 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .debug
   dt1: class
 .global

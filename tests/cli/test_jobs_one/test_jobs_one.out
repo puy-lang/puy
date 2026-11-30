@@ -1,0 +1,25 @@
+running 4 tests (seed 1)
+ok    Ordered_test.First (Nms)
+FAIL  Ordered_test.Second (Nms)
+FAIL  Ordered_test.Third (Nms)
+skip  Ordered_test.Skipped: not run
+
+---- Ordered_test.First ----
+stdout:
+first
+
+---- Ordered_test.Second ----
+error: uncaught exception EAssertionFailed: assertion failed: False (second)
+  at Ordered_test.Second (Ordered_test.pas:23)
+  at Ordered_test.<test:Second> (Ordered_test.pas:21)
+
+---- Ordered_test.Third ----
+error: uncaught exception EAssertionFailed: assertion failed: False (third)
+  at Ordered_test.Third (Ordered_test.pas:29)
+  at Ordered_test.<test:Third> (Ordered_test.pas:27)
+
+test result: FAILED. 1 ok; 2 failed; 0 errors; 1 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Ordered_test.Second' --exact
+  puy test --seed 1 --filter 'Ordered_test.Third' --exact

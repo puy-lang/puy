@@ -59,6 +59,22 @@ WriteAllText nowhere/x.txt: EDirectoryNotFoundException: cannot write file 'nowh
   (memfs open docs/greedy.bin omRead)
 Read more than asked: EReadError: cannot read file 'docs/greedy.bin': the file system gave 3 bytes for 2
   (memfs closed docs/greedy.bin)
+-- size hints
+  (memfs open docs/underreported.txt omCreate)
+  (memfs closed docs/underreported.txt)
+  (memfs open docs/underreported.txt omRead)
+  (memfs closed docs/underreported.txt)
+underreported: 131076 TRUE
+  (memfs open docs/overreported.txt omCreate)
+  (memfs closed docs/overreported.txt)
+  (memfs open docs/overreported.txt omRead)
+  (memfs closed docs/overreported.txt)
+overreported: [abc]
+  (memfs open docs/oversized_hint.txt omCreate)
+  (memfs closed docs/oversized_hint.txt)
+  (memfs open docs/oversized_hint.txt omRead)
+  (memfs closed docs/oversized_hint.txt)
+oversized hint: [abc]
 -- uninstalled
   (memfs destroyed)
 installed: FALSE

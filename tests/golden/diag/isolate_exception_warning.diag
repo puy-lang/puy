@@ -1,0 +1,40 @@
+warning[W0028]: exception class `EWithObject` cannot be passed between isolates (non-transferable-exception)
+   --> isolate_exception_warning.pas:21:3
+    |
+ 21 |   EWithObject = class(Exception)
+    |   ^^^^^^^^^^^
+ 22 |     Code: Integer;
+ 23 |     Source: TObject;
+    |     ------ declared here
+    |
+    = note: field `Source` has type `TObject`, which cannot be passed between isolates
+    = note: in another isolate it is raised as `EIsolateError`, with the class name, the message and the stack trace
+    = note: disable with `{$WARN non-transferable-exception OFF}`
+
+warning[W0028]: exception class `EWithPayload` cannot be passed between isolates (non-transferable-exception)
+   --> isolate_exception_warning.pas:25:3
+    |
+ 25 |   EWithPayload = class(EFine)
+    |   ^^^^^^^^^^^^
+ 26 |     Payload: TPayload;
+    |     ------- declared here
+    |
+    = note: field `Payload` has type `TPayload`, which cannot be passed between isolates
+    = note: `TPayload` is not transferable because of `.Owner` of type `TObject`
+    = note: in another isolate it is raised as `EIsolateError`, with the class name, the message and the stack trace
+    = note: disable with `{$WARN non-transferable-exception OFF}`
+
+warning[W0028]: exception class `EGeneric<T>` cannot be passed between isolates (non-transferable-exception)
+   --> isolate_exception_warning.pas:31:3
+    |
+ 31 |   EGeneric<T> = class(Exception)
+    |   ^^^^^^^^
+ 32 |     Value: T;
+ 33 |     Log: TList<string>;
+    |     --- declared here
+    |
+    = note: field `Log` has type `TList<string>`, which cannot be passed between isolates
+    = note: in another isolate it is raised as `EIsolateError`, with the class name, the message and the stack trace
+    = note: disable with `{$WARN non-transferable-exception OFF}`
+
+warning: 3 warnings emitted

@@ -17,6 +17,20 @@ type
   // A key that is not in a dictionary (Puy only; caught by `on E: EListError` too).
   EKeyNotFound = class(EListError);
 
+  // A nil argument where a value is needed (Puy.Tasks).
+  EArgumentNilException = class(EArgumentException);
+
+  // An argument out of the range it may take (Puy.Tasks).
+  EArgumentOutOfRangeException = class(EArgumentException);
+
+  // The exceptions of waits (docs/spec/stdlib/System.SysUtils/WaitExceptions.md): the VM raises
+  // them by name (docs/spec/exceptions.md 2.4), so they stay in the type section of every
+  // program that uses this unit. None inherits from another.
+  ECanceledError = class(Exception);
+  ETimeoutError = class(Exception);
+  EInterrupted = class(Exception);
+  EDeadlockError = class(Exception);
+
 {$I System.SysUtils/TEncoding.Interface.inc}
 
 {$I System.SysUtils/TOSVersion.Interface.inc}

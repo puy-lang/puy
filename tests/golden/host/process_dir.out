@@ -1,0 +1,5 @@
+TRUE
+TRUE
+TRUE
+EInOutError ekNotFound: cannot start `puy-test-child`: the working directory `<dir>` does not exist
+EInOutError ekOther: cannot start `puy-test-child`: the working directory `<dir>` is not a directory

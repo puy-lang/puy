@@ -1,0 +1,26 @@
+TRUE
+FALSE
+server-42 8080 7 g10
+2 second 3
+3 2 bé 9
+TRUE TRUE s
+inner utf8 é 7
+Server-42! server-42
+changed 100 server-42 1
+30 4 3
+4 inner
+second 9 3 7 1
+c
+0 first
+1 second
+a1 bé2 c1 
+0,0 3,4 
+bé
+1 10
+20 2 3
+1 2 3 
+6
+TRUE FALSE five
+ERangeError: array index 5 is out of range 0..1
+EInvalidOperation: `TShared<string>` is empty
+hello 1 7

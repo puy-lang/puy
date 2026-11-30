@@ -1,0 +1,8 @@
+a: EDeadlockError: waiting for task 2 would never finish: the tasks wait for each other in a cycle
+b: a finished
+me: EDeadlockError: a task cannot wait for itself
+main: EDeadlockError: all tasks in the isolate are waiting for each other
+y: EDeadlockError: all tasks in the isolate are waiting for each other
+x: EDeadlockError: all tasks in the isolate are waiting for each other
+z: EDeadlockError: all tasks in the isolate are waiting for each other
+all finished

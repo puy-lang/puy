@@ -1,0 +1,22 @@
+lent: Detached=FALSE Closed=FALSE open=TRUE
+client port matches: TRUE
+listener port matches: TRUE
+take of a lent handle: FALSE
+detached: Detached=TRUE Closed=FALSE open=TRUE
+lent after detach: Detached=FALSE Closed=TRUE open=FALSE
+EStreamError: the stream is closed
+EInOutError: the handle is closed
+taken: TRUE
+taken: Detached=TRUE Closed=TRUE open=FALSE
+taken again: FALSE
+server read: from the extension
+EInvalidOperation: the OS handle of the TCP stream is borrowed by an extension
+closed while held: TRUE
+open after close: TRUE
+after the hold: Detached=FALSE Closed=TRUE open=FALSE
+udp port matches: TRUE
+udp detached: Detached=TRUE Closed=FALSE open=TRUE
+EInOutError: the socket is closed
+listener port matches: TRUE
+EInOutError: the listener is closed
+EInOutError: the listener is closed

@@ -321,7 +321,7 @@ impl Shower<'_> {
 
 /// A real as the shortest decimal that reads back as the same value (`3.0`, `0.1`, `1e100`;
 /// `NAN`, `INF`, `-INF`). `single` reads it back as a `Single`.
-fn real_text(x: f64, single: bool) -> String {
+pub(super) fn real_text(x: f64, single: bool) -> String {
     if x.is_nan() {
         return "NAN".into();
     }

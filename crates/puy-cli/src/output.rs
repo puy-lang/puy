@@ -7,7 +7,7 @@ use crate::args::{Color, Format, Options};
 use puy_core::diagnostics::{Diagnostic, Severity, json, render};
 use puy_core::fix::FixResult;
 use puy_core::source::SourceMap;
-use puy_core::vm::{ExceptionReport, leaks_json, render_leaks};
+use puy_core::vm::{ExceptionReport, ShutdownReport, leaks_json, render_leaks};
 
 fn use_color(opts: &Options) -> bool {
     match opts.color {
@@ -220,6 +220,22 @@ pub fn emit_halt_exception(report: &ExceptionReport, opts: &Options) {
         Format::Json => eprintln!("{}", report.to_halt_json()),
         Format::Text => {
             let text = report.render_halt();
+            let text = if use_color(opts) {
+                colorize(&text)
+            } else {
+                text
+            };
+            let _ = std::io::stderr().write_all(text.as_bytes());
+        }
+    }
+}
+
+/// Reports the tasks that did not finish within the grace period (`docs/spec/tasks.md` 8.3).
+pub fn emit_unfinished(report: &ShutdownReport, opts: &Options) {
+    match opts.format {
+        Format::Json => eprintln!("{}", report.to_json()),
+        Format::Text => {
+            let text = report.render();
             let text = if use_color(opts) {
                 colorize(&text)
             } else {

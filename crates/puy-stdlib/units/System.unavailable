@@ -1,5 +1,9 @@
-// The memory API for new code is TMemory in Puy.Runtime.
+// The memory API for new code is TMemory in Puy.Runtime; the locks of the tasks are in
+// Puy.Tasks (docs/spec/tasks.md 7.2: TCriticalSection is Delphi's System.SyncObjs's, which Puy
+// does not have either).
 AllocMemCount: `TMemory` in `Puy.Runtime`
 AllocMemSize: `TMemory` in `Puy.Runtime`
 GetHeapStatus: `TMemory` in `Puy.Runtime`
+TCriticalSection: `TMutex` in `Puy.Tasks`
 THeapStatus: `TMemory` in `Puy.Runtime`
+TMonitor: `TMutex` in `Puy.Tasks`

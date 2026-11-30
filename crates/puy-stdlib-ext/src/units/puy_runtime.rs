@@ -41,6 +41,12 @@ pub mod native {
         bytes(ctx.isolate_memory().limit)
     }
 
+    /// The version of Puy (the version of the workspace crates).
+    #[pascal_function]
+    pub fn version() -> String {
+        env!("CARGO_PKG_VERSION").to_string()
+    }
+
     #[pascal_function]
     pub fn reset_isolate_peak(ctx: &mut CallCtx<'_>) {
         ctx.reset_isolate_peak();

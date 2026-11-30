@@ -1,0 +1,51 @@
+error[E0795]: type argument `TNode` of `TShared<T>` cannot contain a class
+   --> isolate_type_args.pas:32:13
+    |
+ 32 |   A: TShared<TNode>;
+    |             ^^^^^^^
+    |
+    = note: a frozen value is copied once and never changed; use a record, or `TFrozenDictionary<K, V>` for a dictionary
+
+error[E0795]: type argument `THolder` of `TShared<T>` cannot contain a class
+   --> isolate_type_args.pas:33:13
+    |
+ 33 |   B: TShared<THolder>;
+    |             ^^^^^^^^^
+    |
+    = note: `THolder` contains the class `TNode` at `.Node`
+    = note: a frozen value is copied once and never changed; use a record, or `TFrozenDictionary<K, V>` for a dictionary
+
+error[E0795]: type argument `Exception` of `TFrozenSet<T>` cannot contain a class
+   --> isolate_type_args.pas:34:16
+    |
+ 34 |   C: TFrozenSet<Exception>;
+    |                ^^^^^^^^^^^
+    |
+    = note: a frozen value is copied once and never changed; use a record, or `TFrozenDictionary<K, V>` for a dictionary
+
+error[E0794]: type argument `TWithProc` of `TFrozenDictionary<K, V>` cannot be passed between isolates
+   --> isolate_type_args.pas:35:23
+    |
+ 35 |   D: TFrozenDictionary<string, TWithProc>;
+    |                       ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `TWithProc` is not transferable because of `.Items[]` of type `TProc`
+    = note: the value is copied when it is made and read from every isolate
+
+error[E0794]: type argument `TNode` of `TIsolateFunc<T>` cannot be passed between isolates
+   --> isolate_type_args.pas:36:18
+    |
+ 36 |   G: TIsolateFunc<TNode>;
+    |                  ^^^^^^^
+    |
+    = note: the result is copied to the isolate that waits for it
+
+error[E0794]: type argument `IInterface` of `TShared<T>` cannot be passed between isolates
+   --> isolate_type_args.pas:37:13
+    |
+ 37 |   H: TShared<IInterface>;
+    |             ^^^^^^^^^^^^
+    |
+    = note: the value is copied when it is made and read from every isolate
+
+error: aborting due to 6 errors

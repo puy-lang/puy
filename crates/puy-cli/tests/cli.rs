@@ -1,10 +1,11 @@
-//! Tests through the `puy` command (`docs/design/testing.md` 3.11).
+//! Tests through the `puy` command (`docs/design/testing.md` 3.10).
 //!
 //! 1. Runs the executable cases in `tests/diff/` and `tests/golden/` also as `puy run` child
 //!    processes, and checks that stdout, stderr, and exit code match the runner (`puy-testsuite`).
 //! 2. Runs the cases in `tests/cli/` (things only the CLI produces: inline metadata E2507,
 //!    `puy fix` lines, usage error exit code 2, `--format json`, `-e`, stdin) with the arguments
-//!    in `<name>.cmd`.
+//!    in `<name>.cmd` and optional environment overrides in `<name>.env`. A case with
+//!    `<name>.os` runs only on the operating systems it lists.
 //!
 //! `PUY_UPDATE_GOLDEN=1` rewrites `.out` / `.err` / `.code` / `.xml` / `.fixed.pas` in `tests/cli/`.
 //! Native only (spawns child processes).
@@ -12,7 +13,7 @@
 #![cfg(not(target_os = "wasi"))]
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -36,6 +37,10 @@ struct Outcome {
 
 /// Runs `puy` with arguments in `cwd`, feeding `stdin` to standard input.
 fn run(cwd: &Path, args: &[String], stdin: &[u8]) -> Outcome {
+    run_with_env(cwd, args, stdin, Vec::new())
+}
+
+fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, String)>) -> Outcome {
     let mut child = Command::new(puy())
         .args(args)
         .current_dir(cwd)
@@ -46,6 +51,7 @@ fn run(cwd: &Path, args: &[String], stdin: &[u8]) -> Outcome {
         .env("PUY_TEST_HOME", "/home/puy")
         .env("EMPTY", "")
         .env_remove("PUY_TEST_MISSING")
+        .envs(env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -60,8 +66,18 @@ fn run(cwd: &Path, args: &[String], stdin: &[u8]) -> Outcome {
     Outcome {
         stdout: out.stdout,
         stderr: out.stderr,
-        code: out.status.code().unwrap_or(-1),
+        code: exit_code(&out.status),
     }
+}
+
+/// The exit code, or for a process ended by a signal 128 + its number, as a POSIX shell shows
+/// it (`docs/design/process.md` 7.2).
+fn exit_code(status: &std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(-1)
 }
 
 /// Reads the file with the same stem.
@@ -79,6 +95,25 @@ fn parse_args(bytes: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(bytes)
         .lines()
         .map(|l| l.trim_end_matches('\r').to_string())
+        .collect()
+}
+
+/// Optional environment overrides from `<name>.env`, one `name=value` per line.
+fn read_env(path: &Path) -> Vec<(String, String)> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(err) => panic!("{}: {err}", path.display()),
+    };
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.is_empty() && !line.starts_with('#'))
+        .map(|(i, line)| {
+            let (name, value) = line
+                .split_once('=')
+                .unwrap_or_else(|| panic!("{}:{}: expected name=value", path.display(), i + 1));
+            (name.to_owned(), value.to_owned())
+        })
         .collect()
 }
 
@@ -312,11 +347,18 @@ fn runner_cases_through_puy_run() {
             || cfg.test_ext
             || cfg.test_fs
             || cfg.no_fs
+            || cfg.no_process
+            || cfg.test_net
+            || cfg.tls
+            || cfg.no_net
+            || cfg.test_pipes
+            || cfg.test_child
             || cfg.absent_unsupported
             || cfg.clock.is_some()
             || cfg.no_clock
             || cfg.random.is_some()
             || cfg.no_random
+            || cfg.long_host_operation_ms.is_some()
         {
             continue;
         }
@@ -582,6 +624,685 @@ end.
     );
 }
 
+/// `GetExecutablePath` names the `puy` binary running the script, not the script
+/// (`docs/spec/stdlib/Puy.OS/README.md` 2.2). The path depends on the build, so a `tests/cli/`
+/// case cannot hold it.
+#[test]
+fn executable_path_is_the_puy_binary() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("executable-path");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let program = "program ExecutablePath;
+uses Puy.OS;
+begin
+  WriteLn(GetExecutablePath);
+  WriteLn(GetExecutablePath(True));
+end.
+";
+    fs::write(dir.join("exe.pas"), program).unwrap();
+    let out = run(&dir, &["run".into(), "exe.pas".into()], b"");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 0, "stderr:\n{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{stdout}");
+    let real = fs::canonicalize(puy()).unwrap();
+    assert!(Path::new(lines[0]).is_absolute(), "{stdout}");
+    assert_eq!(fs::canonicalize(lines[0]).unwrap(), real, "{stdout}");
+    // The resolved form is the canonical path without Windows' `\\?\` prefix, which
+    // `fs::canonicalize` keeps, so the two are compared as canonical paths.
+    assert!(Path::new(lines[1]).is_absolute(), "{stdout}");
+    assert!(!lines[1].starts_with(r"\\?\"), "{stdout}");
+    assert_eq!(fs::canonicalize(lines[1]).unwrap(), real, "{stdout}");
+}
+
+/// Started through a symbolic link, `GetExecutablePath(True)` is the binary the link points to.
+/// Unix only, for making the link.
+#[cfg(unix)]
+#[test]
+fn executable_path_resolves_a_link_to_puy() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("executable-path-link");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("puy-link");
+    std::os::unix::fs::symlink(puy(), &link).unwrap();
+    let program = "program ExecutablePathLink;
+uses Puy.OS;
+begin
+  WriteLn(GetExecutablePath(True));
+end.
+";
+    fs::write(dir.join("exe.pas"), program).unwrap();
+    let out = Command::new(&link)
+        .args(["run", "exe.pas"])
+        .current_dir(&dir)
+        .output()
+        .expect("run puy through the link");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr:\n{stderr}");
+    let real = fs::canonicalize(puy()).unwrap();
+    assert_eq!(stdout.trim_end(), real.to_string_lossy(), "{stderr}");
+}
+
+/// A deadline stops a `ReadLn` waiting for standard input at once, and the bytes the host reads
+/// afterwards stay in the buffer for the next read (`docs/spec/tasks.md` 11.1). The input is
+/// written once the program has said it timed out, which a case's `.in` cannot do. The program
+/// has one task: a scope with a deadline keeps the read on the runtime's thread all the same
+/// (3).
+#[test]
+fn stdin_read_past_a_deadline_stays_buffered() {
+    use std::io::BufRead;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stdin-deadline");
+    fs::create_dir_all(&dir).unwrap();
+    let program = "program StdinDeadline;
+uses System.SysUtils, Puy.Tasks;
+var
+  S: string;
+begin
+  try
+    TTask.WithTimeout(100, procedure begin ReadLn(S); end);
+    WriteLn('read in time: ', S);
+  except
+    on E: ETimeoutError do
+      WriteLn('timed out');
+  end;
+  ReadLn(S);
+  WriteLn('read: ', S);
+end.
+";
+    fs::write(dir.join("deadline.pas"), program).unwrap();
+    let mut child = Command::new(puy())
+        .args(["run", "deadline.pas"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn puy");
+    let mut input = child.stdin.take().unwrap();
+    // Standard output is written out before the next read of standard input
+    // (`docs/spec/semantics.md` 6.1): the line comes once the deadline has passed
+    let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    output.read_line(&mut first).unwrap();
+    assert_eq!(first, "timed out\n");
+    input.write_all(b"hello\n").unwrap();
+    drop(input);
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut output, &mut rest).unwrap();
+    let out = child.wait_with_output().expect("wait puy");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
+    assert_eq!(rest, "read: hello\n");
+    assert_eq!(stderr, "");
+}
+
+fn check_kill_on_parent_exit(abrupt: bool) {
+    use std::io::{BufRead, BufReader, Read};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let name = if abrupt { "abrupt" } else { "normal" };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("parent-exit-{name}"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("sleeper.pas"),
+        "program Sleeper; uses System.SysUtils; begin Sleep(60000); end.",
+    )
+    .unwrap();
+    let after_ready = if abrupt { "Sleep(60000);" } else { "" };
+    fs::write(
+        dir.join("parent.pas"),
+        format!(
+            "program Parent;
+uses System.SysUtils, Puy.Process;
+begin
+  TCommand.Create(GetEnvironmentVariable('PUY_TEST_COMMAND')).Args(['run', 'sleeper.pas'])
+    .KillOnParentExit.Spawn;
+  WriteLn('ready');
+  {after_ready}
+end.
+"
+        ),
+    )
+    .unwrap();
+
+    let mut parent = Command::new(puy())
+        .args(["run", "parent.pas"])
+        .current_dir(&dir)
+        .env("PUY_TEST_COMMAND", puy())
+        .env("PUY_STDOUT_BUFFERING", "line")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn the parent program");
+    let mut output = BufReader::new(parent.stdout.take().expect("piped stdout"));
+    let (ready, first_line) = mpsc::channel();
+    let (finished, remainder) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let first = output.read_line(&mut line).map(|_| line);
+        if ready.send(first).is_ok() {
+            let mut rest = String::new();
+            let _ = finished.send(output.read_to_string(&mut rest).map(|_| rest));
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let line = first_line.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    if abrupt || !matches!(&line, Ok(Ok(line)) if line.trim_end() == "ready") {
+        let _ = parent.kill();
+    }
+    let rest = remainder.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    if rest.is_err() {
+        let _ = parent.kill();
+    }
+    let status = parent.wait().expect("reap the parent program");
+
+    assert_eq!(
+        line.expect("parent signaled readiness").unwrap().trim_end(),
+        "ready"
+    );
+    assert_eq!(
+        rest.expect("stdout reached EOF within 20 seconds").unwrap(),
+        ""
+    );
+    assert_eq!(status.success(), !abrupt, "parent status: {status}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// The sleeping child must close its inherited stdout after the parent exits normally.
+#[test]
+fn kill_on_parent_exit_on_normal_exit() {
+    check_kill_on_parent_exit(false);
+}
+
+// Killing the parent skips its exit handlers; the OS must stop the sleeping child.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn kill_on_parent_exit_on_abrupt_death() {
+    check_kill_on_parent_exit(true);
+}
+
+/// A file operation a deadline abandons (`AbandonBlocking`) leaves its stream broken
+/// (`docs/spec/tasks.md` 5.4): later operations raise `EStreamError`. A read of a FIFO nobody
+/// writes to blocks for good, which only the OS can give. The program has one task: the scope
+/// with a deadline keeps the read on the runtime's thread (`docs/spec/tasks.md` 3). Linux only,
+/// where a FIFO opened for reading and writing does not wait for a writer.
+#[cfg(target_os = "linux")]
+#[test]
+fn abandoned_file_operation_breaks_the_stream() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("abandoned-file");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let made = Command::new("mkfifo")
+        .arg("pipe")
+        .current_dir(&dir)
+        .status()
+        .expect("spawn mkfifo");
+    assert!(made.success());
+    let program = "program AbandonedFile;
+uses System.SysUtils, System.Classes, Puy.Tasks;
+var
+  B: TBytes;
+begin
+  var S := TFileStream.Create('pipe', fmOpenReadWrite);
+  SetLength(B, 1);
+  try
+    TTask.WithTimeout(100, procedure begin S.Read(B, 0, 1); end,
+      [TTimeoutOption.AbandonBlocking]);
+  except
+    on E: ETimeoutError do
+      WriteLn('timed out');
+  end;
+  try
+    S.Read(B, 0, 1);
+  except
+    on E: EStreamError do
+      WriteLn(E.ClassName, ': ', E.Message);
+  end;
+  S := nil;
+end.
+";
+    fs::write(dir.join("abandoned.pas"), program).unwrap();
+    let out = run(&dir, &["run".into(), "abandoned.pas".into()], b"");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 0, "stderr:\n{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "timed out\nEStreamError: the stream is broken: an operation on it was abandoned\n"
+    );
+    assert_eq!(stderr, "");
+}
+
+/// The output of one `Write` / `WriteLn` statement is not mixed with another task's
+/// (`docs/spec/tasks.md` 11.2), even past the size the buffer is written out at and with each
+/// written out on the runtime's thread while the other task runs.
+#[test]
+fn write_statements_of_tasks_are_not_mixed() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("write-not-mixed");
+    fs::create_dir_all(&dir).unwrap();
+    let program = "program WriteNotMixed;
+uses System.SysUtils, Puy.Tasks;
+
+function Writer(C: Char): ITask;
+begin
+  Result := TTask.Future(
+    procedure
+    begin
+      for var I := 1 to 20 do
+        WriteLn(StringOfChar(C, 10000));
+    end);
+end;
+
+begin
+  var A := Writer('a');
+  var B := Writer('b');
+  A.Wait;
+  B.Wait;
+end.
+";
+    fs::write(dir.join("mixed.pas"), program).unwrap();
+    for buffering in ["none", "full"] {
+        let out = run(
+            &dir,
+            &[
+                "run".into(),
+                "--stdout-buffering".into(),
+                buffering.into(),
+                "mixed.pas".into(),
+            ],
+            b"",
+        );
+        assert_eq!(out.code, 0, "{buffering}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 40, "{buffering}");
+        for line in lines {
+            assert!(
+                line.len() == 10000
+                    && (line.bytes().all(|b| b == b'a') || line.bytes().all(|b| b == b'b')),
+                "{buffering}: a mixed line"
+            );
+        }
+    }
+}
+
+/// A running `puy serve` (`docs/spec/serve.md`): the child, the scheme and address of its
+/// `Serving … at http://<address>/` line, and the root that line names.
+struct Served {
+    child: std::process::Child,
+    root: String,
+    scheme: String,
+    address: String,
+    stdout: io::BufReader<std::process::ChildStdout>,
+    stderr: std::sync::mpsc::Receiver<String>,
+}
+
+/// Starts `puy serve` with `args` in `target/tmp/<name>`, whose `www` holds `a.txt` and an
+/// empty `sub`, and waits for the line that says it serves. The rest of the standard error
+/// comes through `stderr` once the process ends.
+fn start_serve(name: &str, args: &[&str]) -> Served {
+    use std::io::{BufRead, Read};
+    use std::time::Duration;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("www/sub")).unwrap();
+    fs::write(dir.join("www/a.txt"), "hi\n").unwrap();
+    let mut child = Command::new(puy())
+        .arg("serve")
+        .args(args)
+        .current_dir(&dir)
+        .env_remove("PUY_STDOUT_BUFFERING")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn puy serve");
+    let mut errors = io::BufReader::new(child.stderr.take().expect("piped stderr"));
+    let (first_tx, first_rx) = std::sync::mpsc::channel();
+    let (rest_tx, rest_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = errors.read_line(&mut line);
+        let _ = first_tx.send(line);
+        let mut rest = String::new();
+        let _ = errors.read_to_string(&mut rest);
+        let _ = rest_tx.send(rest);
+    });
+    // The program is compiled at each start: a debug build takes a few seconds
+    let Ok(line) = first_rx.recv_timeout(Duration::from_secs(120)) else {
+        let _ = child.kill();
+        panic!("puy serve did not start within 120 seconds");
+    };
+    let Some((root, scheme, address)) = line
+        .trim_end()
+        .strip_prefix("Serving ")
+        .and_then(|l| l.rsplit_once(" at "))
+        .and_then(|(root, url)| {
+            let (scheme, rest) = url.split_once("://")?;
+            Some((root, scheme, rest.strip_suffix('/')?))
+        })
+    else {
+        let _ = child.kill();
+        panic!("unexpected first line of puy serve: {line:?}");
+    };
+    Served {
+        root: root.to_string(),
+        scheme: scheme.to_string(),
+        address: address.to_string(),
+        stdout: io::BufReader::new(child.stdout.take().expect("piped stdout")),
+        stderr: rest_rx,
+        child,
+    }
+}
+
+/// Sends `GET <target>` with `Connection: close` and returns the whole answer.
+fn http_get(address: &str, target: &str) -> String {
+    use std::io::Read;
+    use std::time::Duration;
+
+    let mut stream = std::net::TcpStream::connect(address).expect("connect to puy serve");
+    let timeout = Some(Duration::from_secs(20));
+    stream.set_read_timeout(timeout).unwrap();
+    stream.set_write_timeout(timeout).unwrap();
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// Checks a log line of `puy serve` (`docs/spec/serve.md` 3): the local date and time, the
+/// client, then `fields` (method, target, status, bytes), then the time taken.
+fn check_serve_log(line: &str, fields: &[&str]) {
+    let parts: Vec<&str> = line.trim_end().split(' ').collect();
+    assert_eq!(parts.len(), 4 + fields.len(), "{line}");
+    let date = parts[0].as_bytes();
+    assert!(
+        date.len() == 10 && date[4] == b'-' && date[7] == b'-',
+        "{line}"
+    );
+    let time = parts[1].as_bytes();
+    assert!(
+        time.len() == 8 && time[2] == b':' && time[5] == b':',
+        "{line}"
+    );
+    assert!(parts[2].starts_with("127.0.0.1:"), "{line}");
+    assert_eq!(&parts[3..3 + fields.len()], fields, "{line}");
+    let elapsed = parts[3 + fields.len()];
+    let number = elapsed
+        .strip_suffix("ms")
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(
+        number.split_once('.').is_some_and(|(whole, tenths)| {
+            !whole.is_empty()
+                && tenths.len() == 1
+                && whole
+                    .bytes()
+                    .chain(tenths.bytes())
+                    .all(|b| b.is_ascii_digit())
+        }),
+        "{line}"
+    );
+}
+
+/// Waits up to 20 seconds for the child to end.
+fn wait_with_deadline(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = child.try_wait().expect("wait for puy serve") {
+            return Some(status);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    None
+}
+
+/// `THttpServer.Run` retries accept after the child reaches its file descriptor limit and
+/// serves a new request after the held connections close. Linux only, for `ulimit -n`.
+#[cfg(target_os = "linux")]
+#[test]
+fn http_server_recovers_from_accept_descriptor_exhaustion() {
+    use std::io::BufRead;
+    use std::net::{SocketAddr, TcpStream};
+    use std::process::Child;
+    use std::time::Duration;
+
+    struct ServerProcess(Child);
+    impl Drop for ServerProcess {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("http-server-accept-retry");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("server.pas"),
+        "program AcceptRetry;
+uses Puy.Net.Sockets, Puy.Net.HttpServer;
+var Server: THttpServer;
+begin
+  var Options := THttpServerOptions.Default;
+  Options.ReadHeaderTimeout := -1;
+  Server := THttpServer.Create(
+    function(const Request: THttpServerRequest): THttpServerResponse
+    begin
+      Server.Shutdown;
+      Result := THttpServerResponse.Text('recovered');
+    end, Options);
+  Server.Listen(TIPEndPoint.Parse('127.0.0.1:0'));
+  WriteLn(ErrOutput, Server.LocalEndPoints[0].ToString);
+  Server.Run;
+end.
+",
+    )
+    .unwrap();
+    let fd_limit = 32;
+    let mut server = ServerProcess(
+        Command::new("sh")
+            .args([
+                "-c",
+                "ulimit -n \"$1\" && exec \"$0\" run server.pas",
+                puy(),
+                &fd_limit.to_string(),
+            ])
+            .current_dir(&dir)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start puy with a reduced file descriptor limit"),
+    );
+    let stderr = server.0.stderr.take().expect("piped stderr");
+    let (send_line, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            if send_line.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let line = lines
+        .recv_timeout(Duration::from_secs(120))
+        .expect("puy writes the listening address");
+    let address: SocketAddr = line
+        .parse()
+        .unwrap_or_else(|_| panic!("expected listening address, got {line:?}"));
+
+    // Keep sockets idle to occupy the child's descriptors. Its listener and standard I/O
+    // already use some of the limit, so at least one connection will be waiting in the backlog.
+    let timeout = Duration::from_secs(20);
+    let held: Vec<_> = (0..fd_limit)
+        .map_while(|_| TcpStream::connect_timeout(&address, timeout).ok())
+        .collect();
+    for delay in [5, 10, 20, 40, 80, 160, 320, 640, 1000, 1000] {
+        let line = lines.recv_timeout(timeout).expect("accept error on stderr");
+        assert!(
+            line.starts_with("THttpServer: accept: ESocketError: cannot accept a connection:")
+                && line.contains("Too many open files")
+                && line.ends_with(&format!("; retrying in {delay} ms")),
+            "expected an accept retry in {delay} ms after EMFILE, got {line:?}"
+        );
+    }
+
+    drop(held);
+    let response = http_get(&address.to_string(), "/");
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(response.ends_with("\r\n\r\nrecovered"), "{response}");
+    assert_eq!(
+        wait_with_deadline(&mut server.0).and_then(|s| s.code()),
+        Some(0)
+    );
+}
+
+/// `puy serve` serves the directory on 127.0.0.1 with `Cache-Control: no-cache` and a listing,
+/// writes a log line per request to the standard output, and stops on SIGTERM with exit code 0
+/// and nothing more on the standard error (`docs/spec/serve.md` 2, 3). Unix only, for `kill`.
+#[cfg(unix)]
+#[test]
+fn serve_answers_logs_and_stops_on_sigterm() {
+    use std::io::BufRead;
+
+    let mut served = start_serve("serve-sigterm", &["--port", "0", "www"]);
+    let file = http_get(&served.address, "/a.txt");
+    let listing = http_get(&served.address, "/");
+    let mut lines = [String::new(), String::new()];
+    for line in &mut lines {
+        served.stdout.read_line(line).unwrap();
+    }
+    let killed = Command::new("kill")
+        .args(["-TERM", &served.child.id().to_string()])
+        .status()
+        .expect("spawn kill");
+    let status = wait_with_deadline(&mut served.child);
+
+    let www =
+        fs::canonicalize(Path::new(env!("CARGO_TARGET_TMPDIR")).join("serve-sigterm/www")).unwrap();
+    assert_eq!(served.root, www.display().to_string());
+    assert_eq!(served.scheme, "http");
+    assert!(
+        served.address.starts_with("127.0.0.1:"),
+        "{}",
+        served.address
+    );
+    assert!(file.starts_with("HTTP/1.1 200 OK\r\n"), "{file}");
+    assert!(file.contains("\r\nCache-Control: no-cache\r\n"), "{file}");
+    assert!(file.ends_with("\r\n\r\nhi\n"), "{file}");
+    assert!(listing.starts_with("HTTP/1.1 200 OK\r\n"), "{listing}");
+    assert!(
+        listing
+            .contains("<li><a href=\"sub/\">sub/</a></li>\n<li><a href=\"a.txt\">a.txt</a></li>"),
+        "{listing}"
+    );
+    check_serve_log(&lines[0], &["GET", "/a.txt", "200", "3"]);
+    check_serve_log(&lines[1], &["GET", "/", "200", "209"]);
+    assert!(killed.success());
+    assert_eq!(status.map(|s| s.code()), Some(Some(0)));
+    let rest = served
+        .stderr
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the standard error ends");
+    assert_eq!(rest, "");
+}
+
+/// `--no-listing` answers 404 for a directory without `index.html` (`docs/spec/serve.md` 2).
+#[test]
+fn serve_no_listing_answers_not_found_for_a_directory() {
+    use std::io::BufRead;
+
+    let mut served = start_serve("serve-no-listing", &["--port", "0", "--no-listing", "www"]);
+    let listing = http_get(&served.address, "/sub/");
+    let mut line = String::new();
+    served.stdout.read_line(&mut line).unwrap();
+    let _ = served.child.kill();
+    let _ = served.child.wait();
+
+    assert!(
+        listing.starts_with("HTTP/1.1 404 Not Found\r\n"),
+        "{listing}"
+    );
+    check_serve_log(&line, &["GET", "/sub/", "404", "9"]);
+}
+
+/// `--tls-cert` and `--tls-key` serve HTTPS: the `Serving` line says `https://`, a client that
+/// trusts the certificate gets the file with http/1.1 by ALPN, and the request is logged
+/// (`docs/spec/serve.md` 1, 2). Where the native runtime has TLS.
+#[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+#[test]
+fn serve_tls_answers_over_https() {
+    use std::io::{BufRead, Read};
+    use std::sync::Arc;
+
+    let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])
+        .expect("a self-signed test certificate");
+    let pems = Path::new(env!("CARGO_TARGET_TMPDIR")).join("serve-tls-pem");
+    fs::create_dir_all(&pems).unwrap();
+    let cert = pems.join("cert.pem");
+    let key = pems.join("key.pem");
+    fs::write(&cert, identity.cert.pem()).unwrap();
+    fs::write(&key, identity.signing_key.serialize_pem()).unwrap();
+    let mut served = start_serve(
+        "serve-tls",
+        &[
+            "--port",
+            "0",
+            "--tls-cert",
+            cert.to_str().unwrap(),
+            "--tls-key",
+            key.to_str().unwrap(),
+            "www",
+        ],
+    );
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(identity.cert.der().clone()).unwrap();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let connection =
+        rustls::ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
+    let socket = std::net::TcpStream::connect(&served.address).expect("connect to puy serve");
+    let mut tls = rustls::StreamOwned::new(connection, socket);
+    write!(
+        tls,
+        "GET /a.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    tls.read_to_string(&mut answer).unwrap();
+    let alpn = tls.conn.alpn_protocol().map(<[u8]>::to_vec);
+    let mut line = String::new();
+    served.stdout.read_line(&mut line).unwrap();
+    let _ = served.child.kill();
+    let _ = served.child.wait();
+
+    assert_eq!(served.scheme, "https");
+    assert!(
+        served.address.starts_with("127.0.0.1:"),
+        "{}",
+        served.address
+    );
+    assert_eq!(alpn.as_deref(), Some(&b"http/1.1"[..]));
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    assert!(answer.ends_with("\r\n\r\nhi\n"), "{answer}");
+    check_serve_log(&line, &["GET", "/a.txt", "200", "3"]);
+}
+
 /// Cases in `tests/cli/<name>/`. The directory is copied to `target/tmp` before running (because
 /// `puy fix` rewrites files).
 #[test]
@@ -600,21 +1321,45 @@ fn cli_cases() {
     for dir in dirs {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
         let stem = dir.join(&name);
+        // A case that depends on the OS (multicast routes, for one) lists where it runs.
+        if let Ok(list) = fs::read_to_string(stem.with_extension("os"))
+            && !list.split_whitespace().any(|os| os == std::env::consts::OS)
+        {
+            eprintln!("skipped (runs on {}): {name}", list.trim());
+            continue;
+        }
+        // A case that needs TLS (`puy serve --tls-cert`) has `<name>.tls`.
+        if stem.with_extension("tls").exists() && !puy_runtime_native::TLS_AVAILABLE {
+            eprintln!("skipped (tls unavailable): {name}");
+            continue;
+        }
         let cmd = fs::read(stem.with_extension("cmd"))
             .unwrap_or_else(|_| panic!("{name}: missing {name}.cmd"));
         let args = parse_cmd(&cmd);
-        // Copy (excluding expected files; including subdirectories)
+        let env = read_env(&stem.with_extension("env"));
+        // Copy program inputs, including subdirectories, but omit runner metadata and snapshots.
         let work = tmp_root.join(&name);
         fs::create_dir_all(&work).unwrap();
         for entry in fs::read_dir(&dir).unwrap() {
             let p = entry.unwrap().path();
             let fname = p.file_name().unwrap().to_string_lossy().to_string();
-            let is_expectation = fname.starts_with(&format!("{name}."))
+            let is_runner_file = p.file_stem() == stem.file_name()
                 && matches!(
                     p.extension().and_then(|e| e.to_str()),
-                    Some("cmd" | "in" | "out" | "err" | "code" | "readonly" | "xml")
+                    Some(
+                        "cmd"
+                            | "env"
+                            | "in"
+                            | "os"
+                            | "tls"
+                            | "out"
+                            | "err"
+                            | "code"
+                            | "readonly"
+                            | "xml"
+                    )
                 );
-            if !is_expectation {
+            if !is_runner_file {
                 copy_tree(&p, &work.join(&fname));
             }
         }
@@ -627,7 +1372,7 @@ fn cli_cases() {
             continue;
         }
         let stdin = fs::read(stem.with_extension("in")).unwrap_or_default();
-        let mut r = run(&work, &args, &stdin);
+        let mut r = run_with_env(&work, &args, &stdin, env);
         if r.stdout.starts_with(b"{\"schema\":\"puy.test/1\"") {
             r.stdout = mask_report_times(&r.stdout, "\"duration_ms\":", "0");
         } else if args.first().is_some_and(|a| a == "test") {

@@ -9,11 +9,13 @@ unit Puy.Platform;
 interface
 
 type
-  // The capabilities of the host, in the order of the fields of the HostSet.
-  TCapability = (Console, Environment, Clock, Random, Memory, FileSystem, OS);
+  // The ordinals are stable. Isolates denotes the isolate host (docs/spec/isolates.md 17.6).
+  TCapability = (Console, Environment, Clock, Random, Memory, FileSystem, OS, Isolates, Process, Network);
 
   // Whether a capability is there, or why not.
   TCapabilityStatus = (Available, Unsupported, NotPermitted);
+
+  TIOBackend = (Auto, Epoll, Kqueue, IOCP, Poll, Select, Unavailable);
 
   TCapabilities = record
   private
@@ -24,6 +26,11 @@ type
     class function GetMemory: Boolean; static;
     class function GetFileSystem: Boolean; static;
     class function GetOS: Boolean; static;
+    class function GetIsolates: Boolean; static;
+    class function GetProcess: Boolean; static;
+    class function GetNetwork: Boolean; static;
+    class function GetParallelThreads: Integer; static;
+    class function GetIOBackend: TIOBackend; static;
   public
     class function Status(Capability: TCapability): TCapabilityStatus; static;
     class function Has(Capability: TCapability): Boolean; static;
@@ -34,6 +41,12 @@ type
     class property Memory: Boolean read GetMemory;
     class property FileSystem: Boolean read GetFileSystem;
     class property OS: Boolean read GetOS;
+    class property Isolates: Boolean read GetIsolates;
+    class property Process: Boolean read GetProcess;
+    class property Network: Boolean read GetNetwork;
+    // How many isolates can run at once (1 where they run in turn on one thread)
+    class property ParallelThreads: Integer read GetParallelThreads;
+    class property IOBackend: TIOBackend read GetIOBackend;
   end;
 
 implementation
@@ -87,6 +100,33 @@ end;
 class function TCapabilities.GetOS: Boolean;
 begin
   Result := Has(TCapability.OS);
+end;
+
+class function TCapabilities.GetIsolates: Boolean;
+begin
+  Result := Has(TCapability.Isolates);
+end;
+
+class function TCapabilities.GetProcess: Boolean;
+begin
+  Result := Has(TCapability.Process);
+end;
+
+class function TCapabilities.GetNetwork: Boolean;
+begin
+  Result := Has(TCapability.Network);
+end;
+
+class function TCapabilities.GetParallelThreads: Integer;
+begin
+  if not GetIsolates then
+    Exit(1);
+  Result := Puy.Platform.Native.ParallelThreads;
+end;
+
+class function TCapabilities.GetIOBackend: TIOBackend;
+begin
+  Result := TIOBackend(Puy.Platform.Native.IOBackend);
 end;
 
 end.

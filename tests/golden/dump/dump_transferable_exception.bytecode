@@ -1,0 +1,83 @@
+; puyc format 0
+.const
+  0: str "good"
+  1: str "\n"
+  2: str "after"
+.type
+  64: class DumpTransferableException.EGood ref transferable slots=3 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  65: class DumpTransferableException.EBad ref slots=3 refs=0,1 objs=2 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  66: class DumpTransferableException.EAfter ref slots=4 refs=0,1,3 objs=2 parent=ty65 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  67: class System.Classes.Native.TFileHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  68: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  69: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  70: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  71: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+.global
+.host
+  0: Console.Write params=1 ret=0
+.extunit
+  0: System.Classes.Native fingerprint=a1c19121964b4c35 classes=[TFileHandle=ty67]
+  1: System.SysUtils.Native fingerprint=1c2f67c8ff109e6e classes=[]
+  2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
+  3: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
+.unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils.Native file="<ext>/System.SysUtils.Native.pas" init=- fini=- entry=-
+.unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
+.unit System.FileSystem.Native file="<ext>/System.FileSystem.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils file="<stdlib>/System.SysUtils.pas" init=- fini=0 entry=-
+.unit DumpTransferableException file="dump_transferable_exception.pas" init=- fini=- entry=1
+.func 0 System.SysUtils.<fini> params=0 regs=1
+  .line 64
+  0000  RetVoid
+.func 1 DumpTransferableException.<main> params=0 regs=13
+  .local r0 E
+  .local r1 E
+  .try 0000..0005 except 0005..0011 r2
+  .try 0011..0016 except 0016..0022 r7
+  .line 25
+  0000  LoadConst    r4, k0
+  0001  New          r3, ty64
+  0002  ObjSetRef    r3, 0, r4
+  0003  Raise        r3
+  .line 24
+  0004  Jmp          -> 0011
+  .line 27
+  0005  Move         r12, r2
+  0006  IsClass      r12, ty0
+  0007  JmpIfFalse   r12, -> 0010
+  0008  Move         r0, r2
+  .line 28
+  0009  ObjGetRef    r5, r0, 0
+  000a  LoadConst    r6, k1
+  000b  ConcatStr    r5, r5, r6
+  000c  CallHost     r5, h0
+  000d  Release      r5
+  .line 24
+  000e  Release      r2
+  000f  Jmp          -> 0011
+  0010  Raise        r2
+  .line 31
+  0011  LoadConst    r9, k2
+  0012  New          r8, ty66
+  0013  ObjSetRef    r8, 0, r9
+  0014  Raise        r8
+  .line 30
+  0015  Jmp          -> 0022
+  .line 33
+  0016  Move         r12, r7
+  0017  IsClass      r12, ty0
+  0018  JmpIfFalse   r12, -> 0021
+  0019  Move         r1, r7
+  .line 34
+  001a  ObjGetRef    r10, r1, 0
+  001b  LoadConst    r11, k1
+  001c  ConcatStr    r10, r10, r11
+  001d  CallHost     r10, h0
+  001e  Release      r10
+  .line 30
+  001f  Release      r7
+  0020  Jmp          -> 0022
+  0021  Raise        r7
+  .line 36
+  0022  RetVoid
+.finally r2, r3, r4, r5, r6, r7, r8, r9, r10, r11

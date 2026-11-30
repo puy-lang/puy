@@ -1,0 +1,37 @@
+error[E0790]: captured variable `Objects` of type `TChannel<TCustomer>` cannot be passed to another isolate
+   --> isolate_channel_types.pas:35:7
+    |
+ 23 |   Objects: TChannel<TCustomer>;
+    |   ------- declared here
+...
+ 35 |       Objects.Send(nil);
+    |       ^^^^^^^
+    |
+    = note: `TChannel<TCustomer>` is not transferable because of `<T>` of type `TCustomer`
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0790]: captured variable `Lines` of type `TChannel<TLine>` cannot be passed to another isolate
+   --> isolate_channel_types.pas:36:7
+    |
+ 24 |   Lines: TChannel<TLine>;
+    |   ----- declared here
+...
+ 36 |       Lines.Receive;
+    |       ^^^^^
+    |
+    = note: `TChannel<TLine>` is not transferable because of `<T>.Customer` of type `TCustomer`
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0794]: type argument `TChannel<TCustomer>` of `TIsolateFunc<T>` cannot be passed between isolates
+    --> isolate_channel_types.pas:38:15
+     |
+  38 |   TIsolate.Run<TChannel<TCustomer>>(
+     |               ^^^^^^^^^^^^^^^^^^^^^
+    ::: <stdlib>/Puy.Isolates.pas:152:49
+ 152 |     class function Run<T>(const Fn: TIsolateFunc<T>): IFuture<T>; overload; static;
+     |                                                 --- passed to another isolate here
+     |
+     = note: `TChannel<TCustomer>` is not transferable because of `<T>` of type `TCustomer`
+     = note: the result is copied to the isolate that waits for it
+
+error: aborting due to 3 errors

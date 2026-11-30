@@ -1,0 +1,37 @@
+-- the method and the body
+301 POST: 200 GET /done via 127.0.0.1:49152 body=
+301 PUT: 200 PUT /done via 127.0.0.1:49152 body=data Content-Type=text/plain
+301 HEAD: 200 length=36
+302 POST: 200 GET /done via 127.0.0.1:49152 body=
+302 PUT: 200 PUT /done via 127.0.0.1:49152 body=data Content-Type=text/plain
+302 HEAD: 200 length=36
+303 POST: 200 GET /done via 127.0.0.1:49152 body=
+303 PUT: 200 GET /done via 127.0.0.1:49152 body=
+303 HEAD: 200 length=36
+307 POST: 200 POST /done via 127.0.0.1:49152 body=data Content-Type=text/plain
+307 PUT: 200 PUT /done via 127.0.0.1:49152 body=data Content-Type=text/plain
+307 HEAD: 200 length=36
+308 POST: 200 POST /done via 127.0.0.1:49152 body=data Content-Type=text/plain
+308 PUT: 200 PUT /done via 127.0.0.1:49152 body=data Content-Type=text/plain
+308 HEAD: 200 length=36
+-- relative locations
+200 GET /a/b/c?x=1 via 127.0.0.1:49152 body=
+-- MaxRedirects
+200 GET /loop/11 via 127.0.0.1:49152 body=
+ENetHTTPClientException: stopped after 10 redirects
+ENetHTTPClientException: stopped after 0 redirects
+-- HandleRedirects off, no Location, a body that cannot be sent again
+301 Location=/done moved
+302 
+307 moved
+200 GET /done via 127.0.0.1:49152 body=
+-- another origin
+200 GET /done via 127.0.0.1:49152 body= Authorization=Basic eDp5 Cookie=a=b X-Kept=kept
+200 GET /landed via [::1]:49153 body= X-Kept=kept
+200 GET /back via 127.0.0.1:49152 body= Authorization=Basic eDp5 Cookie=a=b X-Kept=kept
+200 GET /landed via [::1]:49153 body=
+-- locations it cannot follow
+ENetHTTPClientException: the URL scheme `ftp` is not supported
+ENetHTTPClientException: the URL `http:no-host` has no host
+ENetHTTPClientException: cannot follow the redirect: `/a%zz` is not a valid URI reference: `%zz` is not a valid percent-encoding
+server stopped

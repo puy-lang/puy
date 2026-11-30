@@ -1,0 +1,9 @@
+before: Running FALSE 0
+value: 50
+after: Completed TRUE
+again: 50
+detached
+procedure
+Completed
+3
+EArgumentNilException: TTask.Future: the function is nil

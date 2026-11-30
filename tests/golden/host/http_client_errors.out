@@ -1,0 +1,21 @@
+-- timeouts
+connect: ETimeoutError: the time limit of 500 ms was exceeded (500 ms)
+response: ETimeoutError: the time limit of 300 ms was exceeded (300 ms)
+send: ETimeoutError: the time limit of 200 ms was exceeded (200 ms)
+the whole request in TTask.WithTimeout: ETimeoutError: the time limit of 700 ms was exceeded (700 ms)
+-- properties
+ConnectionTimeout := -2: EArgumentOutOfRangeException: THTTPClient.ConnectionTimeout must be -1 or more (0 ms)
+SendTimeout := -2: EArgumentOutOfRangeException: THTTPClient.SendTimeout must be -1 or more (0 ms)
+ResponseTimeout := -2: EArgumentOutOfRangeException: THTTPClient.ResponseTimeout must be -1 or more (0 ms)
+MaxRedirects := -1: EArgumentOutOfRangeException: THTTPClient.MaxRedirects must be 0 or more (0 ms)
+Limits := Default: EArgumentOutOfRangeException: THttpLimits.MaxStartLine must be 1 or more (0 ms)
+CustomHeaders['A B']: EArgumentException: `A B` is not a valid HTTP header name (0 ms)
+60000 200 -1 10 8192
+-- URLs and methods
+ws: ENetHTTPClientException: the URL scheme `ws` is not supported (0 ms)
+ftp: ENetHTTPClientException: the URL scheme `ftp` is not supported (0 ms)
+no host: ENetHTTPClientException: the URL `http:/path` has no host (0 ms)
+not absolute: EArgumentException: `example.test/a` is not an absolute URI (0 ms)
+unknown host: ESocketError: cannot resolve host 'nowhere.test': host not found (0 ms)
+refused: ESocketError: cannot connect to 127.0.0.1:9: connection refused (0 ms)
+method: EArgumentException: `GE T` is not a valid HTTP method (0 ms)

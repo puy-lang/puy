@@ -1,0 +1,5 @@
+task 0 running
+task 1 waiting in Channel
+task 2 waiting in Lock
+task 3 waiting in Select
+task 4 waiting in Lock

@@ -1,0 +1,36 @@
+error[E3023]: unit `System.Net.HttpClient` is not supported in Puy
+  --> http_client_units_kept.pas:8:3
+   |
+ 8 |   System.Net.HttpClient, // the client
+   |   ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+   = fix: remove `System.Net.HttpClient`
+
+error[E3023]: unit `System.Net.URLClient` is not supported in Puy
+   --> http_client_units_kept.pas:10:3
+    |
+ 10 |   System.Net.URLClient in 'URLClient.pas',
+    |   ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+
+warning[W0006]: `in 'URLClient.pas'` is ignored (uses-in-clause)
+   --> http_client_units_kept.pas:10:24
+    |
+ 10 |   System.Net.URLClient in 'URLClient.pas',
+    |                        ^^^^^^^^^^^^^^^^^^
+    |
+    = note: disable with `{$WARN uses-in-clause OFF}`
+    = fix: remove `in 'URLClient.pas'`
+
+error[E3023]: unit `System.Net.HttpClientComponent` is not supported in Puy
+   --> http_client_units_kept.pas:12:3
+    |
+ 12 |   System.Net.HttpClientComponent;
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+    = fix: remove `System.Net.HttpClientComponent`
+
+error: aborting due to 3 errors; 1 warning emitted

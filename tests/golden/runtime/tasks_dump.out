@@ -1,0 +1,21 @@
+5 tasks
+task 0 running
+  at TasksDump.<main> (tasks_dump.pas:26)
+task 1 waiting in Sleep
+  at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:634)
+  at TasksDump.Nap (tasks_dump.pas:12)
+  at TasksDump.<main>.<anon1> (tasks_dump.pas:16)
+task 2 waiting in Future
+  at Puy.Tasks.TTaskCore.WaitDone (<stdlib>/Puy.Tasks.pas:372)
+  at Puy.Tasks.TTaskCore.WaitForValue (<stdlib>/Puy.Tasks.pas:402)
+  at Puy.Tasks.TTaskCore.Wait (<stdlib>/Puy.Tasks.pas:412)
+  at TasksDump.<main>.<anon2> (tasks_dump.pas:17)
+task 3 waiting in Group
+  at Puy.Tasks.TTaskGroup.WaitChildren (<stdlib>/Puy.Tasks.pas:710)
+  at Puy.Tasks.TTask.Group (<stdlib>/Puy.Tasks.pas:811)
+  at TasksDump.<main>.<anon3> (tasks_dump.pas:21)
+task 4 waiting in Sleep
+  at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:634)
+  at TasksDump.Nap (tasks_dump.pas:12)
+  at TasksDump.<main>.<anon3>.<anon1>.<anon1> (tasks_dump.pas:21)
+canceled, suppressed 0

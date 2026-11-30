@@ -1,0 +1,14 @@
+EArgumentNilException: TTlsStream.CreateServer: the inner stream is nil
+EArgumentException: TTlsServerOptions.CertificatePem: the PEM text contains no certificates
+EArgumentException: TTlsServerOptions.PrivateKeyPem: the PEM text contains no private key
+EArgumentException: TTlsServerOptions.PrivateKeyPem: the PEM text contains more than one private key
+EArgumentException: TTlsServerOptions.PrivateKeyPem: the PEM text cannot be read: a block has no END line
+EArgumentException: TTlsServerOptions.PrivateKeyPem: the private key is not supported: use RSA of 2048 bits or more, ECDSA P-256 or P-384, or Ed25519
+EArgumentException: TTlsServerOptions.PrivateKeyPem: the private key does not match the certificate
+EArgumentException: TTlsServerOptions.ClientTrust must not be nil when ClientAuth is not None
+EArgumentException: TTlsServerOptions.ClientTrust cannot use the bundled roots
+EArgumentException: TTlsServerOptions.ClientTrust has no certificates to trust
+EArgumentException: TTlsServerOptions.Alpn: a protocol name must be 1 to 255 bytes
+accepted
+EArgumentException: TTlsClientOptions: ClientCertificatePem and ClientPrivateKeyPem must be set together
+EArgumentException: TTlsClientOptions.ClientPrivateKeyPem: the private key does not match the certificate

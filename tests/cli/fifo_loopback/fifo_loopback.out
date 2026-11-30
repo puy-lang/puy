@@ -1,0 +1,7 @@
+create: ekAlreadyExists already exists
+writer without a reader: timeout
+reader without a writer: timeout
+first second
+late writer
+open a plain file: ekOther not a FIFO
+open a missing file: ekNotFound file not found

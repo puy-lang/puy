@@ -1,0 +1,12 @@
+EConvertError: 'x' is not a valid integer
+  at TasksFutureException.Parse (tasks_future_exception.pas:12)
+  at TasksFutureException.<main>.<anon1> (tasks_future_exception.pas:21)
+  --- task boundary ---
+  at TasksFutureException.Show (tasks_future_exception.pas:17)
+  at TasksFutureException.<main> (tasks_future_exception.pas:24)
+same object: TRUE
+  at TasksFutureException.Parse (tasks_future_exception.pas:12)
+  at TasksFutureException.<main>.<anon1> (tasks_future_exception.pas:21)
+  --- task boundary ---
+  at TasksFutureException.<main> (tasks_future_exception.pas:34)
+failed: TRUE, done: TRUE

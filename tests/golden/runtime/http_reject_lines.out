@@ -1,0 +1,12 @@
+fold: EHttpProtocolError 400 the HTTP message has an obsolete line folding
+before colon: EHttpProtocolError 400 the HTTP header line is malformed
+token: EHttpProtocolError 400 the HTTP header line is malformed
+colon missing: EHttpProtocolError 400 the HTTP header line is malformed
+empty name: EHttpProtocolError 400 the HTTP header line is malformed
+bare LF: EHttpProtocolError 400 the HTTP message has a line that does not end with CRLF
+bare CR: EHttpProtocolError 400 the HTTP message has a line that does not end with CRLF
+NUL: EHttpProtocolError 400 the HTTP header `X-Foo` has a control character
+DEL: EHttpProtocolError 400 the HTTP header `X-Foo` has a control character
+line control: EHttpProtocolError 400 the HTTP request line is malformed
+double space: EHttpProtocolError 400 the HTTP request line is malformed
+two blank lines: EHttpProtocolError 400 the HTTP request line is malformed

@@ -1,0 +1,25 @@
+AllowCookies=TRUE
+-- stored and sent
+200 set
+200 /seen: [a=1]
+200 /sub/seen: [b=2; a=1]
+  a=1 127.0.0.1 /
+  b=2 127.0.0.1 /sub
+-- the caller's Cookie first
+200 /seen: [x=9; a=1]
+200 /seen: [custom=1; a=1]
+200 /seen: [x=9; a=1]
+-- replaced and deleted
+200 set
+200 /sub/seen: [a=one]
+-- redirects
+200 /seen: [a=one; r=1]
+200 /seen: [there=1]
+-- AllowCookies off
+200 set
+200 /seen: [x=9]
+200 /seen: [a=one; r=1]
+-- a shared manager
+200 /seen: [a=one; r=1; second=1]
+200 /seen:
+EArgumentNilException: THTTPClient.CookieManager must not be nil; set AllowCookies to False to use no cookies

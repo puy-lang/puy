@@ -2750,6 +2750,7 @@ impl<'a, 's> Sema<'a, 's> {
                     kind,
                     VarKind::Param(ParamMode::Const) | VarKind::Exception | VarKind::SelfParam
                 ) || self.cur.as_ref().is_some_and(|c| c.loop_vars.contains(v))
+                    || self.isolate_read_only(*v)
                 {
                     return None;
                 }

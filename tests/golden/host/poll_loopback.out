@@ -1,0 +1,17 @@
+backend: TRUE
+count: 1
+idle:
+deadline:
+connected: 1r
+accepted: 2w
+read only:
+data: 2r
+read: 5
+drained:
+end: 2r
+read: 0
+udp idle:
+datagram: 3r
+received: 2 from itself: TRUE
+udp drained:
+count: 2

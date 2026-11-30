@@ -599,8 +599,65 @@ impl<'a, 's> Sema<'a, 's> {
                 value: None,
                 span,
             }),
-            Some(Accessor::Method(r)) => self.accessor_call(*r, recv, class, args, span),
+            Some(Accessor::Method(r)) => {
+                if let Some(e) = self.shared_value(owner, p, *r, &recv, span) {
+                    return e;
+                }
+                self.accessor_call(*r, recv, class, args, span)
+            }
         }
+    }
+
+    /// `S.Value` of a `TShared<T>` (`docs/spec/isolates.md` 5.3): the built-in `SharedValue` of
+    /// its field `FRoot`, which lower reads as a path through the frozen value, instead of a call
+    /// of the accessor. `None` for any other property.
+    fn shared_value(
+        &mut self,
+        owner: TypeId,
+        p: &ClassProperty,
+        r: RoutineId,
+        recv: &Expr,
+        span: TextRange,
+    ) -> Option<Expr> {
+        if !p.name.eq_ignore_ascii_case("Value")
+            || super::transferable::known(&self.types, owner)
+                != Some(super::transferable::Known::Shared)
+        {
+            return None;
+        }
+        let ret = self.method_of_routine(r)?.1.ret?;
+        let root = self.shared_root(owner, recv.clone(), span)?;
+        Some(Expr {
+            kind: ExprKind::Builtin {
+                func: Builtin::SharedValue,
+                args: vec![root],
+            },
+            ty: ret,
+            value: None,
+            span,
+        })
+    }
+
+    /// The field `FRoot` (a `TFrozenRef`) of `recv`, a `TShared<T>` (the record `owner`), read
+    /// whatever its visibility: the compiler reads the frozen value through it
+    /// (`docs/spec/isolates.md` 5.3, 7.2). `None` for a record without one.
+    pub(super) fn shared_root(&self, owner: TypeId, recv: Expr, span: TextRange) -> Option<Expr> {
+        let (index, field) = self
+            .types
+            .fields(Ty::Record(owner))
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.ty == Ty::Frozen)?;
+        Some(Expr {
+            kind: ExprKind::Field {
+                base: Box::new(recv),
+                index: index as u32,
+                name: field.name.clone(),
+            },
+            ty: Ty::Frozen,
+            value: None,
+            span,
+        })
     }
 
     /// The arguments of a property's accessor method other than the receiver and the value:

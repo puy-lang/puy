@@ -1,0 +1,5 @@
+error: uncaught exception ETestError: deep in the task
+  at ExtSpawnCallTrace.Fails (ext_spawn_call_trace.pas:14)
+  --- task boundary ---
+  at ExtSpawnCallTrace.Run (ext_spawn_call_trace.pas:19)
+  at ExtSpawnCallTrace.<main> (ext_spawn_call_trace.pas:23)

@@ -119,6 +119,14 @@ pub struct Unavailable {
 
 include!(concat!(env!("OUT_DIR"), "/units.rs"));
 
+/// Standard library units whose interface exports `key` (a lowercase name, ending in `<` for a
+/// reference with type arguments), in unit name order.
+pub fn units_exporting(key: &str) -> &'static [&'static str] {
+    PUBLIC_EXPORTS
+        .binary_search_by_key(&key, |&(export, _)| export)
+        .map_or(&[], |i| PUBLIC_EXPORTS[i].1)
+}
+
 /// Whether the part of `System` written in Pascal declares the member `member` (of any
 /// visibility) in the helper `helper` (both compared ignoring ASCII case). The compiler reads the
 /// files of that helper only when a file asks for such a member
@@ -180,6 +188,10 @@ pub fn unavailable(name: &str) -> impl Iterator<Item = &'static Unavailable> + '
         .iter()
         .filter(move |u| u.name.eq_ignore_ascii_case(name))
 }
+
+// The check of the included files that the build runs (`build.rs` includes this module)
+#[cfg(test)]
+mod scan;
 
 #[cfg(test)]
 mod tests {

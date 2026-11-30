@@ -1,0 +1,7 @@
+running 3 tests (seed 7)
+ok    Interrupt_test.First (Nms)
+
+test result: ok. 1 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+interrupted by SIGINT: 1 running test not reported
+  Interrupt_test.Second

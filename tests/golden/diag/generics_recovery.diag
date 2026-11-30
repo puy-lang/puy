@@ -42,6 +42,8 @@ error[E0700]: undeclared identifier `TList`
     |
  20 |   V: TList<Integer;
     |      ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0400]: expected `>`, found `;`
    --> generics_recovery.pas:20:19

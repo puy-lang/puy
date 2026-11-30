@@ -1,0 +1,8 @@
+connected: TRUE
+client: NoDelay TRUE, KeepAlive 15, buffers TRUE
+server: NoDelay TRUE, KeepAlive 15, buffers TRUE
+client: NoDelay FALSE, KeepAlive 30, buffers TRUE
+server: NoDelay TRUE, KeepAlive -1, buffers TRUE
+sizes at least as set: TRUE
+server got: ping
+ESocketError ekConnectionRefused

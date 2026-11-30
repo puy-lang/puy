@@ -1,0 +1,25 @@
+'127.0.0.1:80' -> 127.0.0.1:80 IPv4 80
+'0.0.0.0:0' -> 0.0.0.0:0 IPv4 0
+'192.0.2.1:65535' -> 192.0.2.1:65535 IPv4 65535
+'[::1]:443' -> [::1]:443 IPv6 443
+'[2001:DB8::1]:8080' -> [2001:db8::1]:8080 IPv6 8080
+'[::ffff:192.0.2.1]:1' -> [::ffff:192.0.2.1]:1 IPv6 1
+'127.0.0.1' invalid
+'127.0.0.1:' invalid
+'127.0.0.1:65536' invalid
+'127.0.0.1:080' invalid
+'127.0.0.1:+80' invalid
+'127.0.0.1:8 0' invalid
+' 127.0.0.1:80' invalid
+'::1:80' invalid
+'[::1]' invalid
+'[::1]80' invalid
+'[::1:80' invalid
+'[127.0.0.1]:80' invalid
+'[::1]:443x' invalid
+'example.com:80' invalid
+'' invalid
+127.0.0.1:80 TRUE TRUE FALSE
+0.0.0.0:0
+2 b FALSE
+'localhost:80' is not a valid IP end point

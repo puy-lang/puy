@@ -1,0 +1,28 @@
+error[E0794]: type argument `TNode` of `TIsolateProc<T>` cannot be passed between isolates
+   --> isolate_parallel_types.pas:19:20
+    |
+ 19 |   Bad: TIsolateProc<TNode>;
+    |                    ^^^^^^^
+    |
+    = note: each item is copied to the isolate that handles it, and the result is copied back
+
+error[E0794]: type argument `TNode` of `TIsolateFunc<T, R>` cannot be passed between isolates
+   --> isolate_parallel_types.pas:20:22
+    |
+ 20 |   Worse: TIsolateFunc<Integer, TNode>;
+    |                      ^^^^^^^^^^^^^^^^
+    |
+    = note: each item is copied to the isolate that handles it, and the result is copied back
+
+error[E0790]: captured variable `Node` of type `TNode` cannot be passed to another isolate
+   --> isolate_parallel_types.pas:26:15
+    |
+ 16 |   Node: TNode;
+    |   ---- declared here
+...
+ 26 |       WriteLn(Node.ClassName);
+    |               ^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error: aborting due to 3 errors

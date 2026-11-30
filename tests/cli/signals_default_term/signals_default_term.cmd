@@ -1,0 +1,1 @@
+run signals_default_term.pas

@@ -1,0 +1,4 @@
+EArgumentException: TCommand.User: the user name is empty
+EArgumentException: TCommand.User: the user name contains #0
+TRUE
+TRUE

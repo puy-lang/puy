@@ -129,12 +129,18 @@ pub(crate) fn is_wide_at(code: &[u32], pos: usize) -> bool {
 
 /// Whether the instruction `opc` is followed by a type word (1.2): the last word of the
 /// instruction, after the extension word of a `Wide`, holding a type index (`RefFieldSet`,
-/// `RefFieldSetRef`, `AggLoad`, `AggStore`, `LendPlace`).
+/// `RefFieldSetRef`, `AggLoad`, `AggStore`, `LendPlace`, `FrozenRoot`, `FrozenAgg`).
 #[inline(always)]
 pub(crate) fn has_type_word(opc: u16) -> bool {
     matches!(
         opc,
-        op::REF_FIELD_SET | op::REF_FIELD_SET_REF | op::AGG_LOAD | op::AGG_STORE | op::LEND_PLACE
+        op::REF_FIELD_SET
+            | op::REF_FIELD_SET_REF
+            | op::AGG_LOAD
+            | op::AGG_STORE
+            | op::LEND_PLACE
+            | op::FROZEN_ROOT
+            | op::FROZEN_AGG
     )
 }
 
@@ -243,6 +249,9 @@ pub const CLASS_REF_COUNTED: u32 = 1;
 pub const CLASS_ABSTRACT: u32 = 2;
 /// `TypeEntry::flags` of a `sealed` class.
 pub const CLASS_SEALED: u32 = 4;
+/// `TypeEntry::flags` of an exception class whose fields can all be passed between isolates
+/// (`docs/spec/isolates.md` 4.2, 7.4): another isolate gets an exception of the same class.
+pub const CLASS_TRANSFERABLE: u32 = 8;
 /// `TypeEntry::flags` of a dynamic array whose elements are `Byte`s held one byte each
 /// (`docs/spec/bytecode.md` 2.9, 3.2; requirements §5.5).
 pub const DYN_BYTES: u32 = 1;
@@ -463,8 +472,27 @@ pub const ASSERTION_VALUES_TYPE: u32 = 29;
 /// One more than the largest type index of a built-in type.
 pub const BUILTIN_TYPE_END: u32 = 30;
 
-/// Type indexes of the built-in exception classes the VM raises.
+/// The exception classes of the standard library the VM raises (`docs/spec/exceptions.md` 2.4):
+/// declared in Pascal in their unit, put in the type section whenever the unit is in the program
+/// (used or not), and looked up by these fully qualified names when an isolate is made. The VM
+/// names the class at position `k` by `STDLIB_EXC_BASE + k` ([`exc`]); an extension raises one
+/// by its declared name (`docs/spec/extensions.md` 5.3).
+pub const STDLIB_EXCEPTIONS: &[&str] = &[
+    "System.SysUtils.ECanceledError",
+    "System.SysUtils.ETimeoutError",
+    "System.SysUtils.EInterrupted",
+    "System.SysUtils.EDeadlockError",
+    "Puy.Isolates.EIsolateError",
+    "Puy.Isolates.EIsolateInitError",
+];
+
+/// The first class number of [`STDLIB_EXCEPTIONS`]: above every type index.
+pub const STDLIB_EXC_BASE: u32 = 0x8000_0000;
+
+/// Type indexes of the built-in exception classes the VM raises, and the numbers of the classes
+/// of [`STDLIB_EXCEPTIONS`] (from [`STDLIB_EXC_BASE`]).
 pub mod exc {
+    use super::STDLIB_EXC_BASE;
     pub const EXCEPTION: u32 = 0;
     pub const DIV_BY_ZERO: u32 = 2;
     pub const RANGE_ERROR: u32 = 3;
@@ -484,6 +512,12 @@ pub mod exc {
     pub const INVALID_CAST: u32 = 21;
     pub const ABSTRACT_ERROR: u32 = 22;
     pub const INVALID_OPERATION: u32 = 23;
+    pub const CANCELED: u32 = STDLIB_EXC_BASE;
+    pub const TIMEOUT: u32 = STDLIB_EXC_BASE + 1;
+    pub const INTERRUPTED: u32 = STDLIB_EXC_BASE + 2;
+    pub const DEADLOCK: u32 = STDLIB_EXC_BASE + 3;
+    pub const ISOLATE_ERROR: u32 = STDLIB_EXC_BASE + 4;
+    pub const ISOLATE_INIT_ERROR: u32 = STDLIB_EXC_BASE + 5;
 }
 
 /// The type index of `TArray<Exception>`, the array `Suppressed` returns (`docs/spec/exceptions.md` 6.1).
@@ -612,7 +646,7 @@ pub fn builtin_types() -> &'static [TypeEntry] {
                 name: name.to_string(),
                 parent: *parent,
                 values: Vec::new(),
-                flags: CLASS_REF_COUNTED,
+                flags: CLASS_REF_COUNTED | CLASS_TRANSFERABLE,
                 vmt: EXCEPTION_VMT.to_vec(),
                 abstract_names: Vec::new(),
                 intfs: Vec::new(),
@@ -2546,8 +2580,17 @@ impl Module {
         else {
             return err("the parent is not an earlier class");
         };
-        if t.flags & !(CLASS_REF_COUNTED | CLASS_ABSTRACT | CLASS_SEALED) != 0 {
+        if t.flags & !(CLASS_REF_COUNTED | CLASS_ABSTRACT | CLASS_SEALED | CLASS_TRANSFERABLE) != 0
+        {
             return err("unknown class flags");
+        }
+        // Only an exception class whose parent is one is marked (`docs/spec/isolates.md` 7.4)
+        if t.flags & CLASS_TRANSFERABLE != 0
+            && (!self.class_descends(parent, exc::EXCEPTION) || p.flags & CLASS_TRANSFERABLE == 0)
+        {
+            return err(
+                "a class marked transferable is not an exception class whose parent is marked",
+            );
         }
         if (t.flags ^ p.flags) & CLASS_REF_COUNTED != 0 {
             return err("the parent is of another kind (managed by hand or reference counted)");
@@ -2927,6 +2970,12 @@ impl Module {
                         return Err(err(format!("C={c} is not 0 at {pc:04x}")));
                     }
                 }
+                // `PoolSubmit` (an intrinsic; `docs/spec/bytecode.md` 2.26)
+                ABRange6 => {
+                    reg(a, "A")?;
+                    reg(b, "B")?;
+                    reg(b + 5, "B+5")?;
+                }
                 // `C` is a slot of the instance `rB`, checked when it runs as `ObjGet`'s
                 ABRange2Slot => {
                     reg(a, "A")?;
@@ -3298,6 +3347,7 @@ pub fn disassemble(m: &Module) -> String {
                     (CLASS_REF_COUNTED, " ref"),
                     (CLASS_ABSTRACT, " abstract"),
                     (CLASS_SEALED, " sealed"),
+                    (CLASS_TRANSFERABLE, " transferable"),
                 ]
             };
             for &(bit, name) in names {
@@ -3671,7 +3721,7 @@ pub fn disassemble_one(code: &[u32], pc: usize) -> (String, usize) {
         Intrinsic => unreachable!("`resolve` gives an intrinsic's own shape"),
         None => String::new(),
         A => format!("r{a}"),
-        AB | ABRange2 | ABRange3 | ABRange4 | ABRange5 => format!("r{a}, r{b}"),
+        AB | ABRange2 | ABRange3 | ABRange4 | ABRange5 | ABRange6 => format!("r{a}, r{b}"),
         ABRange2Slot => format!("r{a}, r{b}, {c}"),
         ABPairs | ABList => format!("r{a}, r{b}, {c}"),
         ABC => format!("r{a}, r{b}, r{c}"),
@@ -4711,6 +4761,42 @@ mod tests {
     }
 
     #[test]
+    // The transferable mark (bit 3; `docs/spec/isolates.md` 7.4) round trips and is shown, on an
+    // exception class whose parent has it (the built-in exception classes do).
+    fn transferable_exception_mark() {
+        let mut m = with_exception(0);
+        m.types[1].flags |= CLASS_TRANSFERABLE;
+        m.verify().expect("valid module");
+        let bytes = m.encode("0.0.0");
+        assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
+        let d = disassemble(&m);
+        assert!(
+            d.contains("  65: class Hello.EParseError ref transferable slots=2 "),
+            "{d}"
+        );
+    }
+
+    #[test]
+    // The transferable mark is refused on a class that is not an exception class, and on an
+    // exception class whose parent does not have it (`docs/spec/isolates.md` 7.4).
+    fn transferable_mark_needs_a_marked_exception_parent() {
+        let mut not_exception = with_exception(TREFOBJECT_TYPE);
+        not_exception.types[1].vmt = TOBJECT_VMT.to_vec();
+        not_exception.verify().expect("valid without the mark");
+        not_exception.types[1].flags |= CLASS_TRANSFERABLE;
+        let mut parent_unmarked = with_exception(0);
+        let mut child = parent_unmarked.types[1].clone();
+        child.name = "Hello.EChild".into();
+        child.parent = Some(65);
+        child.flags |= CLASS_TRANSFERABLE;
+        parent_unmarked.types.push(child);
+        for (k, m) in [not_exception, parent_unmarked].iter().enumerate() {
+            let e = m.verify().expect_err("the mark is refused");
+            assert!(e.to_string().contains("marked transferable"), "{k}: {e}");
+        }
+    }
+
+    #[test]
     // Type kind 4 (the exception classes of M2) is gone: a module with it does not load
     // (`docs/spec/objects.md` 14.8).
     fn type_kind_4_is_refused() {
@@ -5361,12 +5447,12 @@ mod tests {
         // `StrInsert` reads `B` and `B+1`; with B = 2, B+1 is past the 3 registers
         m.funcs[0].code[0] = encode(op::INTRINSIC, 0, 2, u32::from(op::intr::STR_INSERT));
         assert!(m.verify().is_err());
-        // 99 is not given to an intrinsic (`docs/spec/bytecode.md` 2.19)
-        m.funcs[0].code[0] = encode(op::INTRINSIC, 0, 0, 99);
+        // 106 is not given to an intrinsic (`docs/spec/bytecode.md` 2.19)
+        m.funcs[0].code[0] = encode(op::INTRINSIC, 0, 0, 106);
         assert!(m.verify().is_err());
     }
 
-    // The intrinsics only the standard library uses (`I73`-`I75`, `I96`-`I98`; 2.22) take
+    // The intrinsics for the standard library (`I73`-`I75`, `I96`-`I99`; 2.22) take
     // registers of the function, `MathF64` also `B+1`, `ArrayMoveRange`, `IsOverridden`,
     // `ArraySortRange` and `MathF64x2` also `B+1` and `B+2`, and show by their names (3.3, 5).
     #[test]
@@ -5386,6 +5472,7 @@ mod tests {
             ),
             (word(2, 1, op::intr::MATH_F64), "MathF64      r2, r1"),
             (word(2, 0, op::intr::MATH_F64X2), "MathF64x2    r2, r0"),
+            (word(1, 2, op::intr::DISPLAY_FLOAT), "DisplayFloat r1, r2"),
         ];
         for (w, text) in ok {
             m.funcs[0].code[0] = w;
@@ -5404,6 +5491,8 @@ mod tests {
             word(3, 0, op::intr::ARRAY_SORT_RANGE),
             word(0, 2, op::intr::MATH_F64),
             word(0, 1, op::intr::MATH_F64X2),
+            word(3, 0, op::intr::DISPLAY_FLOAT),
+            word(0, 3, op::intr::DISPLAY_FLOAT),
         ];
         for (i, w) in bad.into_iter().enumerate() {
             m.funcs[0].code[0] = w;

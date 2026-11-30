@@ -1,0 +1,12 @@
+200 [] /one tls=True local=127.0.0.1
+ALPN: http/1.1
+200 [close] /two tls=True local=127.0.0.1
+closed: 0
+200 [close] /three tls=True local=127.0.0.1
+ALPN: []
+200 [close] /plain tls=False local=127.0.0.1
+plain HTTP to the TLS port: 7 bytes, first byte 21
+h2 only: HandshakeFailed TLS handshake with localhost failed: the peer sent the alert no_application_protocol
+Run: ECanceledError
+errors reported: 0
+200 [close] /own tls=True local=0.0.0.0

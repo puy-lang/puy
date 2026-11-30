@@ -1,0 +1,25 @@
+error[E0792]: an anonymous method that runs in another isolate cannot use `Self`
+   --> isolate_self.pas:43:33
+    |
+ 43 |   Start(procedure begin WriteLn(FCount); WriteLn(Self.FCount) end);
+    |                                 ^^^^^^
+    |
+    = note: copy the fields it needs to local variables before the anonymous method, and use those
+
+error[E0792]: an anonymous method that runs in another isolate cannot use `Self`
+   --> isolate_self.pas:45:25
+    |
+ 45 |   Start(procedure begin Note end);
+    |                         ^^^^
+    |
+    = note: copy the fields it needs to local variables before the anonymous method, and use those
+
+error[E0792]: an anonymous method that runs in another isolate cannot use `Self`
+   --> isolate_self.pas:51:25
+    |
+ 51 |   Start(procedure begin Hook end);
+    |                         ^^^^
+    |
+    = note: copy the fields it needs to local variables before the anonymous method, and use those
+
+error: aborting due to 3 errors

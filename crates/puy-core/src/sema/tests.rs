@@ -275,6 +275,10 @@ fn sysutils_and_uses() {
         check("uses Vcl.Forms;")[0].notes[0],
         "Puy has no OS-specific units, VCL or FMX"
     );
+    assert_eq!(
+        check("uses System.SyncObjs;")[0].notes[1],
+        "use `Puy.Tasks` for tasks and locks (`TTask`, `TMutex`) and `Puy.Isolates` for channels and parallel work"
+    );
     assert_eq!(codes("uses System.SysUtils, System.SysUtils;"), ["E2500"]);
     assert_eq!(
         codes("program P;\nvar X: Integer;\nbegin X := StrToInt('1') end."),
@@ -647,8 +651,10 @@ fn stdlib_unit_exports(name: &str) -> Vec<String> {
                 script_name: "",
                 uses: &uses,
                 has_root: false,
+                from_tests: false,
                 stdlib: extension.is_none(),
                 extension,
+                internal_extension: extension.is_some(),
                 test: None,
             },
             state,

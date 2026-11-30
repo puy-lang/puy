@@ -1,0 +1,23 @@
+server 127.0.0.1:49152, client 0.0.0.0:49153
+server got 'ping' from 127.0.0.1:49153
+client got 'pong' from 127.0.0.1:49152
+cut: '0123'
+empty: 0
+whole: 'abc'
+waited for 'later' from 127.0.0.1:49153
+six [::1]:49154, dual [::]:49155
+dual from IPv6: 'v6' from [::1]:49154
+dual from IPv4: 'v4' from 127.0.0.1:49153
+client from dual: 'back' from 127.0.0.1:49155
+peer: 'to peer' from 127.0.0.1:49153
+connected got 'from peer'
+connected: nothing else
+ESocketError ekPermissionDenied: cannot send to 255.255.255.255:49157: permission denied
+broadcast: 'all' from 127.0.0.1:49158
+member: 'group' from 127.0.0.1:49158
+no loopback: nothing
+left: nothing
+member6: 'group6' from [::1]:49154
+Broadcast=FALSE Ttl=64 MulticastTtl=1 MulticastLoopback=TRUE
+Broadcast=TRUE Ttl=3 MulticastTtl=0 MulticastLoopback=FALSE
+timeouts -1 -1

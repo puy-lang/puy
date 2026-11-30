@@ -55,19 +55,19 @@ error: uncaught exception EAssertionFailed: expected 1.25 to be within 0.1 of 1.
   at Testing_test.<test:NearFails> (tests/Testing_test.pas:146)
 
 ---- Testing_test.NearNaNFails ----
-error: uncaught exception EAssertionFailed: expected NAN to be within 1 of NAN, but the difference is NAN
+error: uncaught exception EAssertionFailed: expected NAN to be within 1.0 of NAN, but the difference is NAN
   at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:35)
   at Testing_test.NearNaNFails (tests/Testing_test.pas:154)
   at Testing_test.<test:NearNaNFails> (tests/Testing_test.pas:152)
 
 ---- Testing_test.NearInfinityFails ----
-error: uncaught exception EAssertionFailed: expected INF to be within INF of 1, but the difference is INF
+error: uncaught exception EAssertionFailed: expected INF to be within INF of 1.0, but the difference is INF
   at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:35)
   at Testing_test.NearInfinityFails (tests/Testing_test.pas:162)
   at Testing_test.<test:NearInfinityFails> (tests/Testing_test.pas:158)
 
 ---- Testing_test.NearNegativeTolerance ----
-error: uncaught exception EArgumentException: the tolerance of AssertNear is negative or NaN: -1
+error: uncaught exception EArgumentException: the tolerance of AssertNear is negative or NaN: -1.0
   at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:27)
   at Testing_test.NearNegativeTolerance (tests/Testing_test.pas:168)
   at Testing_test.<test:NearNegativeTolerance> (tests/Testing_test.pas:166)

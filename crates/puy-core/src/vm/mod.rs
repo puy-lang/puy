@@ -9,16 +9,21 @@ mod display;
 mod exec;
 mod ext;
 mod format;
+mod frozen;
 pub mod hash;
 pub mod heap;
 mod input;
+mod isolate;
 mod lend;
+mod local;
+mod pool;
 pub mod report;
 mod rtti;
 mod sort;
 mod strconv;
 mod task;
 mod text;
+mod transfer;
 mod tvalue;
 mod unicode;
 mod unicode_tables;
@@ -33,10 +38,16 @@ use crate::numfmt;
 use crate::sema::types::MAX_STRING_LEN;
 use destroy::DTOR_FN;
 use heap::{BadRef, Heap, OutOfMemory, PStr, Piece, Trace, try_join};
+pub use isolate::IsolateHandle;
+pub use local::LocalIsolates;
 use puy_ext::IsolateTypeUsage;
 use puy_host::{HostError, HostFuture, HostSet, OutStream};
-pub use report::{ExceptionReport, PropValue, StackFrame, leaks_json, render_leaks};
-use task::{FRAME_COUNTED_SELF, Frame, Task};
+pub use report::{
+    ExceptionReport, IsolateReport, PropValue, ShutdownReport, StackFrame, TaskReport, leaks_json,
+    render_leaks,
+};
+pub use task::WakeQueue;
+use task::{FRAME_COUNTED_SELF, Frame, PROGRAM_TASK, Scheduler, TASK_FN, Task, TaskState};
 
 /// A register / global variable slot (8 bytes).
 pub type Slot = i64;
@@ -120,6 +131,11 @@ const REG_WINDOW: usize = 256;
 const SMALL_CHARS: usize = 128;
 const SMALL_INTS: i64 = 100;
 const SMALL_STRS: usize = SMALL_CHARS + SMALL_INTS as usize;
+
+/// Below this capacity, the registers of a task grow to what a call needs, rounded up to
+/// [`REG_STEP`] ([`Isolate::grow_regs`]).
+const EXACT_REGS: usize = 4 * REG_WINDOW;
+const REG_STEP: usize = 16;
 
 /// The end of the registers a frame of `regs` registers at `base` needs in [`Task::regs`]: its own
 /// registers and its window (see [`REG_WINDOW`]). Every frame the fast path runs is pushed after
@@ -217,6 +233,24 @@ pub struct IsolateConfig {
     pub leak_check: bool,
     /// The extensions the module's `native` routines are bound to (`docs/spec/extensions.md` 4).
     pub extensions: crate::ext::ExtensionSet,
+    /// How long a call of the host may wait, on the host's monotonic clock, before the warning
+    /// of a long operation (W0029; `docs/spec/tasks.md` 5.5). Zero: never.
+    pub long_host_operation: std::time::Duration,
+    /// Runtime warnings as one line of JSON each (`puy.runtime-warning/1`) instead of text
+    /// (`docs/spec/tasks.md` chapter 10).
+    pub runtime_warnings_json: bool,
+    /// Emit W0033 when a TLS stream disables certificate verification.
+    pub warn_tls_verification_disabled: bool,
+    /// How long, on the host's monotonic clock, the tasks canceled when the program ends have to
+    /// finish before it ends without its finishing stage (`docs/spec/tasks.md` 8.3). Zero: they
+    /// are not waited for; `Duration::MAX`: no limit.
+    pub shutdown_grace: std::time::Duration,
+    /// The root is a test run alongside other tests (`docs/spec/isolates.md` 15.2).
+    pub parallel_tests: bool,
+    /// The random seed of the isolate (`docs/spec/isolates.md` 15.3): `PUY_RANDOM_SEED`, or the
+    /// seed of the test in `puy test`. `None`: taken from the host's source of random numbers
+    /// when it is first needed. The isolates the program starts get theirs from their parent's.
+    pub random_seed: Option<u64>,
 }
 
 impl Default for IsolateConfig {
@@ -229,6 +263,12 @@ impl Default for IsolateConfig {
             stdout_buffering: StdoutBuffering::Full,
             leak_check: false,
             extensions: crate::ext::ExtensionSet::new(),
+            long_host_operation: std::time::Duration::from_secs(10),
+            runtime_warnings_json: false,
+            warn_tls_verification_disabled: true,
+            shutdown_grace: std::time::Duration::from_secs(3),
+            parallel_tests: false,
+            random_seed: None,
         }
     }
 }
@@ -321,6 +361,13 @@ pub struct ExitStatus {
     /// The program ended with `Halt` (`docs/spec/semantics.md` 7.2) rather than by returning
     /// from its entry: `puy test` reports such a test as an error (`docs/spec/test.md` 4).
     pub halted: bool,
+    /// The tasks that did not finish within the grace period after the program ended: it ended
+    /// without its finishing stage (`docs/spec/tasks.md` 8.3). The runtime reports them.
+    pub unfinished: Option<ShutdownReport>,
+    /// The signal that interrupted the program (`docs/design/process.md` 7.1;
+    /// [`IsolateHandle::interrupt`]): the runtime ends the process by it rather than with the
+    /// exit code (7.2).
+    pub signal: Option<puy_host::Signal>,
 }
 
 impl ExitStatus {
@@ -330,6 +377,7 @@ impl ExitStatus {
         matches!(self.kind, ExitKind::UncaughtException(_))
             || self.stdout_error.is_some()
             || !self.fini_exceptions.is_empty()
+            || self.unfinished.is_some()
     }
 
     /// Process exit code (§9.3): `ExitCode`, except that a failure turns 0 into 1
@@ -404,6 +452,10 @@ enum Extra {
     },
 }
 
+/// The class of the error the program task's wait gives when another isolate ran `Halt`
+/// (`cancel.rs`): `Halt` runs in its place, it is never an exception.
+const HALT_INJECTED: u32 = u32::MAX;
+
 fn rt(class: u32, message: impl Into<String>) -> RtError {
     RtError {
         class,
@@ -421,7 +473,8 @@ enum Phase {
     Done,
     /// [`Isolate::finish`] was called; the next `run` starts the finishing stage.
     Finishing,
-    /// Running the `<fini>` of the unit with this index (`docs/spec/units.md` 5.4).
+    /// Running the `<fini>` of the unit with this index, or releasing its global variables
+    /// (`docs/spec/units.md` 5.4).
     Fini(usize),
     /// The finishing stage is over (the final `Finished`).
     Ended,
@@ -436,11 +489,13 @@ pub struct Isolate {
     clock: clock::ClockLayer,
     /// The keys of the key hash, made from the seed (`docs/spec/equality.md` 7.2).
     hash_keys: hash::HashKeys,
-    config: IsolateConfig,
+    config: Settings,
     heap: Heap,
     globals: Vec<Slot>,
     /// The running task (`task.rs`; `docs/design/stackless-vm.md` 3.8).
     task: Task,
+    /// The other tasks and the order they run in (`task.rs`; `docs/spec/tasks.md` chapter 2).
+    sched: Box<Scheduler>,
     args: Vec<String>,
     /// The constant cache (`docs/design/vm.md` 3.11), one entry per constant of the module.
     const_cache: Vec<CachedConst>,
@@ -467,6 +522,8 @@ pub struct Isolate {
     halt_exceptions: Vec<ExceptionReport>,
     /// The input line buffer (`docs/spec/semantics.md` 6.2).
     input: input::InputBuf,
+    /// Who reads standard input, and the read of the host in flight (`docs/spec/tasks.md` 11.1).
+    stdin: input::Stdin,
     /// The number of units, in initialization order, whose `<init>` has run to its end
     /// (`docs/spec/units.md` 5.4: only these run their `<fini>`).
     inited: usize,
@@ -491,9 +548,28 @@ pub struct Isolate {
     /// tables 0 and 1), made by the first `RttiFieldGet` or `RttiFieldSet` (`docs/spec/rtti.md`
     /// 5.6).
     rtti_owners: Option<[Vec<i64>; 3]>,
+    /// How the isolate starts isolates, and what it is among them (`isolate.rs`).
+    link: Box<isolate::IsolateLink>,
+    /// The isolates a root runs in turns with itself (`local.rs`): `None` while it runs none.
+    turns: Option<Box<local::Turns>>,
 }
 
 const FULL_BUFFER: usize = 8192;
+
+/// The constant mixed into the isolate's seed to make the state of the generator `TTask.Select`
+/// chooses with (`docs/spec/tasks.md` 7.3), so that its sequence differs from the hash keys'.
+const SELECT_SEED_SALT: u64 = 0x2545_F491_4F6C_DD1D;
+
+/// What the isolate reads of its [`IsolateConfig`] while it runs. The other settings are used
+/// when it is made, and those of the runtime warnings go with the scheduler (`warn.rs`): the
+/// isolate holds this by value before the fields the fast path reaches.
+struct Settings {
+    stack_limit: usize,
+    /// The budget of a slice of this isolate when its root runs it in turns (`local.rs`).
+    budget: u32,
+    stdout_buffering: StdoutBuffering,
+    leak_check: bool,
+}
 
 fn noop_waker() -> Waker {
     fn clone(_: *const ()) -> RawWaker {
@@ -639,8 +715,12 @@ macro_rules! try_oom {
 }
 
 // After the macros, which it uses
+mod cancel;
+mod channel;
 mod clock;
 mod host;
+mod shutdown;
+mod warn;
 
 /// Whether `v` is in the range of the `NarrowOvf` / `NarrowRng` width `c`
 /// (`docs/spec/bytecode.md` 2.2), that is, whether the check passes and the value stays as it is.
@@ -694,11 +774,16 @@ impl Isolate {
     /// An isolate of a module verified once: `puy test` makes one isolate per test of the same
     /// module (`docs/spec/test.md` 3) without verifying it each time.
     pub fn from_verified(
-        module: &VerifiedModule,
+        verified: &VerifiedModule,
         mut host: HostSet,
         config: IsolateConfig,
     ) -> Result<Isolate, IsolateError> {
-        let module = Arc::clone(&module.0);
+        let module = Arc::clone(&verified.0);
+        // Without an isolate host, the isolates it starts run in turns with it, with no
+        // capabilities (`docs/spec/isolates.md` 16)
+        if host.isolates.is_none() {
+            host.isolates = Some(LocalIsolates::new(Box::new(HostSet::empty)));
+        }
         let seed = match config.hash_seed {
             HashSeed::Fixed(s) => s,
             HashSeed::FromHost => match host.random.as_mut() {
@@ -716,7 +801,18 @@ impl Isolate {
             };
             host_table.push(kind);
         }
+        let link = Box::new(isolate::IsolateLink::root(verified, &config, seed));
         let ext = ext::bind(&module, &config.extensions)?;
+        let mut sched = Box::new(Scheduler::new());
+        sched.long_host_operation = config.long_host_operation;
+        sched.grace = config.shutdown_grace;
+        sched.warnings_json = config.runtime_warnings_json;
+        sched.warn_tls_verification_disabled = config.warn_tls_verification_disabled;
+        sched.select_rng = hash::mix64(seed ^ SELECT_SEED_SALT);
+        sched.inline = host.inline.clone();
+        sched.update_inline();
+        link.set_root_waker(sched.waker(task::OUTSIDE));
+        let task = Task::new(sched.waker(PROGRAM_TASK));
         let globals = vec![0; module.globals.len()];
         let const_cache = module
             .consts
@@ -727,7 +823,8 @@ impl Isolate {
             hash_keys: hash::HashKeys::new(seed),
             heap: Heap::new(config.memory_limit, !config.leak_check, &module.types),
             globals,
-            task: Task::new(),
+            task,
+            sched,
             args: Vec::new(),
             const_cache,
             small_strs: vec![0; SMALL_STRS],
@@ -746,6 +843,7 @@ impl Isolate {
                 .position(|g| g.kind == bytecode::GLOBAL_EXIT_CODE),
             halt_exceptions: Vec::new(),
             input: input::InputBuf::default(),
+            stdin: input::Stdin::default(),
             inited: 0,
             fini_next: 0,
             fini_exceptions: Vec::new(),
@@ -755,11 +853,18 @@ impl Isolate {
             rtti_names: None,
             rtti_classes: None,
             rtti_owners: None,
+            link,
+            turns: None,
             module,
             host,
             env: puy_ext::EnvTable::default(),
             clock: clock::ClockLayer::Real,
-            config,
+            config: Settings {
+                stack_limit: config.stack_limit,
+                budget: config.budget_default,
+                stdout_buffering: config.stdout_buffering,
+                leak_check: config.leak_check,
+            },
         })
     }
 
@@ -827,14 +932,18 @@ impl Isolate {
     /// (`EOutOfMemory` past it).
     fn grow_regs(&mut self, need: usize) -> Result<(), RtError> {
         if self.task.regs.len() < need {
-            let grow = (need - self.task.regs.len()) * std::mem::size_of::<Slot>();
-            if self.heap.account(grow).is_err()
-                || self
-                    .task
-                    .regs
-                    .try_reserve(need - self.task.regs.len())
-                    .is_err()
-            {
+            let additional = need - self.task.regs.len();
+            let grow = additional * std::mem::size_of::<Slot>();
+            // A few windows are grown to what the call needs (in steps of `REG_STEP`), so that a
+            // task waiting at a shallow depth keeps no spare registers (`docs/spec/tasks.md` 2.2;
+            // requirements §15.4); a deeper stack doubles as usual
+            let regs = &mut self.task.regs;
+            let reserved = if regs.capacity() < EXACT_REGS {
+                regs.try_reserve_exact(need.next_multiple_of(REG_STEP) - regs.len())
+            } else {
+                regs.try_reserve(additional)
+            };
+            if self.heap.account(grow).is_err() || reserved.is_err() {
                 return Err(rt(exc::OUT_OF_MEMORY, "out of memory"));
             }
             self.task.regs.resize(need, 0);
@@ -861,8 +970,33 @@ impl Isolate {
         });
     }
 
-    /// Runs runnable tasks within the budget.
+    /// Runs runnable tasks within the budget. A root whose isolate host has no threads also
+    /// runs the isolates it started, one slice per call in turns with its own
+    /// (`docs/spec/isolates.md` 16; `local.rs`).
     pub fn run(&mut self, budget: u32) -> RunOutcome {
+        if self.turns.is_some() {
+            return self.run_in_turns(budget);
+        }
+        let o = self.run_own(budget);
+        if self.link.number == 0 {
+            return self.begin_turns(o);
+        }
+        o
+    }
+
+    /// [`Isolate::run`] of this isolate alone.
+    fn run_own(&mut self, budget: u32) -> RunOutcome {
+        let o = self.run_tasks(budget);
+        // What an isolate canceled from outside does, for the report past the grace period
+        self.report_tasks_outside();
+        o
+    }
+
+    fn run_tasks(&mut self, budget: u32) -> RunOutcome {
+        if matches!(self.phase, Phase::Finishing) && self.sched.grace_expired {
+            // The tasks did not finish: no finishing stage (`docs/spec/tasks.md` 8.3)
+            return self.end_after_grace();
+        }
         if matches!(self.phase, Phase::Finishing) {
             self.fini_next = self.module.units.len();
             if let Some(o) = self.advance_finishing() {
@@ -879,41 +1013,42 @@ impl Isolate {
                 message: "run before start_main".into(),
             });
         }
-        // Pending Future
-        if self.task.pending.is_some() {
-            match self.poll_pending() {
-                Ok(true) => {}
-                Ok(false) => return RunOutcome::Waiting,
-                Err(PollError::Rt(e)) => {
-                    if let Some(o) = self.raise(e) {
-                        return o;
-                    }
-                }
-                Err(PollError::Throw(x)) => {
-                    if let Some(o) = self.throw(x) {
-                        return o;
-                    }
-                }
-                Err(PollError::Halt) => {
-                    if let Some(o) = self.halt(None) {
-                        return o;
-                    }
-                }
-                Err(PollError::Fatal(e)) => {
-                    self.flush_stdout().ok();
-                    return RunOutcome::Fatal(VmError { message: e.message });
-                }
-            }
+        // Another isolate's cancellation, `Halt` or end (`isolate.rs`)
+        if let Some(o) = self.outside_checks() {
+            return o;
+        }
+        if let Some(o) = self.check_grace() {
+            return o;
+        }
+        // The running task waits (`task.rs`): another one, or the same once woken, runs
+        if self.sched.state(self.sched.current) != Some(TaskState::Running)
+            && let Some(o) = self.schedule_next(true)
+        {
+            return o;
         }
         let mut budget = budget.max(1);
         loop {
-            match self.run_loop(&mut budget) {
+            let mut step = self.run_loop(&mut budget);
+            // The boundary of a task: it starts, or it ended (`task.rs`)
+            while let Step::Boundary = step
+                && self.at_task_boundary()
+            {
+                step = self.task_boundary();
+            }
+            match step {
                 Step::Continue => {
                     if budget == 0 {
                         return RunOutcome::BudgetExhausted;
                     }
                 }
-                Step::Waiting => return RunOutcome::Waiting,
+                Step::Waiting => {
+                    if let Some(o) = self.park_current() {
+                        return o;
+                    }
+                    if budget == 0 {
+                        return RunOutcome::BudgetExhausted;
+                    }
+                }
                 Step::Finished(kind) => {
                     // `Halt` leaves frames behind; their managed registers are released first
                     if let Err(e) = self.release_frames() {
@@ -924,6 +1059,15 @@ impl Isolate {
                     }
                     if budget == 0 {
                         return RunOutcome::BudgetExhausted;
+                    }
+                }
+                Step::Error(e) if e.class == HALT_INJECTED => {
+                    if self.heap.job_open() {
+                        let pc = self.task.frames.last().map_or(0, |f| f.pc);
+                        self.stamp_instr(pc);
+                    }
+                    if let Some(o) = self.halt(None) {
+                        return o;
                     }
                 }
                 Step::Error(e) => {
@@ -956,7 +1100,7 @@ impl Isolate {
                 }
                 Step::Done(o) => return *o,
                 // Only a callback's loop meets its boundary frame (`ext.rs`)
-                Step::CallbackDone => {
+                Step::Boundary => {
                     self.flush_stdout().ok();
                     return RunOutcome::Fatal(VmError {
                         message: "a callback's boundary frame outside its call".into(),
@@ -990,8 +1134,36 @@ impl Isolate {
     /// finished; in the finishing stage, a unit's `<fini>` has: its uncaught exception is recorded,
     /// and the stage goes on with the next unit (`docs/spec/units.md` 5.4). `None` when another
     /// `<fini>` was started.
-    fn frames_done(&mut self, kind: ExitKind) -> Option<RunOutcome> {
+    fn frames_done(&mut self, mut kind: ExitKind) -> Option<RunOutcome> {
         let Phase::Fini(unit) = self.phase else {
+            if self.sched.current == PROGRAM_TASK {
+                self.main_ended();
+            }
+            if self.sched.halting
+                && let ExitKind::UncaughtException(report) = &kind
+                && self.is_canceled_error(report)
+            {
+                // `Halt` in another task canceled the program task (`docs/spec/tasks.md` 8.2)
+                kind = ExitKind::Code(self.exit_code_byte());
+            }
+            if self.sched.interrupt.is_some()
+                && let ExitKind::UncaughtException(report) = &kind
+                && self.is_interrupted_error(report)
+            {
+                // The signal interrupted the program task: the program ends by the signal, which
+                // says enough (`docs/design/process.md` 7.1)
+                kind = ExitKind::Code(self.exit_code_byte());
+            }
+            if self.sched.has_others() && self.sched.current == PROGRAM_TASK {
+                // The other tasks are canceled and run on before the program finishes
+                // (`docs/spec/tasks.md` 8.1)
+                self.sched.main_end = Some(kind);
+                self.sched.set_state(PROGRAM_TASK, TaskState::Done);
+                self.sched.update_inline();
+                self.cancel_all();
+                self.start_grace();
+                return self.schedule();
+            }
             return Some(self.end_program(kind));
         };
         if let ExitKind::UncaughtException(report) = kind {
@@ -1007,6 +1179,13 @@ impl Isolate {
 
     /// The program has finished (the first `Finished`). The finishing stage waits for [`Isolate::finish`].
     fn end_program(&mut self, kind: ExitKind) -> RunOutcome {
+        // The isolates still alive end before the finishing stage (`docs/spec/isolates.md` 13.1)
+        if self.waits_for_isolates(&kind) {
+            return RunOutcome::Waiting;
+        }
+        // Every task canceled at the end has finished: the grace period no longer runs
+        // (`docs/spec/tasks.md` 8.3), and the finishing stage takes the time it takes
+        self.sched.grace_due = None;
         let stdout_error = self.flush_stdout().err();
         self.phase = Phase::Done;
         let st = ExitStatus {
@@ -1017,6 +1196,8 @@ impl Isolate {
             halt_exceptions: std::mem::take(&mut self.halt_exceptions),
             fini_exceptions: Vec::new(),
             halted: self.halted,
+            unfinished: None,
+            signal: self.sched.interrupt,
         };
         self.finished = Some(st.clone());
         RunOutcome::Finished(st)
@@ -1036,6 +1217,9 @@ impl Isolate {
                 return None;
             }
             self.fini_next = unit;
+            // The stage is under way: a `run` after the budget ran out in a destructor goes on
+            // with it rather than starting it again
+            self.phase = Phase::Fini(unit);
             match self.release_unit_globals(unit) {
                 Ok(false) => {}
                 // A destructor runs; the stage goes on when the job ends
@@ -1125,6 +1309,9 @@ impl Isolate {
             Vec::new()
         };
         let stdout_error = self.flush_stdout().err();
+        if let Err(e) = self.place_child_result() {
+            return RunOutcome::Fatal(VmError { message: e.message });
+        }
         self.phase = Phase::Ended;
         let mut st = ExitStatus {
             kind: ExitKind::Code(0),
@@ -1134,6 +1321,9 @@ impl Isolate {
             halt_exceptions: std::mem::take(&mut self.halt_exceptions),
             fini_exceptions: std::mem::take(&mut self.fini_exceptions),
             halted: self.halted,
+            unfinished: None,
+            // A signal that came once the program had ended still ends the process by it
+            signal: self.sched.interrupt.or_else(|| self.root_signal()),
         };
         // The program's failure carries over; the stage's own failures are `ExitStatus::failed`
         if program_failed && st.code == 0 {
@@ -1148,6 +1338,9 @@ impl Isolate {
     /// A runtime error the VM detected: raises it as an exception object (`docs/spec/exceptions.md` 5.5).
     /// `None` when a handler caught it.
     fn raise(&mut self, e: RtError) -> Option<RunOutcome> {
+        if e.class == HALT_INJECTED {
+            return self.halt(None);
+        }
         match self.exception_of(e) {
             Ok(x) => self.throw(x),
             Err(b) => Some(self.fatal(b)),
@@ -1162,7 +1355,17 @@ impl Isolate {
     /// The exception object of a runtime error. When the object cannot be made within the usage
     /// limit, an `EOutOfMemory` takes its place; `EOutOfMemory` and `EStackOverflow` are made without
     /// the limit (`docs/spec/exceptions.md` 5.5).
-    fn exception_of(&mut self, e: RtError) -> Result<Slot, BadRef> {
+    fn exception_of(&mut self, mut e: RtError) -> Result<Slot, BadRef> {
+        if e.class >= bytecode::STDLIB_EXC_BASE {
+            e.class = self.stdlib_class(e.class)?;
+        }
+        let x = self.exception_object(e)?;
+        // The exception of a cancel scope is remembered (`cancel.rs`)
+        self.record_raised(x);
+        Ok(x)
+    }
+
+    fn exception_object(&mut self, e: RtError) -> Result<Slot, BadRef> {
         let force = matches!(e.class, exc::OUT_OF_MEMORY | exc::STACK_OVERFLOW);
         if !force && let Ok(x) = self.try_exception_of(&e) {
             return Ok(x);
@@ -1180,6 +1383,19 @@ impl Isolate {
             .heap
             .alloc_exc(exc::OUT_OF_MEMORY, msg, true)
             .expect("forced allocation does not fail"))
+    }
+
+    /// The type index of the class `STDLIB_EXC_BASE + k` (`bytecode::STDLIB_EXCEPTIONS`). Its
+    /// unit is in every program that can make the VM raise it, so a class missing is an internal
+    /// error.
+    fn stdlib_class(&self, class: u32) -> Result<u32, BadRef> {
+        let k = (class - bytecode::STDLIB_EXC_BASE) as usize;
+        self.heap.stdlib_exception(k).ok_or_else(|| BadRef {
+            message: format!(
+                "the exception class `{}` is not in the module",
+                bytecode::STDLIB_EXCEPTIONS.get(k).copied().unwrap_or("?")
+            ),
+        })
     }
 
     fn try_exception_of(&mut self, e: &RtError) -> Result<Slot, OutOfMemory> {
@@ -1254,9 +1470,11 @@ impl Isolate {
         }
         // A `ReadLn` the exception left drops the rest of its line (`docs/spec/semantics.md` 6.2)
         let caught_at = matches!(unwound, Ok(Unwound::Caught)).then_some(self.task.frames.len());
-        if self.task.readln_left(caught_at) {
+        if self.task.unwind_read_scopes(caught_at) {
             self.input.drop_line();
         }
+        // An input instruction or statement it left lets go of standard input
+        self.release_stdin();
         match unwound {
             Ok(Unwound::Suspended) => unreachable!("returned above"),
             Ok(Unwound::Caught) => {
@@ -1286,6 +1504,13 @@ impl Isolate {
             if fr.func == ext::CALLBACK_FN {
                 // The callback's call fails with it (`docs/spec/extensions.md` 5.2)
                 return Ok(self.callback_unwound(x));
+            }
+            if fr.func == TASK_FN {
+                // The procedure `Puy.Tasks` starts a task with catches every exception, so only
+                // an exception it fails to keep gets here: it goes with the task, which ends (or
+                // to the future of a task an extension started; `ext.rs`)
+                self.ext_task_raised(x)?;
+                return Ok(Unwound::Caught);
             }
             if fr.func == DTOR_FN {
                 // The destruction procedure records it and goes on (`docs/spec/objects.md` 14.8)
@@ -1347,6 +1572,7 @@ impl Isolate {
             }
         }
         let report = self.build_report(x, 0)?;
+        self.keep_uncaught(x)?;
         self.heap.release(x)?;
         Ok(Unwound::Uncaught(report))
     }
@@ -1357,7 +1583,7 @@ impl Isolate {
     fn except_object(&self) -> Slot {
         let last = self.task.frames.len().saturating_sub(1);
         for (i, fr) in self.task.frames.iter().enumerate().rev() {
-            if fr.func == DTOR_FN || fr.func == ext::CALLBACK_FN {
+            if fr.func >= TASK_FN {
                 continue;
             }
             let pc = frame_pos(fr, i == last);
@@ -1426,6 +1652,21 @@ impl Isolate {
                     self.callback_halted();
                     return Ok(true);
                 }
+                if fr.func == TASK_FN {
+                    // `Halt` in a task other than the program task: the task ends, and every
+                    // other task is canceled, the program task among them
+                    // (`docs/spec/tasks.md` 8.2)
+                    self.ext_task_halted();
+                    if !self.sched.halting {
+                        self.sched.halting = true;
+                        self.halted = true;
+                        self.isolate_halted();
+                        self.main_ended();
+                        self.cancel_all();
+                        self.start_grace();
+                    }
+                    return Ok(true);
+                }
                 self.give_back(false)?;
                 if fr.func == DTOR_FN {
                     // The rest of the destruction without the destructors (`docs/spec/objects.md`
@@ -1475,6 +1716,14 @@ impl Isolate {
                     return Ok(true);
                 }
             }
+            if self.task.frames.is_empty()
+                && let Some((heap::JobOrigin::Globals { .. }, 0)) = self.heap.top_job()
+            {
+                // `Halt` in a destructor the release of the global variables ran: the release
+                // goes on with the rest, as the finishing stage does after `Halt` in a `<fini>`
+                // (`docs/spec/units.md` 5.4)
+                return Ok(true);
+            }
             Ok(false)
         })();
         match result {
@@ -1482,6 +1731,7 @@ impl Isolate {
             Ok(false) => {
                 if !matches!(self.phase, Phase::Fini(_)) {
                     self.halted = true;
+                    self.isolate_halted();
                 }
                 self.frames_done(ExitKind::Code(self.exit_code_byte()))
             }
@@ -1513,7 +1763,20 @@ impl Isolate {
         if self.heap.exc_trace(x)?.is_some() {
             return Ok(());
         }
-        let visible = self.visible_frames();
+        let trace = self.current_trace();
+        self.heap.set_exc_trace(x, trace)
+    }
+
+    /// The stack trace of the running task here, innermost first: the 16 innermost and the 16
+    /// outermost frames, and the number left out between them (`docs/spec/diagnostics.md`
+    /// chapter 8).
+    fn current_trace(&self) -> Trace {
+        self.trace_of(self.visible_frames())
+    }
+
+    /// The stack trace of the frames `visible` ([`Self::visible_frames`]), as
+    /// [`Self::current_trace`].
+    fn trace_of(&self, visible: Vec<(u32, TraceLine)>) -> Trace {
         let n = visible.len();
         let kept: Vec<(u32, TraceLine)> = if n > 32 {
             let mut v: Vec<_> = visible.iter().rev().take(16).copied().collect();
@@ -1527,7 +1790,33 @@ impl Isolate {
             .into_iter()
             .map(|(func, line)| (func, self.trace_line(line)))
             .collect();
-        self.heap.set_exc_trace(x, Trace { frames, omitted })
+        Trace { frames, omitted }
+    }
+
+    /// The frames of a stack trace as a report shows them.
+    fn stack_frames(&self, t: &Trace) -> Vec<StackFrame> {
+        t.frames
+            .iter()
+            .map(|&(func, line)| {
+                if func == TASK_FN {
+                    return StackFrame::boundary("task");
+                }
+                if func == transfer::ISOLATE_BOUNDARY {
+                    return StackFrame::boundary("isolate");
+                }
+                let f = &self.module.funcs[func as usize];
+                StackFrame {
+                    function: f.name.clone(),
+                    file: self
+                        .module
+                        .file_path(f.file)
+                        .unwrap_or_default()
+                        .to_string(),
+                    line,
+                    boundary: None,
+                }
+            })
+            .collect()
     }
 
     /// The frames a stack trace shows, outermost first, as (function shown, where its line
@@ -1535,24 +1824,37 @@ impl Isolate {
     /// (`docs/spec/objects.md` 3.3); a frame running inlined code stands for the frames of the
     /// calls inlined there (`docs/spec/diagnostics.md` chapter 8).
     fn visible_frames(&self) -> Vec<(u32, TraceLine)> {
+        self.visible_of(&self.frame_positions())
+    }
+
+    /// The running task's frames shown in stack traces, outermost first, as (function, position
+    /// of the frame; `frame_pos`).
+    fn frame_positions(&self) -> Vec<(u32, u32)> {
         let last = self.task.frames.len().saturating_sub(1);
-        let mut visible: Vec<(u32, TraceLine)> = Vec::with_capacity(self.task.frames.len());
-        for (i, f) in self.task.frames.iter().enumerate() {
-            if f.func == DTOR_FN || f.func == ext::CALLBACK_FN {
-                continue;
-            }
-            let pos = frame_pos(f, i == last);
-            let func = &self.module.funcs[f.func as usize];
+        self.task
+            .frames
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.func < TASK_FN)
+            .map(|(i, f)| (f.func, frame_pos(f, i == last)))
+            .collect()
+    }
+
+    /// [`Self::visible_frames`] of the frames `positions` ([`Self::frame_positions`]).
+    fn visible_of(&self, positions: &[(u32, u32)]) -> Vec<(u32, TraceLine)> {
+        let mut visible: Vec<(u32, TraceLine)> = Vec::with_capacity(positions.len());
+        for &(f_func, pos) in positions {
+            let func = &self.module.funcs[f_func as usize];
             let chain = func.inline_chain(pos);
             // Outermost first: the function itself at the line of the outermost call, then each
             // inlined callee at the line of the call inside it, the innermost at `pos`
-            let mut shown = f.func;
+            let mut shown = f_func;
             for &k in chain.iter().rev() {
                 let e = &func.inlines[k];
                 visible.push((shown, TraceLine::Line(e.line)));
                 shown = e.func;
             }
-            visible.push((shown, TraceLine::At(f.func, pos)));
+            visible.push((shown, TraceLine::At(f_func, pos)));
         }
         visible
     }
@@ -1591,23 +1893,7 @@ impl Isolate {
         let Some(t) = self.heap.exc_trace(x)? else {
             return Ok((Vec::new(), 0));
         };
-        let frames = t
-            .frames
-            .iter()
-            .map(|&(func, line)| {
-                let f = &self.module.funcs[func as usize];
-                StackFrame {
-                    function: f.name.clone(),
-                    file: self
-                        .module
-                        .file_path(f.file)
-                        .unwrap_or_default()
-                        .to_string(),
-                    line,
-                }
-            })
-            .collect();
-        Ok((frames, t.omitted))
+        Ok((self.stack_frames(t), t.omitted))
     }
 
     /// `AssertValue` (`docs/spec/semantics.md` 5.4): the text `rB` and the value `r(B+1)` of the
@@ -1734,6 +2020,8 @@ impl Isolate {
             if !values.is_empty() {
                 properties.push(("Values".to_string(), PropValue::Values(values.to_vec())));
             }
+        } else if let Some(name) = transfer::original_class_name(&self.heap, x)? {
+            properties.push(("OriginalClassName".to_string(), PropValue::Str(name)));
         }
         let class_types = self.heap.class_chain(ty);
         let mut report = ExceptionReport {
@@ -1777,6 +2065,10 @@ impl Isolate {
             if fr.func == ext::CALLBACK_FN {
                 // Its values are the call's (`ext.rs`)
                 self.task.frames.pop();
+                continue;
+            }
+            if fr.func == TASK_FN {
+                self.release_task_boundary()?;
                 continue;
             }
             self.release_frame(&fr)?;
@@ -1835,6 +2127,27 @@ impl Isolate {
         }
     }
 
+    /// Runs `f`, which makes a host call, with the host's mark "the call may be done where it is
+    /// called" set (`docs/spec/tasks.md` 3): for a call the isolate waits for in place, where no
+    /// other task can run (the end of the run, a warning, a callback from an extension).
+    fn inline_now<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let was = self.sched.inline.get();
+        self.sched.inline.set(true);
+        let r = f(self);
+        self.sched.inline.set(was);
+        r
+    }
+
+    /// [`Isolate::inline_now`] inside a callback from an extension, which cannot wait
+    /// (`docs/spec/extensions.md` 5.2); `f` as it is elsewhere.
+    fn host_call<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        if self.ext_depth() > 0 {
+            self.inline_now(f)
+        } else {
+            f(self)
+        }
+    }
+
     /// Takes the standard output buffer and starts writing it through the host. `None` when it
     /// is empty, or when there is no `Console` (the buffer is dropped; §9.5).
     fn take_stdout(&mut self) -> Option<HostFuture<()>> {
@@ -1851,7 +2164,8 @@ impl Isolate {
     /// on at. Instructions write it out through the host call path instead
     /// ([`Isolate::flush_out`]).
     fn flush_stdout(&mut self) -> Result<(), HostError> {
-        let Some(mut fut) = self.take_stdout() else {
+        // No task runs while it waits here (and the loop below would spin for a thread)
+        let Some(mut fut) = self.inline_now(Isolate::take_stdout) else {
             return Ok(());
         };
         let waker = noop_waker();
@@ -1984,14 +2298,16 @@ impl Isolate {
             let Some(frame) = self.task.frames.last().copied() else {
                 return self.step(budget);
             };
-            if frame.func == DTOR_FN {
-                // The destruction procedure (`destroy.rs`), out of the hot loop: `run` calls
-                // `run_loop` again after it
-                return self.dtor_run(budget);
-            }
-            if frame.func == ext::CALLBACK_FN {
-                // A callback returned to its boundary (`ext.rs`)
-                return Step::CallbackDone;
+            if frame.func >= TASK_FN {
+                return if frame.func == DTOR_FN {
+                    // The destruction procedure (`destroy.rs`), out of the hot loop: `run`
+                    // calls `run_loop` again after it
+                    self.dtor_run(budget)
+                } else {
+                    // A callback (`ext.rs`) or a task's procedure (`task.rs`) returned to its
+                    // boundary
+                    Step::Boundary
+                };
             }
             // The running function's information. A call or a return on the fast path replaces it
             // and goes on in the inner loop (`enter!`)
@@ -2129,7 +2445,11 @@ impl Isolate {
                             !bytecode::has_type_word(u16::from(opc))
                                 || matches!(
                                     opc,
-                                    op::word::AGG_LOAD | op::word::AGG_STORE | op::word::LEND_PLACE
+                                    op::word::AGG_LOAD
+                                        | op::word::AGG_STORE
+                                        | op::word::LEND_PLACE
+                                        | op::word::FROZEN_ROOT
+                                        | op::word::FROZEN_AGG
                                 )
                         );
                         let (ra, rb, rc) = abs!();
@@ -2454,8 +2774,9 @@ impl Isolate {
                         macro_rules! back {
                             () => {{
                                 let caller = *self.task.frames.last().expect("not the first frame");
-                                // `DTOR_FN` and `CALLBACK_FN` are the largest function numbers
-                                if caller.func >= ext::CALLBACK_FN || self.heap.has_jobs() {
+                                // `DTOR_FN`, `CALLBACK_FN` and `TASK_FN` are the largest
+                                // function numbers
+                                if caller.func >= TASK_FN || self.heap.has_jobs() {
                                     break;
                                 }
                                 enter!(
@@ -2781,11 +3102,12 @@ impl Isolate {
         let Some(frame) = self.task.frames.last().copied() else {
             return Step::Fatal("no frame".into());
         };
-        if frame.func == DTOR_FN {
-            return self.dtor_step();
-        }
-        if frame.func == ext::CALLBACK_FN {
-            return Step::CallbackDone;
+        if frame.func >= TASK_FN {
+            return if frame.func == DTOR_FN {
+                self.dtor_step()
+            } else {
+                Step::Boundary
+            };
         }
         let module = Arc::clone(&self.module);
         let func = &module.funcs[frame.func as usize];
@@ -3688,6 +4010,10 @@ impl Isolate {
             // Flat places with a type word (`docs/spec/bytecode.md` 2.8): `bx` is the type word.
             // Not in `exec_op`, so the fast path leaves them to step without an arm of its own
             op::word::AGG_LOAD => try_op!(self.op_agg_load(ra, rb, bx)),
+            // The paths through a frozen value (`docs/spec/bytecode.md` 2.26) with a type word
+            // (`exec_op` runs the others)
+            op::word::FROZEN_ROOT => try_op!(self.op_frozen_root(ra, rb, bx)),
+            op::word::FROZEN_AGG => try_op!(self.op_frozen_agg(ra, rb, bx)),
             op::word::AGG_STORE => try_op!(self.op_agg_store(ra, rb, bx)),
             op::word::LEND_PLACE => try_op!(self.op_lend_place(ra, rb, c as usize, bx)),
             op::word::UNIQUE_VAL => match self
@@ -4745,11 +5071,15 @@ impl Isolate {
                     }
                 }
             }
-            op::intr::F64_TO_STR | op::intr::F32_TO_STR | op::intr::CURR_TO_STR => {
+            op::intr::F64_TO_STR
+            | op::intr::F32_TO_STR
+            | op::intr::CURR_TO_STR
+            | op::intr::DISPLAY_FLOAT => {
                 let v = regs[rb];
                 let text = match id {
                     op::intr::F64_TO_STR => numfmt::f64_to_str(slot_f64(v)),
                     op::intr::F32_TO_STR => numfmt::f32_to_str(slot_f32(v)),
+                    op::intr::DISPLAY_FLOAT => display::real_text(slot_f64(v), false),
                     _ => numfmt::curr_to_str(v),
                 };
                 match self.alloc_string(try_oom!(PStr::from_text(&text))) {
@@ -4802,6 +5132,8 @@ impl Isolate {
             op::intr::READ_WORD
             | op::intr::READ_REST
             | op::intr::READ_CHAR
+            | op::intr::READ_BEGIN
+            | op::intr::READ_END
             | op::intr::READ_LN_BEGIN
             | op::intr::READ_LN_END
             | op::intr::IN_EOF
@@ -5053,7 +5385,7 @@ impl Isolate {
             },
             op::intr::CLOCK_CONTROL => {
                 let (kind, value) = (regs[rb], regs[rb + 1]);
-                match self.clock.control(&mut self.host, kind, value) {
+                match self.clock_control(kind, value) {
                     Ok(n) => self.task.regs[ra] = n,
                     Err(e) => return Step::Error(e),
                 }
@@ -5063,6 +5395,204 @@ impl Isolate {
                 return self.clock_sleep(ra, nanos, pc as u32, next as u32);
             }
             op::intr::REQUEST_LEAK_REPORT => self.leak_report_requested = true,
+            // `docs/spec/bytecode.md` 2.25 (`task.rs`)
+            op::intr::TASK_SPAWN => {
+                let (proc_, parent, trace) = (regs[rb], regs[rb + 1], regs[rb + 2] != 0);
+                match self.spawn_task(proc_, parent, trace) {
+                    Ok(id) => self.task.regs[ra] = id,
+                    Err(e) => return Step::Error(e),
+                }
+            }
+            op::intr::TASK_CURRENT => regs[ra] = self.sched.current,
+            op::intr::WAIT_TOKEN_NEW => regs[ra] = self.sched.new_token(),
+            op::intr::WAIT_TOKEN_WAIT => {
+                let token = regs[rb];
+                regs[ra] = 0;
+                return self.wait_token(token, 0, next as u32);
+            }
+            op::intr::WAIT_TOKEN_WAIT_FOR => {
+                let (token, target) = (regs[rb], regs[rc]);
+                regs[ra] = 0;
+                if target == 0 {
+                    return Step::Fatal("`WaitTokenWaitFor` of no task".into());
+                }
+                return self.wait_token(token, target, next as u32);
+            }
+            op::intr::WAIT_TOKEN_WAKE => {
+                let token = regs[rb];
+                let woke = match self.sched.token_waiter(token) {
+                    Some(id) => {
+                        self.sched.make_ready(id);
+                        true
+                    }
+                    None => false,
+                };
+                self.task.regs[ra] = i64::from(woke);
+            }
+            op::intr::TASK_YIELD => {
+                regs[ra] = 0;
+                return self.yield_task(next as u32);
+            }
+            op::intr::TASK_ALIVE => {
+                let id = regs[rb];
+                regs[ra] = i64::from(self.sched.state(id).is_some());
+            }
+            op::intr::TASK_RETHROW_TRACE => {
+                let x = regs[rb];
+                try_ref!(self.rethrow_trace(x));
+                self.task.regs[ra] = 1;
+            }
+            // `docs/spec/bytecode.md` 2.26 (`isolate.rs`)
+            op::intr::ISOLATE_RETHROW_TRACE => {
+                let x = regs[rb];
+                try_ref!(self.rethrow_isolate_trace(x));
+                self.task.regs[ra] = 1;
+            }
+            op::intr::ISOLATE_SPAWN => {
+                let step = self.op_isolate_spawn(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::ISOLATE_AWAIT => {
+                return self.op_isolate_await(ra, rb, pc as u32, next as u32);
+            }
+            op::intr::ISOLATE_GET_RESULT => {
+                let step = self.op_isolate_get_result(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::ISOLATE_INFO => {
+                let step = self.op_isolate_info(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::ISOLATE_CANCEL => {
+                let step = self.op_isolate_cancel(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::ISOLATE_UNRETRIEVED => {
+                let step = self.op_isolate_unretrieved(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::ISOLATE_NAME => {
+                let step = self.op_isolate_name(ra);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::ISOLATE_SET_LIMIT => {
+                let step = self.op_isolate_set_limit(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::PROCESS_SET_LIMIT => {
+                let step = self.op_process_set_limit(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            // The pool of `TParallel` (`pool.rs`)
+            op::intr::POOL_SUBMIT
+            | op::intr::POOL_OP
+            | op::intr::POOL_TAKE
+            | op::intr::POOL_PUT => {
+                let step = match id {
+                    op::intr::POOL_SUBMIT => self.op_pool_submit(ra, rb),
+                    op::intr::POOL_OP => self.op_pool_op(ra, rb),
+                    op::intr::POOL_TAKE => self.op_pool_take(ra, rb),
+                    _ => self.op_pool_put(ra, rb),
+                };
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            op::intr::POOL_AWAIT => return self.op_pool_await(ra, rb, pc as u32, next as u32),
+            // The channels between isolates (`channel.rs`)
+            op::intr::CHANNEL_OP => try_op!(self.op_channel_op(ra, rb)),
+            op::intr::CHANNEL_SEND => try_op!(self.op_channel_send(ra, rb)),
+            op::intr::CHANNEL_TAKE => try_op!(self.op_channel_take(ra)),
+            // Deadlines and cancellation (`cancel.rs`)
+            op::intr::SCOPE_PUSH => {
+                let (nanos, abandon) = (regs[rb], regs[rb + 1] != 0);
+                match self.scope_push(nanos, abandon) {
+                    Ok(id) => self.task.regs[ra] = id,
+                    Err(e) => return Step::Error(e),
+                }
+            }
+            op::intr::SCOPE_POP => {
+                regs[ra] = 0;
+                if let Err(m) = self.scope_pop() {
+                    return Step::Fatal(m);
+                }
+            }
+            op::intr::TASK_CANCEL => {
+                let id = regs[rb];
+                let canceled = self.cancel_task(id);
+                self.task.regs[ra] = i64::from(canceled);
+            }
+            op::intr::TASK_CHECK_CANCELED => {
+                regs[ra] = 0;
+                if let Err(e) = self.check_canceled() {
+                    return Step::Error(e);
+                }
+            }
+            op::intr::TASK_STAT => {
+                regs[ra] = match regs[rb] {
+                    0 => self.sched.abandoned.len() as Slot,
+                    _ => self.sched.live() as Slot,
+                };
+            }
+            // Groups, the end of tasks, the dump (`task.rs`, `warn.rs`)
+            op::intr::SCOPE_CANCEL => {
+                let id = regs[rb];
+                let entered = self.scope_cancel(id);
+                self.task.regs[ra] = i64::from(entered);
+            }
+            op::intr::TASK_UNRETRIEVED => {
+                let (task, x) = (regs[rb], regs[rb + 1]);
+                try_ref!(self.task_unretrieved(task, x));
+                self.task.regs[ra] = 1;
+            }
+            op::intr::TASK_DUMP => {
+                let text = self.task_dump();
+                match self.alloc_string(try_oom!(PStr::from_text(&text))) {
+                    Ok(x) => try_ref!(self.put(ra, x)),
+                    Err(e) => return Step::Error(e),
+                }
+            }
+            op::intr::WAIT_TOKEN_WAIT_TASKS => {
+                let (token, tasks, group) = (regs[rb], regs[rb + 1], regs[rb + 2] != 0);
+                regs[ra] = 0;
+                return self.wait_tasks(token, tasks, group, next as u32);
+            }
+            // Channels, locks, `TTask.Select` (`task.rs`)
+            op::intr::SELECT_RANDOM => regs[ra] = self.sched.select_random(regs[rb]),
+            op::intr::WAIT_TOKEN_SELECT => {
+                let (token, tasks, at) = (regs[rb], regs[rb + 1], regs[rb + 2]);
+                regs[ra] = 0;
+                return self.wait_select(token, tasks, at, next as u32);
+            }
+            op::intr::LOCK_OWNER => {
+                let (lock, task, hold) = (regs[rb], regs[rb + 1], regs[rb + 2] != 0);
+                self.sched.lock_owner(lock, task, hold);
+                regs[ra] = 1;
+            }
+            op::intr::WAIT_TOKEN_WAIT_LOCK => {
+                let (token, lock) = (regs[rb], regs[rc]);
+                regs[ra] = 0;
+                return self.wait_lock(token, lock, next as u32);
+            }
+            op::intr::SHARED_CREATE => try_op!(self.op_shared_create(ra, rb)),
+            op::intr::FROZEN_ID => try_op!(self.op_frozen_id(ra, rb)),
+            op::intr::FROZEN_ENTER => try_op!(self.op_frozen_enter(ra, rb)),
             op::intr::LOCAL_OFFSET => match Self::local_offset(&mut self.host, regs[rb]) {
                 Ok(n) => regs[ra] = i64::from(n),
                 Err(e) => return Step::Error(e),
@@ -5290,8 +5820,10 @@ impl Isolate {
             None => {
                 self.inited = self.module.units.len();
                 self.phase = Phase::Main;
-                let entry = self.entry_override.unwrap_or(self.module.entry);
-                self.push_frame(entry, 0, 0);
+                if !self.push_child_entry() {
+                    let entry = self.entry_override.unwrap_or(self.module.entry);
+                    self.push_frame(entry, 0, 0);
+                }
             }
         }
     }
@@ -5792,9 +6324,10 @@ enum Step {
     Fatal(String),
     /// The end of a release job ended the run (the finishing stage is over).
     Done(Box<RunOutcome>),
-    /// The top frame is the boundary of a callback from an extension (`ext.rs`): the callback
-    /// has returned.
-    CallbackDone,
+    /// The top frame is a boundary: of a callback from an extension (`ext.rs`), which has
+    /// returned, or of a task (`task.rs`), whose procedure is to start or has returned. Also the
+    /// end of the destructors a task's end ran, with no frame left.
+    Boundary,
 }
 
 /// How the unwinding of an exception ended.
@@ -5938,7 +6471,8 @@ mod tests {
     use crate::driver::compile;
     use crate::source::MemorySourceProvider;
     use puy_host::HostFuture;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
     use std::pin::Pin;
     use std::rc::Rc;
 
@@ -6091,6 +6625,120 @@ mod tests {
             src.push_str("  WriteLn(S, ' ', A);\nend;\nRun;\n");
             assert_eq!(out(&src), format!("0 {}\n", 10 * n), "{n} {vars}");
         }
+    }
+
+    // Without an isolate host, the isolates a program starts run in turns with the root on its
+    // thread, one slice of a budget each (`docs/spec/isolates.md` 16): two busy isolates take
+    // turns between their sends, in the same order every time. The order holds while the loop
+    // between two sends outlasts a slice: a budget of 1000 against 3000 iterations, each at
+    // least one unit (a backward jump), and `N` sent so that the loop is not dropped.
+    #[test]
+    fn isolates_take_turns_without_a_host() {
+        let src = "uses System.SysUtils, Puy.Tasks, Puy.Isolates;
+function Busy(const Name: string; Log: TChannel<string>): ITask;
+begin
+  Result := TIsolate.Run(
+    procedure
+    var
+      I, J, N: Integer;
+    begin
+      for I := 1 to 3 do
+      begin
+        N := 0;
+        for J := 1 to 3000 do
+          N := N + 1;
+        Log.Send(Name + IntToStr(I) + ':' + IntToStr(N));
+      end;
+    end);
+end;
+var Log := TChannel<string>.Create(100);
+var A := Busy('A', Log);
+var B := Busy('B', Log);
+A.Wait;
+B.Wait;
+Log.Close;
+for var S in Log do
+  Write(S, ' ');
+WriteLn;
+";
+        let r = run_with(
+            src,
+            "",
+            &[],
+            IsolateConfig {
+                hash_seed: HashSeed::Fixed(0),
+                budget_default: 1000,
+                ..Default::default()
+            },
+        );
+        assert_eq!(r.status.kind, ExitKind::Code(0), "{:?}", r.status);
+        assert_eq!(
+            r.stdout,
+            "A1:3000 B1:3000 A2:3000 B2:3000 A3:3000 B3:3000 \n"
+        );
+    }
+
+    // An isolate that waits leaves the turns until it is woken: the root waits for the
+    // isolate's result while the isolate waits for a value from the root, and each goes on
+    // once the other wakes it (`docs/spec/isolates.md` 16).
+    #[test]
+    fn waiting_isolates_run_again_when_woken() {
+        let src = "uses Puy.Tasks, Puy.Isolates;
+var Ping := TChannel<Integer>.Create;
+var Pong := TChannel<Integer>.Create;
+var W := TIsolate.Run(
+  procedure
+  var
+    I: Integer;
+  begin
+    for I in Ping do
+      Pong.Send(I * 10);
+    Pong.Close;
+  end);
+for var I := 1 to 3 do
+begin
+  Ping.Send(I);
+  WriteLn(Pong.Receive);
+end;
+Ping.Close;
+W.Wait;
+WriteLn('done');
+";
+        assert_eq!(out(src), "10\n20\n30\ndone\n");
+    }
+
+    // Without an isolate host, `ParallelThreads` is 1: `TParallel` runs in order in the calling
+    // isolate unless `MaxIsolates` asks for the pool, whose isolate runs in turns with the root on
+    // its thread and is used again by the next call (`docs/spec/isolates.md` 16, 17.4).
+    #[test]
+    fn parallel_runs_in_turns_without_a_host() {
+        let src = "uses System.SysUtils, Puy.Platform, Puy.Isolates;
+var Options := Default(TParallelOptions);
+Options.MaxIsolates := 1;
+var Names := TParallel.Map<Integer, string>([1, 2, 3, 4, 5],
+  function(const X: Integer): string
+  begin
+    Result := IntToStr(X * X) + '@' + IntToStr(TIsolate.Number);
+  end, Options);
+WriteLn(string.Join(' ', Names));
+var Log := TChannel<Integer>.Create(10);
+TParallel.&For(1, 3,
+  procedure(const I: Integer)
+  begin
+    Log.Send(I * 10 + TIsolate.Number);
+  end, Options);
+Names := TParallel.Map<Integer, string>([6, 7],
+  function(const X: Integer): string
+  begin
+    Result := IntToStr(X) + '@' + IntToStr(TIsolate.Number);
+  end);
+WriteLn(string.Join(' ', Names));
+Log.Close;
+for var V in Log do
+  Write(V, ' ');
+WriteLn(TCapabilities.ParallelThreads);
+";
+        assert_eq!(out(src), "1@1 4@1 9@1 16@1 25@1\n6@0 7@0\n11 21 31 1\n");
     }
 
     // A compare-and-branch with a negative immediate runs alike in its short and `Wide` forms
@@ -8396,6 +9044,93 @@ end.
         }
     }
 
+    // A cursor through a frozen value that forged bytecode makes (`docs/spec/bytecode.md` 2.26)
+    // is an internal error: one whose block is no frozen value, and `FrozenEnter` of another
+    // register's cursor
+    #[test]
+    fn forged_frozen_cursors_are_fatal() {
+        use crate::bytecode::encode;
+
+        let not_frozen = vec![
+            encode(op::LOAD_CONST, 0, 0, 0),
+            encode(op::LOAD_ZERO, 1, 0, 0),
+            encode(op::MOVE, 2, 0, 0),
+            encode(op::FROZEN_GET, 3, 1, 0),
+        ];
+        let other = vec![encode(
+            op::INTRINSIC,
+            1,
+            2,
+            u32::from(op::intr::FROZEN_ENTER),
+        )];
+        for (idx, (mut code, expected)) in [
+            (not_frozen, "heap block 1 is not a frozen value"),
+            (other, "`FrozenEnter` moves its own cursor"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            code.push(encode(op::RET_VOID, 0, 0, 0));
+            let consts = vec![ConstEntry::Str("abc".into())];
+            match run_code(consts, 4, code) {
+                RunOutcome::Fatal(e) => assert_eq!(e.message, expected, "{idx}"),
+                other => panic!("{idx}: {other:?}"),
+            }
+        }
+    }
+
+    // The table of a frozen dictionary or set that forged bytecode gives `FrozenFind` /
+    // `FrozenLookup` (`docs/spec/bytecode.md` 2.26) is an internal error: a block that is no
+    // frozen value, and a frozen value that is no table (a string)
+    #[test]
+    fn forged_frozen_tables_are_fatal() {
+        use crate::bytecode::encode;
+
+        // r2 := a frozen string; r3, r4, r5 := the table, the hash 0, the key or start 0
+        let frozen_string = |table: u32, opc: u16| {
+            vec![
+                encode(op::LOAD_CONST, 0, 0, 0),
+                encode(op::LOAD_CONST, 1, 1, 0),
+                encode(op::INTRINSIC, 2, 0, u32::from(op::intr::SHARED_CREATE)),
+                encode(op::MOVE, 3, table, 0),
+                encode(op::LOAD_ZERO, 4, 0, 0),
+                encode(op::LOAD_ZERO, 5, 0, 0),
+                encode(opc, 6, 3, 0),
+            ]
+        };
+        for (idx, (mut code, expected)) in [
+            (
+                frozen_string(0, op::FROZEN_LOOKUP),
+                "heap block 1 is not a frozen value",
+            ),
+            (
+                frozen_string(2, op::FROZEN_LOOKUP),
+                "a frozen table: no record of four arrays at the root",
+            ),
+            (
+                frozen_string(2, op::FROZEN_LOOKUP_AGG),
+                "a frozen table: no record of four arrays at the root",
+            ),
+            (
+                frozen_string(2, op::FROZEN_FIND),
+                "a frozen table: no record of four arrays at the root",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            code.push(encode(op::RET_VOID, 0, 0, 0));
+            let consts = vec![
+                ConstEntry::Str("abc".into()),
+                ConstEntry::Int(i64::from(crate::bytecode::SLOT_REF)),
+            ];
+            match run_code(consts, 7, code) {
+                RunOutcome::Fatal(e) => assert_eq!(e.message, expected, "{idx}"),
+                other => panic!("{idx}: {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn wide_constant_index() {
         use crate::bytecode::{encode, encode_ext};
@@ -8909,6 +9644,92 @@ end.
         iso.run(1000)
     }
 
+    /// Compiles the program `src` with the unit `U` (`unit`, in `src/U.pas`), runs it to the end of
+    /// `<main>`, lets `between` touch the isolate, then runs the finishing stage (the unit's
+    /// `finalization`) with leak checking, and returns the output and the final status. For
+    /// what Pascal cannot do yet (copying values between isolates; `transfer.rs`): the unit's
+    /// global variables hold the values from `<main>` to its `finalization`.
+    pub(super) fn run_between(
+        unit: &str,
+        src: &str,
+        between: impl FnOnce(&mut Isolate),
+    ) -> (String, ExitStatus) {
+        // A package whose `src/` holds the unit
+        let mut provider =
+            MemorySourceProvider::new().with_file("src/U.pas", unit.as_bytes().to_vec());
+        let options = crate::driver::CompileOptions {
+            package: Some(crate::driver::PackageRoot {
+                levels: 0,
+                file: Some("t.pas".into()),
+            }),
+            ..crate::driver::test_options()
+        };
+        let out = compile("t.pas", src.as_bytes().to_vec(), &mut provider, &options);
+        assert!(
+            !out.diagnostics.iter().any(|d| d.is_error()),
+            "{:#?}",
+            out.diagnostics
+        );
+        let module =
+            Arc::new(Module::decode(&out.module.expect("module"), crate::VERSION).unwrap());
+        let stdout = Rc::new(RefCell::new(Vec::new()));
+        let host = HostSet {
+            console: Some(Box::new(CaptureConsole {
+                stdout: stdout.clone(),
+                stderr: Rc::new(RefCell::new(Vec::new())),
+                stdin: Rc::new(RefCell::new(Vec::new())),
+            })),
+            ..HostSet::empty()
+        };
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(0),
+            leak_check: true,
+            extensions: crate::driver::test_options().extensions,
+            ..Default::default()
+        };
+        let mut iso = Isolate::new(module, host, config).unwrap();
+        iso.start_main(vec!["t.pas".into()]).unwrap();
+        let mut between = Some(between);
+        let status = loop {
+            match iso.run(1000) {
+                RunOutcome::Finished(st) if between.is_some() => {
+                    assert_eq!(st.kind, ExitKind::Code(0), "{st:?}");
+                    between.take().expect("checked")(&mut iso);
+                    iso.finish();
+                }
+                RunOutcome::Finished(st) => break st,
+                RunOutcome::BudgetExhausted => continue,
+                other => panic!("{other:?}"),
+            }
+        };
+        let text = String::from_utf8(stdout.borrow().clone()).unwrap();
+        (text, status)
+    }
+
+    /// The number and the slot kind of the global variable `name` (`U.A`) of the isolate's
+    /// module.
+    pub(super) fn global_of(iso: &Isolate, name: &str) -> (usize, u8) {
+        let g = iso
+            .module
+            .globals
+            .iter()
+            .position(|g| g.name == name)
+            .unwrap_or_else(|| panic!("no global {name}"));
+        let kind = match iso.module.globals[g].kind {
+            bytecode::GLOBAL_REF => bytecode::SLOT_REF,
+            bytecode::GLOBAL_OBJ => bytecode::SLOT_OBJ,
+            _ => bytecode::SLOT_PLAIN,
+        };
+        (g, kind)
+    }
+
+    /// The report of the uncaught exception `x`, in text and in JSON (`docs/spec/diagnostics.md`
+    /// chapter 8).
+    pub(super) fn report_of(iso: &Isolate, x: Slot) -> (String, String) {
+        let report = iso.build_report(x, 0).unwrap();
+        (report.render(), report.to_json())
+    }
+
     /// A test run by [`run_tests`].
     struct TestRun {
         name: String,
@@ -9162,17 +9983,21 @@ end.";
         );
     }
 
-    // `start_test` refuses an index past the test table.
-    #[test]
-    fn start_test_refuses_a_missing_test() {
+    fn compile_test_module(src: &str) -> Module {
         let mut provider = MemorySourceProvider::new();
         let out = compile(
             "t.pas",
-            b"program T;\nbegin end.".to_vec(),
+            src.as_bytes().to_vec(),
             &mut provider,
             &crate::driver::test_options(),
         );
-        let module = Module::decode(&out.module.expect("module"), crate::VERSION).unwrap();
+        Module::decode(&out.module.expect("module"), crate::VERSION).unwrap()
+    }
+
+    // `start_test` refuses an index past the test table.
+    #[test]
+    fn start_test_refuses_a_missing_test() {
+        let module = compile_test_module("program T;\nbegin end.");
         let config = IsolateConfig {
             hash_seed: HashSeed::Fixed(0),
             ..Default::default()
@@ -9209,15 +10034,7 @@ end.";
     // bounds checks (`docs/design/vm.md` 3.14): a stream that runs off its end is refused.
     #[test]
     fn isolate_refuses_an_unverified_module() {
-        let mut provider = MemorySourceProvider::new();
-        let out = compile(
-            "t.pas",
-            b"program T;\nbegin end.".to_vec(),
-            &mut provider,
-            &crate::driver::test_options(),
-        );
-        let bytes = out.module.expect("module");
-        let mut module = Module::decode(&bytes, crate::VERSION).unwrap();
+        let mut module = compile_test_module("program T;\nbegin end.");
         let code = &mut module.funcs[module.entry as usize].code;
         let last = code.len() - 1;
         assert_eq!(bytecode::decode(code[last]).0, op::word::RET_VOID);
@@ -9232,6 +10049,30 @@ end.";
         assert_eq!(
             e.to_string(),
             "invalid bytecode module: function 0 (T.<main>): last instruction must be Ret, RetVoid, Halt, Jmp or Raise"
+        );
+    }
+
+    // `Isolate::new` refuses a module that names a host function the runtime cannot bind (F0005).
+    #[test]
+    fn isolate_refuses_an_unknown_host_function() {
+        let mut module = compile_test_module("program T;\nbegin WriteLn('hello'); end.");
+        let host = module
+            .hosts
+            .iter_mut()
+            .find(|host| host.name == "Console.Write")
+            .expect("WriteLn uses Console.Write");
+        host.name = "Console.Unknown".into();
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(0),
+            ..Default::default()
+        };
+        let Err(error) = Isolate::new(Arc::new(module), HostSet::empty(), config) else {
+            panic!("an unknown host function was accepted");
+        };
+        assert_eq!(error, IsolateError::HostFunction("Console.Unknown".into()));
+        assert_eq!(
+            error.to_string(),
+            "host function `Console.Unknown` is not available in this runtime"
         );
     }
 
@@ -9428,9 +10269,9 @@ end.";
         }
     }
 
-    /// A console whose reads are not ready on the first poll (a host that waits for input).
+    /// A console that waits on the first poll of each input chunk.
     struct SlowConsole {
-        lines: Vec<String>,
+        chunks: VecDeque<Vec<u8>>,
         stdout: Rc<RefCell<Vec<u8>>>,
     }
 
@@ -9453,39 +10294,29 @@ end.";
             puy_host::ready(Ok(()))
         }
         fn read(&mut self, _: usize) -> HostFuture<Vec<u8>> {
-            // A line with its line break at a time; nothing at the end of input
-            let line = (!self.lines.is_empty()).then(|| self.lines.remove(0) + "\n");
             Box::pin(PendingOnce(
-                Some(line.unwrap_or_default().into_bytes()),
+                Some(self.chunks.pop_front().unwrap_or_default()),
                 false,
             ))
         }
     }
 
-    #[test]
-    fn input_instructions_resume_after_waiting() {
-        // An input instruction that waits for a line runs again once the line is in the buffer,
-        // keeping what it already read (`input.rs`); `Eof` waits for the line it reads ahead.
-        let src = "var A, B, C: Integer;\nReadLn(A, B);\nRead(C);\nWriteLn(A + B + C, ' ', Eof);\nRead(C);\nWriteLn(C, ' ', Eof);";
-        let mut provider = MemorySourceProvider::new();
-        let out = compile(
-            "t.pas",
-            src.as_bytes().to_vec(),
-            &mut provider,
-            &crate::driver::test_options(),
-        );
-        let module =
-            Arc::new(Module::decode(&out.module.expect("module"), crate::VERSION).unwrap());
+    fn run_slow_input(src: &str, chunks: &[&str]) -> (ExitStatus, String, usize) {
+        let module = Arc::new(compile_test_module(src));
         let stdout = Rc::new(RefCell::new(Vec::new()));
         let host = HostSet {
             console: Some(Box::new(SlowConsole {
-                lines: vec!["1 2".into(), "".into(), "  3".into(), "4".into()],
+                chunks: chunks
+                    .iter()
+                    .map(|chunk| chunk.as_bytes().to_vec())
+                    .collect(),
                 stdout: stdout.clone(),
             })),
             ..HostSet::empty()
         };
         let config = IsolateConfig {
             hash_seed: HashSeed::Fixed(0),
+            extensions: crate::driver::test_options().extensions,
             ..IsolateConfig::default()
         };
         let mut iso = Isolate::new(module, host, config).unwrap();
@@ -9499,13 +10330,77 @@ end.";
                 RunOutcome::Fatal(e) => panic!("fatal: {}", e.message),
             }
         };
+        let output = String::from_utf8(stdout.borrow().clone()).unwrap();
+        (status, output, waits)
+    }
+
+    #[test]
+    fn input_instructions_resume_after_waiting() {
+        // An input instruction that waits for a line runs again once the line is in the buffer,
+        // keeping what it already read (`input.rs`); `Eof` waits for the line it reads ahead.
+        let src = "var A, B, C: Integer;\nReadLn(A, B);\nRead(C);\nWriteLn(A + B + C, ' ', Eof);\nRead(C);\nWriteLn(C, ' ', Eof);";
+        let (status, output, waits) = run_slow_input(src, &["1 2\n", "\n", "  3\n", "4\n"]);
         assert_eq!(status.kind, ExitKind::Code(0));
-        assert_eq!(
-            String::from_utf8(stdout.borrow().clone()).unwrap(),
-            "6 FALSE\n4 TRUE\n"
-        );
+        assert_eq!(output, "6 FALSE\n4 TRUE\n");
         // One wait per line, and one for the end of input read ahead by the last `Eof`
         assert_eq!(waits, 5);
+    }
+
+    #[test]
+    fn read_statement_keeps_stdin_between_targets() {
+        // Each word arrives after a host wait. Yield while evaluating the second target so
+        // the other reader would be able to take that word if the first read released stdin.
+        let src = "program P;
+uses Puy.Tasks;
+function NextIndex: Integer;
+begin
+  TTask.Yield;
+  Result := 0;
+end;
+procedure ReadPair;
+var
+  A: Integer;
+  B: array[0..1] of Integer = (0, 0);
+begin
+  Read(A, B[NextIndex]);
+  WriteLn(A, ' ', B[0]);
+end;
+begin
+  var F := TTask.Future(procedure begin ReadPair end);
+  ReadPair;
+  F.Wait;
+end.";
+        let (status, output, waits) = run_slow_input(src, &["11 ", "12\n", "21 ", "22\n"]);
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert_eq!(output, "11 12\n21 22\n");
+        assert_eq!(waits, 4);
+    }
+
+    #[test]
+    fn read_conversion_error_releases_stdin() {
+        // A caught conversion failure hands stdin to the waiting reader and leaves the
+        // unconsumed words on the line available before the original reader ends.
+        let src = "program P;
+uses System.SysUtils, Puy.Tasks;
+var A, B: Integer;
+procedure ReadPair;
+var X, Y: Integer;
+begin
+  Read(X, Y);
+  WriteLn(X, ' ', Y);
+end;
+begin
+  var F := TTask.Future(procedure begin ReadPair end);
+  try
+    Read(A, B);
+  except
+    on E: EInOutError do WriteLn('conversion failed');
+  end;
+  F.Wait;
+end.";
+        let (status, output, _) = run_slow_input(src, &["1 ", "bad ", "7 8\n"]);
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert_eq!(output, "conversion failed\n7 8\n");
     }
 
     /// A console whose writes and reads are each not ready on the first poll, logging what it is
@@ -11447,6 +12342,286 @@ end.";
         let st = run_lent_g1(41, None, clear, Vec::new());
         assert_eq!(st.kind, ExitKind::Code(100));
         assert_eq!(st.leaks, Vec::<(String, u64)>::new());
+    }
+
+    /// A console whose writes are not done until `ready` is set, keeping the `Waker` of the last
+    /// poll in `waker` (`docs/spec/tasks.md` 12.1).
+    struct WakeConsole {
+        ready: Arc<std::sync::atomic::AtomicBool>,
+        waker: Arc<std::sync::Mutex<Option<Waker>>>,
+        out: Rc<RefCell<Vec<u8>>>,
+    }
+
+    struct WaitForFlag {
+        ready: Arc<std::sync::atomic::AtomicBool>,
+        waker: Arc<std::sync::Mutex<Option<Waker>>>,
+    }
+
+    impl std::future::Future for WaitForFlag {
+        type Output = Result<(), HostError>;
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            if self.ready.load(std::sync::atomic::Ordering::SeqCst) {
+                return Poll::Ready(Ok(()));
+            }
+            *self.waker.lock().unwrap() = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+
+    impl puy_host::Console for WakeConsole {
+        fn write(&mut self, _: OutStream, bytes: &[u8]) -> HostFuture<()> {
+            self.out.borrow_mut().extend_from_slice(bytes);
+            Box::pin(WaitForFlag {
+                ready: self.ready.clone(),
+                waker: self.waker.clone(),
+            })
+        }
+        fn read(&mut self, _: usize) -> HostFuture<Vec<u8>> {
+            Box::pin(std::future::ready(Ok(Vec::new())))
+        }
+    }
+
+    // The `Waker` a task gives a host future is `Send + Sync`: another thread wakes the task
+    // through the isolate's wake queue, which calls the runtime's notifier (tasks.md 12.1).
+    #[test]
+    fn waker_wakes_the_task_from_another_thread() {
+        fn send_sync<T: Send + Sync>(_: &T) {}
+        let mut provider = MemorySourceProvider::new();
+        let out = compile(
+            "t.pas",
+            b"program P;\nbegin\n  WriteLn('one');\n  WriteLn('two');\nend.".to_vec(),
+            &mut provider,
+            &crate::driver::test_options(),
+        );
+        let module =
+            Arc::new(Module::decode(&out.module.expect("module"), crate::VERSION).unwrap());
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let waker = Arc::new(std::sync::Mutex::new(None));
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let host = HostSet {
+            console: Some(Box::new(WakeConsole {
+                ready: ready.clone(),
+                waker: waker.clone(),
+                out: written.clone(),
+            })),
+            ..HostSet::empty()
+        };
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(0),
+            stdout_buffering: StdoutBuffering::Line,
+            extensions: crate::driver::test_options().extensions,
+            ..IsolateConfig::default()
+        };
+        let mut iso = Isolate::new(module, host, config).unwrap();
+        let notified = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let queue = iso.wake_queue();
+        send_sync(&queue);
+        let counter = notified.clone();
+        queue.set_notifier(Box::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        iso.start_main(vec!["t.pas".into()]).unwrap();
+        assert!(matches!(iso.run(1000), RunOutcome::Waiting));
+        // Not woken and not done: polled again, still waiting
+        assert!(matches!(iso.run(1000), RunOutcome::Waiting));
+        let w = waker
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the future kept its waker");
+        send_sync(&w);
+        let flag = ready.clone();
+        let wake = move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            w.wake();
+        };
+        // WASI has no threads: there the same thread wakes it
+        #[cfg(not(target_family = "wasm"))]
+        std::thread::spawn(wake).join().unwrap();
+        #[cfg(target_family = "wasm")]
+        wake();
+        assert_eq!(notified.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(!queue.is_empty());
+        let st = loop {
+            match iso.run(1000) {
+                RunOutcome::Finished(st) => break st,
+                RunOutcome::BudgetExhausted | RunOutcome::Waiting => continue,
+                RunOutcome::Fatal(e) => panic!("fatal: {}", e.message),
+            }
+        };
+        assert_eq!(st.kind, ExitKind::Code(0));
+        assert!(queue.is_empty());
+        assert_eq!(
+            String::from_utf8(written.borrow().clone()).unwrap(),
+            "one\ntwo\n"
+        );
+    }
+
+    fn pending_read_isolate(src: &str) -> (Isolate, Rc<Cell<u64>>) {
+        struct Clock(Rc<Cell<u64>>);
+
+        impl puy_host::Clock for Clock {
+            fn wall_nanos(&mut self) -> Result<i64, HostError> {
+                Ok(0)
+            }
+
+            fn monotonic_nanos(&mut self) -> Result<u64, HostError> {
+                Ok(self.0.get())
+            }
+        }
+
+        struct PendingRead;
+
+        impl puy_host::Console for PendingRead {
+            fn write(&mut self, _: OutStream, _: &[u8]) -> HostFuture<()> {
+                puy_host::ready(Ok(()))
+            }
+
+            fn read(&mut self, _: usize) -> HostFuture<Vec<u8>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let module = compile_test_module(src);
+        let now = Rc::new(Cell::new(0));
+        let host = HostSet {
+            console: Some(Box::new(PendingRead)),
+            clock: Some(Box::new(Clock(Rc::clone(&now)))),
+            ..HostSet::empty()
+        };
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(0),
+            extensions: crate::driver::test_options().extensions,
+            ..IsolateConfig::default()
+        };
+        let mut iso = Isolate::new(Arc::new(module), host, config).unwrap();
+        iso.start_main(vec!["t.pas".into()]).unwrap();
+        (iso, now)
+    }
+
+    // A host wait keeps its deadline when the runtime polls it again before the timer fires.
+    #[test]
+    fn repolling_a_host_wait_keeps_its_deadline() {
+        let (mut iso, now) = pending_read_isolate(
+            "program P;
+uses System.SysUtils, Puy.Tasks;
+var S: string;
+begin
+  try
+    TTask.WithTimeout(100, procedure begin ReadLn(S); end);
+  except
+    on E: ETimeoutError do Halt(7);
+  end;
+end.",
+        );
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), Some(100_000_000));
+
+        now.set(99_000_000);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), Some(100_000_000));
+
+        now.set(100_000_000);
+        let RunOutcome::Finished(status) = iso.run(100_000) else {
+            panic!("the deadline expires on the next turn");
+        };
+        assert_eq!(status.kind, ExitKind::Code(7));
+    }
+
+    // A live timer at the head must not let stale host deadlines accumulate behind it.
+    #[test]
+    fn repolled_host_waits_keep_the_timer_heap_bounded() {
+        let (mut iso, now) = pending_read_isolate(
+            "program P;
+uses System.SysUtils, Puy.Tasks;
+var S: string;
+    Slept: Boolean;
+begin
+  TTask.Future(procedure begin Sleep(50); Slept := True end);
+  try
+    TTask.WithTimeout(100, procedure begin ReadLn(S); end);
+  except
+    on E: ETimeoutError do
+      if Slept then Halt(7);
+  end;
+end.",
+        );
+
+        let mut max_heap_len = 0;
+        for turn in 0..1_000 {
+            assert!(
+                matches!(iso.run(100_000), RunOutcome::Waiting),
+                "turn {turn}"
+            );
+            max_heap_len = max_heap_len.max(iso.timer_heap_len());
+        }
+        assert!(max_heap_len <= 200, "timer heap grew to {max_heap_len}");
+        assert_eq!(iso.next_timer(), Some(50_000_000));
+
+        now.set(50_000_000);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), Some(100_000_000));
+
+        now.set(100_000_000);
+        let RunOutcome::Finished(status) = iso.run(100_000) else {
+            panic!("the deadline expires on the next turn");
+        };
+        assert_eq!(status.kind, ExitKind::Code(7));
+    }
+
+    // The recursion limit counts the registers and frames of each task alone (tasks.md 2.2): a
+    // task waiting deep in its calls leaves the program task its whole room, and the task whose
+    // calls pass the limit gets the `EStackOverflow`.
+    #[test]
+    fn recursion_limit_counts_each_task() {
+        let src = "program P;
+uses System.SysUtils, Puy.Tasks;
+var Max: Integer;
+procedure Probe(N: Integer; Wait: Boolean);
+begin
+  Max := N;
+  Probe(N + 1, Wait);
+end;
+procedure Deep(N: Integer; Wait: Boolean);
+begin
+  if N > 0 then
+    Deep(N - 1, Wait)
+  else if Wait then
+    TTask.Yield;
+end;
+begin
+  try
+    Probe(0, False);
+  except
+    on E: EStackOverflow do;
+  end;
+  // Each fits alone; both in one task would not
+  var D := Max div 2 + 1;
+  var F := TTask.Future(procedure begin Deep(D, True) end);
+  TTask.Yield;
+  Deep(D, False);
+  F.Wait;
+  WriteLn('both deep');
+  var G := TTask.Future(procedure begin Probe(0, False) end);
+  try
+    G.Wait;
+  except
+    on E: EStackOverflow do
+      WriteLn(E.Message);
+  end;
+end.";
+        let r = run_with(
+            src,
+            "",
+            &[],
+            IsolateConfig {
+                hash_seed: HashSeed::Fixed(0),
+                stack_limit: 64 * 1024,
+                ..Default::default()
+            },
+        );
+        assert_eq!(r.status.kind, ExitKind::Code(0));
+        assert_eq!(r.stdout, "both deep\nstack overflow (limit 65536 bytes)\n");
     }
 }
 

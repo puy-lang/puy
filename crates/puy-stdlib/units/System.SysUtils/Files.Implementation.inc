@@ -354,6 +354,12 @@ end;
 
 function SetCurrentDir(const Dir: string): Boolean;
 begin
+  // The working directory is the process's: only the main isolate changes it
+  // (docs/spec/isolates.md 15.2)
+  if IsolateInfo(0) = 0 then
+    raise EInvalidOperation.Create('the working directory can only be changed in the main isolate');
+  if IsolateInfo(2) <> 0 then
+    raise EInvalidOperation.Create('the working directory cannot be changed while tests run in parallel; run them with `--jobs 1`');
   Result := System.SysUtils.Native.SetCurrentDir(Dir);
 end;
 

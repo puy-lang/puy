@@ -1,0 +1,17 @@
+EArgumentOutOfRangeException: TNamedPipe.Connect: the timeout must be -1 or more
+EArgumentException: TNamedPipe.Connect: the name is empty
+EArgumentException: TNamedPipe.Connect: the name contains a NUL character
+EArgumentException: TNamedPipe.Connect: the name contains an invalid character
+EArgumentException: TNamedPipe.Connect: the name contains an invalid character
+EArgumentException: TNamedPipe.Connect: the name is too long
+EInOutError ekNotFound: cannot connect to pipe 'missing': file not found
+EArgumentException: TNamedPipeListener.Listen: the name is empty
+EArgumentException: TNamedPipeListener.Listen: the name contains an invalid character
+/run/puy/puy-pipe-Under_score-1.2
+/tmp/app.sock
+EInOutError ekAddrInUse: cannot listen on pipe 'busy': address in use
+EArgumentOutOfRangeException: TNamedPipeListener.Accept: the timeout must be -1 or more
+ETimeoutError: the time limit of 10 ms was exceeded
+EInOutError the listener is closed
+EInOutError ekNone: the listener is closed
+EInOutError ekNone: the listener is closed

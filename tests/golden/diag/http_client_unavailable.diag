@@ -1,0 +1,129 @@
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginGet` is not supported in Puy
+   --> http_client_unavailable.pas:11:10
+    |
+ 11 |   Client.BeginGet('http://example.com/');
+    |          ^^^^^^^^
+    |
+    = note: use `Get` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginDelete` is not supported in Puy
+   --> http_client_unavailable.pas:12:10
+    |
+ 12 |   Client.BeginDelete('http://example.com/');
+    |          ^^^^^^^^^^^
+    |
+    = note: use `Delete` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginExecute` is not supported in Puy
+   --> http_client_unavailable.pas:13:10
+    |
+ 13 |   Client.BeginExecute('GET', 'http://example.com/');
+    |          ^^^^^^^^^^^^
+    |
+    = note: use `Execute` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginHead` is not supported in Puy
+   --> http_client_unavailable.pas:14:10
+    |
+ 14 |   Client.BeginHead('http://example.com/');
+    |          ^^^^^^^^^
+    |
+    = note: use `Head` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginOptions` is not supported in Puy
+   --> http_client_unavailable.pas:15:10
+    |
+ 15 |   Client.BeginOptions('http://example.com/');
+    |          ^^^^^^^^^^^^
+    |
+    = note: use `Options` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginPatch` is not supported in Puy
+   --> http_client_unavailable.pas:16:10
+    |
+ 16 |   Client.BeginPatch('http://example.com/', '');
+    |          ^^^^^^^^^^
+    |
+    = note: use `Patch` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginPost` is not supported in Puy
+   --> http_client_unavailable.pas:17:10
+    |
+ 17 |   Client.BeginPost('http://example.com/', '');
+    |          ^^^^^^^^^
+    |
+    = note: use `Post` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.BeginPut` is not supported in Puy
+   --> http_client_unavailable.pas:18:10
+    |
+ 18 |   Client.BeginPut('http://example.com/', '');
+    |          ^^^^^^^^
+    |
+    = note: use `Put` in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.EndAsyncHTTP` is not supported in Puy
+   --> http_client_unavailable.pas:19:10
+    |
+ 19 |   Client.EndAsyncHTTP(nil);
+    |          ^^^^^^^^^^^^
+    |
+    = note: use `Value` of the task (`IFuture<IHTTPResponse>`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnAuthEvent` is not supported in Puy
+   --> http_client_unavailable.pas:20:10
+    |
+ 20 |   Client.OnAuthEvent := nil;
+    |          ^^^^^^^^^^^
+    |
+    = note: use an `Authorization` header or the user name and password in the URL instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnNeedClientCertificate` is not supported in Puy
+   --> http_client_unavailable.pas:21:10
+    |
+ 21 |   Client.OnNeedClientCertificate := nil;
+    |          ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: use `ClientCertificatePem` and `ClientPrivateKeyPem` of `TlsOptions` instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnReceiveData` is not supported in Puy
+   --> http_client_unavailable.pas:22:10
+    |
+ 22 |   Client.OnReceiveData := nil;
+    |          ^^^^^^^^^^^^^
+    |
+    = note: use `OpenStream` and `Read` of `ContentStream` instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnRequestCompleted` is not supported in Puy
+   --> http_client_unavailable.pas:23:10
+    |
+ 23 |   Client.OnRequestCompleted := nil;
+    |          ^^^^^^^^^^^^^^^^^^
+    |
+    = note: use the result of the call in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnRequestError` is not supported in Puy
+   --> http_client_unavailable.pas:24:10
+    |
+ 24 |   Client.OnRequestError := nil;
+    |          ^^^^^^^^^^^^^^
+    |
+    = note: use `try` … `except` around the call in a task (`TTask.Future`) instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnSendData` is not supported in Puy
+   --> http_client_unavailable.pas:25:10
+    |
+ 25 |   Client.OnSendData := nil;
+    |          ^^^^^^^^^^
+    |
+    = note: use a `TStream` of your own as `Source` instead
+
+error[E3022]: `Puy.Net.HttpClient.THTTPClient.OnValidateServerCertificate` is not supported in Puy
+   --> http_client_unavailable.pas:26:10
+    |
+ 26 |   Client.OnValidateServerCertificate := nil;
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: use `Trust` of `TlsOptions` instead
+
+error: aborting due to 16 errors

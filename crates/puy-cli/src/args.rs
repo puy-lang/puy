@@ -16,6 +16,7 @@ Commands:
   check <file|->           Type-check only (`--dump tokens|cst|hir|ir|bytecode` prints a stage)
   fix <file>               Apply safe fixes to the file
   test [paths...]          Run the tests of the package (or the test files given)
+  serve [directory]        Serve a directory over HTTP or HTTPS (default: the current directory)
   explain <code>           Explain an error code
 
 Options:
@@ -28,9 +29,16 @@ Options:
   --exact                  `test`: `--filter` matches whole names
   --seed N                 `test`: the seed of the run (an Int64)
   --timeout SECONDS        `test`: time limit of each test (default 60; 0 for none)
+  -j, --jobs N             `test`: number of test workers (default: available parallelism)
+  --shuffle                `test`: shuffle execution order using the run seed
   --show-output            `test`: print the output of every test
   --junit FILE             `test`: write a JUnit XML report to FILE
   --update                 `test`: write the snapshots that differ or are missing
+  --port N                 `serve`: the port to listen on (default 8000; 0 lets the OS choose)
+  --bind ADDRESS           `serve`: the IP address to bind (default 127.0.0.1; 0.0.0.0 or :: for all)
+  --no-listing             `serve`: answer 404 for a directory without index.html
+  --tls-cert FILE          `serve`: serve HTTPS with the certificate chain in FILE (PEM)
+  --tls-key FILE           `serve`: the private key of `--tls-cert` (PEM)
   -V, --version            Print the version
   -h, --help               Print this help
 ";
@@ -120,6 +128,7 @@ pub enum Command {
         code: String,
     },
     Test(TestArgs),
+    Serve(ServeArgs),
     /// Subcommands for M5 and later.
     Unavailable(String),
 }
@@ -133,10 +142,23 @@ pub struct TestArgs {
     pub seed: Option<i64>,
     /// Seconds; 0 for no limit.
     pub timeout: u64,
+    pub jobs: Option<usize>,
+    pub shuffle: bool,
     pub show_output: bool,
     pub junit: Option<String>,
     /// `--update`: the snapshots that differ or are missing are written (`docs/spec/test.md` 12).
     pub update: bool,
+}
+
+/// The arguments of `puy serve` (`docs/spec/serve.md` 1).
+#[derive(Debug, Clone)]
+pub struct ServeArgs {
+    pub directory: String,
+    pub bind: std::net::IpAddr,
+    pub port: u16,
+    pub listing: bool,
+    /// `--tls-cert` and `--tls-key`: the PEM files of HTTPS, both or neither.
+    pub tls: Option<(String, String)>,
 }
 
 pub struct Parsed {
@@ -174,6 +196,17 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
     };
     // The options of `test`, to refuse them with another command
     let mut test_option: Option<&'static str> = None;
+    let mut serve = ServeArgs {
+        directory: ".".to_string(),
+        bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        port: 8000,
+        listing: true,
+        tls: None,
+    };
+    // The options of `serve`, likewise
+    let mut serve_option: Option<&'static str> = None;
+    let mut tls_cert: Option<String> = None;
+    let mut tls_key: Option<String> = None;
     while i < argv.len() {
         let a = to_str(&argv[i])?;
         i += 1;
@@ -280,6 +313,47 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 })?;
                 test_option.get_or_insert("--timeout");
             }
+            "--jobs" | "-j" => {
+                let v = next_value(argv, &mut i, "--jobs")?;
+                test.jobs = Some(v.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                    usage_error(&format!("`--jobs` expects a positive integer, found `{v}`"))
+                })?);
+                test_option.get_or_insert("--jobs");
+            }
+            "--shuffle" => {
+                test.shuffle = true;
+                test_option.get_or_insert("--shuffle");
+            }
+            "--port" => {
+                let v = next_value(argv, &mut i, "--port")?;
+                serve.port = parse_port(&v).ok_or_else(|| {
+                    usage_error(&format!(
+                        "invalid value `{v}` for `--port`: expected a number from 0 to 65535"
+                    ))
+                })?;
+                serve_option.get_or_insert("--port");
+            }
+            "--bind" => {
+                let v = next_value(argv, &mut i, "--bind")?;
+                serve.bind = v.parse().map_err(|_| {
+                    usage_error(&format!(
+                        "invalid value `{v}` for `--bind`: expected an IPv4 or IPv6 address"
+                    ))
+                })?;
+                serve_option.get_or_insert("--bind");
+            }
+            "--no-listing" => {
+                serve.listing = false;
+                serve_option.get_or_insert("--no-listing");
+            }
+            "--tls-cert" => {
+                tls_cert = Some(next_value(argv, &mut i, "--tls-cert")?);
+                serve_option.get_or_insert("--tls-cert");
+            }
+            "--tls-key" => {
+                tls_key = Some(next_value(argv, &mut i, "--tls-key")?);
+                serve_option.get_or_insert("--tls-key");
+            }
             "--dump" => {
                 let v = next_value(argv, &mut i, "--dump")?;
                 dump = Some(match v.as_str() {
@@ -332,6 +406,7 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                             | "sync"
                             | "toolchain"
                             | "bench"
+                            | "serve"
                     )
                 {
                     command = Some(s.to_string());
@@ -354,6 +429,13 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
         && let Some(o) = test_option
     {
         return Err(usage_error(&format!("`{o}` is only available with `test`")));
+    }
+    if cmd != "serve"
+        && let Some(o) = serve_option
+    {
+        return Err(usage_error(&format!(
+            "`{o}` is only available with `serve`"
+        )));
     }
     if let Some(stmts) = eval {
         if command.is_some() || !positional.is_empty() {
@@ -461,11 +543,43 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 options: opts,
             })
         }
+        "serve" => {
+            if dump.is_some() {
+                return Err(usage_error("`--dump` cannot be used with `serve`"));
+            }
+            let mut dirs = positional.into_iter().chain(rest);
+            if let Some(dir) = dirs.next() {
+                serve.directory = dir;
+            }
+            if dirs.next().is_some() {
+                return Err(usage_error("`serve` takes at most one directory"));
+            }
+            serve.tls = match (tls_cert, tls_key) {
+                (Some(cert), Some(key)) => Some((cert, key)),
+                (None, None) => None,
+                (Some(_), None) => return Err(usage_error("`--tls-cert` needs `--tls-key`")),
+                (None, Some(_)) => return Err(usage_error("`--tls-key` needs `--tls-cert`")),
+            };
+            Ok(Parsed {
+                command: Command::Serve(serve),
+                options: opts,
+            })
+        }
         other => Ok(Parsed {
             command: Command::Unavailable(other.to_string()),
             options: opts,
         }),
     }
+}
+
+/// A port: decimal digits only, 0 to 65535, no leading zero (the rule of `TIPEndPoint.Parse`;
+/// `docs/spec/stdlib/Puy.Net.Sockets/README.md` 4).
+fn parse_port(v: &str) -> Option<u16> {
+    let digits = !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    if !digits || (v.len() > 1 && v.starts_with('0')) {
+        return None;
+    }
+    v.parse().ok()
 }
 
 fn next_value(argv: &[OsString], i: &mut usize, name: &str) -> Result<String, String> {

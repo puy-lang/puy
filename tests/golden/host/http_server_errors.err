@@ -1,0 +1,16 @@
+THttpServer: GET /fail?x: EInvalidOperation: OnError failed too
+  at HttpServerErrors.<main>.<anon3> (http_server_errors.pas:118)
+  at Puy.Net.HttpServer.THttpServer.Report (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:988)
+  at Puy.Net.HttpServer.TServerConnection.ServeRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:815)
+  at Puy.Net.HttpServer.TServerConnection.Serve (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:867)
+  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1003)
+  at HttpServerErrors.Serve (http_server_errors.pas:58)
+  at HttpServerErrors.<main> (http_server_errors.pas:120)
+THttpServer: POST /fail: EConvertError: the handler failed
+  at HttpServerErrors.Fail (http_server_errors.pas:80)
+  at HttpServerErrors.<main>.<anon1> (http_server_errors.pas:98)
+  at Puy.Net.HttpServer.TServerConnection.ServeRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:792)
+  at Puy.Net.HttpServer.TServerConnection.Serve (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:867)
+  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1003)
+  at HttpServerErrors.Serve (http_server_errors.pas:58)
+  at HttpServerErrors.<main> (http_server_errors.pas:122)

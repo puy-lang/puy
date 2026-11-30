@@ -1,0 +1,7 @@
+\\.\pipe\svc
+\\.\PIPE\Other App
+EArgumentException: TNamedPipeListener.Listen: the name contains an invalid character
+EArgumentException: TNamedPipeListener.Listen: the name contains an invalid character
+\\.\pipe\wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+EArgumentException: TNamedPipeListener.Listen: the name is too long
+ENotSupportedException ekUnsupported: FIFOs are not available on this host

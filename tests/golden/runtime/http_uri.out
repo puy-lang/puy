@@ -1,0 +1,23 @@
+http [User] [pa%3Ass] [example.test] 80 [/a%2Fb] [q=one%20two] [frag] -> http://User:pa%3Ass@example.test/a%2Fb?q=one%20two#frag
+https [] [] [example.test] 443 [] [] [] -> https://example.test
+https [name] [] [2001:db8::1] 8443 [/] [] [] -> https://name@[2001:db8::1]:8443/
+https [] [] [a] 443 [] [] [] -> https://a
+http [] [] [a] 0 [] [] [] -> http://a:0
+http [] [secret] [a] 80 [] [] [] -> http://:secret@a
+http [] [] [a] 65535 [] [] [] -> http://a:65535
+custom [] [] [] -1 [opaque] [] [] -> custom:opaque
+http [] [] [a] 80 [/path] [] [frag?still-frag] -> http://a/path#frag?still-frag
+http [] [] [a] 80 [/a|b] [q={x}] [f|{y}] -> http://a/a|b?q={x}#f|{y}
+http [u|{x}] [p] [a|b] 80 [/] [] [] -> http://u|{x}:p@a|b/
+EArgumentException: `example.com/a` is not an absolute URI
+EArgumentException: `http://a/b c` is not a valid URI: it contains a character that must be percent-encoded
+EArgumentException: `http://a/%zz` is not a valid URI: `%zz` is not a valid percent-encoding
+EArgumentException: `http://a/%` is not a valid URI: `%` is not a valid percent-encoding
+EArgumentException: `http://[::1/` is not a valid URI: the IPv6 address is not closed
+EArgumentException: `http://[not-ip]/` is not a valid URI: the IPv6 address is not valid
+EArgumentException: `http://a:99999/` is not a valid URI: the port is not valid
+EArgumentException: `http://a:+1/` is not a valid URI: the port is not valid
+EArgumentException: `http://猫/` is not a valid URI: it contains a character that must be percent-encoded
+https://user@[::1]/a?q=1#f
+http://u:p@localhost:81/
+urn:a:b

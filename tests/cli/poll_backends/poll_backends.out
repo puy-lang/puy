@@ -1,0 +1,24 @@
+runtime is native: TRUE
+backend: True
+idle:
+connecting: 1r
+accepted:
+no data:
+data: 2r
+read: 5
+drained:
+more data: 2r
+read: 4
+closed by the peer: 2r
+udp writable: 3w
+udp idle:
+datagram: 3r
+received: 1 from itself: True
+empty pipe:
+written: 5r
+read: 3
+end: 5r
+closed while waiting: 5w
+count: 0
+select gives the same: TRUE
+TPoll.Create: the IOCP backend is not available on this OS

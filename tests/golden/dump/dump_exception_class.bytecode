@@ -3,7 +3,7 @@
   0: str "x"
   1: str "\n"
 .type
-  64: class DumpExceptionClass.ECoded ref slots=3 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  64: class DumpExceptionClass.ECoded ref transferable slots=3 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .global
 .host
   0: Console.Write params=1 ret=0

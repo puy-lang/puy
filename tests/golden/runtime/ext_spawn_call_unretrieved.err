@@ -1,0 +1,4 @@
+warning[W0030]: exception in task 1 was never retrieved: EInvalidOperation: lost 1
+  at ExtSpawnCallUnretrieved.Start.<anon1> (ext_spawn_call_unretrieved.pas:17)
+  task started at:
+  at ExtSpawnCallUnretrieved.Start

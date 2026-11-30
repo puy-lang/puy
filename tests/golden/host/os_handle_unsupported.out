@@ -1,0 +1,9 @@
+tcp lend: ENotSupportedException: the TCP stream has no OS handle on this host
+tcp detach: ENotSupportedException: the TCP stream has no OS handle on this host
+client still usable: 127.0.0.1
+listener lend: ENotSupportedException: the TCP listener has no OS handle on this host
+udp detach: ENotSupportedException: the UDP socket has no OS handle on this host
+named pipe lend: ENotSupportedException: the named pipe listener has no OS handle on this host
+own stream lend: ENotSupportedException: the stream has no OS handle
+own stream detach: ENotSupportedException: the stream has no OS handle
+closed stream: EStreamError: the stream is closed

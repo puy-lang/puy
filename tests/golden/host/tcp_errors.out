@@ -1,0 +1,25 @@
+ESocketError ekConnectionRefused: cannot connect to 127.0.0.1:1: connection refused
+ESocketError ekConnectionRefused: cannot connect to [::1]:49152: connection refused
+ESocketError ekNetworkUnreachable: cannot connect to 192.0.2.1:80: network unreachable
+ESocketError ekNetworkUnreachable: cannot connect to 127.0.0.2:49152: network unreachable
+ETimeoutError: the time limit of 50 ms was exceeded
+ESocketError ekAddrInUse: cannot listen on 127.0.0.1:49152: address in use
+ESocketError ekAddrNotAvailable: cannot listen on 192.0.2.1:80: address not available
+ESocketError ekAddrNotAvailable: cannot listen on 127.0.0.2:80: address not available
+EArgumentOutOfRangeException: TTcpClient.Connect: the timeout must be -1 or more
+EArgumentOutOfRangeException: TTcpListener.Listen: the backlog must be 1 or more
+EArgumentOutOfRangeException: TTcpListener.Accept: the timeout must be -1 or more
+ESocketError ekConnectionRefused: cannot connect to 127.0.0.1:9000: connection refused
+ETimeoutError: the time limit of 50 ms was exceeded
+ETimeoutError: the time limit of 50 ms was exceeded
+read 4
+read 0
+ESocketError ekBrokenPipe: cannot write to socket: broken pipe
+EStreamError: the stream is closed
+EStreamError: the stream is closed
+EStreamError: the stream is closed
+EStreamError: the write side of the stream is shut down
+EInOutError ekNone: the listener is closed
+EInOutError ekNone: the listener is closed
+EInOutError ekNone: the listener is closed
+EStreamError: the stream is closed

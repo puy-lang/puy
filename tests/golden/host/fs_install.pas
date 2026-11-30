@@ -144,6 +144,13 @@ end;
 
 function TMemFile.GetSize: Int64;
 begin
+  var Name := NameOf(FPath);
+  if Name = 'underreported.txt' then
+    Exit(0);
+  if Name = 'overreported.txt' then
+    Exit(8);
+  if Name = 'oversized_hint.txt' then
+    Exit(Int64(MaxInt) + 1);
   Result := Length(FNode.Data);
 end;
 
@@ -415,6 +422,21 @@ begin
   end;
 end;
 
+// Whole-file reads follow the data across chunk boundaries and trim overestimated sizes.
+procedure CheckReadAllSizeHints;
+begin
+  var Text := StringOfChar('a', 65535) + 'bc' + StringOfChar('d', 65535) + 'tail';
+  TFile.WriteAllText('docs/underreported.txt', Text);
+  var Actual := TFile.ReadAllText('docs/underreported.txt');
+  WriteLn('underreported: ', Length(Actual), ' ', Actual = Text);
+
+  TFile.WriteAllText('docs/overreported.txt', 'abc');
+  WriteLn('overreported: [', TFile.ReadAllText('docs/overreported.txt'), ']');
+
+  TFile.WriteAllText('docs/oversized_hint.txt', 'abc');
+  WriteLn('oversized hint: [', TFile.ReadAllText('docs/oversized_hint.txt'), ']');
+end;
+
 begin
   WriteLn('installed: ', IsInstalled);
   InstallMemFS;
@@ -488,6 +510,9 @@ begin
   Attempt('WriteAllText nowhere/x.txt', 5);
   TFile.WriteAllBytes('docs/greedy.bin', [1, 2, 3]);
   Attempt('Read more than asked', 7);
+
+  WriteLn('-- size hints');
+  CheckReadAllSizeHints;
 
   WriteLn('-- uninstalled');
   // The last reference goes: the file system is destroyed here

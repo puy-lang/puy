@@ -5,4 +5,7 @@ Random Unsupported
 Memory Unsupported
 FileSystem Available
 OS Available
+Isolates Available
+Process Unsupported
+Network Unsupported
 TRUE FALSE

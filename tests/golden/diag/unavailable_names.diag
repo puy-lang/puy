@@ -43,6 +43,8 @@ error[E0700]: undeclared identifier `TList`
     |
  18 |   G: TList<Integer>;
     |      ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E3022]: `System.Classes.TList` is not supported in Puy
    --> unavailable_names.pas:21:8

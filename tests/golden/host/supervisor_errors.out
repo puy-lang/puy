@@ -1,0 +1,20 @@
+EArgumentException: TSupervisor.Add: the name is empty
+EArgumentException: TSupervisor.Add: the name contains #0
+EArgumentException: TSupervisor.Add: the command is nil
+EArgumentOutOfRangeException: TSupervisor.Add: StopTimeout must be 0 or more
+EArgumentOutOfRangeException: TSupervisor.Add: StartSeconds must be 0 or more
+EArgumentException: TSupervisor.Add: OnLine is nil for TChildOutput.Callback
+no error
+EArgumentException: TSupervisor.Add: a child named `a` was already added
+EArgumentOutOfRangeException: TSupervisor.MaxRestarts must be 0 or more
+EArgumentOutOfRangeException: TSupervisor.RestartPeriod must be 0 or more
+EArgumentOutOfRangeException: TSupervisor.BackoffInitial must be 0 or more
+EArgumentOutOfRangeException: TSupervisor.BackoffMax must be 0 or more
+EArgumentException: TSupervisor.Restart: no child named `b`
+EInvalidOperation: TSupervisor.Restart: the supervisor is not running
+EArgumentException: TSupervisor.Signal: no child named `b`
+EInvalidOperation: TSupervisor.Signal: the child `a` is not running
+no error
+EInvalidOperation: TSupervisor.Run: the supervisor is already running
+EInvalidOperation: TSupervisor.Add: the supervisor is running
+TRUE

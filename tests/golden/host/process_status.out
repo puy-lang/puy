@@ -1,0 +1,5 @@
+exit code 7
+TRUE
+TRUE
+returned
+EInvalidOperation: TCommand.Status: Input is set but the standard input is not a pipe

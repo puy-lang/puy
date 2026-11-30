@@ -1,0 +1,17 @@
+the read end of a pipe cannot be written
+the write end of a pipe cannot be read
+the stream cannot seek
+the stream cannot seek
+the stream cannot seek
+TIOStream.ReadTimeout: the timeout must be -1 or more
+TIOStream.WriteTimeout: the timeout must be -1 or more
+ETimeoutError
+after timeout: 1 p
+the stream is closed
+ekBrokenPipe: cannot write to pipe: broken pipe
+ETimeoutError
+the stream is broken: an operation on it was abandoned
+outer ETimeoutError
+the stream is broken: an operation on it was abandoned
+ECanceledError
+the stream is broken: an operation on it was abandoned

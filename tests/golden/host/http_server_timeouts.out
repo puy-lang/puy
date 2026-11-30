@@ -1,0 +1,6 @@
+head after 100 ms: HTTP/1.1 408 Request Timeout | Content-Type: text/plain; charset=utf-8 | Connection: close | Date: Fri, 20 Nov 2026 12:34:56 GMT | Content-Length: 50 |  | the HTTP request head did not arrive within 100 ms
+idle after 400 ms: []
+body after 200 ms: HTTP/1.1 408 Request Timeout | Content-Type: text/plain; charset=utf-8 | Connection: close | Date: Fri, 20 Nov 2026 12:34:56 GMT | Content-Length: 55 |  | a read of the HTTP request body took longer than 200 ms
+write: the connection closed after some bytes: TRUE
+second after 400 ms: HTTP/1.1 200 OK
+stopped

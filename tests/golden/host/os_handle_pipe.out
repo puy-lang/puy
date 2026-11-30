@@ -1,0 +1,6 @@
+reader: Detached=FALSE Closed=FALSE open=TRUE
+writer: Detached=FALSE Closed=FALSE open=TRUE
+writer closed: Closed=TRUE open=FALSE
+EInOutError: the handle is closed
+EStreamError: the stream is closed
+reader released: Closed=TRUE open=FALSE

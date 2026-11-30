@@ -6,7 +6,7 @@ use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage, json::JsonWriter}
 use puy_core::vm::{ExitKind, leaks_json};
 
 use super::snapshot::SnapshotCounts;
-use super::{Outcome, TestReport, repro_command};
+use super::{Outcome, RunSummary, TestReport, repro_command};
 use crate::{args::Options, output};
 
 const XML_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -37,7 +37,7 @@ impl Counts {
 pub(super) fn print_json(
     reports: &[TestReport],
     filtered_out: usize,
-    seed: i64,
+    summary: &RunSummary,
     diagnostics: Option<&str>,
     snapshots: Option<&SnapshotCounts>,
 ) {
@@ -45,7 +45,10 @@ pub(super) fn print_json(
     let counts = Counts::of(reports);
     w.begin_object();
     w.field_string("schema", "puy.test/1");
-    w.field_number("seed", seed);
+    w.field_number("seed", summary.seed);
+    w.field_number("jobs", summary.jobs);
+    w.field_bool("shuffle", summary.shuffle);
+    w.field_number("duration_ms", summary.duration.as_millis());
     w.field_object("summary")
         .field_number("ok", counts.ok)
         .field_number("failed", counts.failed)
@@ -63,9 +66,18 @@ pub(super) fn print_json(
     }
     w.field_array("tests");
     for r in reports {
-        json_test(&mut w, r, seed);
+        json_test(&mut w, r, summary);
     }
     w.end_array().end_field();
+    if let Some(info) = &summary.interrupted {
+        w.field_object("interrupted")
+            .field_string("signal", info.signal.name())
+            .field_array("running");
+        for (_, name) in &info.running {
+            w.string(name);
+        }
+        w.end_array().end_field().end_object().end_field();
+    }
     if let Some(diagnostics) = diagnostics {
         w.key("diagnostics").raw(diagnostics).end_field();
     }
@@ -73,7 +85,7 @@ pub(super) fn print_json(
     println!("{}", w.finish());
 }
 
-fn json_test(w: &mut JsonWriter, r: &TestReport, seed: i64) {
+fn json_test(w: &mut JsonWriter, r: &TestReport, summary: &RunSummary) {
     let result = match r.outcome {
         Outcome::Ok => "ok",
         Outcome::Fail => "fail",
@@ -105,7 +117,7 @@ fn json_test(w: &mut JsonWriter, r: &TestReport, seed: i64) {
     w.field_string("stdout", &String::from_utf8_lossy(&r.stdout));
     w.field_string("stderr", &String::from_utf8_lossy(&r.stderr));
     if r.outcome.failed() {
-        w.field_string("repro", &repro_command(seed, &r.name));
+        w.field_string("repro", &repro_command(summary, &r.name));
     }
     w.end_object();
 }

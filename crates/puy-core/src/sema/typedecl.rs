@@ -487,7 +487,10 @@ impl<'a, 's> Sema<'a, 's> {
             );
         if is_type {
             self.error(Code::E(761), format!("`{name}` is not generic"), args_range);
-        } else if !matches!(self.resolve_ident(name, name_range), super::Resolved::Error) {
+        } else if !matches!(
+            self.resolve_ident_with(name, name_range, true),
+            super::Resolved::Error
+        ) {
             self.error(Code::E(708), format!("`{name}` is not a type"), name_range);
         }
     }
@@ -2468,6 +2471,10 @@ impl<'a, 's> Sema<'a, 's> {
             // (`docs/spec/rtti.md` 3.1)
             return Ty::ValueRef;
         }
+        if self.input.stdlib && unqualified == "tfrozenref" {
+            // The field of `TShared<T>` (`docs/spec/isolates.md` 7.2)
+            return Ty::Frozen;
+        }
         if let Some(ty) =
             builtins::builtin_exception(&unqualified).or_else(|| self.sysutils_exception(&lower))
         {
@@ -2571,7 +2578,7 @@ impl<'a, 's> Sema<'a, 's> {
                     Stage::Sema,
                 )
                 .with_primary(self.span(range), "");
-                let d = self.with_uses_unit_fix(d, &lower);
+                let d = self.with_uses_unit_fix(d, &lower, false);
                 self.push(d);
             }
         }

@@ -1,0 +1,14 @@
+TRUE Available
+example.test 2
+IPv4 192.0.2.1
+IPv6 2001:db8::1
+localhost 2
+IPv4 127.0.0.1
+IPv6 ::1
+192.0.2.20 1
+IPv4 192.0.2.20
+2001:DB8::2 1
+IPv6 2001:db8::2
+ekHostNotFound 0: cannot resolve host 'missing.test': host not found
+ekHostNotFound: cannot resolve host 'missing.test': host not found
+TDns.Resolve: the host name is empty

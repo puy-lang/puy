@@ -1,8 +1,8 @@
 program DumpStdio;
 
-// The hir and bytecode dumps of standard I/O (semantics.md 9, bytecode.md 2.17): `Read` /
-// `ReadLn` between `ReadLnBegin` and `ReadLnEnd` (the last number of `ReadLn` takes the rest of
-// the line), `Write(ErrOutput, …)` through `Console.WriteError`, `Flush`, `Eof` / `Eoln`.
+// The hir and bytecode dumps of standard I/O (semantics.md 9, bytecode.md 2.17):
+// `Read` and `ReadLn` use their own begin/end instructions, `Write(ErrOutput, …)` uses
+// `Console.WriteError`, and `Flush`, `Eof` and `Eoln` use their corresponding intrinsics.
 
 var
   I: Integer;

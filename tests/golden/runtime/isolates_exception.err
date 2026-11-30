@@ -1,0 +1,6 @@
+error: uncaught exception EParse: bad header
+  at IsolatesException.Parse (isolates_exception.pas:32)
+  at IsolatesException.<main>.<anon6> (isolates_exception.pas:114)
+  --- isolate boundary ---
+  at IsolatesException.WaitHere (isolates_exception.pas:48)
+  at IsolatesException.<main> (isolates_exception.pas:114)

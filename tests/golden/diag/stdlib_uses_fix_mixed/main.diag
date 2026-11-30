@@ -1,0 +1,9 @@
+error[E0700]: undeclared identifier `IntToStr`
+  --> main.pas:3:9
+   |
+ 3 | WriteLn(IntToStr(1));
+   |         ^^^^^^^^
+   |
+   = note: declared in the units `Numbers`, `System.SysUtils`
+
+error: aborting due to 1 error

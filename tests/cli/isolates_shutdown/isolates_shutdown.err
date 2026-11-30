@@ -1,0 +1,10 @@
+warning[W0032]: exception in isolate 1 (`parser`) was never retrieved: EArgumentException: never read
+  at Main.<main>.<anon1> (main.pas:26)
+  isolate started at:
+  at Main.<main> (main.pas:22)
+warning[W0031]: isolate 2 was still running when the program ended
+  isolate started at:
+  at Main.<main> (main.pas:32)
+warning[W0031]: isolate 3 (`idle`) was still running when the program ended
+  isolate started at:
+  at Main.<main> (main.pas:42)

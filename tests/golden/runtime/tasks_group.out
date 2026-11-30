@@ -1,0 +1,13 @@
+unwaited child done
+total 3
+body canceled
+slow child canceled
+EInvalidOperation: first
+  suppressed EArgumentException: third
+EArgumentException: body fails, suppressed 0
+canceled: the task was canceled
+the task group has already finished
+child timed out: the time limit of 30 ms was exceeded
+child canceled
+group: waiting for task 12 would never finish: the tasks wait for each other in a cycle
+TTask.Group: the function is nil

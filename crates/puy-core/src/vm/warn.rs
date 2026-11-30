@@ -1,0 +1,554 @@
+//! Warnings the VM gives while the program runs (`docs/spec/tasks.md` chapter 10): written to
+//! standard error at once (after standard output is written out), never changing the exit code.
+//!
+//! W0029 (`long-host-operation`, 5.5): a call of the host is watched from the time it is found
+//! not done; past `IsolateConfig::long_host_operation` on the host's monotonic clock (real time,
+//! whatever the program's clock), the VM warns of it once. The time to warn at is one of the times
+//! the runtime wakes the isolate at ([`Isolate::next_timer`]).
+
+use std::task::Context;
+use std::time::Duration;
+
+use puy_host::OutStream;
+
+use super::heap::BadRef;
+use super::report::{RuntimeWarning, StackFrame, WarningField};
+use super::task::{PROGRAM_TASK, Start, TaskId, Watch, tasks_unit_function};
+use super::{Isolate, Slot};
+
+impl Isolate {
+    pub(super) fn warn_tls_verification_disabled(&mut self, server_name: String) {
+        if self.sched.warn_tls_verification_disabled {
+            let (stack, omitted, serial) = self.task_stack(self.sched.current);
+            self.write_warning(&tls_verification_disabled(
+                server_name,
+                stack,
+                omitted,
+                serial,
+            ));
+        }
+    }
+
+    /// The time on the host's monotonic clock to warn of a call starting to wait now at (`None`:
+    /// the warning is off, or the host has no clock).
+    pub(super) fn watch_due(&mut self) -> Option<u64> {
+        let limit = self.sched.long_host_operation;
+        if limit.is_zero() {
+            return None;
+        }
+        let now = self.host.clock.as_mut()?.monotonic_nanos().ok()?;
+        let due = now.saturating_add(u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX));
+        self.sched.watch_due = Some(self.sched.watch_due.map_or(due, |d| d.min(due)));
+        Some(due)
+    }
+
+    /// Warns of the calls of the host waited for past their time (W0029), once each.
+    pub(super) fn check_watches(&mut self) {
+        let Some(first) = self.sched.watch_due else {
+            return;
+        };
+        let Some(now) = self
+            .host
+            .clock
+            .as_mut()
+            .and_then(|c| c.monotonic_nanos().ok())
+        else {
+            return;
+        };
+        if now < first {
+            return;
+        }
+        let mut next: Option<u64> = None;
+        for id in self.sched.tasks_where(|_| true) {
+            let task = if id == self.sched.current {
+                &mut self.task
+            } else {
+                self.sched.parked_mut(id)
+            };
+            if task.pending.is_none() {
+                continue;
+            }
+            let Some(watch) = task.cold.host_wait.as_mut().map(|w| &mut w.watch) else {
+                continue;
+            };
+            let Some(due) = watch.as_ref().map(|w| w.due) else {
+                continue;
+            };
+            if due > now {
+                next = Some(next.map_or(due, |d| d.min(due)));
+                continue;
+            }
+            let watch = watch.take().expect("the watch just read");
+            self.warn_long_operation(id, &watch);
+        }
+        self.sched.watch_due = next;
+    }
+
+    /// W0029 for the call `watch` of the task `id` (`docs/spec/tasks.md` 10.1).
+    fn warn_long_operation(&mut self, id: TaskId, watch: &Watch) {
+        let limit = self.sched.long_host_operation;
+        let ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+        let mut message = format!(
+            "host operation `{}` has been running for {}",
+            watch.operation,
+            limit_text(limit)
+        );
+        if let Some(t) = &watch.target {
+            message.push_str(": ");
+            message.push_str(t);
+        }
+        let (stack, omitted, serial) = self.task_stack(id);
+        let w = RuntimeWarning {
+            code: "W0029",
+            name: "long-host-operation",
+            message,
+            fields: vec![
+                (
+                    "operation",
+                    WarningField::Str(Some(watch.operation.clone())),
+                ),
+                ("target", WarningField::Str(watch.target.clone())),
+                ("elapsed_ms", WarningField::Int(ms)),
+                ("task", WarningField::Int(serial)),
+            ],
+            stack,
+            omitted,
+            exception: None,
+            started: Vec::new(),
+            started_by: None,
+        };
+        self.write_warning(&w);
+    }
+
+    /// Where the running code starts a task numbered `serial` (W0030): its frames without those
+    /// of `Puy.Tasks`, or, unless `full` (a release build), the function alone.
+    pub(super) fn start_of(&mut self, serial: u64, full: bool) -> Box<Start> {
+        if self.sched.tasks_funcs.is_empty() {
+            self.sched.tasks_funcs = self
+                .module
+                .funcs
+                .iter()
+                .map(|f| tasks_unit_function(&f.name))
+                .collect();
+        }
+        let frames = if full {
+            let mut f = self.frame_positions();
+            while f
+                .last()
+                .is_some_and(|&(func, _)| self.is_tasks_function(func))
+            {
+                f.pop();
+            }
+            f
+        } else {
+            // The innermost function that is not `Puy.Tasks`'s, without reading its line
+            let found = self
+                .task
+                .frames
+                .iter()
+                .rev()
+                .find(|f| f.func < super::task::TASK_FN && !self.is_tasks_function(f.func));
+            found.map(|f| vec![(f.func, 0)]).unwrap_or_default()
+        };
+        Box::new(Start {
+            serial,
+            frames,
+            full,
+        })
+    }
+
+    /// Whether the function `f` is one of `Puy.Tasks` (after [`Isolate::start_of`] made the
+    /// table).
+    fn is_tasks_function(&self, f: u32) -> bool {
+        self.sched
+            .tasks_funcs
+            .get(f as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// `TaskUnretrieved` (`I174`): the future of the finished task `task` is let go of. Unless
+    /// `x` is `nil`, the exception the task ended with was never retrieved: W0030
+    /// (`docs/spec/tasks.md` 10.2).
+    pub(super) fn task_unretrieved(&mut self, task: TaskId, x: Slot) -> Result<(), BadRef> {
+        let start = self.sched.starts.remove(&task).or_else(|| {
+            // The future went with the task's own reference to it, before the task finished
+            // (the function of a future nobody kept)
+            match self.sched.state(task) {
+                Some(_) if task == self.sched.current => self.task.cold.start.take(),
+                Some(_) => self.sched.parked_mut(task).cold.start.take(),
+                None => None,
+            }
+        });
+        if x == 0 {
+            return Ok(());
+        }
+        let mut report = self.build_report(x, 0)?;
+        // The frames of the procedure `Puy.Tasks` ran the task's function in
+        while report
+            .stack
+            .last()
+            .is_some_and(|f| f.boundary.is_none() && tasks_unit_function(&f.function))
+        {
+            report.stack.pop();
+        }
+        let serial = start.as_ref().map_or(0, |s| s.serial);
+        let started = start.map_or_else(Vec::new, |s| self.start_frames(&s));
+        let w = RuntimeWarning {
+            code: "W0030",
+            name: "unretrieved-task-exception",
+            message: format!(
+                "exception in task {serial} was never retrieved: {}: {}",
+                report.class, report.message
+            ),
+            fields: vec![("task", WarningField::Int(serial))],
+            stack: Vec::new(),
+            omitted: 0,
+            exception: Some(Box::new(report)),
+            started,
+            started_by: Some("task"),
+        };
+        self.write_warning(&w);
+        Ok(())
+    }
+
+    /// The frames of where a task was started, as W0030 shows them.
+    fn start_frames(&self, s: &Start) -> Vec<StackFrame> {
+        if !s.full {
+            return s
+                .frames
+                .iter()
+                .map(|&(func, _)| StackFrame {
+                    function: self.module.funcs[func as usize].name.clone(),
+                    file: String::new(),
+                    line: 0,
+                    boundary: None,
+                })
+                .collect();
+        }
+        let t = self.trace_of(self.visible_of(&s.frames));
+        self.stack_frames(&t)
+    }
+
+    /// The stack trace of the task `id` where it is, and its number in the reports. The frames
+    /// of `Puy.Tasks` that started a task's function are left out, as at a task boundary
+    /// (`docs/spec/tasks.md` 4).
+    pub(super) fn task_stack(
+        &mut self,
+        id: TaskId,
+    ) -> (Vec<super::report::StackFrame>, usize, u64) {
+        let (mut t, serial) = if id == self.sched.current {
+            (self.current_trace(), self.task.cold.serial)
+        } else {
+            // Looked at in place of the running task: only its frames are read
+            let mut other = self.sched.unpark(id);
+            std::mem::swap(&mut self.task, &mut other);
+            let found = (self.current_trace(), self.task.cold.serial);
+            std::mem::swap(&mut self.task, &mut other);
+            self.sched.park(other);
+            found
+        };
+        if id != PROGRAM_TASK {
+            while t
+                .frames
+                .last()
+                .is_some_and(|&(f, _)| tasks_unit_function(&self.module.funcs[f as usize].name))
+            {
+                t.frames.pop();
+            }
+        }
+        (self.stack_frames(&t), t.omitted, serial)
+    }
+
+    /// Writes a runtime warning to standard error, after writing out standard output; dropped
+    /// without a `Console`. The isolate waits there until it is written.
+    pub(super) fn write_warning(&mut self, w: &RuntimeWarning) {
+        let text = if self.sched.warnings_json {
+            let mut j = w.to_json();
+            j.push('\n');
+            j
+        } else {
+            w.render()
+        };
+        self.flush_stdout().ok();
+        // No task runs while it waits here (and the loop below would spin for a thread)
+        let fut = self.inline_now(|iso| {
+            let console = iso.host.console.as_mut()?;
+            Some(console.write(OutStream::Stderr, text.as_bytes()))
+        });
+        let Some(mut fut) = fut else {
+            return;
+        };
+        let waker = super::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        while fut.as_mut().poll(&mut cx).is_pending() {}
+    }
+}
+
+fn tls_verification_disabled(
+    server_name: String,
+    stack: Vec<StackFrame>,
+    omitted: usize,
+    task: u64,
+) -> RuntimeWarning {
+    RuntimeWarning {
+        code: "W0033",
+        name: "tls-verification-disabled",
+        message: format!("TLS certificate verification is disabled for {server_name}"),
+        fields: vec![
+            ("server_name", WarningField::Str(Some(server_name))),
+            ("task", WarningField::Int(task)),
+        ],
+        stack,
+        omitted,
+        exception: None,
+        started: Vec::new(),
+        started_by: None,
+    }
+}
+
+/// The time of W0029's message: whole seconds, or milliseconds below a second
+/// (`docs/spec/tasks.md` 10.1).
+fn limit_text(limit: Duration) -> String {
+    if limit.as_secs() >= 1 {
+        format!("{} s", limit.as_secs())
+    } else {
+        format!("{} ms", limit.as_millis())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::report::StackFrame;
+
+    // The time in W0029's message: seconds without a fraction, milliseconds below a second.
+    #[test]
+    fn long_operation_time_text() {
+        for (ms, text) in [
+            (10_000, "10 s"),
+            (1_500, "1 s"),
+            (1_000, "1 s"),
+            (500, "500 ms"),
+        ] {
+            assert_eq!(limit_text(Duration::from_millis(ms)), text, "{ms}");
+        }
+    }
+
+    // A runtime warning as JSON: one line of `puy.runtime-warning/1`, the warning's own fields
+    // after `message` (a missing target is `null`), then the stack as an exception's.
+    #[test]
+    fn runtime_warning_json() {
+        let w = RuntimeWarning {
+            code: "W0029",
+            name: "long-host-operation",
+            message: "host operation `File.Read` has been running for 10 s".into(),
+            fields: vec![
+                ("operation", WarningField::Str(Some("File.Read".into()))),
+                ("target", WarningField::Str(None)),
+                ("elapsed_ms", WarningField::Int(10_000)),
+                ("task", WarningField::Int(0)),
+            ],
+            stack: vec![StackFrame {
+                function: "Hello.<main>".into(),
+                file: "src/Hello.pas".into(),
+                line: 20,
+                boundary: None,
+            }],
+            omitted: 0,
+            exception: None,
+            started: Vec::new(),
+            started_by: None,
+        };
+        assert_eq!(
+            w.to_json(),
+            r#"{"schema":"puy.runtime-warning/1","code":"W0029","name":"long-host-operation","message":"host operation `File.Read` has been running for 10 s","operation":"File.Read","target":null,"elapsed_ms":10000,"task":0,"stack":[{"function":"Hello.<main>","file":"src/Hello.pas","line":20}],"omitted":0}"#
+        );
+        assert_eq!(
+            w.render(),
+            "warning[W0029]: host operation `File.Read` has been running for 10 s\n  at Hello.<main> (src/Hello.pas:20)\n"
+        );
+    }
+
+    fn frame(function: &str, file: &str, line: u32) -> StackFrame {
+        StackFrame {
+            function: function.into(),
+            file: file.into(),
+            line,
+            boundary: None,
+        }
+    }
+
+    // W0030 shows the exception in place of a stack, then where the task started; in JSON the
+    // exception is `puy.exception/1` without its schema and a frame of a release build has no
+    // file or line (docs/spec/tasks.md 10.2).
+    #[test]
+    fn unretrieved_exception_warning() {
+        let e = crate::vm::ExceptionReport {
+            class: "EConvertError".into(),
+            class_types: Vec::new(),
+            message: "bad".into(),
+            stack: vec![frame("Hello.Parse", "src/Hello.pas", 9)],
+            omitted: 0,
+            properties: Vec::new(),
+            suppressed: Vec::new(),
+            inner: None,
+            more_nested: false,
+        };
+        let w = RuntimeWarning {
+            code: "W0030",
+            name: "unretrieved-task-exception",
+            message: "exception in task 2 was never retrieved: EConvertError: bad".into(),
+            fields: vec![("task", WarningField::Int(2))],
+            stack: Vec::new(),
+            omitted: 0,
+            exception: Some(Box::new(e)),
+            started: vec![frame("Hello.<main>", "", 0)],
+            started_by: Some("task"),
+        };
+        assert_eq!(
+            w.render(),
+            "warning[W0030]: exception in task 2 was never retrieved: EConvertError: bad\n  at Hello.Parse (src/Hello.pas:9)\n  task started at:\n  at Hello.<main>\n"
+        );
+        assert_eq!(
+            w.to_json(),
+            r#"{"schema":"puy.runtime-warning/1","code":"W0030","name":"unretrieved-task-exception","message":"exception in task 2 was never retrieved: EConvertError: bad","task":2,"exception":{"class":"EConvertError","message":"bad","stack":[{"function":"Hello.Parse","file":"src/Hello.pas","line":9}],"omitted":0,"properties":{},"suppressed":[],"inner":null},"started":[{"function":"Hello.<main>","file":null,"line":null}]}"#
+        );
+    }
+
+    // W0033 reports the server name and caller's stack in the runtime warning schema.
+    #[test]
+    fn tls_verification_disabled_json() {
+        let warning = tls_verification_disabled(
+            "localhost".into(),
+            vec![frame("Main.<main>", "Main.pas", 8)],
+            0,
+            2,
+        );
+        assert_eq!(
+            warning.to_json(),
+            r#"{"schema":"puy.runtime-warning/1","code":"W0033","name":"tls-verification-disabled","message":"TLS certificate verification is disabled for localhost","server_name":"localhost","task":2,"stack":[{"function":"Main.<main>","file":"Main.pas","line":8}],"omitted":0}"#
+        );
+    }
+
+    // The report of the tasks left past the grace period: one line per task and its stack, a
+    // host's operation named; JSON `puy.shutdown/1` (docs/spec/tasks.md 8.3).
+    #[test]
+    fn shutdown_report_text_and_json() {
+        use crate::vm::{ShutdownReport, TaskReport};
+        let r = ShutdownReport {
+            grace_ms: 3000,
+            tasks: vec![
+                TaskReport {
+                    task: 3,
+                    state: "Sleep",
+                    operation: None,
+                    stack: vec![frame("Hello.Poll", "src/Hello.pas", 12)],
+                    omitted: 0,
+                },
+                TaskReport {
+                    task: 5,
+                    state: "Host",
+                    operation: Some("Console.Write".into()),
+                    stack: Vec::new(),
+                    omitted: 0,
+                },
+            ],
+            isolates: Vec::new(),
+        };
+        assert_eq!(
+            r.render(),
+            "error: 2 tasks did not finish within the 3 s grace period\n  task 3 waiting in Sleep\n    at Hello.Poll (src/Hello.pas:12)\n  task 5 waiting in Host `Console.Write`\n"
+        );
+        assert_eq!(
+            r.to_json(),
+            r#"{"schema":"puy.shutdown/1","grace_ms":3000,"tasks":[{"task":3,"state":"Sleep","operation":null,"stack":[{"function":"Hello.Poll","file":"src/Hello.pas","line":12}],"omitted":0},{"task":5,"state":"Host","operation":"Console.Write","stack":[],"omitted":0}],"isolates":[]}"#
+        );
+    }
+
+    // The isolates left past the grace period follow the tasks: where each started (the
+    // innermost frame in text, all of them in JSON) and the tasks it last wrote, or a line saying
+    // it wrote none (docs/spec/isolates.md 13.6).
+    #[test]
+    fn shutdown_report_with_isolates() {
+        use crate::vm::{IsolateReport, ShutdownReport, TaskReport};
+        let r = ShutdownReport {
+            grace_ms: 3000,
+            tasks: vec![TaskReport {
+                task: 3,
+                state: "Sleep",
+                operation: None,
+                stack: vec![frame("Hello.Poll", "src/Hello.pas", 12)],
+                omitted: 0,
+            }],
+            isolates: vec![
+                IsolateReport {
+                    isolate: 2,
+                    name: Some("worker".into()),
+                    started: vec![
+                        frame("Main.<main>", "src/Main.pas", 14),
+                        frame("Main.Outer", "src/Main.pas", 30),
+                    ],
+                    tasks: Some(vec![TaskReport {
+                        task: 0,
+                        state: "running",
+                        operation: None,
+                        stack: vec![frame("Worker.Spin", "src/Worker.pas", 20)],
+                        omitted: 0,
+                    }]),
+                },
+                IsolateReport {
+                    isolate: 4,
+                    name: None,
+                    started: vec![frame("Main.<main>", "", 0)],
+                    tasks: None,
+                },
+            ],
+        };
+        assert_eq!(
+            r.render(),
+            "error: 1 task and 2 isolates did not finish within the 3 s grace period\n  task 3 waiting in Sleep\n    at Hello.Poll (src/Hello.pas:12)\n  isolate 2 (`worker`) started at Main.<main> (src/Main.pas:14)\n    task 0 running\n      at Worker.Spin (src/Worker.pas:20)\n  isolate 4 started at Main.<main>\n    (no state reported)\n"
+        );
+        assert_eq!(
+            r.to_json(),
+            r#"{"schema":"puy.shutdown/1","grace_ms":3000,"tasks":[{"task":3,"state":"Sleep","operation":null,"stack":[{"function":"Hello.Poll","file":"src/Hello.pas","line":12}],"omitted":0}],"isolates":[{"isolate":2,"name":"worker","started":[{"function":"Main.<main>","file":"src/Main.pas","line":14},{"function":"Main.Outer","file":"src/Main.pas","line":30}],"tasks":[{"task":0,"state":"running","operation":null,"stack":[{"function":"Worker.Spin","file":"src/Worker.pas","line":20}],"omitted":0}]},{"isolate":4,"name":null,"started":[{"function":"Main.<main>","file":null,"line":null}],"tasks":null}]}"#
+        );
+        let only = ShutdownReport {
+            grace_ms: 500,
+            tasks: Vec::new(),
+            isolates: r.isolates[1..].to_vec(),
+        };
+        assert_eq!(
+            only.render(),
+            "error: 1 isolate did not finish within the 500 ms grace period\n  isolate 4 started at Main.<main>\n    (no state reported)\n"
+        );
+    }
+
+    // W0031 shows where the isolate was started in place of a stack; W0032 shows the exception
+    // and then where the isolate was started (docs/spec/isolates.md 13.4, 13.5).
+    #[test]
+    fn isolate_warnings() {
+        let w = RuntimeWarning {
+            code: "W0031",
+            name: "isolate-still-running",
+            message: "isolate 2 was still running when the program ended".into(),
+            fields: vec![
+                ("isolate", WarningField::Int(2)),
+                ("isolate_name", WarningField::Str(None)),
+            ],
+            stack: Vec::new(),
+            omitted: 0,
+            exception: None,
+            started: vec![frame("Main.<main>", "src/Main.pas", 30)],
+            started_by: Some("isolate"),
+        };
+        assert_eq!(
+            w.render(),
+            "warning[W0031]: isolate 2 was still running when the program ended\n  isolate started at:\n  at Main.<main> (src/Main.pas:30)\n"
+        );
+        assert_eq!(
+            w.to_json(),
+            r#"{"schema":"puy.runtime-warning/1","code":"W0031","name":"isolate-still-running","message":"isolate 2 was still running when the program ended","isolate":2,"isolate_name":null,"started":[{"function":"Main.<main>","file":"src/Main.pas","line":30}]}"#
+        );
+    }
+}

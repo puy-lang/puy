@@ -1,0 +1,82 @@
+error[E0791]: captured variable `S` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_writes.pas:46:7
+    |
+ 32 |   S: string;
+    |   - declared here
+...
+ 46 |       S := 'b';
+    |       ^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0791]: captured variable `I` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_writes.pas:47:11
+    |
+ 33 |   I: Integer;
+    |   - declared here
+...
+ 47 |       Inc(I);
+    |           ^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0791]: captured variable `R` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_writes.pas:48:7
+    |
+ 34 |   R: TRec;
+    |   - declared here
+...
+ 48 |       R.N := 2;
+    |       ^^^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0791]: captured variable `I` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_writes.pas:49:13
+    |
+ 33 |   I: Integer;
+    |   - declared here
+...
+ 49 |       Twice(I);
+    |             ^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0791]: captured variable `A` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_writes.pas:50:7
+    |
+ 35 |   A: TArray<Integer>;
+    |   - declared here
+...
+ 50 |       A[0] := 3;
+    |       ^^^^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0791]: captured variable `A` cannot be modified in an anonymous method that runs in another isolate
+   --> isolate_capture_writes.pas:51:17
+    |
+ 35 |   A: TArray<Integer>;
+    |   - declared here
+...
+ 51 |       SetLength(A, 3);
+    |                 ^ a captured variable
+    |
+    = note: the anonymous method gets a copy of the variable when the isolate starts, so the change would not be seen outside
+    = note: copy it to a local variable and modify that
+
+error[E0707]: cannot assign to `C`
+   --> isolate_capture_writes.pas:60:7
+    |
+ 30 | procedure Work(const C: Integer);
+    |                      - declared here
+...
+ 60 |       C := 1;
+    |       ^ a `const` parameter
+
+error: aborting due to 7 errors

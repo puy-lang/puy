@@ -1,0 +1,172 @@
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 39|
+|
+the HTTP/1.1 request has no Host header
+--
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 51|
+|
+the HTTP request target `relative` is not supported
+--
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 48|
+|
+the HTTP request target `/a%zz` is not supported
+--
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 44|
+|
+the HTTP request target `*` is not supported
+--
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 55|
+|
+the HTTP request target `http://[::1/` is not supported
+--
+HTTP/1.1 501 Not Implemented|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 35|
+|
+the method CONNECT is not supported
+--
+HTTP/1.1 417 Expectation Failed|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 44|
+|
+the expectation `something` is not supported
+--
+HTTP/1.1 501 Not Implemented|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 43|
+|
+the transfer coding `gzip` is not supported
+--
+HTTP/1.1 505 HTTP Version Not Supported|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 40|
+|
+HTTP version `HTTP/2.0` is not supported
+--
+HTTP/1.1 414 URI Too Long|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 45|
+|
+the HTTP request line is longer than 40 bytes
+--
+HTTP/1.1 431 Request Header Fields Too Large|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 40|
+|
+the HTTP message has more than 3 headers
+--
+HTTP/1.1 413 Content Too Large|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 44|
+|
+the HTTP message body is larger than 8 bytes
+--
+HTTP/1.1 413 Content Too Large|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 44|
+|
+the HTTP message body is larger than 8 bytes
+--
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 37|
+|
+the HTTP chunk size `zz` is not valid
+--
+HTTP/1.1 422 |
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 10|
+|
+caught 400
+--
+HTTP/1.1 400 Bad Request|
+Content-Type: text/plain; charset=utf-8|
+Connection: close|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 44|
+|
+the message body ended before Content-Length
+--
+HTTP/1.1 100 Continue|
+|
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 8|
+|
+read abcHTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 5|
+|
+read 
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 8|
+|
+not read
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 8|
+|
+not readHTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 5|
+|
+read 
+--
+HTTP/1.0 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 8|
+|
+read abc
+--

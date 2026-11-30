@@ -1,0 +1,96 @@
+> GET /hello.txt | If-None-Match: W/"5-18e9c0f7bfab8f40" | 
+HTTP/1.1 304 Not Modified|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"5-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 5|
+|
+
+--
+> HEAD /hello.txt | If-None-Match: W/"5-18e9c0f7bfab8f40" | 
+HTTP/1.1 304 Not Modified|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"5-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 5|
+|
+
+--
+GET /hello.txt | If-None-Match: "5-18e9c0f7bfab8f40" | -> 304 ""
+GET /hello.txt | If-None-Match: "a", W/"5-18e9c0f7bfab8f40" | -> 304 ""
+GET /hello.txt | If-None-Match: "a" | If-None-Match: W/"5-18e9c0f7bfab8f40" | -> 304 ""
+GET /hello.txt | If-None-Match: * | -> 304 ""
+GET /hello.txt | If-None-Match: W/"5-0" | -> 200 "hello"
+GET /hello.txt | If-None-Match: "other" | If-Modified-Since: Fri, 20 Nov 2026 12:34:56 GMT | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: Fri, 20 Nov 2026 12:34:56 GMT | -> 304 ""
+GET /hello.txt | If-Modified-Since: Fri, 20 Nov 2026 12:34:55 GMT | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: Sat, 21 Nov 2026 00:00:00 GMT | -> 304 ""
+GET /hello.txt | If-Modified-Since: Friday, 20-Nov-26 12:34:56 GMT | -> 304 ""
+GET /hello.txt | If-Modified-Since: Friday, 20-Nov-75 12:34:56 GMT | -> 304 ""
+GET /hello.txt | If-Modified-Since: Friday, 20-Nov-77 12:34:56 GMT | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: Fri Nov 20 12:34:56 2026 | -> 304 ""
+GET /hello.txt | If-Modified-Since: Sun Nov  1 00:00:00 2026 | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: yesterday | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: Fri, 31 Nov 2026 12:34:56 GMT | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: fri, 20 nov 2026 12:34:56 gmt | -> 200 "hello"
+GET /hello.txt | If-Modified-Since: Fri, 20 Nov 2026 12:34:56 GMT | If-Modified-Since: Fri, 20 Nov 2026 12:34:56 GMT | -> 200 "hello"
+> GET /hello.txt | Range: bytes=1-3 | 
+HTTP/1.1 206 Partial Content|
+Content-Type: text/plain; charset=utf-8|
+Content-Range: bytes 1-3/5|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"5-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 3|
+|
+ell
+--
+GET /hello.txt | Range: bytes=0-0 | -> 206 [bytes 0-0/5] "h"
+GET /hello.txt | Range: bytes=3- | -> 206 [bytes 3-4/5] "lo"
+GET /hello.txt | Range: bytes=-2 | -> 206 [bytes 3-4/5] "lo"
+GET /hello.txt | Range: bytes=-10 | -> 206 [bytes 0-4/5] "hello"
+GET /hello.txt | Range: bytes=1-100 | -> 206 [bytes 1-4/5] "ello"
+GET /hello.txt | Range: BYTES=2-2 | -> 206 [bytes 2-2/5] "l"
+GET /hello.txt | Range: bytes=0-99999999999999999999 | -> 206 [bytes 0-4/5] "hello"
+> GET /hello.txt | Range: bytes=5- | 
+HTTP/1.1 416 Range Not Satisfiable|
+Content-Type: text/plain; charset=utf-8|
+Content-Range: bytes */5|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 21|
+|
+Range Not Satisfiable
+--
+GET /hello.txt | Range: bytes=-0 | -> 416 [bytes */5] "Range Not Satisfiable"
+GET /hello.txt | Range: bytes=99999999999999999999- | -> 416 [bytes */5] "Range Not Satisfiable"
+GET /empty.txt | Range: bytes=0- | -> 416 [bytes */0] "Range Not Satisfiable"
+GET /empty.txt | Range: bytes=-1 | -> 416 [bytes */0] "Range Not Satisfiable"
+GET /hello.txt | Range: bytes=0-1,3-4 | -> 200 "hello"
+GET /hello.txt | Range: items=0-1 | -> 200 "hello"
+GET /hello.txt | Range: bytes=3-1 | -> 200 "hello"
+GET /hello.txt | Range: bytes=x-1 | -> 200 "hello"
+GET /hello.txt | Range: bytes=1 | -> 200 "hello"
+GET /hello.txt | Range: bytes=--1 | -> 200 "hello"
+GET /hello.txt | Range: bytes=0-1 | Range: bytes=0-1 | -> 200 "hello"
+HEAD /hello.txt | Range: bytes=0-1 | -> 200 ""
+GET /hello.txt | If-None-Match: W/"5-18e9c0f7bfab8f40" | Range: bytes=0-1 | -> 304 ""
+GET /hello.txt | Range: bytes=0-1 | If-Range: Fri, 20 Nov 2026 12:34:56 GMT | -> 206 [bytes 0-1/5] "he"
+GET /hello.txt | Range: bytes=0-1 | If-Range: Friday, 20-Nov-26 12:34:56 GMT | -> 206 [bytes 0-1/5] "he"
+GET /hello.txt | Range: bytes=0-1 | If-Range: Fri, 20 Nov 2026 12:34:57 GMT | -> 200 "hello"
+GET /hello.txt | Range: bytes=0-1 | If-Range: W/"5-18e9c0f7bfab8f40" | -> 200 "hello"
+GET /hello.txt | Range: bytes=0-1 | If-Range: "5-18e9c0f7bfab8f40" | -> 200 "hello"
+GET /hello.txt | Range: bytes=9- | If-Range: W/"5-18e9c0f7bfab8f40" | -> 200 "hello"
+big.bin bytes=99990- -> 206 10 bytes uvw...bcd
+big.bin bytes=10-70009 -> 206 70000 bytes klm...pqr
+big.bin bytes=-26 -> 206 26 bytes efg...bcd
+big.bin  -> 200 100000 bytes abc...bcd

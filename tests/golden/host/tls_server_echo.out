@@ -1,0 +1,3 @@
+client: hello Tls13
+server certificate length matches: TRUE
+server: hello 0 TLS 1.3 EOF=0

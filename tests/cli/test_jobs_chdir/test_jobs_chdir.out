@@ -1,0 +1,14 @@
+running 2 tests (seed 1)
+ERROR Workdir_test.ChangesDirectory (Nms)
+ok    Workdir_test.Other (Nms)
+
+---- Workdir_test.ChangesDirectory ----
+error: uncaught exception EInvalidOperation: the working directory cannot be changed while tests run in parallel; run them with `--jobs 1`
+  at System.SysUtils.SetCurrentDir (<stdlib>/System.SysUtils/Files.Implementation.inc:362)
+  at Workdir_test.ChangesDirectory (Workdir_test.pas:13)
+  at Workdir_test.<test:ChangesDirectory> (Workdir_test.pas:11)
+
+test result: FAILED. 1 ok; 0 failed; 1 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Workdir_test.ChangesDirectory' --exact

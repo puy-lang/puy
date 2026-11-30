@@ -1,0 +1,12 @@
+hex: EHttpProtocolError 400 the HTTP chunk size `zz` is not valid
+empty: EHttpProtocolError 400 the HTTP chunk size `` is not valid
+too large: EHttpProtocolError 400 the HTTP chunk size `ffffffffffffffffff` is too large
+line limit: EHttpProtocolError 400 an HTTP chunk size line is longer than 4096 bytes
+chunk delimiter: EHttpProtocolError 400 an HTTP chunk does not end with CRLF
+missing chunk delimiter: EHttpProtocolError 400 an HTTP chunk does not end with CRLF
+partial chunk delimiter: EHttpProtocolError 400 an HTTP chunk does not end with CRLF
+chunk EOF: EHttpProtocolError 400 the message body ended before the last chunk
+chunk size partial CRLF: EHttpProtocolError 400 the message body ended before the last chunk
+trailer EOF: EHttpProtocolError 400 the message body ended before the last chunk
+bad trailer: EHttpProtocolError 400 the HTTP header line is malformed
+fixed EOF: EHttpProtocolError 400 the message body ended before Content-Length

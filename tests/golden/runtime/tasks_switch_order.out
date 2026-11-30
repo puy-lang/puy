@@ -1,0 +1,12 @@
+main 1
+child
+main 2
+started
+a 1
+b 1
+c 1
+a 2
+b 2
+a 3
+a done, b done: TRUE, c done: TRUE
+alone

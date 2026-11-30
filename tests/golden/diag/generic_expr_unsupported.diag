@@ -55,6 +55,8 @@ error[E0700]: undeclared identifier `TList`
     |
  55 |   var Y := TList<Integer>.Create;
     |            ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `TBar`
    --> generic_expr_unsupported.pas:57:13
@@ -67,6 +69,8 @@ error[E0700]: undeclared identifier `TList`
     |
  58 |   X := SizeOf(TList<Integer>);
     |               ^^^^^
+    |
+    = fix: add `uses System.Generics.Collections`
 
 error[E0700]: undeclared identifier `Max`
    --> generic_expr_unsupported.pas:59:15

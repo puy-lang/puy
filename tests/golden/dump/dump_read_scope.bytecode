@@ -1,0 +1,40 @@
+; puyc format 0
+.const
+  0: str " "
+  1: str "\n"
+.global
+  0: int A
+  1: int B
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpReadScope file="dump_read_scope.pas" init=- fini=- entry=0
+.func 0 DumpReadScope.<main> params=0 regs=9
+  .line 7
+  0000  ReadBegin
+  0001  ReadWord     r0
+  0002  StrToIntIO   r7, r0, 4
+  0003  StoreGlobal  r7, g0
+  0004  ReadWord     r1
+  0005  StrToIntIO   r8, r1, 4
+  0006  StoreGlobal  r8, g1
+  0007  ReadEnd
+  .line 8
+  0008  ReadBegin
+  0009  ReadWord     r2
+  000a  StrToIntIO   r7, r2, 4
+  000b  StoreGlobal  r7, g0
+  000c  ReadEnd
+  .line 9
+  000d  LoadGlobal   r7, g0
+  000e  IntToStr     r3, r7
+  000f  LoadConst    r4, k0
+  0010  ConcatStr    r3, r3, r4
+  0011  LoadGlobal   r8, g1
+  0012  IntToStr     r5, r8
+  0013  ConcatStr    r3, r3, r5
+  0014  LoadConst    r6, k1
+  0015  ConcatStr    r3, r3, r6
+  0016  CallHost     r3, h0
+  .line 10
+  0017  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6

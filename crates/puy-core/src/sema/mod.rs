@@ -34,6 +34,7 @@ mod stdio;
 mod stmt;
 mod sysutils;
 mod testunit;
+pub mod transferable;
 mod tvalue;
 mod typedecl;
 pub mod types;
@@ -67,12 +68,16 @@ pub struct SemaInput<'a> {
     pub uses: &'a [UsesResolution],
     /// A package root (`puy.toml`) was found (`docs/spec/units.md` 2.1; the notes of E2500).
     pub has_root: bool,
+    /// The file can use helper units under `tests/` (`docs/spec/units.md` 2.5).
+    pub from_tests: bool,
     /// The file is a unit of the standard library (`docs/spec/collections.md` 1.2): it also sees
     /// the built-ins only the standard library uses (12.1).
     pub stdlib: bool,
     /// The file is the unit of an extension, with the fingerprint of its source
     /// (`docs/spec/extensions.md` 2): its routines may be `native`.
     pub extension: Option<u64>,
+    /// An internal extension is never suggested for an added `uses`.
+    pub internal_extension: bool,
     /// The file is a test unit (`*_test.pas`; `docs/spec/units.md` 2.4).
     pub test: Option<TestUnit>,
 }
@@ -111,6 +116,8 @@ pub struct UnitInterface {
     pub file: FileId,
     /// The name in the unit's heading (the declaration its hint directives are kept under).
     name_span: Option<TextRange>,
+    /// Whether this interface can contribute an E0700 candidate alongside the stdlib index.
+    uses_fix_candidate: bool,
     exports: Vec<(String, GSym)>,
     /// The names of the public types as written (lowercase name, spelling), for fixes that name
     /// them.
@@ -273,6 +280,18 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
         let wants = i.inst.rtti_wants;
         rtti_roots = i.generate_rtti(wants, &state.attrs);
     }
+    // The values passed between isolates (`docs/spec/isolates.md` 1.3, 2.3, 4.2)
+    let unit_files: Vec<FileId> = state.parts.iter().map(|u| u.file).collect();
+    transferable::check_program(
+        &transferable::Program {
+            types: &state.types,
+            routines: &state.routines,
+            inst: &state.instances,
+            isolate: &state.instances.isolate,
+            unit_files: &unit_files,
+        },
+        &mut diags,
+    );
     for d in diags {
         sink.push(d);
     }
@@ -1004,23 +1023,40 @@ fn nesting_distance(routines: &[RoutineInfo], r: RoutineId, anc: RoutineId) -> O
     None
 }
 
-/// The files a unit name is looked up as (`docs/spec/units.md` 2.2), for the notes of E2500:
+/// The files a unit name is looked up as (`docs/spec/units.md` 2.2, 2.5), for the notes of E2500:
 /// every way of turning the dots between the parts into folders.
-fn unit_lookup_paths(name: &str) -> String {
+fn unit_lookup_paths(name: &str, from_tests: bool) -> String {
     let parts: Vec<&str> = name.split('.').collect();
-    let seps = parts.len() - 1;
-    let paths: Vec<String> = (0..1u64 << seps)
-        .map(|k| {
-            let mut p = String::from("src/");
+    let path_count = 1u64 << (parts.len() - 1);
+    let dirs: &[&str] = if from_tests {
+        &["src", "tests"]
+    } else {
+        &["src"]
+    };
+    let paths: Vec<String> = dirs
+        .iter()
+        .flat_map(|dir| (0..path_count).map(move |i| (dir, i)))
+        .map(|(dir, i)| {
+            // The tests/ note lists the fully nested path first in each directory.
+            let separators = if from_tests { path_count - 1 - i } else { i };
+            let mut p = format!("`{dir}/");
             for (i, part) in parts.iter().enumerate() {
                 if i > 0 {
-                    p.push(if k >> (i - 1) & 1 == 1 { '/' } else { '.' });
+                    p.push(if separators >> (i - 1) & 1 == 1 {
+                        '/'
+                    } else {
+                        '.'
+                    });
                 }
                 p.push_str(part);
             }
-            format!("`{p}.pas`")
+            p.push_str(".pas`");
+            p
         })
         .collect();
+    if from_tests {
+        return paths.join(", ");
+    }
     match paths.as_slice() {
         [one] => one.clone(),
         [init @ .., last] => format!("{} or {last}", init.join(", ")),
@@ -1253,6 +1289,58 @@ impl UsesFix {
     }
 }
 
+/// The text to delete to remove an item from its `uses`: the item and the `,` after it (up to the
+/// next item), or else the `,` before it. Comments and directives between the item and its
+/// neighbour stay: then only the item, the `,` and the spaces after that `,` go. Empty for the
+/// only item.
+fn uses_item_removal(item: &SyntaxNode) -> Vec<TextRange> {
+    use rowan::Direction;
+    let kept = |e: &crate::syntax::SyntaxElement| {
+        e.kind().is_trivia() && !matches!(e.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE)
+    };
+    let range = item.text_range();
+    let mut after = item.siblings_with_tokens(Direction::Next).skip(1);
+    if let Some(comma) = after
+        .by_ref()
+        .find(|e| !e.kind().is_trivia())
+        .filter(|e| e.kind() == SyntaxKind::COMMA)
+    {
+        let Some(next) = item.next_sibling() else {
+            return Vec::new();
+        };
+        // `after` goes on right after the `,`
+        let between: Vec<_> = after
+            .take_while(|e| e.text_range().start() < next.text_range().start())
+            .collect();
+        if !between.iter().any(kept) {
+            return vec![TextRange::new(range.start(), next.text_range().start())];
+        }
+        let end = between
+            .iter()
+            .take_while(|e| e.kind() == SyntaxKind::WHITESPACE)
+            .last()
+            .map_or(comma.text_range().end(), |e| e.text_range().end());
+        return vec![TextRange::new(range.start(), end)];
+    }
+    let Some(prev) = item.prev_sibling() else {
+        return Vec::new();
+    };
+    let between: Vec<_> = item
+        .siblings_with_tokens(Direction::Prev)
+        .skip(1)
+        .take_while(|e| e.text_range().start() >= prev.text_range().end())
+        .collect();
+    if !between.iter().any(kept) {
+        return vec![TextRange::new(prev.text_range().end(), range.end())];
+    }
+    // The `,` and the item, each on its own
+    let comma = between
+        .iter()
+        .find(|e| e.kind() == SyntaxKind::COMMA)
+        .map(|e| e.text_range());
+    comma.into_iter().chain([range]).collect()
+}
+
 /// An entry in the global scope.
 #[derive(Debug, Clone)]
 enum GSym {
@@ -1436,6 +1524,11 @@ struct RoutineCtx {
     /// The variables a closure captures: (its own variable, the variable of the enclosing
     /// routine the cell comes from), in capture order.
     captures: Vec<(VarId, VarId)>,
+    /// Where each of `captures` was first used (the same order).
+    capture_spans: Vec<Option<TextRange>>,
+    /// An anonymous method converted to `TIsolateProc` / `TIsolateFunc<T>`
+    /// (`docs/spec/isolates.md` chapter 2): the variables it captures cannot be written.
+    isolate: bool,
     /// The anonymous methods written in the body so far (their names are `<anonN>`).
     anon_count: u32,
     /// For a routine without an id (`<main>`, `<init>`, `<fini>`), the anonymous methods
@@ -2096,6 +2189,7 @@ impl<'a, 's> Sema<'a, 's> {
             name: part.name.clone(),
             file: self.input.file,
             name_span: self.unit_name_span,
+            uses_fix_candidate: !self.input.stdlib && !self.input.internal_extension,
             exports: part.exports,
             type_spellings: part.type_spellings,
             generics: self
@@ -2556,6 +2650,12 @@ impl<'a, 's> Sema<'a, 's> {
     // ---- uses ----
 
     fn check_uses(&mut self, u: &ast::UsesClause) {
+        // Units already named, for the E3023 fix not to name one twice
+        let mut named: Vec<String> = u
+            .items()
+            .filter_map(|i| i.name())
+            .map(|q| q.text().to_ascii_lowercase())
+            .collect();
         for item in u.items() {
             let Some(q) = item.name() else { continue };
             let text = q.text();
@@ -2660,10 +2760,89 @@ impl<'a, 's> Sema<'a, 's> {
                             sysutils: false,
                             pair: false,
                         }),
-                        None => self.unit_not_found(&text, &lower, range),
+                        None => match builtins::moved_delphi_unit(&lower) {
+                            Some(to) => {
+                                self.unit_moved(&item, &text, to, &mut named, range);
+                                // Its names are the error type, as those of a unit that could
+                                // not be read, so that the fix is not followed by E0700
+                                self.used_units.push(UsedUnit {
+                                    lower,
+                                    alias: alias.as_ref().map(|a| a.to_ascii_lowercase()),
+                                    qualifier: alias.clone().unwrap_or_else(|| text.clone()),
+                                    iface: None,
+                                    in_interface,
+                                    item: range,
+                                    sysutils: false,
+                                    pair: false,
+                                });
+                            }
+                            None => self.unit_not_found(&text, &lower, range),
+                        },
                     }
                 }
             }
+        }
+    }
+
+    /// E3023 for a Delphi unit of the HTTP client that Puy does not have, with the fix that
+    /// names the units `to` instead (`docs/spec/diagnostics.md` 4.7). The fix leaves out the
+    /// units in `named` (those of this `uses` and those an earlier fix names) and those of the
+    /// earlier `uses` (with the units their E3023 items are to become), and removes the item if
+    /// none is left.
+    fn unit_moved(
+        &mut self,
+        item: &ast::UsesItem,
+        text: &str,
+        to: &[&str],
+        named: &mut Vec<String>,
+        range: TextRange,
+    ) {
+        let missing: Vec<&str> = to
+            .iter()
+            .copied()
+            .filter(|t| {
+                let lower = t.to_ascii_lowercase();
+                // An earlier E3023 item (also of an earlier `uses`) is to become its units
+                let earlier = self.used_units.iter().any(|u| {
+                    u.lower == lower
+                        || builtins::moved_delphi_unit(&u.lower)
+                            .is_some_and(|m| m.iter().any(|n| n.eq_ignore_ascii_case(t)))
+                });
+                !named.contains(&lower) && !earlier
+            })
+            .collect();
+        named.extend(missing.iter().map(|t| t.to_ascii_lowercase()));
+        // An alias or an `in` would not carry over to several units (W0006 removes `in` first)
+        let fix = if item.alias().is_some() || item.in_token().is_some() {
+            None
+        } else if missing.is_empty() {
+            let ranges = uses_item_removal(item.syntax());
+            (!ranges.is_empty()).then(|| {
+                Fix::safe(
+                    format!("remove `{text}`"),
+                    ranges
+                        .into_iter()
+                        .map(|r| TextEdit::delete(self.input.file, r))
+                        .collect(),
+                )
+            })
+        } else {
+            let names = missing.join(", ");
+            Some(Fix::safe(
+                format!("replace with `{names}`"),
+                vec![TextEdit::replace(self.input.file, range, names)],
+            ))
+        };
+        let d = self.error(
+            Code::E(3023),
+            format!("unit `{text}` is not supported in Puy"),
+            range,
+        );
+        d.notes.push(
+            "the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`".into(),
+        );
+        if let Some(fix) = fix {
+            d.fixes.push(fix);
         }
     }
 
@@ -2671,6 +2850,7 @@ impl<'a, 's> Sema<'a, 's> {
     /// notes of `docs/spec/diagnostics.md` 4.10.
     fn unit_not_found(&mut self, text: &str, lower: &str, range: TextRange) {
         let has_root = self.input.has_root;
+        let from_tests = self.input.from_tests;
         let d = self.error(Code::E(2500), format!("unit `{text}` not found"), range);
         let std_prefix = ["system.", "puy.", "xml."]
             .iter()
@@ -2680,6 +2860,14 @@ impl<'a, 's> Sema<'a, 's> {
                 .push("Puy has no OS-specific units, VCL or FMX".into());
             d.notes.push(
                 "check the platform at run time with `TOSVersion.Platform`, and use `Puy.UI` for a GUI".into(),
+            );
+        } else if builtins::is_delphi_threading_unit(lower) {
+            d.notes.push(
+                "Puy has no threads that share memory, so it has no `System.Threading` or `System.SyncObjs`"
+                    .into(),
+            );
+            d.notes.push(
+                "use `Puy.Tasks` for tasks and locks (`TTask`, `TMutex`) and `Puy.Isolates` for channels and parallel work".into(),
             );
         } else if std_prefix {
             // The part of `System` written in Pascal is not used by name
@@ -2695,7 +2883,7 @@ impl<'a, 's> Sema<'a, 's> {
         } else if has_root {
             d.notes.push(format!(
                 "unit `{text}` is looked up as {}",
-                unit_lookup_paths(text)
+                unit_lookup_paths(text, from_tests)
             ));
         } else {
             d.notes
@@ -3945,6 +4133,8 @@ impl<'a, 's> Sema<'a, 's> {
             ended_for_vars: Vec::new(),
             closure: false,
             captures: Vec::new(),
+            capture_spans: Vec::new(),
+            isolate: false,
             anon_count: 0,
             top_anons: Vec::new(),
             self_captured_at: None,
@@ -4406,6 +4596,7 @@ impl<'a, 's> Sema<'a, 's> {
         let at = self.use_span;
         let ctx = self.ctx_at_mut(level);
         ctx.captures.push((v, src));
+        ctx.capture_spans.push(at);
         if is_self && ctx.self_captured_at.is_none() {
             ctx.self_captured_at = at;
         }
@@ -4548,6 +4739,10 @@ impl<'a, 's> Sema<'a, 's> {
 
     /// Resolves an unqualified name. `range` is the position of the identifier (for diagnostics).
     fn resolve_ident(&mut self, name: &str, range: TextRange) -> Resolved {
+        self.resolve_ident_with(name, range, false)
+    }
+
+    fn resolve_ident_with(&mut self, name: &str, range: TextRange, type_args: bool) -> Resolved {
         self.use_span = Some(range);
         let lower = name.to_ascii_lowercase();
         // A type parameter of a generic routine hides the outer names (`docs/spec/generics.md`
@@ -4651,7 +4846,15 @@ impl<'a, 's> Sema<'a, 's> {
                     return Resolved::Error;
                 }
                 Ok(member) => {
-                    if let Some(recv) = self.implicit_receiver(range) {
+                    // A static method needs no `Self` (`docs/spec/isolates.md` 2.5)
+                    let no_self = matches!(&member, methods::Member::Methods { name: n, .. }
+                        if self.method_without_self(class, n));
+                    let recv = if no_self {
+                        Some(self.class_ref_value(class, range))
+                    } else {
+                        self.implicit_receiver(range)
+                    };
+                    if let Some(recv) = recv {
                         return Resolved::Member {
                             recv: Box::new(recv),
                             class,
@@ -4801,15 +5004,13 @@ impl<'a, 's> Sema<'a, 's> {
                     return Resolved::Error;
                 }
                 SysUtils::NotUsed => {
-                    let mut d = Diagnostic::error(
+                    let d = Diagnostic::error(
                         Code::E(700),
                         format!("undeclared identifier `{name}`"),
                         Stage::Sema,
                     )
                     .with_primary(self.span(range), "");
-                    if let Some(fix) = self.uses_sysutils_fix() {
-                        d = d.with_fix(fix);
-                    }
+                    let d = self.with_uses_unit_fix(d, &lower, type_args);
                     self.push(d);
                     return Resolved::Error;
                 }
@@ -4865,7 +5066,7 @@ impl<'a, 's> Sema<'a, 's> {
         )
         .with_primary(self.span(range), "");
         if top_var.is_none() {
-            d = self.with_uses_unit_fix(d, &lower);
+            d = self.with_uses_unit_fix(d, &lower, type_args);
         }
         if let Some(decl) = top_var {
             d = d
@@ -5215,15 +5416,27 @@ impl<'a, 's> Sema<'a, 's> {
         self.push(d);
     }
 
-    /// The E0700 fix that adds a unit of the package to `uses` (`docs/spec/units.md` 3.1): the
-    /// units already compiled whose public part declares the name.
-    fn with_uses_unit_fix(&self, mut d: Diagnostic, lower: &str) -> Diagnostic {
+    /// The E0700 fix that adds a `uses` (`docs/spec/units.md` 3.1). Candidates come from the
+    /// standard library index and the package or host extension interfaces already analyzed.
+    fn with_uses_unit_fix(&self, mut d: Diagnostic, lower: &str, type_args: bool) -> Diagnostic {
+        let exported = |(name, symbol): &(String, GSym)| {
+            name == lower
+                && (!type_args
+                    || matches!(symbol, GSym::Routine(id) if self.routine_overloads(*id)
+                        .iter().any(|id| !self.routines[id.0 as usize].type_params.is_empty())))
+        };
+        let exports_generic = |unit: &UnitInterface| {
+            type_args
+                && unit
+                    .generics
+                    .iter()
+                    .any(|g| g.lower == lower && g.through.is_none())
+        };
         // A unit used with an alias: qualify with the alias (M1 1.3)
         let aliased = self.visible_units().find_map(|(_, u)| {
             let i = u.iface?;
             u.alias.as_ref()?;
-            self.unit_names(i)
-                .any(|(n, _)| n == lower)
+            (self.unit_names(i).any(exported) || exports_generic(&self.units[i]))
                 .then(|| u.qualifier.clone())
         });
         if let (Some(q), Some(p)) = (aliased, d.primary.clone()) {
@@ -5237,7 +5450,7 @@ impl<'a, 's> Sema<'a, 's> {
                 )],
             ));
         }
-        let mut names: Vec<String> = Vec::new();
+        let mut names = Vec::new();
         for (i, u) in self.units.iter().enumerate() {
             // Named in some `uses` of this file (a later section included): adding it again
             // would be E2500
@@ -5246,10 +5459,32 @@ impl<'a, 's> Sema<'a, 's> {
                 .uses
                 .iter()
                 .any(|r| r.target == UsesTarget::Unit(i));
-            if !used && u.exports.iter().any(|(n, _)| n == lower) {
-                names.push(u.name.clone());
+            if u.uses_fix_candidate
+                && !used
+                && (u.exports.iter().any(exported) || exports_generic(u))
+            {
+                names.push(u.name.as_str());
             }
         }
+        let stdlib = if type_args {
+            puy_stdlib::units_exporting(&format!("{lower}<"))
+        } else {
+            puy_stdlib::units_exporting(lower)
+        };
+        let sysutils = (!type_args
+            && builtins::lookup_sysutils(lower).is_some()
+            && !stdlib.contains(&"System.SysUtils"))
+        .then_some("System.SysUtils");
+        names.extend(stdlib.iter().copied().chain(sysutils).filter(|unit| {
+            // `System` is implicit. The rest must not be in either section's `uses`.
+            *unit != "System"
+                && !unit.eq_ignore_ascii_case(&self.program_name)
+                && (*unit != "System.SysUtils" || self.sysutils == SysUtils::NotUsed)
+                && !self.input.uses.iter().any(|r| match r.target {
+                    UsesTarget::Unit(i) => unit.eq_ignore_ascii_case(&self.units[i].name),
+                    UsesTarget::Broken => false,
+                })
+        }));
         match names.as_slice() {
             [] => d,
             [one] => {
@@ -5683,7 +5918,7 @@ impl<'a, 's> Sema<'a, 's> {
             return (r, text, range);
         }
         // A generic routine or method (`Max<Integer>`; `docs/spec/generics.md` 1.4)
-        let r = self.resolve_ident(&text, name_range);
+        let r = self.resolve_ident_with(&text, name_range, true);
         let r = self.routine_type_args(r, &text, range, args);
         (r, text, range)
     }

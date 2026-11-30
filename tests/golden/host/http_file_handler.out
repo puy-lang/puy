@@ -1,0 +1,207 @@
+> GET /hello.txt
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"5-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 5|
+|
+hello
+--
+> GET /page.HTML
+HTTP/1.1 200 OK|
+Content-Type: text/html; charset=utf-8|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"b-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 11|
+|
+<p>page</p>
+--
+> HEAD /app.mjs
+HTTP/1.1 200 OK|
+Content-Type: text/javascript; charset=utf-8|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"9-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 9|
+|
+
+--
+/data.bin -> HTTP/1.1 200 OK
+/noext -> HTTP/1.1 200 OK
+> GET /a%20b/%C3%BC.css
+HTTP/1.1 200 OK|
+Content-Type: text/css; charset=utf-8|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"7-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 7|
+|
+body {}
+--
+> POST /hello.txt
+HTTP/1.1 405 Method Not Allowed|
+Content-Type: text/plain; charset=utf-8|
+Allow: GET, HEAD|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 18|
+|
+Method Not Allowed
+--
+> DELETE /hello.txt
+HTTP/1.1 405 Method Not Allowed|
+Content-Type: text/plain; charset=utf-8|
+Allow: GET, HEAD|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 18|
+|
+Method Not Allowed
+--
+> GET /docs?x=1
+HTTP/1.1 301 Moved Permanently|
+Location: /docs/?x=1|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 0|
+|
+
+--
+> GET /a%20b
+HTTP/1.1 301 Moved Permanently|
+Location: /a%20b/|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 0|
+|
+
+--
+/docs/ -> HTTP/1.1 200 OK
+/ -> HTTP/1.1 404 Not Found
+/list/ -> HTTP/1.1 404 Not Found
+/hello.txt/ -> HTTP/1.1 404 Not Found
+/missing.txt -> HTTP/1.1 404 Not Found
+> GET /list/
+HTTP/1.1 200 OK|
+Content-Type: text/html; charset=utf-8|
+X-Content-Type-Options: nosniff|
+Cache-Control: no-cache|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 317|
+|
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Index of /list/</title>
+</head>
+<body>
+<h1>Index of /list/</h1>
+<ul>
+<li><a href="../">../</a></li>
+<li><a href="sub/">sub/</a></li>
+<li><a href="A%20%26%20%3Cb%3E.txt">A &amp; &lt;b&gt;.txt</a></li>
+<li><a href="z.txt">z.txt</a></li>
+</ul>
+</body>
+</html>
+
+--
+> GET /
+HTTP/1.1 200 OK|
+Content-Type: text/html; charset=utf-8|
+X-Content-Type-Options: nosniff|
+Cache-Control: no-cache|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 484|
+|
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Index of /</title>
+</head>
+<body>
+<h1>Index of /</h1>
+<ul>
+<li><a href="a%20b/">a b/</a></li>
+<li><a href="docs/">docs/</a></li>
+<li><a href="empty/">empty/</a></li>
+<li><a href="list/">list/</a></li>
+<li><a href="app.mjs">app.mjs</a></li>
+<li><a href="data.bin">data.bin</a></li>
+<li><a href="hello.txt">hello.txt</a></li>
+<li><a href="noext">noext</a></li>
+<li><a href="page.HTML">page.HTML</a></li>
+</ul>
+</body>
+</html>
+
+--
+/empty/ -> HTTP/1.1 200 OK
+/docs/ -> HTTP/1.1 200 OK
+> HEAD /hello.txt
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Last-Modified: Fri, 20 Nov 2026 12:34:56 GMT|
+ETag: W/"5-18e9c0f7bfab8f40"|
+Accept-Ranges: bytes|
+X-Content-Type-Options: nosniff|
+Cache-Control: no-cache|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 5|
+|
+
+--
+/docs/ -> HTTP/1.1 200 OK
+/docs/../hello.txt -> HTTP/1.1 404 Not Found
+/%2E%2E/outside.txt -> HTTP/1.1 404 Not Found
+/..%2Foutside.txt -> HTTP/1.1 404 Not Found
+/.env -> HTTP/1.1 404 Not Found
+/list/.hidden -> HTTP/1.1 404 Not Found
+/list/.git/config -> HTTP/1.1 404 Not Found
+/list/%2Egit/config -> HTTP/1.1 404 Not Found
+/hello.txt%00 -> HTTP/1.1 404 Not Found
+/docs%5Cguide.md -> HTTP/1.1 404 Not Found
+/docs\guide.md -> HTTP/1.1 404 Not Found
+/c:hello.txt -> HTTP/1.1 404 Not Found
+/list/CON.txt -> HTTP/1.1 404 Not Found
+/list/con.txt -> HTTP/1.1 404 Not Found
+/nul.txt -> HTTP/1.1 404 Not Found
+/LPT1 -> HTTP/1.1 404 Not Found
+/com9.tar.gz -> HTTP/1.1 404 Not Found
+/./hello.txt -> HTTP/1.1 200 OK
+//docs//guide.md -> HTTP/1.1 200 OK
+/docs/./guide.md -> HTTP/1.1 200 OK
+/hello.txt -> HTTP/1.1 404 Not Found
+/ -> HTTP/1.1 404 Not Found
+/guide.md -> HTTP/1.1 200 OK
+/hello.txt -> HTTP/1.1 200 OK
+defaults: no exception
+empty root: EArgumentException: THttpFileHandler.Create: the root is empty
+index ../index.html: EArgumentException: THttpFileHandlerOptions.IndexFile is not a name the handler serves: ../index.html
+index a/index.html: EArgumentException: THttpFileHandlerOptions.IndexFile is not a name the handler serves: a/index.html
+index .index: EArgumentException: THttpFileHandlerOptions.IndexFile is not a name the handler serves: .index
+index NUL: EArgumentException: THttpFileHandlerOptions.IndexFile is not a name the handler serves: NUL
+index a:b: EArgumentException: THttpFileHandlerOptions.IndexFile is not a name the handler serves: a:b
+index home.htm: no exception
+cache control: EArgumentException: the value of the HTTP header `Cache-Control` contains CR, LF or NUL
+zero: listing=FALSE index=''
+default: listing=FALSE index='index.html' cache=''

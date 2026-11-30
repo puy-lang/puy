@@ -1,7 +1,6 @@
 //! Information about the OS and the process (`docs/design/stdlib.md` 3.4.1, 3.10).
 //!
-//! Every method only reads a value of the process (or changes the working directory) and never
-//! blocks, so all are synchronous. A value the target cannot give is not an error: it is the
+//! The methods are synchronous. A value the target cannot give is not an error: it is the
 //! empty string or the fixed value each method documents (requirements §5.8, Q62).
 
 use crate::HostError;
@@ -23,6 +22,20 @@ pub struct OsVersion {
     pub build: u32,
 }
 
+/// Information about the user the process runs as (`TUserInfo`).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+pub struct UserInfo {
+    /// The login name, or an empty string if unavailable.
+    pub name: String,
+    /// The POSIX user and primary group IDs, absent on other targets.
+    pub user_id: Option<u32>,
+    pub group_id: Option<u32>,
+    /// The home directory, or an empty string if unavailable.
+    pub home_dir: String,
+    /// The Windows user SID as text, empty on other targets or if unavailable.
+    pub sid: String,
+}
+
 /// The OS and the process.
 pub trait Os {
     /// The process ID (0 where there is none, as on WASI and in the browser).
@@ -33,6 +46,14 @@ pub trait Os {
     fn temp_dir(&mut self) -> Result<String, HostError>;
     /// The home directory of the user (`''` where there is none).
     fn home_dir(&mut self) -> Result<String, HostError>;
+    /// Information about the process user (empty fields and absent IDs if unavailable).
+    fn user_info(&mut self) -> Result<UserInfo, HostError>;
+    /// The host name (`''` if unavailable).
+    fn host_name(&mut self) -> Result<String, HostError>;
+    /// The absolute path of the running executable (`''` if unavailable). With `resolve_links`
+    /// the path has its symbolic links and `.` / `..` resolved; without it, it is the value the
+    /// OS reports, which may or may not be resolved.
+    fn executable_path(&mut self, resolve_links: bool) -> Result<String, HostError>;
     /// The working directory. It is one per process: a change is seen by every isolate.
     fn current_dir(&mut self) -> Result<String, HostError>;
     /// Changes the working directory.

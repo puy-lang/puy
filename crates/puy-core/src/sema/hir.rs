@@ -541,7 +541,7 @@ pub enum StmtKind {
         calc: Ty,
         checks: Checks,
     },
-    /// `Read(variables)` / `ReadLn([variables])` (`docs/spec/semantics.md` 6.2).
+    /// `Read(variables)` / `ReadLn([variables])` on standard input (`docs/spec/semantics.md` 6.2).
     Read {
         targets: Vec<Place>,
         newline: bool,
@@ -1364,6 +1364,150 @@ pub enum Builtin {
     /// `ClockSleep(Nanos)` (`docs/spec/bytecode.md` 2.22; the units of the standard library
     /// only): waits on the isolate's clock; the status (`ClockSleep`, `I152`).
     ClockSleep,
+    /// `TaskSpawn(Proc, Parent, Trace)` (`docs/spec/bytecode.md` 2.25; the units of the standard
+    /// library only): starts a task that calls `Proc` under the cancel scope `Parent` says,
+    /// recording where it started (all the frames if `Trace`); its number (`TaskSpawn`, `I155`).
+    TaskSpawn,
+    /// `TaskCurrent` (2.25): the number of the running task (`I156`).
+    TaskCurrent,
+    /// `WaitTokenNew` (2.25): a new wait token of the running task (`I157`).
+    WaitTokenNew,
+    /// `WaitTokenWait(Token)` (2.25): waits until the token is woken (`I158`).
+    WaitTokenWait,
+    /// `WaitTokenWaitFor(Token, Task)` (2.25): waits until the token is woken or the task
+    /// `Task` finishes (`I159`).
+    WaitTokenWaitFor,
+    /// `WaitTokenWake(Token)` (2.25): wakes the task waiting on the token; whether one was
+    /// (`I160`).
+    WaitTokenWake,
+    /// `TaskYield` (2.25): goes to the end of the queue of runnable tasks (`I161`).
+    TaskYield,
+    /// `TaskAlive(Task)` (2.25): whether the task has not finished (`I162`).
+    TaskAlive,
+    /// `TaskRethrowTrace(E)` (2.25): puts the task boundary and the running task's frames after
+    /// the frames of the task where `E` was raised (`I163`).
+    TaskRethrowTrace,
+    /// `ScopePush(Nanos, Abandon)` (2.25): enters a cancel scope whose deadline is `Nanos`
+    /// nanoseconds from now (none if negative); its number (`I168`).
+    ScopePush,
+    /// `ScopePop` (2.25): leaves the innermost cancel scope (`I169`).
+    ScopePop,
+    /// `TaskCancel(Task)` (2.25): cancels the task; whether it was still running (`I170`).
+    TaskCancel,
+    /// `TaskCheckCanceled` (2.25): raises the exception of the running task's cancel scopes, if
+    /// any (`I171`).
+    TaskCheckCanceled,
+    /// `TaskStat(Kind)` (2.25): the number of host calls abandoned and not done yet (0), or of
+    /// the live tasks (1) (`I172`).
+    TaskStat,
+    /// `ScopeCancel(Scope)` (2.25): cancels the cancel scope `Scope` (a number `ScopePush` gave);
+    /// whether it was still entered (`I173`).
+    ScopeCancel,
+    /// `TaskUnretrieved(Task, E)` (2.25): the future of the finished task `Task` is let go of;
+    /// warns of `E` unless it is `nil` (W0030) (`I174`).
+    TaskUnretrieved,
+    /// `TaskDump` (2.25): the tasks of the isolate and what each waits for, as text (`I175`).
+    TaskDump,
+    /// `WaitTokenWaitTasks(Token, Tasks, All)` (2.25): waits on `Token` until one of `Tasks`
+    /// finishes; `All` is the end of a task group (`I176`).
+    WaitTokenWaitTasks,
+    /// `SelectRandom(N)` (2.25): a number from 0 to `N - 1` from the generator of `TTask.Select`
+    /// (`I177`).
+    SelectRandom,
+    /// `WaitTokenSelect(Token, Tasks, At)` (2.25): waits on `Token` until it is woken, one of
+    /// `Tasks` finishes, or the program's monotonic clock reaches `At` (`I178`).
+    WaitTokenSelect,
+    /// `LockOwner(Lock, Task, Hold)` (2.25): the task holds the lock from now on, or no longer
+    /// does (`I179`).
+    LockOwner,
+    /// `WaitTokenWaitLock(Token, Lock)` (2.25): waits on `Token` for the owners of the lock
+    /// (`I180`).
+    WaitTokenWaitLock,
+    /// `SharedCreate(X)` (`docs/spec/bytecode.md` 2.26; `Puy.Isolates` only): a new frozen value
+    /// of `X` (a `TFrozenRef`; `I185`). Of any type; lower reads the kind from it.
+    SharedCreate,
+    /// `S.Value` of a `TShared<T>` (`docs/spec/isolates.md` 5.3): its one argument is the field
+    /// `FRoot` of the record (a `TFrozenRef`). A field or element read of it is a path through
+    /// the frozen value (`FrozenRoot` and the instructions after it); alone, the whole value is
+    /// made again. It has no name: `property_read` makes it.
+    SharedValue,
+    /// `FrozenId(R)` (2.26; `Puy.Isolates` only): the identity of the frozen value `R` (0 for
+    /// `nil`), its key equality and hash (`I186`).
+    FrozenId,
+    /// `IsolateSpawn(Entry, Limit, Trace, Name)` (`docs/spec/bytecode.md` 2.26; `Puy.Isolates`
+    /// only): starts an isolate whose entry is the procedural value `Entry` (a `TIsolateProc` or
+    /// a `TIsolateFunc<T>`, read as a value), whose memory limit is `Limit` bytes and whose name
+    /// is `Name` (`''`: none), keeping all the frames of where it was started if `Trace`; the
+    /// body of the isolate (a `TFrozenRef`; `I197`). Lower adds the kind of the entry's result.
+    IsolateSpawn,
+    /// `IsolateAwait(Body)` (2.26; `Puy.Isolates` only): waits outside the isolate until the
+    /// isolate of `Body` placed its result, raising the exception it failed with (`I198`).
+    IsolateAwait,
+    /// `IsolateGetResult(Body, X)` (2.26; `Puy.Isolates` only): the value the isolate of `Body`
+    /// returned, of the type of `X` (`X` is not evaluated; `I182`).
+    IsolateGetResult,
+    /// `IsolateRethrowTrace(E)` (2.26; `Puy.Isolates` only): puts the isolate boundary and the
+    /// running task's frames after the frames of the isolate where `E` was raised (`I181`).
+    IsolateRethrowTrace,
+    /// `IsolateInfo(Kind)` (2.26; `Puy.Isolates` only): whether the isolate is a root (0), or
+    /// its number (1) (`I199`).
+    IsolateInfo,
+    /// `IsolateCancel(Body)` (2.26; `Puy.Isolates` only): sends the isolate of `Body` a
+    /// cancellation; whether it had not placed its result yet (`I200`).
+    IsolateCancel,
+    /// `IsolateUnretrieved(Body, E)` (2.26; `Puy.Isolates` only): the exception `E` the isolate
+    /// of `Body` failed with was never retrieved (W0032; `I201`).
+    IsolateUnretrieved,
+    /// `IsolateName` (2.26; `Puy.Isolates` only): the name of the isolate (`''`: none; `I189`).
+    IsolateName,
+    /// `IsolateSetLimit(Bytes)` (2.26; `Puy.Runtime` only): changes the memory limit of the
+    /// isolate, not above the one it was started with (`I202`).
+    IsolateSetLimit,
+    /// `ProcessSetLimit(Bytes)` (2.26; `Puy.Runtime` only): asks the host to change the memory
+    /// limit of the process (`I203`).
+    ProcessSetLimit,
+    /// `ChannelOp(Op, R, Token, Index)` (2.26; the standard library only): an operation on the
+    /// body `R` of a channel moved out of the heap, or on the wait on `Token` (`I183`).
+    ChannelOp,
+    /// `ChannelSend(R, Mode, Token, A)` (2.26; the standard library only): copies the value `A`
+    /// (of any type) and sends it to the body `R` (`I184`).
+    ChannelSend,
+    /// `ChannelTake(R, X)` (2.26; the standard library only): the value the last receive from a
+    /// body got, made again here, of the type of `X`, which only gives the type (`I188`).
+    ChannelTake,
+    /// `PoolSubmit(Batch, Index, Main, Runner, Fn, Items)` (2.26; `Puy.Isolates` only): copies
+    /// the chunk `Index` of the batch `Batch` (the procedural values `Runner` and `Fn`, read as
+    /// values, and the array `Items`) to an isolate of the pool, starting one whose entry is
+    /// `Main` if none has nothing to do (`I204`).
+    PoolSubmit,
+    /// `PoolAwait(Batch)` (2.26; `Puy.Isolates` only): waits outside the isolate until a chunk
+    /// of the batch ended (its index), or, in an isolate of the pool with `Batch` 0, for its next
+    /// chunk (`I205`).
+    PoolAwait,
+    /// `PoolOp(Op, X)` (2.26; `Puy.Isolates` only): an operation on the pool (`I206`).
+    PoolOp,
+    /// `PoolTake(Which, Batch, X)` (2.26; `Puy.Isolates` only): a value of a chunk made again
+    /// here, of the type of `X`, which only gives the type (`I190`).
+    PoolTake,
+    /// `PoolPut(Mode, V)` (2.26; `Puy.Isolates` only): in an isolate of the pool, copies the
+    /// result of its chunk (`V`, of any type) to the isolate waiting for it (`I191`).
+    PoolPut,
+    /// `FrozenFind(Table, Hash, Start)` (2.26; `Puy.Collections` only): the next entry with the
+    /// hash in the table of a frozen dictionary or set, as `HashFind` (instruction 231). `Table`
+    /// is a `TShared<…>` of the record of the table, passed as its field `FRoot`.
+    FrozenFind,
+    /// `FrozenLookup(Table, Hash, Key)` (2.26; `Puy.Collections` only): the entry whose key
+    /// equals `Key` in the table, compared in the frozen value when `IsFrozenKey` holds for its
+    /// type (instruction 237, or 238 for a record), else `FrozenFind` from the start (the keys
+    /// are not compared). `Table` as for `FrozenFind`.
+    FrozenLookup,
+    /// `IsFrozenKey(X)` (2.26; `Puy.Collections` only): whether `FrozenLookup` compares the keys
+    /// of the type of `X` itself. A constant of the type; `X` is not evaluated.
+    IsFrozenKey,
+    /// `FullTypeName(X)` (2.26; `Puy.Collections` only): the full name of the type of `X`, as
+    /// the type section has it (`docs/spec/generics.md` 4.1), for the text of an exception. A
+    /// constant of the type; `X` is not evaluated.
+    FullTypeName,
     /// `AddSuppressed(E, X)` (`docs/spec/bytecode.md` 2.19): `X` goes at the end of `Suppressed`
     /// of the exception `E` (`I145`). Only the generated routine of a test of a class makes it
     /// (`docs/spec/attributes.md` 5.2); it has no name, and no value (`Boolean`).
@@ -1515,6 +1659,9 @@ pub enum Builtin {
     /// `Double`s (`MathF64`, `I97`; `MathF64x2`, `I98`).
     MathFunc1,
     MathFunc2,
+    /// `DisplayFloat(X)`: a `Double` shown as in `Assert` (standard library only; `I99`,
+    /// `docs/spec/bytecode.md` 2.22).
+    DisplayFloat,
     /// `HashCombine(H, X)`: `HashMix` (`docs/spec/equality.md` chapter 4). Never folded (hash values
     /// differ between processes).
     HashCombine,

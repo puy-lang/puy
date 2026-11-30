@@ -1,0 +1,7 @@
+TRUE
+shell: exit code 0
+without reaping: Z
+turned on: gone
+shell: exit code 0
+child: exit code 7
+with reaping: gone

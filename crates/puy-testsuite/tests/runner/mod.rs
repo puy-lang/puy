@@ -1,8 +1,9 @@
 //! Running and comparing cases (`docs/design/testing.md` 3.2-3.6). Failures are reported as `Err` (carrying the diff).
 
 use std::cell::RefCell;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use puy_core::bytecode::Module;
 use puy_core::diagnostics::{json, render};
@@ -12,27 +13,45 @@ use puy_core::source::MemorySourceProvider;
 use puy_core::vm::{
     ExitKind, ExitStatus, HashSeed, Isolate, IsolateConfig, RunOutcome, StdoutBuffering,
 };
-use puy_host::{HostError, HostFuture, HostSet, OutStream, ready};
+use puy_host::{
+    Absent, ByteStream, Child, HostError, HostErrorKind, HostFuture, HostSet, InlineHint,
+    NamedPipeListener, Net, OutStream, PipeEnds, PipeNamespace, Process, Signal, SignalWatch,
+    SilentSignalWatch, SpawnSpec, TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream,
+    ready,
+};
+use puy_testsuite::loopback::Loopback;
+use puy_testsuite::pipes::TestPipes;
 use puy_testsuite::{Case, CaseConfig, parse_config};
 
+#[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+mod tls;
+
+/// What a case writes or reads: shared with the isolates it starts.
+type Capture = Arc<Mutex<Vec<u8>>>;
+
+fn lock(c: &Capture) -> std::sync::MutexGuard<'_, Vec<u8>> {
+    c.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Clone)]
 struct CaptureConsole {
-    stdout: Rc<RefCell<Vec<u8>>>,
-    stderr: Rc<RefCell<Vec<u8>>>,
-    stdin: Rc<RefCell<Vec<u8>>>,
+    stdout: Capture,
+    stderr: Capture,
+    stdin: Capture,
 }
 
 impl puy_host::Console for CaptureConsole {
     fn write(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()> {
         match stream {
-            OutStream::Stdout => self.stdout.borrow_mut().extend_from_slice(bytes),
-            OutStream::Stderr => self.stderr.borrow_mut().extend_from_slice(bytes),
+            OutStream::Stdout => lock(&self.stdout).extend_from_slice(bytes),
+            OutStream::Stderr => lock(&self.stderr).extend_from_slice(bytes),
         }
         ready(Ok(()))
     }
 
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
         // One line at a time, as a terminal gives it
-        let mut input = self.stdin.borrow_mut();
+        let mut input = lock(&self.stdin);
         let end = input
             .iter()
             .position(|b| *b == b'\n')
@@ -59,10 +78,337 @@ impl puy_host::Env for FixedEnv {
     }
 }
 
+/// Clients connecting to this port (the discard port) get a stream without socket options, as
+/// on a host that leaves `TcpStream::option` and `set_option` out.
+const NO_OPTIONS_PORT: u16 = 9;
+
+/// A stream that keeps the default `option` and `set_option` (`Unsupported`).
+struct NoOptions(Box<dyn TcpStream>);
+
+impl ByteStream for NoOptions {
+    fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
+        self.0.read(max)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
+        self.0.write(bytes)
+    }
+}
+
+impl TcpStream for NoOptions {
+    fn local_addr(&self) -> Result<SocketAddr, HostError> {
+        self.0.local_addr()
+    }
+
+    fn peer_addr(&self) -> Result<SocketAddr, HostError> {
+        self.0.peer_addr()
+    }
+
+    fn shutdown_write(&mut self) -> Result<(), HostError> {
+        self.0.shutdown_write()
+    }
+}
+
+/// Fixed DNS answers, with all socket operations left to Net's defaults.
+struct FixedResolver;
+
+impl Net for FixedResolver {
+    fn resolve(&mut self, host: &str) -> HostFuture<Vec<IpAddr>> {
+        ready(match host {
+            "example.test" => Ok(vec![
+                Ipv4Addr::new(192, 0, 2, 1).into(),
+                Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
+            ]),
+            "localhost" => Ok(vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]),
+            // For TTcpClient.Connect(Host, ...): addresses that never answer (198.51.100.0/24)
+            // or are unreachable (192.0.2.0/24) on the loopback network, ahead of reachable ones.
+            "ipv6-first.test" => Ok(vec![Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()]),
+            "silent-first.test" => Ok(vec![
+                Ipv4Addr::new(198, 51, 100, 1).into(),
+                Ipv6Addr::LOCALHOST.into(),
+            ]),
+            "silent-pair.test" => Ok(vec![
+                Ipv4Addr::new(198, 51, 100, 1).into(),
+                Ipv4Addr::new(198, 51, 100, 2).into(),
+                Ipv6Addr::LOCALHOST.into(),
+            ]),
+            "unreachable-first.test" => Ok(vec![
+                Ipv4Addr::new(192, 0, 2, 1).into(),
+                Ipv4Addr::LOCALHOST.into(),
+            ]),
+            // A resolver that answers with no addresses.
+            "empty.test" => Ok(Vec::new()),
+            "silent.test" => Ok(vec![
+                Ipv4Addr::new(198, 51, 100, 1).into(),
+                Ipv4Addr::new(198, 51, 100, 2).into(),
+            ]),
+            _ => host
+                .parse()
+                .map(|address| vec![address])
+                .map_err(|_| HostError::new(HostErrorKind::HostNotFound, "no such host")),
+        })
+    }
+}
+
+/// Fixed DNS answers and a loopback network in memory.
+#[derive(Default)]
+struct FixedNet(Rc<RefCell<Loopback>>);
+
+impl Net for FixedNet {
+    fn resolve(&mut self, host: &str) -> HostFuture<Vec<IpAddr>> {
+        FixedResolver.resolve(host)
+    }
+
+    fn tcp_connect(&mut self, to: SocketAddr) -> HostFuture<Box<dyn TcpStream>> {
+        let connect = Loopback::connect(&self.0, to);
+        if to.port() != NO_OPTIONS_PORT {
+            return connect;
+        }
+        Box::pin(async move { Ok(Box::new(NoOptions(connect.await?)) as Box<dyn TcpStream>) })
+    }
+
+    fn tcp_listen(
+        &mut self,
+        at: SocketAddr,
+        backlog: u32,
+    ) -> Result<Box<dyn TcpListener>, HostError> {
+        Loopback::listen(&self.0, at, backlog)
+    }
+
+    fn udp_bind(&mut self, at: SocketAddr) -> Result<Box<dyn UdpSocket>, HostError> {
+        Loopback::bind(&self.0, at)
+    }
+
+    fn unix_connect(&mut self, path: &str) -> HostFuture<Box<dyn UnixStream>> {
+        self.0.borrow().unix_connect(path)
+    }
+
+    fn unix_listen(
+        &mut self,
+        path: &str,
+        backlog: u32,
+    ) -> Result<Box<dyn UnixListener>, HostError> {
+        Loopback::unix_listen(&self.0, path, backlog)
+    }
+}
+
+fn test_net(
+    cfg: &CaseConfig,
+    reactor: Option<&Rc<puy_runtime_native::Reactor>>,
+    inline: &InlineHint,
+    loopback: &Rc<RefCell<Loopback>>,
+) -> Option<Box<dyn Net>> {
+    if cfg.no_net {
+        return None;
+    }
+    if cfg.native_net {
+        let native = puy_runtime_native::host_net(reactor, inline.clone())?;
+        #[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+        if cfg.tls {
+            return Some(Box::new(tls::NetWithTestTrust::new(native)));
+        }
+        return Some(native);
+    }
+    Some(if cfg.resolve_only {
+        Box::new(FixedResolver)
+    } else {
+        Box::new(FixedNet(Rc::clone(loopback)))
+    })
+}
+
+/// The native process control with named pipes and FIFOs in memory (`test-pipes`). Named pipes
+/// share the loopback network's Unix namespace, as the native ones are Unix sockets.
+struct TestProcess {
+    native: Option<Box<dyn Process>>,
+    pipes: TestPipes,
+}
+
+impl Process for TestProcess {
+    fn spawn(&mut self, spec: &SpawnSpec) -> HostFuture<Box<dyn Child>> {
+        match &mut self.native {
+            Some(native) => native.spawn(spec),
+            None => ready(Err(HostError::unsupported(
+                "process spawning is not available on this host",
+            ))),
+        }
+    }
+
+    fn pipe(&mut self) -> Result<PipeEnds, HostError> {
+        match &mut self.native {
+            Some(native) => native.pipe(),
+            None => Err(HostError::unsupported(
+                "anonymous pipes are not available on this host",
+            )),
+        }
+    }
+
+    fn watch_signals(&mut self, signals: &[Signal]) -> Result<Box<dyn SignalWatch>, HostError> {
+        match &mut self.native {
+            Some(native) => native.watch_signals(signals),
+            None => Ok(Box::new(SilentSignalWatch::default())),
+        }
+    }
+
+    fn reap_orphans(&mut self, on: bool) -> Result<(), HostError> {
+        match &mut self.native {
+            Some(native) => native.reap_orphans(on),
+            None => Err(HostError::unsupported(
+                "reaping orphans is not available on this host",
+            )),
+        }
+    }
+
+    fn reaps_orphans(&mut self) -> bool {
+        self.native
+            .as_mut()
+            .is_some_and(|native| native.reaps_orphans())
+    }
+
+    fn become_subreaper(&mut self) -> Result<(), HostError> {
+        match &mut self.native {
+            Some(native) => native.become_subreaper(),
+            None => Err(HostError::unsupported(
+                "becoming a subreaper is not available on this host",
+            )),
+        }
+    }
+
+    fn named_pipe_namespace(&mut self) -> Result<PipeNamespace, HostError> {
+        Ok(self.pipes.named_pipe_namespace())
+    }
+
+    fn named_pipe_connect(&mut self, path: &str) -> HostFuture<Option<Box<dyn ByteStream>>> {
+        self.pipes.named_pipe_connect(path)
+    }
+
+    fn named_pipe_listen(&mut self, path: &str) -> Result<Box<dyn NamedPipeListener>, HostError> {
+        self.pipes.named_pipe_listen(path)
+    }
+
+    fn fifo_create(&mut self, path: &str) -> Result<(), HostError> {
+        self.pipes.fifo_create(path)
+    }
+
+    fn fifo_open_reader(&mut self, path: &str) -> HostFuture<Box<dyn ByteStream>> {
+        self.pipes.fifo_open_reader(path)
+    }
+
+    fn fifo_open_writer(&mut self, path: &str) -> Result<Option<Box<dyn ByteStream>>, HostError> {
+        self.pipes.fifo_open_writer(path)
+    }
+}
+
+/// The process control of a case: the native one, wrapped by `test-pipes`.
+fn test_process(
+    cfg: &CaseConfig,
+    reactor: Option<&Rc<puy_runtime_native::Reactor>>,
+    loopback: &Rc<RefCell<Loopback>>,
+) -> Option<Box<dyn Process>> {
+    if cfg.no_process {
+        return None;
+    }
+    let native = puy_runtime_native::host_process(reactor);
+    if !cfg.test_pipes {
+        return native;
+    }
+    Some(Box::new(TestProcess {
+        native,
+        pipes: TestPipes::new(Rc::clone(loopback), cfg.windows_pipes),
+    }))
+}
+
+/// The isolates a case starts (`docs/spec/isolates.md` 12.8), with the case's console,
+/// environment, random source, process control and network. They run on their own threads
+/// natively, or in turns on the thread of the case on wasm32 (16).
+fn isolates(cfg: &CaseConfig, console: &CaptureConsole) -> Option<Arc<dyn puy_host::IsolateHost>> {
+    let console = (!cfg.no_console).then(|| console.clone());
+    let env = !cfg.no_env;
+    let random = cfg.random;
+    let absent = host_absences(cfg);
+    let cfg = cfg.clone();
+    Some(puy_runtime_native::isolate_host(Box::new(move |reactor| {
+        let loopback = Rc::default();
+        let inline = InlineHint::default();
+        HostSet {
+            console: console
+                .clone()
+                .map(|c| Box::new(c) as Box<dyn puy_host::Console>),
+            env: env.then(|| Box::new(FixedEnv(test_env(&cfg))) as Box<dyn puy_host::Env>),
+            random: random.map(|seed| {
+                Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>
+            }),
+            process: test_process(&cfg, reactor, &loopback),
+            net: test_net(&cfg, reactor, &inline, &loopback),
+            offload: Some(puy_runtime_native::host_offload(inline.clone())),
+            inline,
+            absent: puy_host::AbsentSet {
+                process: absent.process,
+                net: absent.net,
+                ..Default::default()
+            },
+            ..HostSet::empty()
+        }
+    })))
+}
+
+fn host_absences(cfg: &CaseConfig) -> puy_host::AbsentSet {
+    if cfg.absent_unsupported {
+        puy_host::AbsentSet::unsupported()
+    } else {
+        let mut absent = puy_host::AbsentSet::default();
+        if cfg!(target_arch = "wasm32") && !cfg.no_process {
+            absent.process = Absent::Unsupported;
+        }
+        absent
+    }
+}
+
+/// The environment variables of a case.
+fn test_env(cfg: &CaseConfig) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("PUY_TEST_HOME".into(), "/home/puy".into()),
+        ("EMPTY".into(), String::new()),
+    ];
+    if cfg.test_child {
+        let child = std::path::Path::new(env!("CARGO_BIN_EXE_puy-test-child"));
+        let dir = child
+            .parent()
+            .expect("Cargo supplies an absolute fixture path");
+        let relative = if cfg!(windows) {
+            r".\puy-test-child.exe"
+        } else {
+            "./puy-test-child"
+        };
+        env.extend([
+            (
+                "PUY_TEST_CHILD".into(),
+                child.to_string_lossy().into_owned(),
+            ),
+            (
+                "PUY_TEST_CHILD_DIR".into(),
+                dir.to_string_lossy().into_owned(),
+            ),
+            ("PUY_TEST_CHILD_RELATIVE".into(), relative.into()),
+            // A directory for the files that children read and write (`TStdio.FromFile`).
+            ("PUY_TEST_TMP".into(), env!("CARGO_TARGET_TMPDIR").into()),
+        ]);
+        #[cfg(windows)]
+        if let Ok(root) = std::env::var("SystemRoot") {
+            env.push(("SystemRoot".into(), root));
+        }
+    }
+    env
+}
+
 /// The extensions a case is compiled and run with (`test-ext`; `docs/design/testing.md` 3.2).
 fn test_extensions(cfg: &CaseConfig) -> puy_core::ext::ExtensionSet {
     if cfg.test_ext {
-        puy_testsuite::ext::extensions()
+        let extensions = puy_testsuite::ext::extensions();
+        #[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+        if cfg.tls {
+            return extensions.with(tls::server_ext::extension());
+        }
+        extensions
     } else {
         puy_stdlib_ext::extensions()
     }
@@ -90,10 +436,17 @@ pub fn run_case(case: &'static Case) -> Result<(), String> {
 
 fn run_case_inner(case: &Case) -> Result<(), String> {
     let src = case.source();
-    let cfg = parse_config(src).map_err(|e| format!("{}: {e}", case.name))?;
+    let mut cfg = parse_config(src).map_err(|e| format!("{}: {e}", case.name))?;
+    if cfg.tls && !puy_runtime_native::TLS_AVAILABLE {
+        eprintln!("skipped (tls unavailable): {}", case.name);
+        return Ok(());
+    }
     if cfg.native_only && cfg!(target_arch = "wasm32") {
         eprintln!("skipped (native-only): {}", case.name);
         return Ok(());
+    }
+    if !puy_runtime_native::TLS_AVAILABLE && cfg.no_net {
+        cfg.defines.push("TEST_TLS_PLATFORM_UNAVAILABLE".into());
     }
     let update = std::env::var_os("PUY_UPDATE_GOLDEN").is_some_and(|v| v == "1");
     let mut failures: Vec<String> = Vec::new();
@@ -277,6 +630,9 @@ fn run_case_inner(case: &Case) -> Result<(), String> {
             for rep in &status.halt_exceptions {
                 json_parts.push(rep.to_halt_json());
             }
+            if let Some(rep) = &status.unfinished {
+                json_parts.push(rep.to_json());
+            }
             for rep in &last.fini_exceptions {
                 json_parts.push(rep.to_json());
             }
@@ -377,56 +733,67 @@ fn execute(
 ) -> (Vec<u8>, Vec<u8>, ExitStatus, ExitStatus) {
     let module =
         Arc::new(Module::decode(module_bytes, puy_core::VERSION).expect("module verifies"));
-    let stdout = Rc::new(RefCell::new(Vec::new()));
-    let stderr = Rc::new(RefCell::new(Vec::new()));
-    let stdin = Rc::new(RefCell::new(
+    let stdout = Capture::default();
+    let stderr = Capture::default();
+    let stdin = Arc::new(Mutex::new(
         case.file("in").map(|b| b.to_vec()).unwrap_or_default(),
     ));
+    let console = CaptureConsole {
+        stdout: stdout.clone(),
+        // `merge-stderr`: one capture in the order of the writes
+        stderr: if cfg.merge_stderr {
+            stdout.clone()
+        } else {
+            stderr.clone()
+        },
+        stdin,
+    };
     let mem = puy_testsuite::memfs::MemHost::new();
+    let time = cfg
+        .clock
+        .map(|nanos| puy_testsuite::FixedTime::new(nanos, cfg.mono));
+    let reactor = puy_runtime_native::Reactor::new().expect("native reactor");
+    let loopback = Rc::default();
+    let inline = InlineHint::default();
     let host = HostSet {
         fs: cfg.test_fs.then(|| mem.fs()),
-        clock: cfg.clock.map(|nanos| {
-            Box::new(puy_testsuite::FixedClock {
-                nanos,
-                offset: cfg.tz_offset,
-                changes: cfg.tz_changes.clone(),
-                mono: cfg.mono,
-                mono_step: cfg.mono_step,
-            }) as Box<dyn puy_host::Clock>
-        }),
+        // Native I/O can finish before a deadline, so child tests without a fixed clock
+        // must wait on real time just as the TLS tests do. Examples carry no settings but may
+        // sleep and wait with deadlines, as under `puy run` (`docs/design/testing.md` 3.11).
+        clock: if cfg.tls || (cfg.test_child && time.is_none()) || case.group == "examples" {
+            puy_runtime_native::host_set(None).clock
+        } else {
+            time.as_ref().map(|time| {
+                Box::new(puy_testsuite::FixedClock {
+                    time: Rc::clone(time),
+                    offset: cfg.tz_offset,
+                    changes: cfg.tz_changes.clone(),
+                    mono_step: cfg.mono_step,
+                }) as Box<dyn puy_host::Clock>
+            })
+        },
         random: cfg
             .random
             .map(|seed| Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>),
         os: cfg
             .test_fs
             .then(|| mem.os(cfg.os.as_deref().unwrap_or("linux"))),
-        absent: if cfg.absent_unsupported {
-            puy_host::AbsentSet::unsupported()
-        } else {
-            puy_host::AbsentSet::default()
-        },
+        process: test_process(cfg, Some(&reactor), &loopback),
+        net: test_net(cfg, Some(&reactor), &inline, &loopback),
+        offload: Some(puy_runtime_native::host_offload(inline.clone())),
+        inline,
+        absent: host_absences(cfg),
         console: if cfg.no_console {
             None
         } else {
-            Some(Box::new(CaptureConsole {
-                stdout: stdout.clone(),
-                // `merge-stderr`: one capture in the order of the writes
-                stderr: if cfg.merge_stderr {
-                    stdout.clone()
-                } else {
-                    stderr.clone()
-                },
-                stdin,
-            }))
+            Some(Box::new(console.clone()))
         },
         env: if cfg.no_env {
             None
         } else {
-            Some(Box::new(FixedEnv(vec![
-                ("PUY_TEST_HOME".into(), "/home/puy".into()),
-                ("EMPTY".into(), String::new()),
-            ])))
+            Some(Box::new(FixedEnv(test_env(cfg))))
         },
+        isolates: isolates(cfg, &console),
         ..HostSet::empty()
     };
     let config = IsolateConfig {
@@ -441,8 +808,18 @@ fn execute(
         },
         leak_check: true,
         extensions: test_extensions(cfg),
+        long_host_operation: std::time::Duration::from_millis(
+            cfg.long_host_operation_ms.unwrap_or(0),
+        ),
+        runtime_warnings_json: false,
+        warn_tls_verification_disabled: true,
+        shutdown_grace: std::time::Duration::from_secs(3),
+        parallel_tests: false,
+        random_seed: Some(0),
     };
     let mut iso = Isolate::new(module, host, config).expect("isolate");
+    #[cfg(not(target_arch = "wasm32"))]
+    let waiter = puy_runtime_native::Waiter::new(&iso, reactor);
     let mut args = vec![path.to_string()];
     if let Some(a) = case.file("args") {
         args.extend(String::from_utf8_lossy(a).lines().map(|l| l.to_string()));
@@ -451,7 +828,23 @@ fn execute(
     let run = |iso: &mut Isolate| loop {
         match iso.run(10_000) {
             RunOutcome::Finished(st) => break st,
-            RunOutcome::BudgetExhausted | RunOutcome::Waiting => continue,
+            RunOutcome::BudgetExhausted => continue,
+            // A timer on the real clock: the fixed clock moves on to it instead of waiting
+            RunOutcome::Waiting => {
+                if let (Some(at), Some(time)) = (iso.next_timer(), &time) {
+                    time.reach(at);
+                    continue;
+                }
+                // An isolate the case started wakes the wait for its result (a short limit
+                // keeps a case that waits on nothing from hanging)
+                #[cfg(not(target_arch = "wasm32"))]
+                waiter
+                    .wait(
+                        iso,
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(10)),
+                    )
+                    .unwrap_or_else(|e| panic!("fatal: {}", e.message));
+            }
             RunOutcome::Fatal(e) => panic!("fatal: {}", e.message),
         }
     };
@@ -460,12 +853,15 @@ fn execute(
     let last = run(&mut iso);
     // What the program wrote to stderr (`ErrOutput`), then the reports, built the same way as the
     // runtime loop
-    let mut err_text: Vec<u8> = stderr.borrow().clone();
+    let mut err_text: Vec<u8> = lock(&stderr).clone();
     if let ExitKind::UncaughtException(rep) = &status.kind {
         err_text.extend_from_slice(rep.render().as_bytes());
     }
     for rep in &status.halt_exceptions {
         err_text.extend_from_slice(rep.render_halt().as_bytes());
+    }
+    if let Some(rep) = &status.unfinished {
+        err_text.extend_from_slice(rep.render().as_bytes());
     }
     for rep in &last.fini_exceptions {
         err_text.extend_from_slice(rep.render().as_bytes());
@@ -478,7 +874,7 @@ fn execute(
             format!("error: failed to write to stdout: {}\n", e.message).as_bytes(),
         );
     }
-    let out = stdout.borrow().clone();
+    let out = lock(&stdout).clone();
     (out, err_text, status, last)
 }
 

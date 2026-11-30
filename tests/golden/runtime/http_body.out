@@ -1,0 +1,28 @@
+EInvalidOperation: the previous HTTP message body has not been read to the end
+EInvalidOperation: the previous HTTP message body has not been read to the end
+[onetwo]
+/next
+EInvalidOperation: the head is not available for opening a body
+EInvalidOperation: the head is not available for opening a body
+EInvalidOperation: the head is not available for opening a body
+FALSE
+EStreamError: the HTTP body is read-only
+EStreamError: the stream cannot seek
+EStreamError: the stream cannot seek
+EStreamError: the stream cannot seek
+EStreamError: the stream cannot seek
+EStreamError: the stream is closed
+fixed 262144 TRUE
+/next
+fixed 262145 FALSE
+chunked 262144 TRUE
+/after
+chunked 262145 FALSE
+FALSE
+[bye]
+FALSE
+EArgumentException: the body was not opened by this reader
+EArgumentException: the body was not opened by this reader
+first failure: EReadError: transport read failed
+retry read: EStreamError: the HTTP body is broken: an earlier read failed
+retry discard: EStreamError: the HTTP body is broken: an earlier read failed

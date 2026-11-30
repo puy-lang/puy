@@ -214,6 +214,18 @@ impl Isolate {
             op::word::HASH_FIND => self.op_hash_find(ra, rb),
             op::word::HASH_LOOKUP_INT => self.op_hash_lookup(ra, rb, c, KeyCmp::Int),
             op::word::HASH_LOOKUP_STR => self.op_hash_lookup(ra, rb, c, KeyCmp::Str),
+            // `docs/spec/bytecode.md` 2.26: a lookup in a frozen dictionary or set
+            op::word::FROZEN_FIND => self.op_frozen_find(ra, rb),
+            op::word::FROZEN_LOOKUP => self.op_frozen_lookup(ra, rb, false),
+            op::word::FROZEN_LOOKUP_AGG => self.op_frozen_lookup(ra, rb, true),
+            // The reads of a path through a frozen value (2.26), which every lookup in a frozen
+            // dictionary ends with; `FrozenRoot` and `FrozenAgg`, with their type words, stay in
+            // step
+            op::word::FROZEN_ELEM => self.op_frozen_elem(ra, rb, rc),
+            op::word::FROZEN_LEN => self.op_frozen_len(ra, rb, c),
+            op::word::FROZEN_GET | op::word::FROZEN_GET_REF => {
+                self.op_frozen_get(ra, rb, c, opc == op::word::FROZEN_GET_REF)
+            }
             op::word::HASH_MIX => {
                 self.task.regs[ra] = self
                     .hash_keys
@@ -1621,6 +1633,10 @@ impl Isolate {
         self.release_frame(&frame)?;
         let fr = self.task.frames.pop().expect("the frame was just read");
         let Some(caller) = self.task.frames.last() else {
+            // The value of the entry of an isolate the program started (`isolate.rs`)
+            if value.is_some() {
+                self.keep_entry_value(v)?;
+            }
             if self.heap.job_open() {
                 self.heap.stamp_job(heap::JobOrigin::RetLast, 0);
             }

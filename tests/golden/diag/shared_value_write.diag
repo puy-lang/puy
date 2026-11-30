@@ -1,0 +1,31 @@
+error[E0707]: cannot assign to `S.Value.Name`
+   --> shared_value_write.pas:32:3
+    |
+ 32 |   S.Value.Name := 'a';
+    |   ^^^^^^^^^^^^ part of a property
+    |
+    = note: read the property into a variable, change it, and assign it back
+
+error[E0707]: cannot assign to `S.Value.Ports[0]`
+   --> shared_value_write.pas:33:3
+    |
+ 33 |   S.Value.Ports[0] := 1;
+    |   ^^^^^^^^^^^^^^^^ part of a property
+    |
+    = note: read the property into a variable, change it, and assign it back
+
+error[E0706]: a property cannot be passed to a `var` parameter
+   --> shared_value_write.pas:34:10
+    |
+ 34 |   Change(S.Value.Name);
+    |          ^^^^^^^^^^^^
+
+error[E0707]: cannot assign to `B.Config.Name`
+   --> shared_value_write.pas:35:3
+    |
+ 35 |   B.Config.Name := 'b';
+    |   ^^^^^^^^^^^^^ part of a property
+    |
+    = note: read the property into a variable, change it, and assign it back
+
+error: aborting due to 4 errors

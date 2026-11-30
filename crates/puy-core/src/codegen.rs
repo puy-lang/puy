@@ -140,6 +140,10 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
         });
     }
     module.rtti = rtti::section(m, &rtti_order, &rtti_numbers, &mut consts);
+    // The exception classes the VM raises, found by name (`docs/spec/exceptions.md` 2.4)
+    for t in &m.raised {
+        consts.ty(*t);
+    }
     module.types = consts.types;
     module.intf_calls = consts.intf_calls;
     module.debug = consts.debug.section();
@@ -336,6 +340,10 @@ impl ConstPool<'_> {
                     self.table.get(id).kind
                 {
                     flags |= crate::bytecode::CLASS_SEALED;
+                }
+                // `docs/spec/isolates.md` 4.2, 7.4
+                if crate::sema::transferable::transferable_exception(self.table, id) {
+                    flags |= crate::bytecode::CLASS_TRANSFERABLE;
                 }
                 // `docs/spec/objects.md` 14.1
                 vmt = self
@@ -1044,7 +1052,8 @@ impl<'a, 't> FuncGen<'a, 't> {
                     op::Shape::ABRange2
                     | op::Shape::ABRange3
                     | op::Shape::ABRange4
-                    | op::Shape::ABRange5 => {
+                    | op::Shape::ABRange5
+                    | op::Shape::ABRange6 => {
                         let b = self.reg_operand(&rest[1]);
                         for (i, o) in rest.iter().enumerate().skip(2) {
                             assert_eq!(
@@ -1078,7 +1087,8 @@ impl<'a, 't> FuncGen<'a, 't> {
             op::Shape::ABRange2
             | op::Shape::ABRange3
             | op::Shape::ABRange4
-            | op::Shape::ABRange5 => {
+            | op::Shape::ABRange5
+            | op::Shape::ABRange6 => {
                 let b = reg(self, 1);
                 for i in 2..operands.len() {
                     assert_eq!(
@@ -1587,18 +1597,22 @@ fn invert_fused(opc: u16, a: u32, b: u32) -> (u16, u32, u32) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::driver::compile;
+    use crate::driver::{CompileOutput, compile};
     use crate::source::MemorySourceProvider;
     use crate::source::TextRange;
 
-    fn dump(src: &str) -> String {
+    fn compile_source(path: &str, src: &str) -> CompileOutput {
         let mut provider = MemorySourceProvider::new();
-        let out = compile(
-            "Hello.pas",
+        compile(
+            path,
             src.as_bytes().to_vec(),
             &mut provider,
             &crate::driver::test_options(),
-        );
+        )
+    }
+
+    fn dump(src: &str) -> String {
+        let out = compile_source("Hello.pas", src);
         assert!(
             out.diagnostics.iter().all(|d| !d.is_error()),
             "{:#?}",
@@ -1983,6 +1997,36 @@ end.
         );
     }
 
+    // The 65536 locals and the parameter in `Big` exceed the register limit (E3400).
+    #[test]
+    fn too_many_registers() {
+        use std::fmt::Write;
+
+        let mut src = String::from(
+            "program RegisterLimit;\n{$WARN unused-variable OFF}\n{$WARN unused-value OFF}\n\
+             procedure Big(N: Integer);\nbegin\n",
+        );
+        // Keep each scope small so the test spends less time checking names for duplicates.
+        for _ in 0..256 {
+            src.push_str("  begin\n");
+            for i in 0..256 {
+                writeln!(src, "    var V{i}: Integer;").unwrap();
+            }
+            src.push_str("    V255 := N;\n  end;\n");
+        }
+        src.push_str("end;\n\nbegin\n  Big(1);\nend.\n");
+        let out = compile_source("Big.pas", &src);
+        let errors: Vec<_> = out.diagnostics.iter().filter(|d| d.is_error()).collect();
+        let [error] = errors.as_slice() else {
+            panic!("expected one error, got {errors:#?}");
+        };
+        assert_eq!(error.code, Some(Code::E(3400)));
+        assert_eq!(
+            error.message,
+            "routine `Big` is too large: it needs more than 65535 registers"
+        );
+    }
+
     #[test]
     // A field number is at most 16 bits even with `Wide`: a record whose 65537th field is used
     // is E3400 rather than a wrong field (bytecode.md 1.2).
@@ -1992,13 +2036,7 @@ end.
             src.push_str(&format!("    F{i}: Integer;\n"));
         }
         src.push_str("  end;\nvar R := Default(TBig);\nR.F65536 := 1;\nR.F65535 := 2;\n");
-        let mut provider = MemorySourceProvider::new();
-        let out = compile(
-            "Big.pas",
-            src.into_bytes(),
-            &mut provider,
-            &crate::driver::test_options(),
-        );
+        let out = compile_source("Big.pas", &src);
         let codes: Vec<String> = out
             .diagnostics
             .iter()
@@ -2133,5 +2171,96 @@ end.
         let b = loop_body(&d, 248);
         assert!(b.contains("  LoadInt      r"), "{d}");
         assert!(b.contains("  XorInt       r248, r248, r"), "{d}");
+    }
+
+    // `S.Value` of a `TShared<T>` and the fields and elements after it are a path through the
+    // frozen value (`docs/spec/bytecode.md` 2.26): nothing on the way is read out, an element is
+    // reached with `FrozenElem`, and only the end is read (`FrozenGetRef` for a string, `FrozenLen`
+    // for a length, slot by slot into a record kept field by field). A unit test rather than a
+    // `golden/dump/` case: the dump of a program using `Puy.Isolates` holds the types and globals
+    // of other units of the standard library, which other items change (`docs/TODO.md`)
+    #[test]
+    fn shared_value_paths() {
+        let d = dump(
+            "program Hello;
+uses Puy.Isolates;
+type
+  TLine = record
+    Name: string;
+    Nums: TArray<Integer>;
+  end;
+  TConfig = record
+    Name: string;
+    Lines: TArray<TLine>;
+  end;
+procedure Run(const S: TShared<TConfig>; I: Integer);
+var
+  N: Integer;
+  Name: string;
+  L: TLine;
+begin
+  Name := S.Value.Lines[I].Name;
+  N := Length(S.Value.Lines[I].Nums);
+  L := S.Value.Lines[I];
+  WriteLn(Name, N, L.Name);
+end;
+begin
+  Run(Default(TShared<TConfig>), 0);
+end.",
+        );
+        // The function `Run`, from its heading to its `.finally` line
+        let start = d.find(".func 2 Hello.Run ").expect("the function `Run`");
+        let run = &d[start..];
+        let end = run.find(".finally").expect("the `.finally` line of `Run`");
+        assert_eq!(
+            &run[..end],
+            ".func 2 Hello.Run params=2 regs=15
+  .local r0 S
+  .local r1 I
+  .local r2 N
+  .local r3 Name
+  .local r5 L.Name
+  .local r6 L.Nums
+  .line 18
+  0000  FieldGet     r11, r0, 0
+  0001  FrozenRoot   r12, r11, ty64
+  0003  FrozenEnter  r12, r12
+  0004  AddIntI      r12, r12, 1
+  0005  Move         r14, r1
+  0006  FrozenElem   r12, r12, r14
+  0007  FrozenGetRef r3, r12, 0
+  .line 19
+  0008  FieldGet     r11, r0, 0
+  0009  FrozenRoot   r12, r11, ty64
+  000b  FrozenEnter  r12, r12
+  000c  AddIntI      r12, r12, 1
+  000d  Move         r14, r1
+  000e  FrozenElem   r12, r12, r14
+  000f  FrozenLen    r2, r12, 1
+  .line 20
+  0010  FieldGet     r11, r0, 0
+  0011  FrozenRoot   r12, r11, ty64
+  0013  FrozenEnter  r12, r12
+  0014  AddIntI      r12, r12, 1
+  0015  Move         r14, r1
+  0016  FrozenElem   r12, r12, r14
+  0017  FrozenGetRef r5, r12, 0
+  0018  FrozenGetRef r6, r12, 1
+  .line 21
+  0019  AssignRef    r7, r3
+  001a  IntToStr     r8, r2
+  001b  ConcatStr    r7, r7, r8
+  001c  AssignRef    r9, r5
+  001d  ConcatStr    r7, r7, r9
+  001e  LoadConst    r10, k0
+  001f  ConcatStr    r7, r7, r10
+  0020  CallHost     r7, h0
+  0021  Release      r9
+  0022  Release      r7
+  .line 22
+  0023  RetVoid
+",
+            "{d}"
+        );
     }
 }

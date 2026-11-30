@@ -1,0 +1,5 @@
+EInvalidOperation: TChildProcess.TerminateGroup: the child was not started in a new process group
+EInvalidOperation: TChildProcess.KillGroup: the child was not started in a new process group
+TRUE
+FALSE
+TRUE

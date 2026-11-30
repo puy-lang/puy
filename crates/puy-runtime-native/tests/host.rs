@@ -58,7 +58,110 @@ impl Drop for Scratch {
 static WORKING_DIR: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn host() -> HostSet {
-    puy_runtime_native::host_set()
+    let reactor = puy_runtime_native::Reactor::new().expect("native reactor");
+    puy_runtime_native::host_set(Some(&reactor))
+}
+
+#[cfg(target_os = "linux")]
+mod service {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+    use std::time::Duration;
+
+    use super::{Scratch, host};
+
+    fn receive(socket: &UnixDatagram) -> String {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("set receive timeout");
+        let mut bytes = [0; 256];
+        let len = socket.recv(&mut bytes).expect("receive service datagram");
+        String::from_utf8(bytes[..len].to_vec()).expect("UTF-8 state")
+    }
+
+    // A pathname socket receives the complete multi-line state in one datagram.
+    #[test]
+    fn service_path_datagram() {
+        let scratch = Scratch::new("notify");
+        let path = scratch.path("notify.sock");
+        let receiver = UnixDatagram::bind(&path).expect("bind notification socket");
+        let mut host = host();
+        let process = host.process().expect("process host");
+        assert!(process.notify_service(&path, "READY=1\nSTATUS=x").unwrap());
+        assert_eq!(receive(&receiver), "READY=1\nSTATUS=x");
+    }
+
+    // The leading @ names an abstract socket rather than a filesystem path.
+    #[test]
+    fn service_abstract_datagram() {
+        let name = format!("puy-test-{}", std::process::id());
+        let addr = SocketAddr::from_abstract_name(&name).expect("abstract socket address");
+        let receiver = UnixDatagram::bind_addr(&addr).expect("bind abstract notification socket");
+        let mut host = host();
+        let process = host.process().expect("process host");
+        assert!(
+            process
+                .notify_service(&format!("@{name}"), "READY=1")
+                .unwrap()
+        );
+        assert_eq!(receive(&receiver), "READY=1");
+    }
+
+    // Reloading includes a monotonic timestamp on a second line of the datagram.
+    #[test]
+    fn service_reload_timestamp() {
+        let scratch = Scratch::new("notify-reload");
+        let path = scratch.path("notify.sock");
+        let receiver = UnixDatagram::bind(&path).expect("bind notification socket");
+        let mut host = host();
+        let process = host.process().expect("process host");
+        assert!(process.notify_service(&path, "RELOADING=1").unwrap());
+        let message = receive(&receiver);
+        let stamp = message
+            .strip_prefix("RELOADING=1\nMONOTONIC_USEC=")
+            .expect("reload state followed by monotonic time");
+        assert!(stamp.parse::<u64>().is_ok(), "{stamp}");
+    }
+
+    // Managed queries support without queueing a datagram.
+    #[test]
+    fn service_empty_state_does_not_send() {
+        let scratch = Scratch::new("notify-empty");
+        let path = scratch.path("notify.sock");
+        let receiver = UnixDatagram::bind(&path).expect("bind notification socket");
+        receiver.set_nonblocking(true).expect("check receive queue");
+        let mut host = host();
+        let process = host.process().expect("process host");
+        assert!(process.notify_service(&path, "").unwrap());
+        assert_eq!(
+            receiver.recv(&mut [0; 1]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    // The host reports a failure if the pathname has no listening socket.
+    #[test]
+    fn service_missing_socket_errors() {
+        let scratch = Scratch::new("notify-missing");
+        let mut host = host();
+        let process = host.process().expect("process host");
+        assert!(
+            process
+                .notify_service(&scratch.path("missing.sock"), "READY=1")
+                .is_err()
+        );
+    }
+}
+
+// Getting a host independently of the isolate loop leaves its I/O backend unspecified.
+#[test]
+fn standalone_isolate_host_has_no_backend() {
+    let host = host();
+    let isolates = host.isolates.expect("native isolate host");
+    assert_eq!(
+        isolates.host_set().io_backend,
+        puy_host::IoBackend::Unavailable
+    );
 }
 
 // Every capability of the native runtime is there.
@@ -67,6 +170,37 @@ fn native_host_set_has_every_capability() {
     let host = host();
     for cap in Capability::ALL {
         assert_eq!(host.absent(cap), None, "{cap:?}");
+    }
+}
+
+// The OS resolver returns at least one loopback address for localhost.
+#[test]
+fn localhost_resolves_to_loopback() {
+    let mut host = host();
+    let addresses = ok(host.net().unwrap().resolve("localhost"));
+    assert!(addresses.iter().any(std::net::IpAddr::is_loopback));
+}
+
+// These strings also appear in the Pascal IP address golden case.
+#[test]
+fn ipv6_display_uses_canonical_form() {
+    for (input, expected) in [
+        ("::", "::"),
+        ("::1", "::1"),
+        ("2001:DB8:0:0:1:0:0:1", "2001:db8::1:0:0:1"),
+        ("2001:db8:0:0:0:0:2:1", "2001:db8::2:1"),
+        ("::ffff:192.0.2.1", "::ffff:192.0.2.1"),
+        ("1:0:0:2:0:0:0:3", "1:0:0:2::3"),
+        ("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7"),
+        ("2001:db8:0:0:0:0:0:0", "2001:db8::"),
+        ("::192.0.2.1", "::c000:201"),
+        ("1:2:3:4:5:6:192.0.2.1", "1:2:3:4:5:6:c000:201"),
+    ] {
+        assert_eq!(
+            input.parse::<std::net::Ipv6Addr>().unwrap().to_string(),
+            expected,
+            "{input}"
+        );
     }
 }
 
@@ -360,6 +494,40 @@ fn symlink_metadata_and_target() {
     // Removing the link leaves the target
     ok(fs.remove_file(&link));
     assert_eq!(ok(fs.metadata(&dir.path("target.txt"), true)).len, 5);
+}
+
+// The final reparse point is a socket even when reached through a relative symlink.
+#[cfg(windows)]
+#[test]
+fn metadata_follows_a_link_to_a_socket() {
+    use std::os::windows::fs::symlink_file;
+
+    use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
+
+    let dir = Scratch::new("socket");
+    let socket = dir.path("socket");
+    let mut host = host();
+    let _listener = host
+        .net()
+        .unwrap()
+        .unix_listen(&socket, 1)
+        .expect("listen on the Unix socket");
+    let fs = host.fs().unwrap();
+    assert_eq!(ok(fs.metadata(&socket, true)).file_type, FileType::Other);
+    assert_eq!(ok(fs.metadata(&socket, false)).file_type, FileType::Other);
+
+    let link = dir.path("link");
+    let created = symlink_file("socket", &link);
+    if created
+        .as_ref()
+        .is_err_and(|err| err.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32))
+    {
+        // On systems without Developer Mode the caller may lack the symlink privilege.
+        return;
+    }
+    created.unwrap();
+    assert_eq!(ok(fs.metadata(&link, true)).file_type, FileType::Other);
+    assert_eq!(ok(fs.metadata(&link, false)).file_type, FileType::Symlink);
 }
 
 // The values of the process are the ones std gives.

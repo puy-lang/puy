@@ -1,0 +1,11 @@
+count: 2
+count after close: 1
+without the closed:
+closed while waiting: 2r
+count: 0
+poller: 3r
+reader: 1
+other poller: 1
+held: 4rw
+empty:
+inner: 5r

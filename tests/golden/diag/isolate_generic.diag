@@ -1,0 +1,59 @@
+error[E0790]: captured variable `Item` of type `TNode` cannot be passed to another isolate
+   --> isolate_generic.pas:47:14
+    |
+ 27 |   Start(procedure var L: TArray<T>; begin L := [Item]; WriteLn(Length(L)) end);
+    |                                                 ---- passed to another isolate here
+...
+ 47 |   Bad: TStore<TNode>;
+    |              ^^^^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0795]: type argument `TNode` of `TShared<T>` cannot contain a class
+   --> isolate_generic.pas:47:14
+    |
+ 14 |     Value: TShared<T>;
+    |                   --- passed to another isolate here
+...
+ 17 |     Cell: TCell<T>;
+    |                --- passed to another isolate here
+...
+ 47 |   Bad: TStore<TNode>;
+    |              ^^^^^^^
+    |
+    = note: a frozen value is copied once and never changed; use a record, or `TFrozenDictionary<K, V>` for a dictionary
+
+error[E0790]: captured variable `V` of type `TNode` cannot be passed to another isolate
+   --> isolate_generic.pas:55:6
+    |
+ 42 |   Start(procedure var L: TArray<T>; begin L := [V]; WriteLn(Length(L)) end);
+    |                                                 - passed to another isolate here
+...
+ 55 |   Run<TNode>(nil);
+    |      ^^^^^^^
+    |
+    = note: values are copied to the new isolate; strings, numbers, records and arrays of them, `TShared<T>` and channels can be passed
+
+error[E0794]: type argument `TNode` of `TIsolateFunc<T>` cannot be passed between isolates
+   --> isolate_generic.pas:56:6
+    |
+ 31 | function Get<T>: TIsolateFunc<T>;
+    |                              --- passed to another isolate here
+...
+ 56 |   Get<TNode>;
+    |      ^^^^^^^
+    |
+    = note: the result is copied to the isolate that waits for it
+
+error[E0794]: type argument `IInterface` of `TIsolateFunc<T>` cannot be passed between isolates
+   --> isolate_generic.pas:57:7
+    |
+ 36 | procedure Take<T>(const F: TIsolateFunc<T>);
+    |                                        --- passed to another isolate here
+...
+ 57 |   Take<IInterface>(nil);
+    |       ^^^^^^^^^^^^
+    |
+    = note: the result is copied to the isolate that waits for it
+
+error: aborting due to 5 errors

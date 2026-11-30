@@ -1,0 +1,12 @@
+TRUE one 0
+EStreamError: the stream is closed
+first
+rest
+EInvalidOperation: TChildProcess.Communicate: the standard input is not a pipe
+TRUE
+ETimeoutError
+TRUE
+ECanceledError
+TRUE
+Output: ETimeoutError
+Status: ETimeoutError

@@ -1,0 +1,5 @@
+finalization of isolate 1
+the main program ends
+isolate 2: finally
+finalization of isolate 2
+finalization of the main isolate

@@ -5,10 +5,19 @@
 //! capabilities that reach JavaScript (`Console`, `Clock`, `Random`, …) come with the Playground
 //! and are `Unsupported` until then.
 
-use puy_host::{AbsentSet, HostError, HostSet, Os, OsVersion};
+use puy_host::{AbsentSet, HostError, HostSet, Os, OsVersion, UserInfo};
 
-/// The `HostSet` of the browser runtime.
+/// The `HostSet` of the browser runtime: its capabilities, and the isolates, which run in turns
+/// on the thread of the root (`docs/spec/isolates.md` 16).
 pub fn host_set() -> HostSet {
+    HostSet {
+        isolates: Some(puy_core::vm::LocalIsolates::new(Box::new(capabilities))),
+        ..capabilities()
+    }
+}
+
+/// The capabilities of [`host_set`], without the isolates.
+fn capabilities() -> HostSet {
     HostSet {
         os: Some(Box::new(BrowserOs)),
         #[cfg(all(
@@ -43,6 +52,18 @@ impl Os for BrowserOs {
         Ok(String::new())
     }
 
+    fn user_info(&mut self) -> Result<UserInfo, HostError> {
+        Ok(UserInfo::default())
+    }
+
+    fn host_name(&mut self) -> Result<String, HostError> {
+        Ok(String::new())
+    }
+
+    fn executable_path(&mut self, _resolve_links: bool) -> Result<String, HostError> {
+        Ok(String::new())
+    }
+
     fn current_dir(&mut self) -> Result<String, HostError> {
         Ok("/".to_string())
     }
@@ -70,12 +91,22 @@ mod tests {
     use super::*;
     use puy_host::{Absent, Capability, HostErrorKind};
 
+    // The browser cannot resolve names through the native network capability.
+    #[test]
+    fn browser_network_is_unsupported() {
+        assert_eq!(
+            host_set().absent(Capability::Net),
+            Some(Absent::Unsupported)
+        );
+    }
+
     // The browser has no file system, as a capability the target lacks; its `Os` gives the fixed
     // values and refuses to change the working directory.
     #[test]
     fn browser_has_no_fs_and_a_fixed_os() {
         let mut host = host_set();
         assert_eq!(host.absent(Capability::Fs), Some(Absent::Unsupported));
+        assert_eq!(host.absent(Capability::Process), Some(Absent::Unsupported));
         assert_eq!(
             host.fs().err().map(|e| e.kind),
             Some(HostErrorKind::Unsupported)
@@ -86,6 +117,10 @@ mod tests {
         assert_eq!(os.cpu_count().unwrap(), 1);
         assert_eq!(os.temp_dir().unwrap(), "");
         assert_eq!(os.home_dir().unwrap(), "");
+        assert_eq!(os.user_info().unwrap(), UserInfo::default());
+        assert_eq!(os.host_name().unwrap(), "");
+        assert_eq!(os.executable_path(false).unwrap(), "");
+        assert_eq!(os.executable_path(true).unwrap(), "");
         assert_eq!(os.current_dir().unwrap(), "/");
         assert_eq!(
             os.set_current_dir("/tmp").unwrap_err().kind,

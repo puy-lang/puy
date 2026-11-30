@@ -1,0 +1,15 @@
+exit code 0 12 5
+hello
+été
+oops
+TRUE
+TRUE []
+text ✓
+3 0
+2 é
+TRUE 0
+TRUE
+0 kept
+TRUE
+exit code 4 bad
+EInvalidOperation: TCommand.Output: Input is set but the standard input is not a pipe

@@ -1,0 +1,29 @@
+count 4
+X-Foo=[ first ]
+X-Middle=[v]
+x-FOO=[second,still one]
+X-Last=[]
+TRUE FALSE [ first ] []
+value [ first ]
+value [second,still one]
+missing 0
+X-Middle=v
+TRUE X-Foo
+EInvalidOperation: the headers were changed during enumeration
+count 3
+X-FOO=[updated]
+X-Middle=[v]
+X-Last=[]
+count 3
+X-FOO=[updated]
+X-Last=[]
+Added=[ v ]
+EArgumentOutOfRangeException: index 3 is out of range 0..2
+EArgumentOutOfRangeException: index 0 is out of range: the headers are empty
+EArgumentException: an HTTP header name must not be empty
+EArgumentException: `X Y` is not a valid HTTP header name
+EArgumentException: `X:Foo` is not a valid HTTP header name
+EArgumentException: `é` is not a valid HTTP header name
+EArgumentException: the value of the HTTP header `X-Foo` contains CR, LF or NUL
+EArgumentException: the value of the HTTP header `X-Foo` contains CR, LF or NUL
+EArgumentException: the value of the HTTP header `X-Foo` contains CR, LF or NUL

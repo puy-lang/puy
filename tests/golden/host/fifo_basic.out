@@ -1,0 +1,10 @@
+EArgumentException: TFifo.Create: the path is empty
+EArgumentException: TFifo.OpenReader: the path contains a NUL character
+EArgumentOutOfRangeException: TFifo.OpenWriter: the timeout must be -1 or more
+EInOutError ekNotFound: cannot open FIFO '/tmp/missing': file not found
+EInOutError ekAlreadyExists: cannot create FIFO '/tmp/fifo': already exists
+ETimeoutError: the time limit of 20 ms was exceeded
+ETimeoutError: the time limit of 20 ms was exceeded
+FALSE -1
+first second
+EInOutError ekBrokenPipe: cannot write to pipe: broken pipe

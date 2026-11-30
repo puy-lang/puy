@@ -1,0 +1,82 @@
+-- parsing
+[a=b] a=b
+[  a = b c  ; Path=/x; Domain=.Example.TEST; Secure; HttpOnly; SameSite=Lax] a=b c domain=example.test path=/x secure httponly samesite=Lax
+[a="quoted"; path=; domain=] a="quoted"
+[a=b; Path=relative] a=b
+[a=; Max-Age=60] a= expires=2026-11-20T12:35:56Z
+[a=b; Max-Age=0] a=b expires=1677-09-21T00:12:44Z
+[a=b; Max-Age=-5; Expires=Wed, 21 Oct 2037 07:28:00 GMT] a=b expires=1677-09-21T00:12:44Z
+[a=b; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Max-Age=60] a=b expires=2026-11-20T12:35:56Z
+[a=b; Max-Age=1x] a=b
+[a=b; Max-Age=99999999999999999999] a=b expires=2262-04-11T23:47:16Z
+[no-equals] ignored
+[=value] ignored
+[a=b] ignored
+[a=b] ignored
+TRUE 4095 FALSE
+-- cookie dates
+[d=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT] d=1 expires=2037-10-21T07:28:00Z
+[d=1; Expires=Wednesday, 21-Oct-37 07:28:00 GMT] d=1 expires=2037-10-21T07:28:00Z
+[d=1; Expires=Wed Oct 21 07:28:00 2037] d=1 expires=2037-10-21T07:28:00Z
+[d=1; Expires=21 october 2037 7:28:0] d=1 expires=2037-10-21T07:28:00Z
+[d=1; Expires=2037 Oct 21 07:28:00] d=1 expires=2037-10-21T07:28:00Z
+[d=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT] d=1 expires=1970-01-01T00:00:00Z
+[d=1; Expires=Sat, 01 Jan 1601 00:00:00 GMT] d=1 expires=1677-09-21T00:12:44Z
+[d=1; Expires=Thu, 29 Feb 2024 12:00:00 GMT] d=1 expires=2024-02-29T12:00:00Z
+[d=1; Expires=Thu, 01 Jan 69 00:00:00 GMT] d=1 expires=2069-01-01T00:00:00Z
+[d=1; Expires=Fri, 01 Jan 9999 00:00:00 GMT] d=1 expires=2262-04-11T23:47:16Z
+[d=1; Expires=Fri, 31 Dec 1600 23:59:59 GMT] d=1
+[d=1; Expires=Fri, 30 Feb 2024 12:00:00 GMT] d=1
+[d=1; Expires=Wed, 21 Oct 2037 24:00:00 GMT] d=1
+[d=1; Expires=Wed, 21 Oct 2037] d=1
+[d=1; Expires=Wed, 123 Oct 2037 07:28:00 GMT] d=1
+[d=1; Expires=not a date] d=1
+-- domain and path
+  host=1 domain=www.example.test host-only path=/a/b
+  domain=1 domain=example.test path=/
+  dotted=1 domain=example.test path=/a
+  tld=1 domain=test path=/
+  ip=1 domain=127.0.0.1 host-only path=/
+  ipdomain=1 domain=127.0.0.1 host-only path=/
+  v6=1 domain=::1 host-only path=/
+http://www.example.test/a/b/c -> host=1; dotted=1; domain=1; tld=1
+http://www.example.test/a/bc -> dotted=1; domain=1; tld=1
+http://www.example.test/a -> dotted=1; domain=1; tld=1
+http://WWW.Example.TEST:8080/ab -> domain=1; tld=1
+http://example.test/a/b/ -> dotted=1; domain=1; tld=1
+http://x.www.example.test/a/b/ -> dotted=1; domain=1; tld=1
+http://notexample.test/ -> tld=1
+http://127.0.0.1:9/ -> ip=1; ipdomain=1
+http://1.127.0.0.1/ -> 
+http://[::1]/ -> v6=1
+-- default paths
+[] c=1 domain=p.test host-only path=/
+[/] c=1 domain=p.test host-only path=/
+[/one] c=1 domain=p.test host-only path=/
+[/one/] c=1 domain=p.test host-only path=/one
+[/one/two] c=1 domain=p.test host-only path=/one
+[/one/two/?q=1] c=1 domain=p.test host-only path=/one/two
+-- secure
+http://s.test/sub -> both=1
+https://s.test/sub -> secure=1; both=1
+  secure=1 domain=s.test host-only path=/ secure
+  both=1 domain=s.test host-only path=/
+-- replacing, expiry and deleting
+http://e.test/ -> first=2; second=1; third=1
+http://e.test/ -> first=2; third=1
+http://e.test/ -> first=2
+TRUE FALSE FALSE
+  first=2 domain=e.test host-only path=/
+  session=1 domain=e.test host-only path=/
+-- order of the Cookie header
+http://o.test/a/b/c -> deep=1; mid=1; root=again; root2=1
+-- cookies set by hand
+  hand=made domain=www.h.test host-only path=/dir
+  domained=made domain=h.test path=/dir expires=2026-11-20T12:35:11Z
+ENetHTTPClientException: the URL scheme `ftp` is not supported
+EArgumentException: `h.test/` is not an absolute URI
+EArgumentException: `nothing` is not a valid Set-Cookie value
+-- limits
+50 n3 n52
+3000 d1.test n1 d60.test n50
+0

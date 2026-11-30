@@ -1,0 +1,49 @@
+error[E0793]: only an anonymous method, a global routine or a class method named by its type can be converted to `TIsolateProc`
+   --> isolate_conversion.pas:66:8
+    |
+ 66 |   P := T;
+    |        ^
+    |
+    = note: a value of another procedural type may share variables with the code that made it
+    = note: write the anonymous method here, as in `procedure begin … end`
+
+error[E0793]: only an anonymous method, a global routine or a class method named by its type can be converted to `TIsolateProc`
+   --> isolate_conversion.pas:67:9
+    |
+ 67 |   Start(T);
+    |         ^
+    |
+    = note: a value of another procedural type may share variables with the code that made it
+    = note: write the anonymous method here, as in `procedure begin … end`
+
+error[E0793]: only an anonymous method, a global routine or a class method named by its type can be converted to `TIsolateProc`
+   --> isolate_conversion.pas:68:8
+    |
+ 68 |   P := Job.Step;
+    |        ^^^^^^^^
+    |
+    = note: write the anonymous method here, as in `procedure begin … end`
+
+error[E0793]: only an anonymous method, a global routine or a class method named by its type can be converted to `TIsolateProc`
+   --> isolate_conversion.pas:69:8
+    |
+ 69 |   P := C.Run;
+    |        ^^^^^
+    |
+    = note: write the anonymous method here, as in `procedure begin … end`
+
+error[E0793]: only an anonymous method, a global routine or a class method named by its type can be converted to `TIsolateProc`
+   --> isolate_conversion.pas:70:8
+    |
+ 70 |   P := Nested;
+    |        ^^^^^^
+    |
+    = note: write the anonymous method here, as in `procedure begin … end`
+
+error[E0702]: type mismatch: expected `TIsolateFunc<Integer>`, found `procedure`
+   --> isolate_conversion.pas:71:8
+    |
+ 71 |   F := Global;
+    |        ^^^^^^
+
+error: aborting due to 6 errors

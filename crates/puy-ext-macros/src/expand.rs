@@ -53,7 +53,7 @@ fn expand(attr: TokenStream, m: &mut ItemMod) -> syn::Result<(TokenStream, Strin
     for item in items.iter_mut() {
         unit.read_routines(item)?;
     }
-    let source = unit.source(&args.unit);
+    let source = unit.source(&args.unit)?;
     let generated = unit.generate(&args, &source);
     items.extend(generated);
     Ok((quote!(#m), source))
@@ -107,6 +107,7 @@ struct ItemArgs {
     cancel: Option<LitStr>,
     getter: Option<LitStr>,
     setter: Option<LitStr>,
+    unit: Option<LitStr>,
 }
 
 impl ItemArgs {
@@ -150,6 +151,7 @@ impl ItemArgs {
                 "name" => args.name = Some(s),
                 "cancel" => args.cancel = Some(s),
                 "getter" => args.getter = Some(s),
+                "unit" => args.unit = Some(s),
                 _ => args.setter = Some(s),
             }
             Ok(())
@@ -313,6 +315,9 @@ struct Unit {
     records: Vec<Record>,
     callbacks: Vec<Callback>,
     classes: Vec<Class>,
+    /// The units of the classes of other extensions the module names (`uses`), in the order
+    /// they are first written.
+    uses: Vec<String>,
     /// The declarations of the routines outside classes.
     routines: Vec<(Vec<String>, String)>,
     registered: Vec<Routine>,
@@ -351,8 +356,15 @@ impl Unit {
                 self.read_enum(e, &attr)
             }
             Item::Type(t) => {
+                if let Some(attr) = take_attr(&mut t.attrs, "pascal_class")? {
+                    refuse_attrs(&t.attrs, "a type alias (only one of the attributes)")?;
+                    return self.read_foreign_class(t, &attr);
+                }
                 let Some(attr) = take_attr(&mut t.attrs, "pascal_callback")? else {
-                    return refuse_attrs(&t.attrs, "a type alias (only `#[pascal_callback]`)");
+                    return refuse_attrs(
+                        &t.attrs,
+                        "a type alias (only `#[pascal_callback]` and `#[pascal_class]`)",
+                    );
                 };
                 self.read_callback(t, &attr)
             }
@@ -542,6 +554,30 @@ impl Unit {
             rust: e.ident.clone(),
             values,
         });
+        Ok(())
+    }
+
+    /// A class of another extension's unit, named by an alias of its Rust type
+    /// (`docs/spec/extensions.md` 7.2): the generated unit uses that unit.
+    fn read_foreign_class(&mut self, t: &ItemType, attr: &Attribute) -> syn::Result<()> {
+        no_generics(&t.generics, "a class")?;
+        let args = ItemArgs::parse(attr, &["unit"])?;
+        let (Some(name), Some(unit)) = (&args.name, &args.unit) else {
+            return Err(syn::Error::new(
+                attr.span(),
+                "a class of another unit is named with its unit: \
+                 `#[pascal_class(name = \"T…\", unit = \"…\")]` on a type alias",
+            ));
+        };
+        let name = name.value();
+        check_ident(&name, attr.span())?;
+        check_unit_name(&unit.value(), unit.span())?;
+        self.scope.declare(&name, "the name", attr.span())?;
+        self.known.insert(t.ident.to_string(), Known::Class(name));
+        let unit = unit.value();
+        if !self.uses.iter().any(|u| u.eq_ignore_ascii_case(&unit)) {
+            self.uses.push(unit);
+        }
         Ok(())
     }
 
@@ -1150,8 +1186,17 @@ impl Unit {
     }
 
     /// The unit's source: its `interface` part and an empty `implementation` part.
-    fn source(&self, unit: &str) -> String {
+    fn source(&self, unit: &str) -> syn::Result<String> {
         let mut s = format!("unit {unit};\n\ninterface\n");
+        if let Some(own) = self.uses.iter().find(|u| u.eq_ignore_ascii_case(unit)) {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                format!("a class of the module's own unit `{own}` is a `#[pascal_class]` struct"),
+            ));
+        }
+        if !self.uses.is_empty() {
+            s.push_str(&format!("\nuses\n  {};\n", self.uses.join(", ")));
+        }
         if !self.consts.is_empty() {
             s.push_str("\nconst\n");
             for c in &self.consts {
@@ -1239,7 +1284,7 @@ impl Unit {
             }
         }
         s.push_str("\nimplementation\n\nend.\n");
-        s
+        Ok(s)
     }
 
     /// The items added to the module: the registration table, the calls, the conversions.
@@ -1647,6 +1692,86 @@ implementation
 
 end.
 "
+        );
+    }
+
+    // A class of another extension's unit is named by a type alias: the unit uses that unit
+    // once, and the routines take and return the class without declaring it.
+    #[test]
+    fn foreign_classes_use_their_unit() {
+        let s = source(
+            quote!(unit = "Demo.Socket"),
+            quote! {
+                mod socket {
+                    #[pascal_class(name = "TPollSource", unit = "Demo.Poll")]
+                    pub type Source = crate::poll::PollSource;
+                    #[pascal_class(name = "TPollSet", unit = "demo.poll")]
+                    pub type Set = crate::poll::PollSet;
+                    #[pascal_class(name = "TSocket")]
+                    pub struct Socket;
+                    #[pascal_methods]
+                    impl Socket {
+                        pub fn source(&self) -> Option<Source> { None }
+                    }
+                    #[pascal_function]
+                    pub fn watch(group: PasObj<Set>, source: PasObj<Source>) {}
+                }
+            },
+        );
+        assert_eq!(
+            s,
+            "unit Demo.Socket;
+
+interface
+
+uses
+  Demo.Poll;
+
+type
+  TSocket = class;
+
+  TSocket = class sealed(TRefObject)
+  public
+    function Source: TPollSource; native;
+  end;
+
+procedure Watch(const Group: TPollSet; const Source: TPollSource); native;
+
+implementation
+
+end.
+"
+        );
+    }
+
+    // A class of another unit needs its unit, and the module's own classes are structs.
+    #[test]
+    fn foreign_classes_need_another_unit() {
+        let missing = source(
+            quote!(unit = "Demo.Socket"),
+            quote! {
+                mod socket {
+                    #[pascal_class(name = "TPollSource")]
+                    pub type Source = crate::poll::PollSource;
+                }
+            },
+        );
+        assert!(
+            missing.starts_with("error: a class of another unit"),
+            "{missing}"
+        );
+        let own = source(
+            quote!(unit = "Demo.Socket"),
+            quote! {
+                mod socket {
+                    #[pascal_class(name = "TPollSource", unit = "demo.socket")]
+                    pub type Source = crate::poll::PollSource;
+                }
+            },
+        );
+        assert_eq!(
+            own,
+            "error: a class of the module's own unit `demo.socket` is a `#[pascal_class]` struct"
         );
     }
 

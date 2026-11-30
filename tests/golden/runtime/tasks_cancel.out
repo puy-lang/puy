@@ -1,0 +1,17 @@
+a: Running before it runs
+a: finally
+a: ECanceledError: the task was canceled
+a: same object TRUE
+a: Canceled
+b: runs
+b: the task was canceled (Canceled)
+c: Canceled
+c: child Canceled
+c: detached
+d: 4
+d: Completed 4
+e: not canceled yet
+f: canceled itself
+f: CheckCanceled: the task was canceled
+f: Canceled
+g: by hand (Canceled)

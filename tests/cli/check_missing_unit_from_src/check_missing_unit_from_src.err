@@ -1,0 +1,9 @@
+error[E2500]: unit `A.B` not found
+  --> src/Lookup.pas:6:6
+   |
+ 6 | uses A.B;
+   |      ^^^
+   |
+   = note: unit `A.B` is looked up as `src/A.B.pas` or `src/A/B.pas`
+
+error: aborting due to 1 error

@@ -1,0 +1,15 @@
+running 2 tests (seed 1)
+ok    Tasks_test.LeavesAFailure (Nms)
+ok    Tasks_test.ReadsTheFailure (Nms)
+
+---- Tasks_test.LeavesAFailure ----
+stderr:
+warning[W0030]: exception in task 1 was never retrieved: EInvalidOperation: lost
+  at Tasks_test.LeavesAFailure.<anon1> (src/Tasks_test.pas:15)
+  task started at:
+  at Tasks_test.LeavesAFailure (src/Tasks_test.pas:15)
+  at Tasks_test.<test:LeavesAFailure> (src/Tasks_test.pas:13)
+
+---- Tasks_test.ReadsTheFailure ----
+
+test result: ok. 2 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

@@ -1,0 +1,6 @@
+client ALPN: [http/1.1]
+server ALPN: [http/1.1]
+client ALPN: []
+server ALPN: []
+client: HandshakeFailed TLS handshake with localhost failed: the peer sent the alert no_application_protocol
+server: ProtocolError TLS handshake with a client failed: peer doesn't support any known protocol

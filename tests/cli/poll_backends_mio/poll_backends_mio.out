@@ -1,0 +1,13 @@
+runtime: Poll
+backend is native: TRUE
+idle:
+connecting: 1r
+data: 2r
+read: 5
+drained:
+more data: 2r
+read: 4
+empty pipe:
+end: 3r
+closed while waiting: 3w
+count: 0

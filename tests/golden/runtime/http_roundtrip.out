@@ -1,0 +1,9 @@
+POST /fixed example.test
+[abc]
+POST /chunked example.test
+[def]
+201 Created
+[xy]
+200 OK
+[z]
+TRUE

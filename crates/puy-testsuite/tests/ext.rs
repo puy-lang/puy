@@ -464,3 +464,25 @@ fn macro_reserved_words_are_the_lexers() {
     let lexer: Vec<&str> = puy_core::syntax::SyntaxKind::reserved_words().collect();
     assert_eq!(macros::RESERVED_WORDS, lexer.as_slice());
 }
+
+// The cancel mode of each suspendable function is recorded in the registration table from its
+// attribute (`docs/spec/extensions.md` 7.2), `drop` when none is written: the VM reads it when a
+// deadline or a cancellation meets the call (`docs/spec/tasks.md` 5.4).
+#[test]
+fn cancel_modes_are_recorded_in_the_table() {
+    use puy_core::ext::CancelMode;
+    for (name, mode) in [
+        ("WaitPolls", CancelMode::Drop),
+        ("WaitPollsDetached", CancelMode::Detach),
+        ("WaitPollsComplete", CancelMode::Complete),
+        ("SlowAdd", CancelMode::Drop),
+        ("SlowFail", CancelMode::Complete),
+    ] {
+        let f = TEST_EXT
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("{name} is in the table"));
+        assert_eq!(f.cancel, mode, "{name}");
+    }
+}

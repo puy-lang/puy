@@ -1,0 +1,108 @@
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 203|
+|
+GET target=/a%20b/%E6%97%A5?a=1&b=x+y%21&a=2&c&bad=%zz path=/a b/日 query=a=1&b=x+y%21&a=2&c&bad=%zz HTTP/1.1 host=example.test remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a=1 b=x y! c= none=
+body=HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 126|
+|
+POST target=/form path=/form query= HTTP/1.1 host=h remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=helloHTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 131|
+|
+PUT target=/chunked path=/chunked query= HTTP/1.1 host=h remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=abcde
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 156|
+|
+GET target=http://example.test:8080/x%2Fy?a=z path=/x/y query=a=z HTTP/1.1 host=other remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a=z b= c= none=
+body=HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 131|
+|
+GET target=https://example.test path=/ query= HTTP/1.1 host=h remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 116|
+|
+OPTIONS target=* path=* query= HTTP/1.1 host=h remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=
+--
+HTTP/1.0 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 117|
+|
+GET target=/old path=/old query= HTTP/1.0 host= remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=
+--
+HTTP/1.0 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: keep-alive|
+Content-Length: 119|
+|
+GET target=/kept path=/kept query= HTTP/1.0 host= remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=HTTP/1.0 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 123|
+|
+GET target=/second path=/second query= HTTP/1.0 host= remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 118|
+|
+GET target=/bye path=/bye query= HTTP/1.1 host=h remote=192.0.2.7:50000 local=0.0.0.0:0 tls=False
+a= b= c= none=
+body=
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Content-Length: 10|
+|
+POST /skipHTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 9|
+|
+GET /next
+--
+(no answer)
+--
+HTTP/1.1 200 OK|
+Content-Type: text/plain; charset=utf-8|
+Date: Fri, 20 Nov 2026 12:34:56 GMT|
+Connection: close|
+Content-Length: 16|
+|
+GET /after-blank
+--

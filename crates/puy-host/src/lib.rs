@@ -3,7 +3,7 @@
 //!
 //! - Both `puy-core` (no I/O) and `puy-runtime-*` (touches the OS) depend on this crate.
 //! - `HostSet` bundles the per-capability traits (`Console`, `Env`, `Clock`, `Random`,
-//!   `MemoryStats`, `Fs`, `Os`) as `Option<Box<dyn Xxx>>`. `None` means "no permission / not
+//!   `MemoryStats`, `Fs`, `Os`, `Process`) as `Option<Box<dyn Xxx>>`. `None` means "no permission / not
 //!   available on this target"; which of the two, `HostSet::absent` records per capability.
 //! - Host functions are split into synchronous ones (plain methods) and suspendable ones (returning
 //!   `HostFuture`) (§4.3).
@@ -17,10 +17,21 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 mod fs;
+mod handle;
+mod io;
 mod os;
 
 pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenOptions, SeekFrom};
-pub use os::{Os, OsVersion};
+pub use handle::{BorrowedOsHandle, OsHandlePin, OsHandleSource, OwnedOsHandle, RawOsHandle};
+pub use io::{
+    ByteStream, Child, ClientVerification, DEFAULT_TCP_OPTIONS, ExitStatus, KillHow,
+    MAX_UNIX_SOCKET_PATH, NamedPipeListener, Net, PipeEnds, PipeNamespace, PollHandle, PollSets,
+    PollSource, Process, Readiness, ServerVerification, Signal, SignalWatch, SilentSignalWatch,
+    SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec, TcpListener, TcpStream,
+    TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings, TlsVerifyError,
+    UdpSocket, UnixListener, UnixStream, signal_watch_closed,
+};
+pub use os::{Os, OsVersion, UserInfo};
 
 /// Kinds of host errors (`docs/design/host-interface.md` 3.3).
 ///
@@ -43,6 +54,33 @@ pub enum HostErrorKind {
     Interrupted,
     /// Anything else. `message` holds the OS text.
     Other,
+    /// The remote endpoint refused the connection.
+    ConnectionRefused,
+    /// The connection was reset.
+    ConnectionReset,
+    /// The connection was aborted.
+    ConnectionAborted,
+    /// The operation requires an established connection.
+    NotConnected,
+    /// The address is already in use.
+    AddrInUse,
+    /// The address is unavailable on this host.
+    AddrNotAvailable,
+    /// The reading end of the pipe or the receiving end of the connection was closed.
+    BrokenPipe,
+    /// The OS reported a timeout, for example after TCP exhausted its retransmissions.
+    /// Stream deadlines (`ReadTimeout` and `WriteTimeout`) raise `ETimeoutError`.
+    TimedOut,
+    /// Name resolution could not find the host.
+    HostNotFound,
+    /// The network cannot be reached.
+    NetworkUnreachable,
+    /// The host cannot be reached.
+    HostUnreachable,
+    /// The caller supplied an invalid argument.
+    InvalidInput,
+    /// The operation cannot run in the current host state.
+    InvalidOperation,
 }
 
 /// A host error. It only carries OS information and knows nothing of Pascal exception classes.
@@ -88,6 +126,16 @@ impl HostError {
             K::AlreadyExists => HostErrorKind::AlreadyExists,
             K::Unsupported => HostErrorKind::Unsupported,
             K::Interrupted => HostErrorKind::Interrupted,
+            K::ConnectionRefused => HostErrorKind::ConnectionRefused,
+            K::ConnectionReset => HostErrorKind::ConnectionReset,
+            K::ConnectionAborted => HostErrorKind::ConnectionAborted,
+            K::NotConnected => HostErrorKind::NotConnected,
+            K::AddrInUse => HostErrorKind::AddrInUse,
+            K::AddrNotAvailable => HostErrorKind::AddrNotAvailable,
+            K::BrokenPipe => HostErrorKind::BrokenPipe,
+            K::TimedOut => HostErrorKind::TimedOut,
+            K::NetworkUnreachable => HostErrorKind::NetworkUnreachable,
+            K::HostUnreachable => HostErrorKind::HostUnreachable,
             _ => HostErrorKind::Other,
         };
         HostError {
@@ -108,7 +156,20 @@ impl HostError {
             HostErrorKind::AlreadyExists => "already exists",
             HostErrorKind::Unsupported => "not supported",
             HostErrorKind::NoPermission => "permission not granted",
-            HostErrorKind::Other => &self.message,
+            HostErrorKind::Other
+            | HostErrorKind::InvalidInput
+            | HostErrorKind::InvalidOperation => &self.message,
+            HostErrorKind::ConnectionRefused => "connection refused",
+            HostErrorKind::ConnectionReset => "connection reset",
+            HostErrorKind::ConnectionAborted => "connection aborted",
+            HostErrorKind::NotConnected => "not connected",
+            HostErrorKind::AddrInUse => "address in use",
+            HostErrorKind::AddrNotAvailable => "address not available",
+            HostErrorKind::BrokenPipe => "broken pipe",
+            HostErrorKind::TimedOut => "timed out",
+            HostErrorKind::HostNotFound => "host not found",
+            HostErrorKind::NetworkUnreachable => "network unreachable",
+            HostErrorKind::HostUnreachable => "host unreachable",
         }
     }
 }
@@ -218,15 +279,6 @@ pub trait Clock {
         let _ = utc_nanos;
         Ok(None)
     }
-    /// Waits `nanos` nanoseconds of the monotonic clock (`Sleep`; requirements §7.1, §8.8). A
-    /// clock that cannot wait (the default) answers `Unsupported`. The isolate's virtual clock
-    /// does not call this (`docs/spec/stdlib/Puy.Testing/README.md` chapter 6).
-    fn sleep(&mut self, nanos: u64) -> HostFuture<()> {
-        let _ = nanos;
-        ready(Err(HostError::unsupported(
-            "sleeping is not available on this target",
-        )))
-    }
 }
 
 /// Source of randomness (synchronous; §8.9). Failure is a `HostError`, which the VM treats as a
@@ -259,6 +311,14 @@ pub trait MemoryStats {
     /// Bytes kept below the process limit for runtime allocations. `None` means unspecified.
     fn reserve(&self) -> Option<usize> {
         None
+    }
+    /// Changes the limit of the process (`TMemory.SetLimit`; `docs/spec/isolates.md` 15.4):
+    /// `None` is no limit. By default the host refuses (`ENotSupportedException`).
+    fn set_limit(&self, limit: Option<usize>) -> Result<(), HostError> {
+        let _ = limit;
+        Err(HostError::unsupported(
+            "the host does not allow changing the memory limit of the process",
+        ))
     }
 }
 
@@ -370,11 +430,13 @@ pub enum Capability {
     Memory,
     Fs,
     Os,
+    Process,
+    Net,
 }
 
 impl Capability {
     /// Every capability, in the order of the fields of `HostSet`.
-    pub const ALL: [Capability; 7] = [
+    pub const ALL: [Capability; 9] = [
         Capability::Console,
         Capability::Env,
         Capability::Clock,
@@ -382,6 +444,8 @@ impl Capability {
         Capability::Memory,
         Capability::Fs,
         Capability::Os,
+        Capability::Process,
+        Capability::Net,
     ];
 
     /// The name of the field (`fs`), also used in error messages.
@@ -394,6 +458,8 @@ impl Capability {
             Capability::Memory => "memory",
             Capability::Fs => "fs",
             Capability::Os => "os",
+            Capability::Process => "process",
+            Capability::Net => "net",
         }
     }
 }
@@ -409,6 +475,8 @@ pub struct AbsentSet {
     pub memory: Absent,
     pub fs: Absent,
     pub os: Absent,
+    pub process: Absent,
+    pub net: Absent,
 }
 
 impl AbsentSet {
@@ -423,6 +491,8 @@ impl AbsentSet {
             memory: u,
             fs: u,
             os: u,
+            process: u,
+            net: u,
         }
     }
 
@@ -435,8 +505,46 @@ impl AbsentSet {
             Capability::Memory => self.memory,
             Capability::Fs => self.fs,
             Capability::Os => self.os,
+            Capability::Process => self.process,
+            Capability::Net => self.net,
         }
     }
+}
+
+/// The I/O backend in use. The variants follow the ordinals of `Puy.Platform.TIOBackend`,
+/// whose first variant, `Auto`, is only a setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum IoBackend {
+    Epoll = 1,
+    Kqueue,
+    Iocp,
+    Poll,
+    Select,
+    #[default]
+    Unavailable,
+}
+
+impl IoBackend {
+    /// The name of the value of `Puy.Platform.TIOBackend` (`IOCP`, `Select`, …).
+    pub fn name(self) -> &'static str {
+        match self {
+            IoBackend::Epoll => "Epoll",
+            IoBackend::Kqueue => "Kqueue",
+            IoBackend::Iocp => "IOCP",
+            IoBackend::Poll => "Poll",
+            IoBackend::Select => "Select",
+            IoBackend::Unavailable => "Unavailable",
+        }
+    }
+}
+
+/// Runs CPU-heavy or blocking work of an extension off the isolate's thread.
+pub trait Offload {
+    /// Runs `job` on a thread of the runtime's pool, or at once when the isolate may do work
+    /// where it is called ([`HostSet::inline`]) or the runtime has no threads.
+    /// Dropping the returned future discards the result without stopping the job.
+    fn run(&self, job: Box<dyn FnOnce() + Send>) -> HostFuture<()>;
 }
 
 /// Bundle of host capabilities (`docs/design/host-interface.md` 3.1). `None` means "no permission /
@@ -450,10 +558,111 @@ pub struct HostSet {
     pub memory: Option<Box<dyn MemoryStats>>,
     pub fs: Option<Box<dyn Fs>>,
     pub os: Option<Box<dyn Os>>,
+    pub process: Option<Box<dyn Process>>,
+    pub net: Option<Box<dyn Net>>,
     pub absent: AbsentSet,
     /// The test runner's side of the isolate of a test (`puy test`); `None` elsewhere. Not a
     /// capability the embedder grants: what `Puy.Testing` asks the runner.
     pub test: Option<Box<dyn TestRunner>>,
+    /// How the isolate starts other isolates (`TIsolate.Run`; `docs/spec/isolates.md` 12.8):
+    /// shared by every isolate the runtime starts. `None`: isolates cannot be started here
+    /// (`ENotSupportedException`).
+    pub isolates: Option<std::sync::Arc<dyn IsolateHost>>,
+    /// Whether the isolate has no other task to switch to, so that a suspendable call may be
+    /// done where it is called (`docs/design/host-interface.md` 3.2). The isolate keeps it up to
+    /// date; a capability that does work off the isolate's thread holds a clone and reads it.
+    pub inline: InlineHint,
+    /// Where extensions run blocking or CPU-heavy work. `None`: run inline.
+    pub offload: Option<Box<dyn Offload>>,
+    /// The runtime's actual I/O backend, if the embedder supplied one.
+    pub io_backend: IoBackend,
+    /// The wait sets of the backends other than `io_backend` a `TPoll` may name
+    /// (`docs/design/net.md` 9.3). `None`: only the reactor's.
+    pub poll_sets: Option<Box<dyn PollSets>>,
+}
+
+/// What the VM hands the host to start an isolate with (`docs/spec/isolates.md` 12.2): opaque
+/// to the host, which gives it back to the VM on the thread the isolate runs on
+/// (`Isolate::from_start` of `puy-core`).
+pub struct IsolateStart {
+    start: Box<dyn std::any::Any + Send>,
+    number: u64,
+}
+
+impl IsolateStart {
+    /// Wraps what the VM starts the isolate numbered `number` from (`docs/spec/isolates.md`
+    /// 12.7).
+    pub fn new<T: std::any::Any + Send>(number: u64, start: T) -> IsolateStart {
+        IsolateStart {
+            start: Box::new(start),
+            number,
+        }
+    }
+
+    /// The number of the isolate (from 1 within its root), for the name of its thread
+    /// (`puy-isolate-<number>`).
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// What [`IsolateStart::new`] wrapped, if it is a `T`.
+    pub fn into_inner<T: std::any::Any>(self) -> Option<Box<T>> {
+        self.start.downcast().ok()
+    }
+}
+
+impl fmt::Debug for IsolateStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("IsolateStart")
+    }
+}
+
+/// Starting isolates (`docs/design/host-interface.md` 3.5, `docs/spec/isolates.md` 12.8): the
+/// runtime owns the threads (`puy-core` makes none; §4.4).
+pub trait IsolateHost: Send + Sync {
+    /// Starts an isolate from `start` and runs it to its end: on a thread of its own (native),
+    /// or among the other isolates of the thread. An error when it cannot be started (the
+    /// future of the isolate then fails with `EIsolateInitError`).
+    fn spawn(&self, start: IsolateStart) -> Result<(), HostError>;
+    /// The capabilities of a new isolate, made on the thread it runs on (the host factory of
+    /// `docs/design/isolates.md` 3.1). Its `isolates` is set by the VM.
+    fn host_set(&self) -> HostSet;
+    /// How many isolates can run at once (`TCapabilities.ParallelThreads`).
+    fn parallelism(&self) -> u32;
+    /// The next isolate `spawn` was asked for that the root isolate is to run among its own
+    /// slices, on its thread (a host without threads; `docs/spec/isolates.md` 16). `None`: there
+    /// is none, or the host runs its isolates itself.
+    fn take_start(&self) -> Option<IsolateStart> {
+        None
+    }
+}
+
+/// The mark "the call may be done where it is called" (`docs/spec/tasks.md` 3): set while the
+/// isolate has no task besides the running one (none runnable, none waiting). A host that runs a
+/// call on a thread of its own may then do it at once instead, saving the hand-over; with the
+/// mark clear, a call that can block should not block the isolate's thread. The mark is only a
+/// permission: a host may ignore it (the browser always waits). Shared by clones; not `Send`, as
+/// the isolate and its `HostSet` stay on one thread.
+#[derive(Debug, Clone)]
+pub struct InlineHint(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl Default for InlineHint {
+    /// Set: an isolate starts with its program task alone.
+    fn default() -> Self {
+        InlineHint(std::rc::Rc::new(std::cell::Cell::new(true)))
+    }
+}
+
+impl InlineHint {
+    /// Whether a call may be done where it is called.
+    pub fn get(&self) -> bool {
+        self.0.get()
+    }
+
+    /// Sets the mark (the isolate does, as its tasks come and go).
+    pub fn set(&self, inline: bool) {
+        self.0.set(inline);
+    }
 }
 
 /// What `puy test` does for the isolate of a test (`docs/spec/test.md` 12): the snapshots of
@@ -490,6 +699,8 @@ impl HostSet {
             Capability::Memory => self.memory.is_some(),
             Capability::Fs => self.fs.is_some(),
             Capability::Os => self.os.is_some(),
+            Capability::Process => self.process.is_some(),
+            Capability::Net => self.net.is_some(),
         }
     }
 
@@ -515,6 +726,24 @@ impl HostSet {
             None => Err(absent.error("the OS information")),
         }
     }
+
+    /// Process control, or the error of its absence.
+    pub fn process(&mut self) -> Result<&mut dyn Process, HostError> {
+        let absent = self.absent.process;
+        match self.process.as_deref_mut() {
+            Some(process) => Ok(process),
+            None => Err(absent.error("process control")),
+        }
+    }
+
+    /// The network, or the error of its absence.
+    pub fn net(&mut self) -> Result<&mut dyn Net, HostError> {
+        let absent = self.absent.net;
+        match self.net.as_deref_mut() {
+            Some(net) => Ok(net),
+            None => Err(absent.error("the network")),
+        }
+    }
 }
 
 impl fmt::Debug for HostSet {
@@ -528,6 +757,9 @@ impl fmt::Debug for HostSet {
         }
         if self.test.is_some() {
             d.field("test", &"present");
+        }
+        if self.isolates.is_some() {
+            d.field("isolates", &"present");
         }
         d.finish()
     }
@@ -621,7 +853,8 @@ mod tests {
         assert_eq!(
             format!("{host:?}"),
             "HostSet { console: Unsupported, env: Unsupported, clock: Unsupported, \
-             random: Unsupported, memory: Unsupported, fs: Unsupported, os: Unsupported }"
+             random: Unsupported, memory: Unsupported, fs: Unsupported, os: Unsupported, \
+             process: Unsupported, net: Unsupported }"
         );
     }
 
@@ -642,5 +875,61 @@ mod tests {
     fn io_error_mapping() {
         let e = HostError::from_io(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert_eq!(e.kind, HostErrorKind::PermissionDenied);
+    }
+
+    // Network and pipe errors preserve their kind and have stable English text.
+    #[test]
+    fn network_and_pipe_io_errors_map_to_fixed_text() {
+        use HostErrorKind as Host;
+        use std::io::ErrorKind as Io;
+
+        for (kind, expected, text) in [
+            (
+                Io::ConnectionRefused,
+                Host::ConnectionRefused,
+                "connection refused",
+            ),
+            (
+                Io::ConnectionReset,
+                Host::ConnectionReset,
+                "connection reset",
+            ),
+            (
+                Io::ConnectionAborted,
+                Host::ConnectionAborted,
+                "connection aborted",
+            ),
+            (Io::NotConnected, Host::NotConnected, "not connected"),
+            (Io::AddrInUse, Host::AddrInUse, "address in use"),
+            (
+                Io::AddrNotAvailable,
+                Host::AddrNotAvailable,
+                "address not available",
+            ),
+            (Io::BrokenPipe, Host::BrokenPipe, "broken pipe"),
+            (Io::TimedOut, Host::TimedOut, "timed out"),
+            (
+                Io::NetworkUnreachable,
+                Host::NetworkUnreachable,
+                "network unreachable",
+            ),
+            (
+                Io::HostUnreachable,
+                Host::HostUnreachable,
+                "host unreachable",
+            ),
+        ] {
+            let mut error = HostError::from_io(&std::io::Error::from(kind));
+            assert_eq!(error.kind, expected, "{kind:?}");
+            error.message = "platform-specific error text".into();
+            assert_eq!(error.fixed_text(), text, "{kind:?}");
+        }
+    }
+
+    // Name resolution supplies HostNotFound directly, with the same fixed text policy.
+    #[test]
+    fn host_not_found_has_fixed_text() {
+        let error = HostError::new(HostErrorKind::HostNotFound, "name lookup failed");
+        assert_eq!(error.fixed_text(), "host not found");
     }
 }

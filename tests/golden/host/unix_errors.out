@@ -1,0 +1,20 @@
+EArgumentOutOfRangeException: TUnixClient.Connect: the timeout must be -1 or more
+EArgumentException: TUnixClient.Connect: the path is empty
+EArgumentException: TUnixClient.Connect: the path contains a NUL character
+EArgumentException: TUnixClient.Connect: the path is too long
+EArgumentException: TUnixListener.Listen: the path is empty
+EArgumentException: TUnixListener.Listen: the path contains a NUL character
+EArgumentException: TUnixListener.Listen: the path is too long
+EArgumentOutOfRangeException: TUnixListener.Listen: the backlog must be 1 or more
+ESocketError ekNotFound: cannot connect to 'missing.sock': file not found
+ESocketError ekAddrInUse: cannot listen on 'listener.sock': address in use
+ETimeoutError: the time limit of 50 ms was exceeded
+ESocketError ekConnectionRefused: cannot connect to 'listener.sock': connection refused
+ETimeoutError: the time limit of 50 ms was exceeded
+read after timeout: 1
+EStreamError: the write side of the stream is shut down
+ESocketError ekBrokenPipe: cannot write to socket: broken pipe
+EInOutError ekNone: the listener is closed
+EArgumentOutOfRangeException: TUnixListener.Accept: the timeout must be -1 or more
+EInOutError ekNone: the listener is closed
+EInOutError ekNone: the listener is closed

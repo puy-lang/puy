@@ -1,0 +1,16 @@
+  paused in the clean-up
+1: ETimeoutError: the time limit of 100 ms was exceeded
+2: swallowed ETimeoutError
+  paused in the clean-up
+2: raised again: the time limit of 100 ms was exceeded
+3: inner: the time limit of 100 ms was exceeded
+3: outer: the time limit of 150 ms was exceeded
+4: the time limit of 50 ms was exceeded
+5: runs
+5: the time limit of 0 ms was exceeded
+6: 42
+7: the time limit of 0.25 ms was exceeded
+8: in time
+9: EArgumentOutOfRangeException: TTask.WithTimeout: the timeout is negative
+10: TTask.WithTimeout: the function is nil
+11: after the scopes

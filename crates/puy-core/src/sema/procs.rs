@@ -363,13 +363,19 @@ impl<'a, 's> Sema<'a, 's> {
             return err_expr(span);
         };
         match r {
-            Resolved::Routine(id) => self.routine_value(id, expected, range, span),
+            Resolved::Routine(id) => {
+                let x = self.routine_value(id, expected, range, span);
+                self.check_isolate_value(x, expected, e)
+            }
             Resolved::Member {
                 recv,
                 class,
                 member: Member::Methods { name: n, inst },
                 inherited,
-            } => self.method_value(*recv, class, &n, inst, inherited, expected, range, span),
+            } => {
+                let x = self.method_value(*recv, class, &n, inst, inherited, expected, range, span);
+                self.check_isolate_value(x, expected, e)
+            }
             Resolved::Member {
                 member: Member::Builtin(_) | Member::HelperBuiltin(_),
                 ..
@@ -845,6 +851,9 @@ impl<'a, 's> Sema<'a, 's> {
     /// block (`ToClosure`); a method reference is already one (14.9).
     pub(super) fn coerce_procedural(&mut self, e: Expr, target: Ty) -> Expr {
         let span = e.span;
+        if self.isolate_value_conversion(&e, target) {
+            return super::expr::err_expr(span);
+        }
         if matches!(e.ty, Ty::Proc(_)) && matches!(target, Ty::Callable(_)) {
             return Expr {
                 kind: ExprKind::ToClosure(Box::new(e)),

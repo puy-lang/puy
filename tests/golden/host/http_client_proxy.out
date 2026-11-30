@@ -1,0 +1,53 @@
+-- the environment
+  http=[] https=[] no=[]
+  http=[upper.test:1] https=[http://secure-proxy.test:3128] no=[skip.test]
+  http=[127.0.0.1:49152] https=[http://secure-proxy.test:3128] no=[skip.test]
+  http=[] https=[http://secure-proxy.test:3128] no=[skip.test]
+  http=[127.0.0.1:49152] https=[http://secure-proxy.test:3128] no=[skip.test]
+-- requests through the proxy
+http://origin.test/a/b?c=d#frag -> 200 proxy #1 GET http://origin.test/a/b?c=d Host=origin.test
+http://other.test:8080/ -> 200 proxy #1 GET http://other.test:8080/ Host=other.test:8080
+http://user:p%40ss@origin.test/private -> 200 proxy #1 GET http://origin.test/private Host=origin.test Authorization=Basic dXNlcjpwQHNz
+http://user:pass@origin.test/mine -> 200 proxy #1 GET http://origin.test/mine Host=origin.test Authorization=Bearer mine
+http://skip.test/ -> ESocketError: cannot resolve host 'skip.test': host not found
+http://127.0.0.1:49153/direct -> 200 origin /direct
+http://origin.test/caller-proxy-credentials -> 200 proxy #1 GET http://origin.test/caller-proxy-credentials Host=origin.test Proxy-Authorization=Basic Y2FsbGVyOmtleQ==
+http://127.0.0.1:49153/direct-without-proxy-credentials -> 200 origin /direct-without-proxy-credentials
+http://locked.test/ -> ENetHTTPClientException: the proxy `127.0.0.1:49152` did not accept the user name and password: 407
+http://locked.test/ -> ENetHTTPClientException: the proxy `127.0.0.1:49152` requires a user name and password: 407
+-- ProxySettings
+  http=[] https=[] no=[]
+  http=[http://proxy.test:3128] https=[http://proxy.test:3128] no=[]
+  http=[http://us%20er:p%40ss%3A@proxy.test:3128] https=[http://us%20er:p%40ss%3A@proxy.test:3128] no=[]
+  http=[http://[::1]:8080] https=[http://[::1]:8080] no=[]
+http://127.0.0.1:49153/loopback-through-proxy -> 200 proxy #3 GET http://127.0.0.1:49153/loopback-through-proxy Host=127.0.0.1:49153 Proxy-Authorization=Basic dXMgZXI6cEBzcw==
+http://origin.test/with-credentials -> 200 proxy #3 GET http://origin.test/with-credentials Host=origin.test Proxy-Authorization=Basic dXMgZXI6cEBzcw==
+http://locked.test/ -> ENetHTTPClientException: the proxy `127.0.0.1:49152` did not accept the user name and password: 407
+http://origin.test/none -> ESocketError: cannot resolve host 'origin.test': host not found
+-- no_proxy
+http://skip.test/ direct: ESocketError
+http://a.skip.test/ direct: ESocketError
+http://noskip.test/ proxied: proxy #4 GET http://noskip.test/ Host=noskip.test
+http://dot.test/ direct: ESocketError
+http://a.dot.test/ direct: ESocketError
+http://a.star.test/ direct: ESocketError
+http://port.test:8080/ direct: ESocketError
+http://port.test/ proxied: proxy #5 GET http://port.test/ Host=port.test
+http://10.1.2.3/ direct: ESocketError
+http://11.1.2.3/ proxied: proxy #6 GET http://11.1.2.3/ Host=11.1.2.3
+http://192.0.2.7/ direct: ESocketError
+http://[2001:db8::1]:81/ direct: ESocketError
+http://[2001:db8::1]/ proxied: proxy #7 GET http://[2001:db8::1]/ Host=[2001:db8::1]
+http://[2001:db8::2]/ direct: ESocketError
+http://localhost:1/ proxied: proxy #8 GET http://localhost:1/ Host=localhost:1
+http://a.localhost:1/ proxied: proxy #9 GET http://a.localhost:1/ Host=a.localhost:1
+http://127.1.2.3:1/ proxied: proxy #10 GET http://127.1.2.3:1/ Host=127.1.2.3:1
+http://[::1]:1/ proxied: proxy #11 GET http://[::1]:1/ Host=[::1]:1
+http://origin.test/ -> ESocketError: cannot resolve host 'origin.test': host not found
+-- proxy URLs it refuses
+http://origin.test/ -> ENetHTTPClientException: the proxy scheme `socks5` is not supported; the proxy must be an http:// URL
+http://origin.test/ -> ENetHTTPClientException: the proxy scheme `https` is not supported; the proxy must be an http:// URL
+http://origin.test/ -> ENetHTTPClientException: the proxy URL `http://` has no host
+http://origin.test/ -> ENetHTTPClientException: the proxy URL `http://proxy.test:x` is not valid: `http://proxy.test:x` is not a valid URI: the port is not valid
+http://127.0.0.1:49153/plain -> 200 origin /plain
+https://secure.test/ -> ENetHTTPClientException: the proxy scheme `socks5` is not supported; the proxy must be an http:// URL

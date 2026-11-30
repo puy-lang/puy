@@ -15,10 +15,13 @@
   1: int F
 .host
   0: Console.Write params=1 ret=0
+.extunit
+  0: System.Native fingerprint=8ed9e8f31dd86a99 classes=[]
+.unit System.Native file="<ext>/System.Native.pas" init=- fini=- entry=-
 .unit System file="<stdlib>/System.pas" init=- fini=- entry=-
 .unit DumpTValue file="dump_tvalue.pas" init=- fini=- entry=0
-.file 2 "<stdlib>/System/TValue.Interface.inc"
-.file 3 "<stdlib>/System/TValue.Implementation.inc"
+.file 3 "<stdlib>/System/TValue.Interface.inc"
+.file 4 "<stdlib>/System/TValue.Implementation.inc"
 .func 0 DumpTValue.<main> params=0 regs=15
   .line 17
   0000  LoadInt      r12, 1
@@ -77,7 +80,7 @@
   .line 26
   002d  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11:obj
-.func 1 System.TValue.From<Integer> params=1 regs=4 file=3
+.func 1 System.TValue.From<Integer> params=1 regs=4 file=4
   .local r0 AValue
   .local r1 Result
   .line 34
@@ -90,7 +93,7 @@
   .line 35
   0006  Ret          r1
 .finally r1, r2
-.func 2 System.TValue.AsType<Integer> params=1 regs=11 file=3
+.func 2 System.TValue.AsType<Integer> params=1 regs=11 file=4
   .local r0 Self
   .local r1 Result
   .line 39
@@ -108,7 +111,7 @@
   .line 41
   000a  Ret          r1
 .finally r2, r3
-.func 3 System.TValue.From<string> params=1 regs=4 file=3
+.func 3 System.TValue.From<string> params=1 regs=4 file=4
   .local r0 AValue
   .local r1 Result
   .line 34
@@ -121,7 +124,7 @@
   .line 35
   0006  Ret          r1
 .finally r1, r2
-.func 4 System.TValue.AsType<string> params=1 regs=11 file=3
+.func 4 System.TValue.AsType<string> params=1 regs=11 file=4
   .local r0 Self
   .local r1 Result
   .line 39
@@ -139,7 +142,7 @@
   .line 41
   000a  Ret          r1
 .finally r1, r2, r3
-.func 5 System.TValue.From<DumpTValue.TFoo> params=1 regs=6 file=3
+.func 5 System.TValue.From<DumpTValue.TFoo> params=1 regs=6 file=4
   .local r0 AValue
   .local r1 Result
   .line 34
@@ -154,7 +157,7 @@
   .line 35
   0008  Ret          r1
 .finally r1, r2
-.func 6 System.TValue.AsType<DumpTValue.TFoo> params=1 regs=11 file=3
+.func 6 System.TValue.AsType<DumpTValue.TFoo> params=1 regs=11 file=4
   .local r0 Self
   .local r1 Result
   .line 39
@@ -172,7 +175,7 @@
   .line 41
   000a  Ret          r1
 .finally r2, r3
-.func 7 System.TValue.From<TObject> params=1 regs=9 file=3
+.func 7 System.TValue.From<TObject> params=1 regs=9 file=4
   .local r0 AValue
   .local r1 Result
   .line 34

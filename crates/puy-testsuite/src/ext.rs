@@ -1,9 +1,10 @@
 //! The extensions the test cases use (`docs/design/testing.md` 3.7): `TestExt`, a small
 //! extension written with the attributes of `puy-ext` (`docs/spec/extensions.md` chapter 7) that
 //! exercises the calls, the values, the exceptions, the classes and the callbacks of the
-//! extension mechanism, and `TestExtBad`, a registration table written by hand whose
+//! extension mechanism, `TestExtBad`, a registration table written by hand whose
 //! declarations break the rules of `native` (for the diagnostics E0771–E0773; the attributes
-//! cannot write such declarations).
+//! cannot write such declarations), and `TestExt.OSHandle`, which uses the OS handles that
+//! streams lend and hand over (`docs/design/net.md` 10).
 
 use puy_core::ext::{Extension, ExtensionSet, fingerprint};
 
@@ -15,6 +16,29 @@ pub fn extensions() -> ExtensionSet {
     puy_stdlib_ext::extensions()
         .with(&TEST_EXT)
         .with(&TEST_EXT_BAD)
+        .with(test_ext_offload::extension())
+        .with(test_ext_os_handle::extension())
+}
+
+#[puy_ext::pascal_module(unit = "TestExt.Offload")]
+mod test_ext_offload {
+    use std::future::Future;
+
+    use puy_ext::prelude::*;
+
+    /// Simulates blocking Rust work and returns its value to Pascal.
+    #[pascal_function(cancel = "detach")]
+    pub fn offload_answer(
+        ctx: &mut CallCtx<'_>,
+        delay_ms: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        ctx.offload(move || {
+            if delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
+            }
+            42
+        })
+    }
 }
 
 #[puy_ext::pascal_module(unit = "TestExt")]
@@ -307,6 +331,11 @@ mod test_ext {
     }
 
     #[pascal_function]
+    pub fn fail_isolate(msg: &str) -> Result<(), PasError> {
+        Err(PasError::new("EIsolateError", msg))
+    }
+
+    #[pascal_function]
     pub fn apply(ctx: &mut CallCtx<'_>, f: PasFn<IntFunc>, x: i32) -> Result<i32, PasError> {
         int_result(ctx.call(&f, vec![Value::from(x)])?)
     }
@@ -344,6 +373,140 @@ mod test_ext {
         ctx.set_env_var(name, Some(value))
     }
 
+    /// Starts a task that calls `F(X)` (`ctx.spawn_call`) and waits for its result.
+    #[pascal_function]
+    pub fn spawn_apply(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let call = ctx.spawn_call(&f, vec![Value::from(x)]);
+        async move { int_result(call.await?) }
+    }
+
+    /// Starts a task that calls `F(S)` and waits for its result, in brackets.
+    #[pascal_function]
+    pub fn spawn_apply_str(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<StrFunc>,
+        s: &str,
+    ) -> impl Future<Output = Result<String, PasError>> + 'static {
+        let call = ctx.spawn_call(&f, vec![Value::from(s)]);
+        async move {
+            let r = call.await?;
+            Ok(format!("[{}]", r.into_string().unwrap_or_default()))
+        }
+    }
+
+    /// Starts two tasks, `F(A)` and `F(B)`, then waits for the first and the second: the sum of
+    /// their results.
+    #[pascal_function]
+    pub fn spawn_apply_both(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        a: i32,
+        b: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let first = ctx.spawn_call(&f, vec![Value::from(a)]);
+        let second = ctx.spawn_call(&f, vec![Value::from(b)]);
+        async move { Ok(int_result(first.await?)? + int_result(second.await?)?) }
+    }
+
+    /// Starts a task that calls `F` with two arguments, one more than its signature takes: the
+    /// future gives out `EArgumentException`.
+    #[pascal_function]
+    pub fn spawn_apply_two(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let call = ctx.spawn_call(&f, vec![Value::from(1), Value::from(2)]);
+        async move { int_result(call.await?) }
+    }
+
+    /// Starts a task that calls `F(X)` and drops its future at once, which cancels the task.
+    #[pascal_function]
+    pub fn spawn_and_drop(ctx: &mut CallCtx<'_>, f: PasFn<IntProc>, x: i32) {
+        drop(ctx.spawn_call(&f, vec![Value::from(x)]));
+    }
+
+    /// Calls `F(1)`, then starts a detached task that calls `F(2)` and drops its future, and
+    /// returns how the call ended (`Halt` stays `Halt`).
+    #[pascal_function]
+    pub fn call_then_spawn(ctx: &mut CallCtx<'_>, f: PasFn<IntFunc>) -> Result<i32, PasError> {
+        let r = ctx.call(&f, vec![Value::from(1)]);
+        drop(ctx.spawn_detached(&f, vec![Value::from(2)]));
+        int_result(r?)
+    }
+
+    thread_local! {
+        /// The futures [`spawn_kept`] keeps, until [`drop_kept`].
+        static KEPT: std::cell::RefCell<Vec<TaskCall>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Starts a task that calls `F(X)` and keeps its future (the task is not canceled by a drop
+    /// until [`drop_kept`]).
+    #[pascal_function]
+    pub fn spawn_kept(ctx: &mut CallCtx<'_>, f: PasFn<IntProc>, x: i32) {
+        let call = ctx.spawn_call(&f, vec![Value::from(x)]);
+        KEPT.with(|k| k.borrow_mut().push(call));
+    }
+
+    /// Drops the futures [`spawn_kept`] kept.
+    #[pascal_function]
+    pub fn drop_kept() {
+        let kept = KEPT.with(|k| std::mem::take(&mut *k.borrow_mut()));
+        drop(kept);
+    }
+
+    /// Starts a detached task that calls `F(X)` and drops its future: the task runs on.
+    #[pascal_function]
+    pub fn spawn_detached_proc(ctx: &mut CallCtx<'_>, f: PasFn<IntProc>, x: i32) {
+        drop(ctx.spawn_detached(&f, vec![Value::from(x)]));
+    }
+
+    /// Starts a detached task that calls `F(X)` and waits for its result.
+    #[pascal_function]
+    pub fn spawn_detached_apply(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let call = ctx.spawn_detached(&f, vec![Value::from(x)]);
+        async move { int_result(call.await?) }
+    }
+
+    /// Starts two tasks, `F(A)` and `F(B)`, and waits for both at once (each poll polls the
+    /// futures not done yet): the sum of their results.
+    #[pascal_function]
+    pub fn spawn_apply_join(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        a: i32,
+        b: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let mut calls = [
+            ctx.spawn_call(&f, vec![Value::from(a)]),
+            ctx.spawn_call(&f, vec![Value::from(b)]),
+        ];
+        let mut got: [Option<Result<Value, PasError>>; 2] = [None, None];
+        std::future::poll_fn(move |cx| {
+            for (call, r) in calls.iter_mut().zip(got.iter_mut()) {
+                if r.is_none()
+                    && let Poll::Ready(v) = Pin::new(call).poll(cx)
+                {
+                    *r = Some(v);
+                }
+            }
+            if got.iter().any(Option::is_none) {
+                return Poll::Pending;
+            }
+            let [x, y] = std::mem::take(&mut got);
+            let x = int_result(x.expect("checked above")?)?;
+            let y = int_result(y.expect("checked above")?)?;
+            Poll::Ready(Ok(x + y))
+        })
+    }
+
     /// A future that is not done the first time it is polled.
     struct Later(bool);
 
@@ -363,6 +526,32 @@ mod test_ext {
     pub async fn slow_add(a: i32, b: i32) -> i32 {
         Later(false).await;
         a + b
+    }
+
+    /// Models host I/O that can finish inline when the extension is called and polled.
+    #[pascal_function]
+    pub fn inline_or_later(ctx: &mut CallCtx<'_>, x: i32) -> impl Future<Output = i32> + 'static {
+        let inline = ctx.host().inline.clone();
+        let inline_at_call = inline.get();
+        let mut first_poll = true;
+        std::future::poll_fn(move |cx| {
+            if std::mem::take(&mut first_poll) && !(inline_at_call && inline.get()) {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            Poll::Ready(x + 1)
+        })
+    }
+
+    /// Reads the host hint after returning from a Pascal callback.
+    #[pascal_function]
+    pub fn apply_then_read_inline(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+    ) -> Result<bool, PasError> {
+        apply(ctx, f, x)?;
+        Ok(ctx.host().inline.get())
     }
 
     #[pascal_function(cancel = "complete")]
@@ -538,6 +727,115 @@ mod test_ext {
         Later(false).await;
         a.iter().sum()
     }
+
+    thread_local! {
+        /// What happened to the futures of [`Polls`]: dropped before done, done after the VM
+        /// abandoned them (their token set), done otherwise.
+        static POLLS: Cell<(i32, i32, i32)> = const { Cell::new((0, 0, 0)) };
+    }
+
+    /// A future done once it was polled `left` more times; counts how it ended in [`POLLS`] (the
+    /// cancel modes of `docs/spec/tasks.md` 5.4). It wakes itself when `wake` or once its token
+    /// says the VM abandoned it (so that the VM polls it again at once); otherwise the VM waits
+    /// and the runner moves the clock on to the next timer.
+    struct Polls {
+        left: i32,
+        wake: bool,
+        token: Option<AbandonToken>,
+        done: bool,
+    }
+
+    impl Future for Polls {
+        type Output = Result<i32, PasError>;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            if self.left > 0 {
+                self.left -= 1;
+                if self.wake || self.token.as_ref().is_some_and(AbandonToken::is_abandoned) {
+                    cx.waker().wake_by_ref();
+                }
+                return Poll::Pending;
+            }
+            self.done = true;
+            let abandoned = self.token.as_ref().is_some_and(AbandonToken::is_abandoned);
+            POLLS.with(|p| {
+                let (d, a, c) = p.get();
+                p.set(if abandoned {
+                    (d, a + 1, c)
+                } else {
+                    (d, a, c + 1)
+                });
+            });
+            Poll::Ready(Ok(42))
+        }
+    }
+
+    impl Drop for Polls {
+        fn drop(&mut self) {
+            if !self.done {
+                POLLS.with(|p| {
+                    let (d, a, c) = p.get();
+                    p.set((d + 1, a, c));
+                });
+            }
+        }
+    }
+
+    /// Waits until polled `polls` times (cancel mode `drop`), on `target` for the warning of a
+    /// long operation (none if empty).
+    #[pascal_function]
+    pub fn wait_polls(
+        ctx: &mut CallCtx<'_>,
+        polls: i32,
+        target: &str,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        if !target.is_empty() {
+            ctx.set_wait_target(target);
+        }
+        Polls {
+            left: polls,
+            wake: false,
+            token: None,
+            done: false,
+        }
+    }
+
+    /// Waits until polled `polls` times (cancel mode `detach`).
+    #[pascal_function(cancel = "detach")]
+    pub fn wait_polls_detached(
+        ctx: &mut CallCtx<'_>,
+        polls: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        Polls {
+            left: polls,
+            wake: false,
+            token: Some(ctx.abandon_token()),
+            done: false,
+        }
+    }
+
+    /// Waits until polled `polls` times (cancel mode `complete`), taking the token that tells
+    /// it was abandoned; it wakes itself while it waits when `wake`.
+    #[pascal_function(cancel = "complete")]
+    pub fn wait_polls_complete(
+        ctx: &mut CallCtx<'_>,
+        polls: i32,
+        wake: bool,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        Polls {
+            left: polls,
+            wake,
+            token: Some(ctx.abandon_token()),
+            done: false,
+        }
+    }
+
+    /// How the futures of the `WaitPolls…` functions ended so far.
+    #[pascal_function]
+    pub fn polls_report() -> String {
+        let (d, a, c) = POLLS.with(Cell::get);
+        format!("dropped {d}, done abandoned {a}, done {c}")
+    }
 }
 
 const BAD_SOURCE: &str = r#"unit TestExtBad;
@@ -616,6 +914,101 @@ end;
 
 end.
 "#;
+
+/// An extension that receives `TOSHandle` as a user's extension does: through the alias of the
+/// class that `Puy.IO` names (`docs/spec/extensions.md` 7.2).
+#[puy_ext::pascal_module(unit = "TestExt.OSHandle")]
+mod test_ext_os_handle {
+    use std::io::Write;
+
+    use puy_ext::prelude::*;
+    use puy_ext::{BorrowedOsHandle, OwnedOsHandle};
+
+    #[pascal_class(name = "TOSHandle", unit = "Puy.IO")]
+    pub type OsHandle = puy_ext::OsHandle;
+
+    #[pascal_callback(name = "THandleProc")]
+    pub type HandleProc = fn();
+
+    fn io_error(err: std::io::Error) -> PasError {
+        PasError::in_out(err.to_string(), 0)
+    }
+
+    /// A socket of our own on the same OS socket as `handle`.
+    fn socket_of(handle: BorrowedOsHandle<'_>) -> Result<std::net::TcpStream, PasError> {
+        match handle {
+            #[cfg(unix)]
+            BorrowedOsHandle::Fd(fd) => fd.try_clone_to_owned().map(Into::into).map_err(io_error),
+            #[cfg(windows)]
+            BorrowedOsHandle::Socket(socket) => socket
+                .try_clone_to_owned()
+                .map(Into::into)
+                .map_err(io_error),
+            #[cfg(windows)]
+            BorrowedOsHandle::Handle(_) => Err(PasError::argument("not a socket")),
+            #[cfg(not(any(unix, windows)))]
+            BorrowedOsHandle::None(_, never) => match never {},
+        }
+    }
+
+    /// Whether the handle can be borrowed.
+    #[pascal_function]
+    pub fn handle_open(handle: PasObj<OsHandle>) -> Result<bool, PasError> {
+        Ok(handle.borrow()?.raw().is_ok())
+    }
+
+    /// Borrows the handle, raising what borrowing raises.
+    #[pascal_function]
+    pub fn handle_check(handle: PasObj<OsHandle>) -> Result<(), PasError> {
+        handle.borrow()?.raw().map(|_| ())
+    }
+
+    /// The local port of the socket behind the borrowed handle, asked of the OS.
+    #[pascal_function]
+    pub fn handle_socket_port(handle: PasObj<OsHandle>) -> Result<i32, PasError> {
+        let handle = handle.borrow()?;
+        let raw = handle.raw()?;
+        let port = socket_of(raw.get())?.local_addr().map_err(io_error)?.port();
+        Ok(i32::from(port))
+    }
+
+    /// Borrows the handle, calls `f`, and tells whether the OS handle was still open after it.
+    #[pascal_function]
+    pub fn hold_during(
+        ctx: &mut CallCtx<'_>,
+        handle: PasObj<OsHandle>,
+        f: PasFn<HandleProc>,
+    ) -> Result<bool, PasError> {
+        let handle = handle.borrow()?;
+        let raw = handle.raw()?;
+        ctx.call(&f, vec![])?;
+        Ok(socket_of(raw.get()).is_ok())
+    }
+
+    /// Takes the handle that was handed over and writes `data` to it before closing it; false
+    /// when there is nothing to take.
+    #[pascal_function]
+    pub fn take_and_write(handle: PasObj<OsHandle>, data: &[u8]) -> Result<bool, PasError> {
+        let Some(owned) = handle.borrow_mut()?.take() else {
+            return Ok(false);
+        };
+        let mut writer: Box<dyn Write> = match owned {
+            // A file writes to a socket and to a pipe alike.
+            #[cfg(unix)]
+            OwnedOsHandle::Fd(fd) => Box::new(std::fs::File::from(fd)),
+            #[cfg(windows)]
+            OwnedOsHandle::Socket(socket) => {
+                let stream = std::net::TcpStream::from(socket);
+                stream.set_nonblocking(false).map_err(io_error)?;
+                Box::new(stream)
+            }
+            #[cfg(windows)]
+            OwnedOsHandle::Handle(handle) => Box::new(std::fs::File::from(handle)),
+        };
+        writer.write_all(data).map_err(io_error)?;
+        Ok(true)
+    }
+}
 
 /// An extension whose declarations break the rules of `native` (E0771–E0773).
 pub static TEST_EXT_BAD: Extension = Extension {

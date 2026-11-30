@@ -1,0 +1,28 @@
+error[E3023]: unit `system.net.HttpClient` is not supported in Puy
+  --> http_client_units.pas:8:20
+   |
+ 8 |   System.SysUtils, system.net.HttpClient, System.Net.URLClient, System.Net.HttpClientComponent;
+   |                    ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+   = fix: replace with `Puy.Net.HttpClient`
+
+error[E3023]: unit `System.Net.URLClient` is not supported in Puy
+  --> http_client_units.pas:8:43
+   |
+ 8 |   System.SysUtils, system.net.HttpClient, System.Net.URLClient, System.Net.HttpClientComponent;
+   |                                           ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+   = fix: replace with `Puy.Net.Http`
+
+error[E3023]: unit `System.Net.HttpClientComponent` is not supported in Puy
+  --> http_client_units.pas:8:65
+   |
+ 8 |   System.SysUtils, system.net.HttpClient, System.Net.URLClient, System.Net.HttpClientComponent;
+   |                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`
+   = fix: remove `System.Net.HttpClientComponent`
+
+error: aborting due to 3 errors

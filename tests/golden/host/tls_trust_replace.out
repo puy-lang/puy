@@ -1,0 +1,5 @@
+other-ca: handshake ok
+echo: UnknownIssuer
+echo: handshake ok
+echo: UnknownIssuer
+other-ca: UnknownIssuer

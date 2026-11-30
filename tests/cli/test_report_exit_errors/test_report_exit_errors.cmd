@@ -1,1 +1,1 @@
-test --seed 1 --format json
+test --seed 1 --jobs 2 --format json

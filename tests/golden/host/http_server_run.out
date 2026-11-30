@@ -1,0 +1,11 @@
+listening on 127.0.0.1:49152
+listening on [::1]:49153
+200 [] #1 /one from 127.0.0.1 to 127.0.0.1:49152
+200 [] #2 /two from 127.0.0.1 to 127.0.0.1:49152
+200 [close] #3 /three from 127.0.0.1 to 127.0.0.1:49152
+closed: 0
+200 [] #4 /six from ::1 to [::1]:49153
+Run: ECanceledError
+open connection closed: 0
+cannot connect to 127.0.0.1:49152: connection refused
+THttpServer.Run: the server has no listener; call Listen first

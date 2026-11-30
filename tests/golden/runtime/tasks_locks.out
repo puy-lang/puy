@@ -1,0 +1,22 @@
+a 1
+b 2
+a 3
+b 4
+EDeadlockError: TMutex.Acquire: the task already holds this lock
+EInvalidOperation: TMutex.Release: the task does not hold this lock
+ETimeoutError: the time limit of 20 ms was exceeded
+free again
+EDeadlockError: the task holding the lock finished without releasing it
+EDeadlockError: the task holding the lock finished without releasing it
+EDeadlockError: waiting for task 7 would never finish: the tasks wait for each other in a cycle
+no cycle any more
+reader 1 in
+main releases
+writer in
+reader 2 in
+EDeadlockError: TRwLock.AcquireRead: the task already holds this lock
+EInvalidOperation: TRwLock.ReleaseWrite: the task does not hold this lock
+EInvalidOperation: TRwLock.ReleaseRead: the task does not hold this lock
+third in
+EArgumentOutOfRangeException: TSemaphore.Create: count -1 is negative
+EDeadlockError: all tasks in the isolate are waiting for each other

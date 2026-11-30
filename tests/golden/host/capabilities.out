@@ -5,4 +5,8 @@ Random NotPermitted FALSE
 Memory NotPermitted FALSE
 FileSystem NotPermitted FALSE
 OS NotPermitted FALSE
-TRUE TRUE FALSE FALSE FALSE FALSE FALSE
+Isolates Available TRUE
+Process NotPermitted FALSE
+Network NotPermitted FALSE
+TRUE TRUE FALSE FALSE FALSE FALSE FALSE TRUE
+TRUE

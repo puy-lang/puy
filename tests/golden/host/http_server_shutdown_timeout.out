@@ -1,0 +1,19 @@
+grace: 200
+handler: ECanceledError
+Run returned
+grace elapsed: TRUE
+closed: TRUE, errors: 0
+grace: 0
+handler: ECanceledError
+Run returned
+immediate: TRUE
+closed: TRUE, errors: 0
+grace: -1
+still running: TRUE
+Run returned
+reply: 200 [close]
+closed: TRUE, errors: 0
+grace: -1
+handler: ECanceledError
+Run: ECanceledError
+closed: TRUE, errors: 0

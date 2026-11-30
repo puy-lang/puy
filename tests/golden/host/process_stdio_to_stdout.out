@@ -1,0 +1,12 @@
+TRUE
+e1
+o1
+e2
+TRUE
+e3
+o3
+0 exit code 2
+ECommandFailed []
+TRUE
+o5
+e5

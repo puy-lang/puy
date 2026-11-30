@@ -1,0 +1,26 @@
+/inside.txt -> HTTP/1.1 200 OK guide
+/manual/guide.md -> HTTP/1.1 200 OK guide
+/up/up/hello.txt -> HTTP/1.1 200 OK hello
+/out.txt -> HTTP/1.1 404 Not Found Not Found
+/out/password.txt -> HTTP/1.1 404 Not Found Not Found
+/out/ -> HTTP/1.1 404 Not Found Not Found
+/near/key.txt -> HTTP/1.1 404 Not Found Not Found
+/broken -> HTTP/1.1 404 Not Found Not Found
+/exposed/token.txt -> HTTP/1.1 404 Not Found Not Found
+/exposed.txt -> HTTP/1.1 404 Not Found Not Found
+/device.txt -> HTTP/1.1 404 Not Found Not Found
+/hello.txt -> HTTP/1.1 200 OK hello
+/inside.txt -> HTTP/1.1 200 OK guide
+/out.txt -> HTTP/1.1 404 Not Found Not Found
+/page.txt -> HTTP/1.1 200 OK page
+<li><a href="docs/">docs/</a></li>
+<li><a href="exposed/">exposed/</a></li>
+<li><a href="manual/">manual/</a></li>
+<li><a href="near/">near/</a></li>
+<li><a href="out/">out/</a></li>
+<li><a href="up/">up/</a></li>
+<li><a href="device.txt">device.txt</a></li>
+<li><a href="exposed.txt">exposed.txt</a></li>
+<li><a href="hello.txt">hello.txt</a></li>
+<li><a href="inside.txt">inside.txt</a></li>
+<li><a href="out.txt">out.txt</a></li>

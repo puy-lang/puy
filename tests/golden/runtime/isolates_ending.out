@@ -1,0 +1,2 @@
+main ends
+EInvalidOperation: cannot start an isolate while the program is ending

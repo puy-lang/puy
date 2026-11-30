@@ -1,0 +1,6 @@
+/run/puy/puy-pipe-echo-1
+FALSE -1 -1
+echo ping
+echo unix
+EInOutError ekNotFound: cannot connect to pipe 'echo-1': file not found
+/run/puy/puy-pipe-echo-1

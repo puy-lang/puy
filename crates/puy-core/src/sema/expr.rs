@@ -4410,6 +4410,168 @@ impl<'a, 's> Sema<'a, 's> {
     /// their parameter types, the arrays checked against theirs, and a key of any type (the keys of `HashLookup` are of its type,
     /// and its arrays four consecutive fields of `Self`); lower expands the call by the type of
     /// the key.
+    /// `IsolateSpawn(Entry, Limit, Trace, Name)`, `IsolateGetResult(Body, X)`,
+    /// `ChannelSend(R, Mode, Token, A)` and `ChannelTake(R, X)` (`docs/spec/bytecode.md` 2.26;
+    /// `Puy.Isolates` only): the entry is read as a value of its procedural type, `A` is a value
+    /// of any type, and the value of `IsolateGetResult` and `ChannelTake` has the type of `X`,
+    /// which only gives the type.
+    fn isolate_call(&mut self, f: Builtin, args: &[ast::Arg], span: TextRange) -> Expr {
+        let (sig, _) = builtin_signature(f);
+        let values: Vec<_> = args.iter().filter_map(|a| a.value()).collect();
+        if values.len() != sig.len() || args.len() != sig.len() {
+            for v in &values {
+                self.lower_expr(v);
+            }
+            self.error(
+                Code::E(705),
+                format!(
+                    "wrong number of arguments: expected {}, found {}",
+                    sig.len(),
+                    args.len()
+                ),
+                span,
+            );
+            return err_expr(span);
+        }
+        let mut rest = Vec::new();
+        let checks = self.checks_at(span.start());
+        let (first, second, ty) = if f == Builtin::IsolateSpawn {
+            let entry = self.lower_value(&values[0]);
+            if entry.ty.is_error() {
+                return err_expr(span);
+            }
+            if !matches!(entry.ty, Ty::Callable(_)) {
+                self.error(
+                    Code::E(702),
+                    format!(
+                        "type mismatch: expected an anonymous method type, found `{}` (argument 1, parameter `{}`)",
+                        self.tn(entry.ty),
+                        sig[0].0
+                    ),
+                    entry.span,
+                );
+                return err_expr(span);
+            }
+            let limit = self.lower_expected(&values[1], Ty::Int64);
+            if limit.ty.is_error() {
+                return err_expr(span);
+            }
+            let limit = self.coerce(limit, Ty::Int64, checks.range, Some((2, sig[1].0)));
+            let trace = self.lower_expected(&values[2], Ty::Boolean);
+            if trace.ty.is_error() {
+                return err_expr(span);
+            }
+            rest.push(self.coerce(trace, Ty::Boolean, checks.range, Some((3, sig[2].0))));
+            let name = self.lower_expected(&values[3], Ty::String);
+            if name.ty.is_error() {
+                return err_expr(span);
+            }
+            rest.push(self.coerce(name, Ty::String, checks.range, Some((4, sig[3].0))));
+            (entry, limit, Ty::Frozen)
+        } else if f == Builtin::ChannelSend {
+            let body = self.lower_expected(&values[0], Ty::Frozen);
+            if body.ty.is_error() {
+                return err_expr(span);
+            }
+            let body = self.coerce(body, Ty::Frozen, checks.range, Some((1, sig[0].0)));
+            let mode = self.lower_expected(&values[1], Ty::Integer);
+            if mode.ty.is_error() {
+                return err_expr(span);
+            }
+            let mode = self.coerce(mode, Ty::Integer, checks.range, Some((2, sig[1].0)));
+            let token = self.lower_expected(&values[2], Ty::Int64);
+            if token.ty.is_error() {
+                return err_expr(span);
+            }
+            rest.push(self.coerce(token, Ty::Int64, checks.range, Some((3, sig[2].0))));
+            let a = self.lower_value(&values[3]);
+            if a.ty.is_error() {
+                return err_expr(span);
+            }
+            rest.push(a);
+            (body, mode, Ty::Integer)
+        } else {
+            let body = self.lower_expected(&values[0], Ty::Frozen);
+            if body.ty.is_error() {
+                return err_expr(span);
+            }
+            let body = self.coerce(body, Ty::Frozen, checks.range, Some((1, sig[0].0)));
+            let x = self.lower_expr(&values[1]);
+            if x.ty.is_error() {
+                return err_expr(span);
+            }
+            let ty = x.ty;
+            (body, x, ty)
+        };
+        if first.ty.is_error() || second.ty.is_error() {
+            return err_expr(span);
+        }
+        let mut args = vec![first, second];
+        args.extend(rest);
+        Expr {
+            kind: ExprKind::Builtin { func: f, args },
+            ty,
+            value: None,
+            span,
+        }
+    }
+
+    /// `PoolSubmit(Batch, Index, Main, Runner, Fn, Items)`, `PoolTake(Which, Batch, X)` and
+    /// `PoolPut(Mode, V)` (`docs/spec/bytecode.md` 2.26; `Puy.Isolates` only): the integers
+    /// converted to their parameter types, the procedural values and the arrays read as values of
+    /// their own types, and the value of `PoolTake` of the type of `X`, which only gives the type.
+    fn pool_call(&mut self, f: Builtin, args: &[ast::Arg], span: TextRange) -> Expr {
+        let (sig, ret) = builtin_signature(f);
+        let values: Vec<_> = args.iter().filter_map(|a| a.value()).collect();
+        if values.len() != sig.len() || args.len() != sig.len() {
+            for v in &values {
+                self.lower_expr(v);
+            }
+            self.error(
+                Code::E(705),
+                format!(
+                    "wrong number of arguments: expected {}, found {}",
+                    sig.len(),
+                    args.len()
+                ),
+                span,
+            );
+            return err_expr(span);
+        }
+        let checks = self.checks_at(span.start());
+        let mut lowered = Vec::new();
+        let mut ty = ret;
+        for (i, (v, (name, pty))) in values.iter().zip(sig).enumerate() {
+            let e = if !pty.is_error() {
+                let e = self.lower_expected(v, *pty);
+                if e.ty.is_error() {
+                    return err_expr(span);
+                }
+                self.coerce(e, *pty, checks.range, Some((i + 1, name)))
+            } else if *name == "X" {
+                // A procedural value is read as a value, not called
+                let e = self.lower_value(v);
+                ty = e.ty;
+                e
+            } else {
+                self.lower_value(v)
+            };
+            if e.ty.is_error() {
+                return err_expr(span);
+            }
+            lowered.push(e);
+        }
+        Expr {
+            kind: ExprKind::Builtin {
+                func: f,
+                args: lowered,
+            },
+            ty,
+            value: None,
+            span,
+        }
+    }
+
     fn hash_table_call(&mut self, f: Builtin, args: &[ast::Arg], span: TextRange) -> Expr {
         let (sig, ret) = builtin_signature(f);
         if args.len() != sig.len() {
@@ -4469,6 +4631,8 @@ impl<'a, 's> Sema<'a, 's> {
             | Builtin::ConsoleRead
             | Builtin::ConsoleWrite
             | Builtin::ConsoleWriteError => &[(0, Some(Ty::Byte))],
+            // The task numbers (`docs/spec/bytecode.md` 2.25)
+            Builtin::WaitTokenWaitTasks | Builtin::WaitTokenSelect => &[(1, Some(Ty::Int64))],
             _ => &[],
         };
         for &(i, elem) in arrays {
@@ -4495,6 +4659,33 @@ impl<'a, 's> Sema<'a, 's> {
         }
         if f == Builtin::HashLookup {
             return self.hash_lookup(args, lowered, span);
+        }
+        if matches!(f, Builtin::FrozenFind | Builtin::FrozenLookup) {
+            // The table: a `TShared<…>`, passed as its field `FRoot` (`docs/spec/bytecode.md`
+            // 2.26)
+            let table = lowered.remove(0);
+            let owner = match table.ty {
+                Ty::Record(id)
+                    if super::transferable::known(&self.types, id)
+                        == Some(super::transferable::Known::Shared) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            };
+            let root = owner.and_then(|id| self.shared_root(id, table.clone(), table.span));
+            let Some(root) = root else {
+                self.error(
+                    Code::E(702),
+                    format!(
+                        "type mismatch: expected a `TShared<T>`, found `{}` (argument 1, parameter `Table`)",
+                        self.tn(table.ty)
+                    ),
+                    table.span,
+                );
+                return err_expr(span);
+            };
+            lowered.insert(0, root);
         }
         Expr {
             kind: ExprKind::Builtin {
@@ -4576,8 +4767,27 @@ impl<'a, 's> Sema<'a, 's> {
         }
         if matches!(
             f,
+            Builtin::IsolateSpawn
+                | Builtin::IsolateGetResult
+                | Builtin::ChannelSend
+                | Builtin::ChannelTake
+        ) {
+            return self.isolate_call(f, args, span);
+        }
+        if matches!(
+            f,
+            Builtin::PoolSubmit | Builtin::PoolTake | Builtin::PoolPut
+        ) {
+            return self.pool_call(f, args, span);
+        }
+        if matches!(
+            f,
             Builtin::HashFind
                 | Builtin::HashLookup
+                | Builtin::FrozenFind
+                | Builtin::FrozenLookup
+                | Builtin::IsFrozenKey
+                | Builtin::FullTypeName
                 | Builtin::IsPlainKey
                 | Builtin::IsPlainOrder
                 | Builtin::BytesCopy
@@ -4585,6 +4795,8 @@ impl<'a, 's> Sema<'a, 's> {
                 | Builtin::ConsoleRead
                 | Builtin::ConsoleWrite
                 | Builtin::ConsoleWriteError
+                | Builtin::WaitTokenWaitTasks
+                | Builtin::WaitTokenSelect
         ) {
             return self.hash_table_call(f, args, span);
         }
@@ -4612,6 +4824,8 @@ impl<'a, 's> Sema<'a, 's> {
             .map(|(i, a)| {
                 a.value().map(|v| match params.get(i) {
                     Some(t) if t.is_set() => self.lower_expected(&v, *t),
+                    // `TaskSpawn` takes the procedure as a value (a `TProc`)
+                    Some(t) if f == Builtin::TaskSpawn && i == 0 => self.lower_expected(&v, *t),
                     // `Assigned(F)` looks at the value (`docs/spec/objects.md` 9.5)
                     _ if f == Builtin::Assigned => self.lower_value(&v),
                     _ => self.lower_expr(&v),
@@ -4647,7 +4861,10 @@ impl<'a, 's> Sema<'a, 's> {
         }
         if matches!(
             f,
-            Builtin::IsRefCountedObject | Builtin::IsSameInstance | Builtin::ObjectClassName
+            Builtin::IsRefCountedObject
+                | Builtin::IsSameInstance
+                | Builtin::ObjectClassName
+                | Builtin::SharedCreate
         ) {
             // `docs/spec/collections.md` 12.1: values of any type; lower expands them by the type
             let expected = if f == Builtin::IsSameInstance { 2 } else { 1 };
@@ -5672,6 +5889,25 @@ impl<'a, 's> Sema<'a, 's> {
                 if bty.is_error() {
                     return None;
                 }
+                // A property of a record (`S.Value` of a `TShared<T>`) is no variable either
+                // (`docs/spec/objects.md` 2.6)
+                if let Ty::Record(id) = bty {
+                    let fname = self.text(&field).to_string();
+                    let is_property = self
+                        .types
+                        .class_properties(id)
+                        .iter()
+                        .any(|p| p.name.eq_ignore_ascii_case(&fname));
+                    let is_field = self
+                        .types
+                        .fields(bty)
+                        .iter()
+                        .any(|f| f.name.eq_ignore_ascii_case(&fname));
+                    if is_property && !is_field {
+                        self.property_place_error(usage, diag);
+                        return None;
+                    }
+                }
                 let (index, ty, name) = self.find_field(bty, &field, span)?;
                 Some((
                     Place::Field {
@@ -5720,6 +5956,8 @@ impl<'a, 's> Sema<'a, 's> {
                             self.cannot_assign(diag, "Self", None);
                             return None;
                         }
+                        // `docs/spec/isolates.md` 2.4
+                        self.isolate_write(id, diag);
                         if usage.reads() {
                             self.mark_used(id, span);
                         }
