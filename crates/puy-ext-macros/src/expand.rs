@@ -105,6 +105,8 @@ struct ItemArgs {
     name: Option<LitStr>,
     parent: Option<String>,
     cancel: Option<LitStr>,
+    /// `watch = false`: the waits of the call are left out of the warning of a long operation.
+    watch: Option<syn::LitBool>,
     getter: Option<LitStr>,
     setter: Option<LitStr>,
     unit: Option<LitStr>,
@@ -144,6 +146,10 @@ impl ItemArgs {
                     value.parse::<syn::Ident>()?.to_string()
                 };
                 args.parent = Some(parent);
+                return Ok(());
+            }
+            if key == "watch" {
+                args.watch = Some(value.parse()?);
                 return Ok(());
             }
             let s: LitStr = value.parse()?;
@@ -302,6 +308,8 @@ struct Routine {
     wrapper: syn::Ident,
     is_async: bool,
     cancel: TokenStream,
+    /// Whether the warning of a long operation watches the waits of the call.
+    watch: bool,
 }
 
 #[derive(Default)]
@@ -686,7 +694,7 @@ impl Unit {
                     return refuse_attrs(&f.attrs, "a function (only `#[pascal_function]`)");
                 };
                 refuse_attrs(&f.attrs, "a function (only `#[pascal_function]`)")?;
-                let args = ItemArgs::parse(&attr, &["cancel"])?;
+                let args = ItemArgs::parse(&attr, &["cancel", "watch"])?;
                 let doc = doc_lines(&f.attrs);
                 let decl = self.routine(&f.sig, &args, None, false, attr.span())?;
                 self.routines.push((doc, decl));
@@ -747,7 +755,7 @@ impl Unit {
             let (args, is_ctor, span) = match (ctor, func) {
                 (Some(a), None) => (ItemArgs::parse(&a, &[])?, true, a.span()),
                 (None, Some(a)) => (
-                    ItemArgs::parse(&a, &["cancel", "getter", "setter"])?,
+                    ItemArgs::parse(&a, &["cancel", "watch", "getter", "setter"])?,
                     false,
                     a.span(),
                 ),
@@ -909,6 +917,16 @@ impl Unit {
                 }
             },
         };
+        let watch = match &args.watch {
+            None => true,
+            Some(w) if !suspends => {
+                return Err(syn::Error::new(
+                    w.span(),
+                    "`watch` is declared for an `async` routine only",
+                ));
+            }
+            Some(w) => w.value,
+        };
         let output = started.clone().unwrap_or_else(|| sig.output.clone());
         let (ret, is_result) = classify_return(&output, &self.known, this_class)?;
         if is_ctor
@@ -1022,6 +1040,11 @@ impl Unit {
                     owned.push(quote!(let #a = __ctx.bytes(#i)?.into_owned();));
                     passed.push(quote!(&*#a));
                 }
+                // A `Nullable<T>` record, read through its value
+                (Ty::Nullable(_), _) => {
+                    owned.push(quote!(let #a = ::puy_ext::__private::value_arg(__ctx, #i)?;));
+                    passed.push(quote!(#a));
+                }
                 // Copied element by element, whether the routine calls back or not
                 (Ty::SliceRef(_), _) => {
                     owned.push(quote!(let #a = ::puy_ext::__private::slice_arg(__ctx, #i)?;));
@@ -1046,8 +1069,9 @@ impl Unit {
             }
             _ => quote!(),
         };
-        // A `Vec` other than `Vec<u8>` is made a value element by element
-        let convert = match (is_result, matches!(ret, Ty::Array(_))) {
+        // A `Vec` other than `Vec<u8>` is made a value element by element, and an `Option` of a
+        // value type a `Nullable<T>` record
+        let convert = match (is_result, matches!(ret, Ty::Array(_) | Ty::Nullable(_))) {
             (true, false) => quote!(::puy_ext::__private::result(__r)),
             (false, false) => quote!(::puy_ext::__private::ok(__r)),
             (true, true) => quote!(::puy_ext::__private::result_value(__r)),
@@ -1101,6 +1125,7 @@ impl Unit {
             wrapper,
             is_async: suspends,
             cancel,
+            watch,
         });
         Ok(decl)
     }
@@ -1292,7 +1317,9 @@ impl Unit {
         let unit = &args.unit;
         let functions = self.registered.iter().map(|r| {
             let (name, w, cancel) = (&r.name, &r.wrapper, &r.cancel);
-            if r.is_async {
+            if r.is_async && !r.watch {
+                quote!(::puy_ext::Function::suspendable(#name, #w, #cancel).unwatched())
+            } else if r.is_async {
                 quote!(::puy_ext::Function::suspendable(#name, #w, #cancel))
             } else {
                 quote!(::puy_ext::Function::sync(#name, #w))
@@ -1582,6 +1609,39 @@ mod tests {
             tokens.contains(
                 "Function::suspendable(\"Exists\",__puy_fn_exists,::puy_ext::CancelMode::Complete)"
             ),
+            "{tokens}"
+        );
+    }
+
+    // `watch = false` registers a suspendable routine left out of the warning of a long
+    // operation; without it, the routine is watched.
+    #[test]
+    fn unwatched_routine_is_registered_unwatched() {
+        let mut m: ItemMod = syn::parse2(quote! {
+            mod m {
+                #[pascal_function(cancel = "drop", watch = false)]
+                pub fn accept() -> impl Future<Output = Result<i32, PasError>> + 'static {
+                    async { Ok(1) }
+                }
+                #[pascal_function(cancel = "drop", watch = true)]
+                pub fn write() -> impl Future<Output = Result<i32, PasError>> + 'static {
+                    async { Ok(1) }
+                }
+            }
+        })
+        .expect("a module");
+        let (tokens, _) = expand(quote!(unit = "Demo.Net"), &mut m).expect("expands");
+        let tokens = tokens.to_string().replace(' ', "");
+        assert!(
+            tokens.contains(
+                "Function::suspendable(\"Accept\",__puy_fn_accept,::puy_ext::CancelMode::Drop).unwatched()"
+            ),
+            "{tokens}"
+        );
+        let write = "Function::suspendable(\"Write\",__puy_fn_write,::puy_ext::CancelMode::Drop)";
+        let after = tokens.split_once(write).map(|(_, rest)| rest);
+        assert!(
+            after.is_some_and(|rest| !rest.starts_with(".unwatched")),
             "{tokens}"
         );
     }
@@ -2015,6 +2075,15 @@ end.
                     }
                 ),
                 "for an `async` routine only",
+            ),
+            (
+                quote!(
+                    mod m {
+                        #[pascal_function(watch = false)]
+                        pub fn f() {}
+                    }
+                ),
+                "`watch` is declared for an `async` routine only",
             ),
             (
                 quote!(

@@ -212,6 +212,9 @@ end;
 
 procedure TTlsStream.CloseCore;
 begin
+  // A TPoll sees the stream closed even while the transport stays open (OwnsInner = False).
+  if FSession <> nil then
+    FSession.ClosePoll;
   try
     if FHandshakeComplete and not Broken and not FBusy then
       try
@@ -234,6 +237,23 @@ begin
     if FOwnsInner then
       Inner.Close;
   end;
+end;
+
+function TTlsStream.PollSourceCore: TPollSource;
+begin
+  if not (FInner is TIOStream) then
+    Exit(inherited PollSourceCore);
+  Result := FSession.PollSource(TIOStream(FInner).PollSource);
+end;
+
+function TTlsStream.PollPending(Events: TPollEvents): TPollEvents;
+begin
+  Result := inherited PollPending(Events);
+  // Decrypted plaintext is readable even when the transport has nothing to read.
+  if (TPollEvent.Read in Events) and FSession.HasPendingRead then
+    Include(Result, TPollEvent.Read);
+  if FInner is TIOStream then
+    Result := Result + TIOStream(FInner).PollPending(Events);
 end;
 
 procedure TTlsStream.CheckHandshakeComplete;

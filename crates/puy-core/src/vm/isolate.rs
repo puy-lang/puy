@@ -22,7 +22,7 @@ use super::heap::{OutOfMemory, PStr, Trace};
 use super::host::{Deliver, WAIT_IN_CALLBACK};
 use super::pool::{Job, Member, PoolLink};
 use super::report::{IsolateReport, RuntimeWarning, StackFrame, TaskReport, WarningField};
-use super::task::{HostWait, OUTSIDE, Pending, tasks_unit_function};
+use super::task::{HostWait, OUTSIDE, Pending, WakeQueue, tasks_unit_function};
 use super::transfer::{self, ISOLATE_BOUNDARY, PackError, Packet};
 use super::{
     ExitKind, Isolate, IsolateConfig, IsolateError, Phase, RtError, Slot, Step, VerifiedModule,
@@ -58,6 +58,8 @@ struct BodyState {
     wakers: Vec<Waker>,
     /// Wakes the isolate itself (set on its thread once it is made).
     own: Option<Waker>,
+    /// The queue of its wakes, which tells whether it waits (set with `own`).
+    wakes: Option<Arc<WakeQueue>>,
     /// Its tasks as it last wrote them after it was canceled (`docs/spec/isolates.md` 13.6).
     report: Option<Vec<TaskReport>>,
 }
@@ -156,6 +158,12 @@ impl IsolateBody {
         if let Some(w) = own {
             w.wake();
         }
+    }
+
+    /// Whether the isolate runs (`docs/spec/isolates.md` 13.6): it is not made yet, or it has
+    /// a task it can run (it did not wait since it was last woken).
+    fn runs(&self) -> bool {
+        self.lock().wakes.as_ref().is_none_or(|w| !w.is_stopped())
     }
 
     /// Places the result and wakes those waiting for it.
@@ -366,6 +374,14 @@ impl Program {
 
     fn is_empty(&self) -> bool {
         self.lock().live.is_empty()
+    }
+
+    /// Whether an isolate alive other than `except` runs ([`IsolateBody::runs`]).
+    fn runs_other(&self, except: Option<&IsolateBody>) -> bool {
+        let live = self.lock().live.clone();
+        live.iter()
+            .filter(|b| except.is_none_or(|e| !std::ptr::eq(&***b, e)))
+            .any(|b| b.runs())
     }
 
     /// The program is ending (`docs/spec/isolates.md` 13.1): whether isolates are still alive.
@@ -629,7 +645,11 @@ impl Isolate {
         iso.link.name = name;
         iso.link.program = Arc::clone(&program);
         iso.link.pool.member = pool.clone();
-        body.lock().own = Some(iso.sched.waker(OUTSIDE));
+        {
+            let mut st = body.lock();
+            st.own = Some(iso.sched.waker(OUTSIDE));
+            st.wakes = Some(iso.wake_queue());
+        }
         let entry = match transfer::unpack(&mut iso.heap, entry) {
             Ok(Ok(v)) => v,
             Ok(Err(_)) => {
@@ -1490,6 +1510,16 @@ impl Isolate {
         self.link.draining = Some(kind.clone());
         self.start_grace();
         true
+    }
+
+    /// Whether another isolate of the program runs: one alive that is not made yet, or that has
+    /// a task it can run (it did not wait since it was last woken). An isolate whose tasks all
+    /// wait (for the host, a channel, a future, a timer) does not. A runtime whose clock moves
+    /// only when nothing runs (a stopped clock of tests) does not move it while this holds
+    /// (`docs/spec/isolates.md` 13.6).
+    pub fn isolates_running(&self) -> bool {
+        let own = self.link.child.as_ref().map(|c| &*c.body);
+        self.link.program.runs_other(own)
     }
 
     /// Past the grace period in the root: the isolates still alive, abandoned

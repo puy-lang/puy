@@ -910,6 +910,13 @@ pub enum ExprKind {
     Const {
         explicit: bool,
     },
+    /// A read of a `resourcestring` (`docs/spec/semantics.md` 3.6): the text of the current
+    /// language, looked up at run time (`ResStr`; `docs/spec/bytecode.md` 2.1). `name` is the
+    /// full name (`Unit.SName`) and `text` the original; the expression has no constant value.
+    ResStr {
+        name: String,
+        text: Vec<u16>,
+    },
     Var(VarId),
     Global(GlobalId),
     /// Left-folded sequence: `first op1 rhs1 op2 rhs2 …`.

@@ -817,7 +817,7 @@ impl Sema<'_, '_> {
             }
             if e.value.is_none() && !matches!(e.kind, ExprKind::ClassRefValue(_)) {
                 ok = false;
-                self.error(Code::E(713), "constant expression required", e.span);
+                self.const_required(Some(&e), e.span);
                 continue;
             }
             out.push(e);

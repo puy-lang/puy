@@ -280,6 +280,7 @@ fn operand_use(inst: &Inst) -> Option<Use> {
         | op::STR_LEN
         | op::ARR_LEN
         | op::LOAD_CONST
+        | op::RES_STR
         | op::LOAD_GLOBAL_REF
         | op::ASSIGN_REF
         | op::ASSIGN_OBJ

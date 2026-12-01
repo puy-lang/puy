@@ -243,5 +243,6 @@ fn operand(o: &Operand, types: &TypeTable) -> String {
         Operand::Ext(x) => format!("x{x}"),
         Operand::Virtual { index, name } => format!("{name}[{index}]"),
         Operand::Intf { method, name, .. } => format!("{name}[{method}]"),
+        Operand::ResStr { name, text } => format!("{name} {}", debug_units(text)),
     }
 }

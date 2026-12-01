@@ -318,9 +318,13 @@ fn test_process(
 }
 
 /// The isolates a case starts (`docs/spec/isolates.md` 12.8), with the case's console,
-/// environment, random source, process control and network. They run on their own threads
-/// natively, or in turns on the thread of the case on wasm32 (16).
-fn isolates(cfg: &CaseConfig, console: &CaptureConsole) -> Option<Arc<dyn puy_host::IsolateHost>> {
+/// environment, random source, process control and network. Examples also get a real clock.
+/// They run on their own threads natively, or in turns on the thread of the case on wasm32 (16).
+fn isolates(
+    cfg: &CaseConfig,
+    console: &CaptureConsole,
+    real_clock: bool,
+) -> Option<Arc<dyn puy_host::IsolateHost>> {
     let console = (!cfg.no_console).then(|| console.clone());
     let env = !cfg.no_env;
     let random = cfg.random;
@@ -334,6 +338,11 @@ fn isolates(cfg: &CaseConfig, console: &CaptureConsole) -> Option<Arc<dyn puy_ho
                 .clone()
                 .map(|c| Box::new(c) as Box<dyn puy_host::Console>),
             env: env.then(|| Box::new(FixedEnv(test_env(&cfg))) as Box<dyn puy_host::Env>),
+            clock: if real_clock {
+                puy_runtime_native::host_set(None).clock
+            } else {
+                None
+            },
             random: random.map(|seed| {
                 Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>
             }),
@@ -755,12 +764,13 @@ fn execute(
     let reactor = puy_runtime_native::Reactor::new().expect("native reactor");
     let loopback = Rc::default();
     let inline = InlineHint::default();
+    let is_example = case.group == "examples";
     let host = HostSet {
         fs: cfg.test_fs.then(|| mem.fs()),
         // Native I/O can finish before a deadline, so child tests without a fixed clock
         // must wait on real time just as the TLS tests do. Examples carry no settings but may
         // sleep and wait with deadlines, as under `puy run` (`docs/design/testing.md` 3.11).
-        clock: if cfg.tls || (cfg.test_child && time.is_none()) || case.group == "examples" {
+        clock: if cfg.tls || (cfg.test_child && time.is_none()) || is_example {
             puy_runtime_native::host_set(None).clock
         } else {
             time.as_ref().map(|time| {
@@ -793,7 +803,7 @@ fn execute(
         } else {
             Some(Box::new(FixedEnv(test_env(cfg))))
         },
-        isolates: isolates(cfg, &console),
+        isolates: isolates(cfg, &console, is_example),
         ..HostSet::empty()
     };
     let config = IsolateConfig {
@@ -829,9 +839,12 @@ fn execute(
         match iso.run(10_000) {
             RunOutcome::Finished(st) => break st,
             RunOutcome::BudgetExhausted => continue,
-            // A timer on the real clock: the fixed clock moves on to it instead of waiting
+            // A timer on the real clock: the fixed clock moves on to it instead of waiting, once
+            // no other isolate runs (`docs/spec/isolates.md` 13.6)
             RunOutcome::Waiting => {
-                if let (Some(at), Some(time)) = (iso.next_timer(), &time) {
+                if let (Some(at), Some(time)) = (iso.next_timer(), &time)
+                    && !iso.isolates_running()
+                {
                     time.reach(at);
                     continue;
                 }

@@ -1,13 +1,16 @@
 program DumpResourceString
 .global g0 S: string
 .routine <main>
-  assign @16 R+
+  assign @20 R+
     global g0 S
-    const string ":"
-  writeln @17
+    resstr DumpResourceString.SColon ":"
+  writeln @21
     arg
-      const string "Error: failed"
+      resstr DumpResourceString.SFailed "Error: failed"
     arg
       global g0 S: string
     arg
-      const Integer 1
+      builtin Length Integer
+        resstr DumpResourceString.SColon ":"
+    arg
+      resstr DumpResourceString.SEmpty ""

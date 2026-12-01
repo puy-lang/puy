@@ -58,6 +58,22 @@ pub(super) fn explicit_const(value: Const, ty: Ty, span: TextRange) -> Expr {
     }
 }
 
+/// A read of the `resourcestring` `name` whose original text is `value` (`docs/spec/semantics.md`
+/// 3.6): a `string` without a constant value, so that no constant expression takes it.
+fn res_str_expr(name: String, value: Const, span: TextRange) -> Expr {
+    let text = match value {
+        Const::Str(units) => units,
+        Const::Char(c) => vec![c],
+        v => unreachable!("a `resourcestring` is a string, not {v:?}"),
+    };
+    Expr {
+        kind: ExprKind::ResStr { name, text },
+        ty: Ty::String,
+        value: None,
+        span,
+    }
+}
+
 /// Whether an operand keeps a folded integer constant in its type: an `Int64` / `UInt64`
 /// constant that keeps its own type (`Int64(1) + 1` is `Int64`; `docs/spec/semantics.md` 3.6).
 fn keeps_wide_int_type(e: &Expr) -> bool {
@@ -464,6 +480,8 @@ impl<'a, 's> Sema<'a, 's> {
             } => {
                 if ty.is_error() {
                     err_expr(span)
+                } else if let Some(name) = decl.and_then(|d| self.res_strings.get(&d)) {
+                    res_str_expr(name.clone(), value, span)
                 } else if self.is_explicit_const(decl) {
                     explicit_const(value, ty, span)
                 } else {

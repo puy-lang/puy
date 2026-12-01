@@ -1,0 +1,28 @@
+short reads: é😀 @1:2:1/0
+short reads: true @2:1:9/1
+short reads: end @2:6:14
+stream remains open: TRUE
+chunk: 0 TRUE 4096
+remaining: TRUE FALSE 5002
+exact limit: é😀 @1:1:0
+exact limit: end @1:6:5
+next byte: EJSONParseException: input exceeds the maximum of 7 bytes at line 1, column 5 @4
+middle of scalar: EJSONParseException: input exceeds the maximum of 5 bytes at line 1, column 3 @2
+limit includes BOM: EJSONParseException: input exceeds the maximum of 3 bytes at line 1, column 1 @0
+bad lead: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 2 (path /0) @1/0
+bad continuation: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 2 @1
+overlong: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 2 @1
+surrogate: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 2 @1
+out of range: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 2 @1
+truncated: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 2 @1
+decoded offset: 😀 @1:2:1/0
+decoded offset: EJSONParseException: invalid UTF-8 byte sequence at line 1, column 7 (path /1) @6/1
+string ignores limit: é @1:1:0
+string ignores limit: end @1:4:3
+text reader replaces invalid UTF-8: � @1:1:0
+text reader replaces invalid UTF-8: end @1:4:3
+text reader remains open: TRUE -1
+text reader BOM: 1 @1:2:1/0
+text reader BOM: end @1:4:3
+the stream of a TJsonTextReader is nil
+the text reader of a TJsonTextReader is nil

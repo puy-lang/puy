@@ -241,7 +241,7 @@ impl<'a, 's> Sema<'a, 's> {
                 None
             }
             _ => {
-                self.error(Code::E(713), "constant expression required", x.span);
+                self.const_required(Some(&x), x.span);
                 None
             }
         }

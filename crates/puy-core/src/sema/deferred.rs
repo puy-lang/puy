@@ -189,6 +189,7 @@ impl<'a, 's> Sema<'a, 's> {
             instances: std::mem::take(&mut state.instances),
             typed_consts: std::mem::take(&mut state.typed_consts),
             explicit_consts: std::mem::take(&mut state.explicit_consts),
+            res_strings: std::mem::take(&mut state.res_strings),
             key_param: state.key_param,
             system_helpers: state.system_helpers.clone(),
             wanted_helpers: Vec::new(),

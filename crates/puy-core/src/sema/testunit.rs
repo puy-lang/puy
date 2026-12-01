@@ -460,7 +460,7 @@ impl Sema<'_, '_> {
                     Some(Const::Char(c)) => Some(String::from_utf16_lossy(&[c])),
                     _ if e.ty.is_error() => None,
                     _ => {
-                        self.error(Code::E(713), "constant expression required", range);
+                        self.const_required(Some(&e), range);
                         None
                     }
                 }
@@ -745,7 +745,11 @@ impl Sema<'_, '_> {
                     || a.syntax().text_range(),
                     |v| ast::trimmed_range(v.syntax()),
                 );
-                self.error(Code::E(713), "constant expression required", r);
+                let e = match v {
+                    CallArg::Value(e) => Some(e),
+                    _ => None,
+                };
+                self.const_required(e, r);
                 ok = false;
             }
         }

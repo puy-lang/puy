@@ -90,6 +90,12 @@ jobs:
     with: {crate: puy-tls-roots}
     secrets: inherit
 
+  puy-po:
+    needs: [version]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-po}
+    secrets: inherit
+
   puy-runtime-native:
     needs: [puy-core, puy-host, puy-stdlib-ext, puy-tls-roots]
     uses: ./.github/workflows/publish-crate.yml

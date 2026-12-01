@@ -1,0 +1,191 @@
+arguments:
+  Integer -> 42
+  Int64 -> -9007199254740993
+  UInt64 -> 9223372036854775807
+  EDbError: the UInt64 value 18446744073709551615 does not fit in a database integer
+  Double -> 1.5
+  EDbError: NaN cannot be stored in a database
+  Currency -> '12.5'
+  Currency 100 -> '100'
+  Boolean -> 1
+  Char -> 'x'
+  string -> 'it's'
+  UTF8String -> 'ü'
+  enumeration -> 'Green'
+  Ord -> 1
+  TDateTime -> 46327.50283707176
+  FromDateTime -> '2026-11-01 12:04:05.123'
+  FromDateTime 0 ms -> '2026-11-01 00:00:00'
+  TInstant -> '2025-11-01T03:04:05.123Z'
+  TBytes -> x'01ab'
+  nil -> NULL
+  TDbValue.Null -> NULL
+  EDbError: a value of type `TPoint` cannot be given to a database
+  EDbError: the date and time -700000 is outside the years 1 to 9999
+reading:
+NULL:
+  EDbError: cannot read NULL as `Int64`
+  EDbError: cannot read NULL as `Double`
+  EDbError: cannot read NULL as `string`
+  EDbError: cannot read NULL as `TBytes`
+  EDbError: cannot read NULL as `Boolean`
+  EDbError: cannot read NULL as `Currency`
+  EDbError: cannot read NULL as `TDateTime`
+  EDbError: cannot read NULL as `TInstant`
+1:
+  Int64 1
+  Double 1
+  EDbError: cannot read the integer 1 as `string`
+  EDbError: cannot read the integer 1 as `TBytes`
+  Boolean TRUE
+  Currency 1
+  EDbError: cannot read the integer 1 as `TDateTime`
+  EDbError: cannot read the integer 1 as `TInstant`
+922337203685478:
+  Int64 922337203685478
+  Double 922337203685478
+  EDbError: cannot read the integer 922337203685478 as `string`
+  EDbError: cannot read the integer 922337203685478 as `TBytes`
+  EDbError: cannot read the integer 922337203685478 as `Boolean`
+  EDbError: cannot read the integer 922337203685478 as `Currency`
+  EDbError: cannot read the integer 922337203685478 as `TDateTime`
+  EDbError: cannot read the integer 922337203685478 as `TInstant`
+2.5:
+  EDbError: cannot read the real 2.5 as `Int64`
+  Double 2.5
+  EDbError: cannot read the real 2.5 as `string`
+  EDbError: cannot read the real 2.5 as `TBytes`
+  EDbError: cannot read the real 2.5 as `Boolean`
+  EDbError: cannot read the real 2.5 as `Currency`
+  EDbError: cannot read the real 2.5 as `TDateTime`
+  EDbError: cannot read the real 2.5 as `TInstant`
+'héllo':
+  EDbError: cannot read the text 'héllo' as `Int64`
+  EDbError: cannot read the text 'héllo' as `Double`
+  string héllo
+  TBytes x'68c3a96c6c6f'
+  EDbError: cannot read the text 'héllo' as `Boolean`
+  EDbError: cannot read the text 'héllo' as `Currency`
+  EDbError: cannot read the text 'héllo' as `TDateTime`
+  EDbError: cannot read the text 'héllo' as `TInstant`
+'-922337203685477.5808':
+  EDbError: cannot read the text '-922337203685477.5808' as `Int64`
+  EDbError: cannot read the text '-922337203685477.5808' as `Double`
+  string -922337203685477.5808
+  TBytes x'2d3932323333373230333638353437372e35383038'
+  EDbError: cannot read the text '-922337203685477.5808' as `Boolean`
+  Currency -922337203685477.5808
+  EDbError: cannot read the text '-922337203685477.5808' as `TDateTime`
+  EDbError: cannot read the text '-922337203685477.5808' as `TInstant`
+'1.23456':
+  EDbError: cannot read the text '1.23456' as `Int64`
+  EDbError: cannot read the text '1.23456' as `Double`
+  string 1.23456
+  TBytes x'312e3233343536'
+  EDbError: cannot read the text '1.23456' as `Boolean`
+  EDbError: cannot read the text '1.23456' as `Currency`
+  EDbError: cannot read the text '1.23456' as `TDateTime`
+  EDbError: cannot read the text '1.23456' as `TInstant`
+'2026-11-01 12:04:05.123':
+  EDbError: cannot read the text '2026-11-01 12:04:05.123' as `Int64`
+  EDbError: cannot read the text '2026-11-01 12:04:05.123' as `Double`
+  string 2026-11-01 12:04:05.123
+  TBytes x'323032362d31312d30312031323a30343a30352e313233'
+  EDbError: cannot read the text '2026-11-01 12:04:05.123' as `Boolean`
+  EDbError: cannot read the text '2026-11-01 12:04:05.123' as `Currency`
+  TDateTime 2026-11-01 12:04:05.123
+  EDbError: cannot read the text '2026-11-01 12:04:05.123' as `TInstant`
+'2026-11-01T12:04:05':
+  EDbError: cannot read the text '2026-11-01T12:04:05' as `Int64`
+  EDbError: cannot read the text '2026-11-01T12:04:05' as `Double`
+  string 2026-11-01T12:04:05
+  TBytes x'323032362d31312d30315431323a30343a3035'
+  EDbError: cannot read the text '2026-11-01T12:04:05' as `Boolean`
+  EDbError: cannot read the text '2026-11-01T12:04:05' as `Currency`
+  TDateTime 2026-11-01 12:04:05.000
+  EDbError: cannot read the text '2026-11-01T12:04:05' as `TInstant`
+'2026-11-01T12:04:05+09:00':
+  EDbError: cannot read the text '2026-11-01T12:04:05+09:00' as `Int64`
+  EDbError: cannot read the text '2026-11-01T12:04:05+09:00' as `Double`
+  string 2026-11-01T12:04:05+09:00
+  TBytes x'323032362d31312d30315431323a30343a30352b30393a3030'
+  EDbError: cannot read the text '2026-11-01T12:04:05+09:00' as `Boolean`
+  EDbError: cannot read the text '2026-11-01T12:04:05+09:00' as `Currency`
+  EDbError: cannot read the text '2026-11-01T12:04:05+09:00' as `TDateTime`
+  TInstant 2026-11-01T03:04:05Z
+x'00ff':
+  EDbError: cannot read a blob of 2 bytes as `Int64`
+  EDbError: cannot read a blob of 2 bytes as `Double`
+  EDbError: cannot read a blob of 2 bytes as `string`
+  TBytes x'00ff'
+  EDbError: cannot read a blob of 2 bytes as `Boolean`
+  EDbError: cannot read a blob of 2 bytes as `Currency`
+  EDbError: cannot read a blob of 2 bytes as `TDateTime`
+  EDbError: cannot read a blob of 2 bytes as `TInstant`
+  EDbError: cannot read the text 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…' as `Int64`
+open by name:
+  EDbError: no database driver named 'fake' is registered
+  EDbError: a database driver named 'FAKE' is already registered
+  opened
+  "my ""table"""
+exec:
+  [driver] connect
+  [driver] prepare 'insert into t values (?, ?, ?, ?)'
+  [driver] bind 1 1
+  [driver] bind 2 'Alice'
+  [driver] bind 3 1.5
+  [driver] bind 4 NULL
+  [driver] execute
+  rows affected 1, last insert id 1
+  [driver] prepare 'insert into t values (:id, :name, :score, :note)'
+  [driver] bind id 2
+  [driver] bind name 'Bob'
+  [driver] bind score 3
+  [driver] bind note 'late'
+  [driver] execute
+  rows affected 1, last insert id 2
+  [driver] prepare 'insert into t values (?, ?)'
+  EDbError: the statement has 2 placeholders, but 1 argument was given
+  [driver] prepare 'insert into t values (?)'
+  EDbError: the statement has 1 placeholder, but 2 arguments were given
+  EDbError: argument 2: a value of type `TPoint` cannot be given to a database
+query:
+  [driver] prepare 'select id, Name, score, note from t'
+  [driver] query
+  columns 4: id Name score note; index of NAME 1, of nothing -1
+  EDbError: there is no current row
+  1 Alice 1.5 null: TRUE NULL
+  EDbError: column 'note': cannot read NULL as `string`
+  EDbError: column 'id': cannot read the integer 1 as `string`
+  2 Bob 3 null: FALSE 'late'
+  late
+  EDbError: column 'id': cannot read the integer 2 as `string`
+  [driver] close rows
+  EDbError: there is no current row
+  EDbError: no column named 'nothing'
+  EDbError: column index 4 is out of range (the rows have 4 columns)
+  next after the end: FALSE
+the driver raises:
+  [driver] prepare 'select id, Name from t where failnext'
+  [driver] query
+  EDbConnectionError: the connection was lost while reading
+  EDbError: there is no current row
+  [driver] connect
+  [driver] prepare 'select id, bad from t'
+  [driver] query
+  [driver] close rows
+  [driver] reset 'select id, bad from t'
+  EDbError: the driver cannot name a column
+close:
+  [driver] close statement 'select id, bad from t'
+  [driver] close connection
+  EDbError: the database is closed
+  found after unregister: FALSE
+  [driver] close rows
+  [driver] close statement 'insert into t values (?, ?, ?, ?)'
+  [driver] close statement 'insert into t values (:id, :name, :score, :note)'
+  [driver] close statement 'insert into t values (?, ?)'
+  [driver] close statement 'insert into t values (?)'
+  [driver] close statement 'select id, Name, score, note from t'
+  [driver] close statement 'select id, Name from t where failnext'
+  [driver] close connection

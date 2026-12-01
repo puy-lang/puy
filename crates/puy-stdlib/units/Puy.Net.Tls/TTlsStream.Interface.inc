@@ -44,12 +44,14 @@ type
     function ReadCore(var Buffer: TBytes; Offset, Count: Integer): Integer; override;
     function WriteCore(const Buffer: TBytes; Offset, Count: Integer): Integer; override;
     procedure CloseCore; override;
+    function PollSourceCore: TPollSource; override;
   public
     constructor Create(const Inner: TStream; const Options: TTlsClientOptions;
       OwnsInner: Boolean = True);
     constructor CreateServer(const Inner: TStream; const Options: TTlsServerOptions;
       OwnsInner: Boolean = True);
     procedure Handshake;
+    function PollPending(Events: TPollEvents): TPollEvents; override;
     class function Connect(const Host: string; Port: Word; Timeout: Integer = -1): TTlsStream;
       overload; static;
     class function Connect(const Host: string; Port: Word; const Options: TTlsClientOptions;

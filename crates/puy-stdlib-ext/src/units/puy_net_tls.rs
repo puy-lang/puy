@@ -10,6 +10,9 @@ pub mod native {
 
     use puy_ext::prelude::*;
 
+    #[pascal_class(name = "TPollSource", unit = "Puy.IO.Native")]
+    pub type PollSource = crate::puy_io::native::PollSource;
+
     #[pascal_record(name = "TNativeTlsFailure")]
     #[derive(Default)]
     pub struct Failure {
@@ -209,6 +212,38 @@ pub mod native {
         pub fn send_close_notify(&mut self) -> Result<(), PasError> {
             #[cfg(feature = "tls")]
             return self.inner.send_close_notify();
+            #[cfg(not(feature = "tls"))]
+            unavailable()
+        }
+
+        /// Whether the next read returns without reading the transport: decrypted plaintext is
+        /// waiting, or the peer sent close_notify.
+        #[pascal_function]
+        pub fn has_pending_read(&self) -> Result<bool, PasError> {
+            #[cfg(feature = "tls")]
+            return self.inner.has_pending_read();
+            #[cfg(not(feature = "tls"))]
+            unavailable()
+        }
+
+        /// The poll source of the transport's `inner`, closed once the TLS stream closes
+        /// (`docs/spec/stdlib/Puy.Net.Tls/README.md`).
+        #[pascal_function]
+        pub fn poll_source(&self, inner: PasObj<PollSource>) -> Result<PollSource, PasError> {
+            #[cfg(feature = "tls")]
+            return Ok(self.inner.poll_source(&*inner.borrow()?));
+            #[cfg(not(feature = "tls"))]
+            unavailable()
+        }
+
+        /// Marks the poll sources of this session closed and wakes the waits on them.
+        #[pascal_function]
+        pub fn close_poll(&self) -> Result<(), PasError> {
+            #[cfg(feature = "tls")]
+            return {
+                self.inner.close_poll();
+                Ok(())
+            };
             #[cfg(not(feature = "tls"))]
             unavailable()
         }

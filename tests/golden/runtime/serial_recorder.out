@@ -1,0 +1,39 @@
+BeginObject TUser
+WriteName Id
+WriteInt64 -1
+WriteName Name
+WriteString a\\b\n\u000d\u0009\u0000\u001f é😀
+WriteName Empty
+WriteString
+WriteName Pair
+BeginObject TPair<string,Integer>
+WriteName
+WriteNull
+EndObject
+WriteName Tags
+BeginArray -1
+WriteUInt64 18446744073709551615
+WriteDouble 0.1
+WriteDouble 1E21
+WriteDouble NAN
+WriteSingle 0.1
+WriteCurrency 1.5
+WriteCurrency -0.0001
+WriteBoolean True
+WriteBoolean False
+WriteBytes 000a1bff
+WriteBytes
+WriteDateTime 2026-11-01T12:04:05.123
+WriteInstant 2025-11-01T03:04:05.120Z
+WriteEnum Green 1
+WriteNumber 1E+400
+EndArray
+EndObject
+0 []
+/0: maximum nesting depth of 1 exceeded
+/1: -700000 is out of range for `TDateTime`
+BeginArray 2
+WriteInt64 1
+EndArray
+1 1
+[]

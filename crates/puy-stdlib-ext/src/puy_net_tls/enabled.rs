@@ -1,12 +1,14 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, ErrorKind, Read, Write};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::task::{Context, Poll, Waker};
 
 use puy_ext::{
-    CallCtx, ClientVerification, ExtWarning, HostErrorKind, PasError, PasObj, ServerVerification, TlsFailure, TlsHost,
-    TlsTrustReplace, TlsTrustSettings, TlsVerifyError,
+    CallCtx, ClientVerification, ExtWarning, HostErrorKind, PasError, PasObj, PollHandle,
+    PollSource as HostPollSource, Readiness, ServerVerification, TlsFailure, TlsHost, TlsTrustReplace,
+    TlsTrustSettings, TlsVerifyError,
 };
 use puy_tls_roots::blocklist::parse_fingerprint;
 use puy_tls_roots::pem;
@@ -24,7 +26,7 @@ use rustls::{
     ServerConnection, SignatureScheme, SupportedProtocolVersion, client::Resumption, version,
 };
 
-use super::native::{Failure, TrustData};
+use super::native::{Failure, PollSource, TrustData};
 
 struct Verifier {
     host: Option<Weak<dyn TlsHost>>,
@@ -48,10 +50,18 @@ fn versions(tls13_only: bool) -> &'static [&'static SupportedProtocolVersion] {
     if tls13_only { &TLS13_ONLY } else { rustls::DEFAULT_VERSIONS }
 }
 
+/// The most bytes the encoded ALPN list may take: a length byte plus the UTF-8 text per name.
+const ALPN_LIST_LIMIT: usize = 4096;
+
 fn check_alpn(alpn: &[String], options: &str) -> Result<(), PasError> {
     if alpn.iter().any(|p| p.is_empty() || p.len() > 255) {
         return Err(PasError::argument(format!(
             "{options}.Alpn: a protocol name must be 1 to 255 bytes"
+        )));
+    }
+    if alpn.iter().map(|p| 1 + p.len()).sum::<usize>() > ALPN_LIST_LIMIT {
+        return Err(PasError::argument(format!(
+            "{options}.Alpn: the protocol names must be at most {ALPN_LIST_LIMIT} bytes in all"
         )));
     }
     Ok(())
@@ -482,6 +492,77 @@ struct Connection {
 
 pub(super) struct Session {
     connection: Rc<RefCell<Option<Connection>>>,
+    /// Closes the poll sources of the stream when the TLS side closes, even if the transport
+    /// stays open.
+    poll_gate: Rc<PollGate>,
+}
+
+/// Whether a TLS stream is closed, as its poll sources see it, and the waits to wake when
+/// it closes.
+#[derive(Default)]
+struct PollGate {
+    closed: Cell<bool>,
+    wakers: RefCell<Vec<Waker>>,
+}
+
+impl PollGate {
+    fn close(&self) {
+        self.closed.set(true);
+        for waker in self.wakers.take() {
+            waker.wake();
+        }
+    }
+
+    /// Keeps the waker of `cx` until the stream closes (one per task).
+    fn keep(&self, cx: &Context<'_>) {
+        let mut wakers = self.wakers.borrow_mut();
+        if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
+            wakers.push(cx.waker().clone());
+        }
+    }
+}
+
+/// The poll source of the transport under a TLS stream, closed once the stream closes: a
+/// `TPoll` then returns it with all its events and drops it, as for any closed handle.
+/// A wait learns of the TLS side closing through `poll_closed` (and takes its waker back with
+/// `forget_closed`); `poll_ready` keeps no waker on the gate, so ended waits leave nothing.
+struct GatedPollSource {
+    inner: Rc<dyn HostPollSource>,
+    gate: Rc<PollGate>,
+}
+
+impl HostPollSource for GatedPollSource {
+    fn is_closed(&self) -> bool {
+        self.gate.closed.get() || self.inner.is_closed()
+    }
+
+    fn poll_ready(&self, cx: &mut Context<'_>, wanted: Readiness) -> Poll<Readiness> {
+        if self.gate.closed.get() {
+            return Poll::Ready(wanted);
+        }
+        // The wait learns of the TLS side closing through poll_closed, which it takes back.
+        self.inner.poll_ready(cx, wanted)
+    }
+
+    fn poll_handle(&self) -> Option<PollHandle> {
+        if self.gate.closed.get() { None } else { self.inner.poll_handle() }
+    }
+
+    fn poll_closed(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.gate.closed.get() {
+            return Poll::Ready(());
+        }
+        let closed = self.inner.poll_closed(cx);
+        if closed.is_pending() {
+            self.gate.keep(cx);
+        }
+        closed
+    }
+
+    fn forget_closed(&self, waker: &Waker) {
+        self.gate.wakers.borrow_mut().retain(|kept| !kept.will_wake(waker));
+        self.inner.forget_closed(waker);
+    }
 }
 
 const BROKEN: &str = "the stream is broken: an operation on it was abandoned";
@@ -578,6 +659,7 @@ impl Session {
                 peer_closed: false,
                 peer_name: peer_name.into(),
             }))),
+            poll_gate: Rc::default(),
         }
     }
 
@@ -660,6 +742,31 @@ impl Session {
 
     pub(super) fn handshaking(&self) -> Result<bool, PasError> {
         self.with(|c| Ok(c.tls.is_handshaking()))
+    }
+
+    pub(super) fn has_pending_read(&self) -> Result<bool, PasError> {
+        // A handshake running on the worker pool has no plaintext yet.
+        let mut connection = self.connection.borrow_mut();
+        let Some(c) = connection.as_mut() else {
+            return Ok(false);
+        };
+        match c.tls.reader().fill_buf() {
+            // Plaintext, or an empty buffer at the peer's close_notify.
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(false),
+            // rustls never sees the transport's EOF (Pascal reports Truncated itself), so this
+            // is another failure: the next read reports it without waiting.
+            Err(_) => Ok(true),
+        }
+    }
+
+    pub(super) fn poll_source(&self, inner: &PollSource) -> PollSource {
+        let gate = Rc::clone(&self.poll_gate);
+        inner.wrap(|inner| Rc::new(GatedPollSource { inner, gate }))
+    }
+
+    pub(super) fn close_poll(&self) {
+        self.poll_gate.close();
     }
 
     pub(super) fn peer_closed(&self) -> Result<bool, PasError> {
@@ -917,5 +1024,51 @@ mod tests {
         let third = trust.layered(&replaced);
         assert!(!Arc::ptr_eq(&second, &third));
         assert_eq!(third.excluded_public_keys, vec![[0x11; 32]]);
+    }
+
+    /// A transport that never becomes ready or closes.
+    struct Idle;
+
+    impl HostPollSource for Idle {
+        fn is_closed(&self) -> bool {
+            false
+        }
+
+        fn poll_ready(&self, _: &mut Context<'_>, _: Readiness) -> Poll<Readiness> {
+            Poll::Pending
+        }
+    }
+
+    struct CountWake(std::sync::atomic::AtomicUsize);
+
+    impl std::task::Wake for CountWake {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn gated_poll_source_keeps_no_waker_after_a_wait() {
+        // Waits that end by a deadline (each in a task of its own) must not pile up wakers on
+        // the gate of a long-lived TLS stream; only a wait's poll_closed keeps one, until it ends.
+        let gate = Rc::new(PollGate::default());
+        let source = GatedPollSource { inner: Rc::new(Idle), gate: Rc::clone(&gate) };
+        for idx in 0..3 {
+            let counter = Arc::new(CountWake(Default::default()));
+            let waker = Waker::from(Arc::clone(&counter));
+            let mut cx = Context::from_waker(&waker);
+            assert!(source.poll_ready(&mut cx, Readiness { read: true, write: false }).is_pending());
+            assert_eq!(gate.wakers.borrow().len(), 0, "{idx}");
+            assert!(source.poll_closed(&mut cx).is_pending());
+            assert_eq!(gate.wakers.borrow().len(), 1, "{idx}");
+            source.forget_closed(&waker);
+            assert_eq!(gate.wakers.borrow().len(), 0, "{idx}");
+        }
+        let counter = Arc::new(CountWake(Default::default()));
+        let waker = Waker::from(Arc::clone(&counter));
+        assert!(source.poll_closed(&mut Context::from_waker(&waker)).is_pending());
+        gate.close();
+        assert_eq!(counter.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(source.is_closed());
     }
 }

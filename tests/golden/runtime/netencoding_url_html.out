@@ -1,0 +1,19 @@
+TRUE TRUE
+AZaz09-._~
+caf%C3%A9%20%2B%2F%3F%23%26%3D~
+caf%C3%A9+%2B%2F%3F%23%26%3D~
+café++
+café +
+TRUE
+255
+EEncodingError: url: invalid percent escape at position 2
+EEncodingError: url: invalid percent escape at position 1
+EEncodingError: url: invalid percent escape at position 1
+EEncodingError: url: invalid percent escape at position 3
+café &lt;&gt;&amp;&quot;&#39;
+café <>&"' '
+é é é 😀 😀
+&unknown; &lt &#9 &#x; &#; &#X-1;
+&#1114112; &#xD800; &#99999999999999999999;
+A &lt; &broken<
+255 38

@@ -1,0 +1,90 @@
+type
+  TJsonTextReader = class(TRefObject)
+  private type
+    TPosition = record
+      Line: Integer;
+      Column: Integer;
+      Offset: Int64;
+    end;
+    TPhase = (FirstItem, PropertyValue, AfterValue);
+    TFrame = record
+      IsObject: Boolean;
+      Phase: TPhase;
+      Segment: string;
+      PropertySegment: string;
+      NextIndex: Int64;
+      Keys: TObject; // Owns the key set defined by the implementation dependency.
+    end;
+  private
+    FSource: string;
+    FTextReader: TTextReader;
+    FStream: TStream;
+    FOptions: TJSONParseOptions;
+    FBytes: TBytes;
+    FByteIndex: Integer;
+    FByteCount: Integer;
+    FBytesRead: Int64;
+    FPendingLow: Integer;
+    FSourceIndex: Integer;
+    FPosition: TPosition;
+    FAfterCR: Boolean;
+    FStarted: Boolean;
+    FPeeked: Boolean;
+    FNext: Integer;
+    FFrames: TArray<TFrame>;
+    FCount: Integer;
+    FRootStarted: Boolean;
+    FDone: Boolean;
+    FErrorSegment: string;
+    FTokenType: TJsonToken;
+    FTokenPosition: TPosition;
+    FTokenDepth: Integer;
+    FTokenSegment: string;
+    FText: string;
+    procedure Init(const Options: TJSONParseOptions);
+    procedure InitTextReader(const TextReader: TTextReader; const Options: TJSONParseOptions);
+    procedure InitStream(const Stream: TStream; const Options: TJSONParseOptions);
+    function ReadByte: Integer;
+    function ReadUtf8: Integer;
+    function ReadUnit: Integer;
+    function Peek: Integer;
+    procedure Consume;
+    function SkipSpace: Integer;
+    function BuildPath(Depth: Integer; const Segment: string): string;
+    procedure Fail(const Reason: string);
+    procedure FailAt(const Reason: string; const Position: TPosition);
+    procedure SetToken(Kind: TJsonToken; const Position: TPosition);
+    procedure Push(IsObject: Boolean);
+    procedure Pop;
+    procedure ReadInContainer;
+    procedure ReadProperty;
+    procedure ReadValue;
+    function ReadString: string;
+    function ReadEscape(const EscapePosition: TPosition): Integer;
+    procedure ReadNumber;
+    procedure ReadLiteral;
+    function GetValue: TValue;
+    function GetPath: string;
+    function GetLine: Integer;
+    function GetColumn: Integer;
+    function GetOffset: Int64;
+  public
+    constructor Create(const TextReader: TTextReader); overload;
+    constructor Create(const TextReader: TTextReader; const Options: TJSONParseOptions); overload;
+    constructor Create(const S: string); overload;
+    constructor Create(const S: string; const Options: TJSONParseOptions); overload;
+    constructor Create(const Stream: TStream); overload;
+    constructor Create(const Stream: TStream; const Options: TJSONParseOptions); overload;
+    destructor Destroy; override;
+    function Read: Boolean;
+    procedure Skip;
+    property TokenType: TJsonToken read FTokenType;
+    property Value: TValue read GetValue;
+    property Text: string read FText;
+    property Depth: Integer read FTokenDepth;
+    property Path: string read GetPath;
+    property Line: Integer read GetLine;
+    property Column: Integer read GetColumn;
+    property Offset: Int64 read GetOffset;
+    property Options: TJSONParseOptions read FOptions;
+  end;

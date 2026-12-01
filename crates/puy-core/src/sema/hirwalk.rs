@@ -372,7 +372,11 @@ pub(crate) fn walk_expr(e: &mut Expr, v: &mut impl HirVisit) {
     v.expr(e);
     v.ty(&mut e.ty);
     match &mut e.kind {
-        ExprKind::Const { .. } | ExprKind::Var(_) | ExprKind::Error | ExprKind::TypeName => {}
+        ExprKind::Const { .. }
+        | ExprKind::ResStr { .. }
+        | ExprKind::Var(_)
+        | ExprKind::Error
+        | ExprKind::TypeName => {}
         ExprKind::Global(g) => v.global(g),
         ExprKind::Binary { first, steps } => {
             walk_expr(first, v);

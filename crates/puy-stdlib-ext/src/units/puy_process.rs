@@ -109,7 +109,7 @@ pub mod native {
             self.pipes.get_mut(index as usize).and_then(Option::take)
         }
 
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn wait(&mut self) -> impl Future<Output = Result<NativeExitStatus, PasError>> + 'static {
             let wait = self.child.wait();
             async move {

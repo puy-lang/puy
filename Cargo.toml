@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.7"
+version = "0.0.8"
 edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/puy-lang/puy"
@@ -13,16 +13,17 @@ license = "MIT"
 # crates.io needs a version on each path dependency; keep it equal to `workspace.package.version`.
 # puy-testsuite is not published and only used as a dev-dependency, so it has no version
 # (`cargo publish` drops such dev-dependencies).
-puy-core = { path = "crates/puy-core", version = "0.0.7" }
-puy-host = { path = "crates/puy-host", version = "0.0.7" }
-puy-ext = { path = "crates/puy-ext", version = "0.0.7" }
-puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.0.7" }
-puy-stdlib = { path = "crates/puy-stdlib", version = "0.0.7" }
-puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.0.7" }
-puy-fmt = { path = "crates/puy-fmt", version = "0.0.7" }
-puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.0.7" }
-puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.0.7" }
-puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.0.7" }
+puy-core = { path = "crates/puy-core", version = "0.0.8" }
+puy-host = { path = "crates/puy-host", version = "0.0.8" }
+puy-ext = { path = "crates/puy-ext", version = "0.0.8" }
+puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.0.8" }
+puy-stdlib = { path = "crates/puy-stdlib", version = "0.0.8" }
+puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.0.8" }
+puy-fmt = { path = "crates/puy-fmt", version = "0.0.8" }
+puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.0.8" }
+puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.0.8" }
+puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.0.8" }
+puy-po = { path = "crates/puy-po", version = "0.0.8" }
 puy-testsuite = { path = "crates/puy-testsuite" }
 
 # The CST of puy-core (docs/design/compiler-pipeline.md 3.1). MIT / Apache-2.0. Works on WASM
@@ -62,6 +63,12 @@ rustls-platform-verifier = "0.7.1"
 # scripts/tls-blocklist.py (docs/design/net.md 12.6).
 webpki-roots = "=1.0.12"
 webpki-root-certs = "=1.0.12"
+# SQLite (requirements §4.6, §8.6; docs/design/data.md 6.1): `bundled` builds the C sources of
+# SQLite with `cc`. Without the default features (`cache` pulls in `hashlink`; the statement cache
+# lives in Puy.Data, and `ffi-sqlite-wasm-rs` is for the browser, M6). The compile-time options
+# of SQLite are set in `.cargo/config.toml` (`LIBSQLITE3_FLAGS`). Native runtimes only.
+# MIT (SQLite itself is in the public domain)
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
 # Generates short-lived certificates for TLS tests (dev-dependency). MIT / Apache-2.0
 rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem", "crypto"] }
 
@@ -70,3 +77,9 @@ rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pe
 panic = "abort"
 lto = true
 codegen-units = 1
+
+# Build the C sources of SQLite with -O2 instead of the release default -O3: as fast within the
+# noise and about 0.4MB smaller (docs/design/data.md 6.2). `cc` takes the level from `OPT_LEVEL`,
+# which cargo sets from this.
+[profile.release.package.libsqlite3-sys]
+opt-level = 2

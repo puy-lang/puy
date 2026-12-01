@@ -1,0 +1,85 @@
+commit:
+  [conn 1] connect
+  [conn 1] begin default
+  [conn 1] insert a
+  [conn 1] select a
+  rows: FALSE
+  open 1, in use 1, idle 0, broken closed 0
+  [conn 1] commit
+  open 1, in use 0, idle 1, broken closed 0
+  EDbError: the transaction has already been committed
+  EDbError: the transaction has already been committed
+  EDbError: the transaction has already been committed
+rollback:
+  [conn 1] begin default
+  [conn 1] insert c
+  [conn 1] rollback
+  EDbError: the transaction has already been rolled back
+  open 1, in use 0, idle 1, broken closed 0
+forgotten:
+  [conn 1] begin default
+  [conn 1] insert 1
+  [conn 1] rollback
+  open 1, in use 0, idle 1, broken closed 0
+  [conn 1] begin default
+  [conn 1] insert 2
+  [conn 1] rollback
+  EDbError: something went wrong
+  open 1, in use 0, idle 1, broken closed 0
+the rollback fails when the transaction goes:
+  [conn 1] begin default
+  [conn 1] insert 1
+  [conn 1] rollback fails
+  [conn 1] close
+  open 0, in use 0, idle 0, broken closed 1
+an explicit rollback fails:
+  [conn 2] connect
+  [conn 2] begin default
+  [conn 2] rollback fails
+  [conn 2] close
+  EDbConnectionError: the connection was lost
+  open 0, in use 0, idle 0, broken closed 2
+the commit fails:
+  [conn 3] connect
+  [conn 3] begin default
+  [conn 3] commit fails
+  [conn 3] rollback
+  EDbConstraintError: a deferred constraint failed
+  EDbError: the transaction has already been rolled back
+  open 1, in use 0, idle 1, broken closed 2
+InTransaction:
+  [conn 3] begin default
+  [conn 3] insert e
+  [conn 3] commit
+  [conn 3] begin default
+  [conn 3] insert f
+  [conn 3] rollback
+  EDbConstraintError: duplicate key
+  [conn 3] begin default
+  [conn 3] insert g
+  [conn 3] rollback
+  open 1, in use 0, idle 1, broken closed 2
+options:
+  [conn 3] begin read only, serializable
+  [conn 3] commit
+  EDbError: the fake driver has no repeatable read
+  [conn 3] begin read committed
+  [conn 3] insert h
+  [conn 3] commit
+  open 1, in use 0, idle 1, broken closed 2
+on a fixed connection:
+  [conn 3] pragma x
+  [conn 3] begin default
+  EDbError: the connection already has a transaction open
+  [conn 3] insert i
+  [conn 3] commit
+  [conn 3] begin default
+  [conn 3] insert j
+  [conn 3] commit
+  [conn 3] begin default
+  EDbError: the connection is closed
+  open 1, in use 1, idle 0, broken closed 2
+  [conn 3] insert l
+  [conn 3] commit
+  open 1, in use 0, idle 1, broken closed 2
+  [conn 3] close

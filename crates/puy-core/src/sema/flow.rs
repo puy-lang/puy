@@ -866,7 +866,7 @@ impl<'a> Flow<'a> {
 
     fn expr(&mut self, e: &Expr, cur: &mut Cursor) {
         match &e.kind {
-            ExprKind::Const { .. } | ExprKind::Global(_) => {}
+            ExprKind::Const { .. } | ExprKind::ResStr { .. } | ExprKind::Global(_) => {}
             // An error-typed expression has no children, so the reads recorded by semantic analysis within its range
             // are treated as read here (4.6; also reports E2000 / E2004)
             ExprKind::Error | ExprKind::TypeName => self.reads_within(e.span, cur),

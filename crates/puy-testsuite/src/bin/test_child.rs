@@ -31,6 +31,18 @@ fn main() -> io::Result<()> {
                 }
                 break;
             }
+            "late-write" => {
+                // Sleeps, then opens the FIFO (Unix) or named pipe (Windows) at the path and
+                // writes one line: a parent that killed this child must never receive it.
+                let millis: u64 = args
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .expect("late-write takes milliseconds");
+                let path = args.next().expect("late-write takes a path");
+                std::thread::sleep(Duration::from_millis(millis));
+                let pipe = std::fs::OpenOptions::new().write(true).open(path)?;
+                line(pipe, "late")?;
+            }
             "cwd" => line(io::stdout(), &std::env::current_dir()?.to_string_lossy())?,
             "cat" => {
                 let mut stdout = io::stdout().lock();

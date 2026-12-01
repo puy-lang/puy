@@ -28,3 +28,12 @@ rustflags = ["-C", "link-arg=-zstack-size=16777216"]
 # peak resident set size of `uses System.Generics.Collections` past 10MB.
 [target.'cfg(not(target_family = "wasm"))']
 rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=4"]
+
+# The compile-time options of the bundled SQLite (docs/design/data.md 6.1): every default of
+# `libsqlite3-sys` but loading extensions, so that a statically linked binary has no way to load a
+# shared library (dynamic loading is LATER; requirements §6). Set here so that local and CI
+# builds use the same options; `force` overrides a LIBSQLITE3_FLAGS already in the environment.
+# Like the rest of this file, it does not reach `cargo install puy` from crates.io
+# (docs/todo/found/20261119-cargo-install-profile.md).
+[env]
+LIBSQLITE3_FLAGS = { value = "-USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION", force = true }

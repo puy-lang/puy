@@ -216,8 +216,9 @@ impl Isolate {
     }
 
     /// The running task keeps the call `fut` while it waits for it, watched for the warning of
-    /// a long operation unless that is off (`IsolateConfig::long_host_operation`) or the host has
-    /// no clock.
+    /// a long operation unless that is off (`IsolateConfig::long_host_operation`), the host has
+    /// no clock, or the call waits for a peer or an event (`wait.unwatched`; `docs/spec/tasks.md`
+    /// 5.5). An unwatched call adds no time to wake the isolate at.
     pub(super) fn set_pending(
         &mut self,
         fut: ExtFuture,
@@ -228,11 +229,15 @@ impl Isolate {
         wait: CallWait,
     ) {
         let operation = operation();
-        let watch = self.watch_due().map(|due| Watch {
-            operation: operation.clone(),
-            target: wait.target,
-            due,
-        });
+        let watch = if wait.unwatched {
+            None
+        } else {
+            self.watch_due().map(|due| Watch {
+                operation: operation.clone(),
+                target: wait.target,
+                due,
+            })
+        };
         self.task.cold.host_wait = Some(Box::new(HostWait {
             mode,
             abandon: wait.abandon,

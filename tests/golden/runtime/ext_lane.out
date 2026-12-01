@@ -1,0 +1,3 @@
+alone: one thread: true, off the isolate: true
+other task
+with a task: one thread: true, off the isolate: true

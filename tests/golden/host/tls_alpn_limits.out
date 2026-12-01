@@ -1,0 +1,8 @@
+client ALPN: TRUE 255
+server ALPN: TRUE
+client accepted
+EArgumentException: TTlsClientOptions.Alpn: the protocol names must be at most 4096 bytes in all
+server accepted
+EArgumentException: TTlsServerOptions.Alpn: the protocol names must be at most 4096 bytes in all
+EArgumentException: TTlsClientOptions.Alpn: a protocol name must be 1 to 255 bytes
+EArgumentException: TTlsServerOptions.Alpn: a protocol name must be 1 to 255 bytes

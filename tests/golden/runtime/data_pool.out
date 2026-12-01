@@ -1,0 +1,132 @@
+waiting at MaxOpen:
+  [conn 1] connect
+  a waits
+  b waits
+  c waits
+  max 1, open 1, in use 1, idle 0, waiting 3, waits 3 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  ETimeoutError: the time limit of 50 ms was exceeded
+  max 1, open 1, in use 1, idle 0, waiting 3, waits 4 (50 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  a ran
+  b ran
+  c ran
+  max 1, open 1, in use 0, idle 1, waiting 0, waits 4 (200 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+raising MaxOpen wakes the waiters:
+  [conn 2] connect
+  d ran
+  max 2, open 2, in use 0, idle 2, waiting 0, waits 5 (200 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+closing the database while tasks wait:
+  [conn 2] close
+  EDbError: the database is closed
+  [conn 1] close
+  max 1, open 0, in use 0, idle 0, waiting 0, waits 6 (200 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+MaxIdle:
+  [conn 3] connect
+  [conn 4] connect
+  [conn 5] connect
+  max 3, open 3, in use 3, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  [conn 4] close
+  [conn 5] close
+  max 3, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 2, idle timeout 0, lifetime 0, broken 0
+  [conn 3] close
+  max 3, open 0, in use 0, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 3, idle timeout 0, lifetime 0, broken 0
+IdleTimeout:
+  [conn 6] connect
+  max 3, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 3, idle timeout 0, lifetime 0, broken 0
+  [conn 6] close
+  [conn 7] connect
+  max 3, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 3, idle timeout 1, lifetime 0, broken 0
+MaxLifetime:
+  [conn 7] close
+  [conn 8] connect
+  max 3, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 3, idle timeout 1, lifetime 1, broken 0
+options out of range:
+  EArgumentOutOfRangeException: TDatabase.SetPoolOptions: MaxOpen -1 is negative
+  [conn 8] close
+a broken connection:
+  [conn 9] connect
+  [conn 9] close
+  max 10, open 0, in use 0, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 1
+  [conn 10] connect
+  max 10, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 1
+the limit of the driver:
+  [conn 10] close
+  max 1, open 0, in use 0, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  max 1, open 0, in use 0, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  [conn 11] connect
+  max 1, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  [conn 11] close
+statement cache:
+  [conn 12] connect
+  [conn 12] prepare a
+  [conn 12] run a
+  [conn 12] reset session
+  [conn 12] run a
+  [conn 12] reset session
+  [conn 12] prepare a
+  [conn 12] close statement s1
+  [conn 12] run a
+  [conn 12] reset session
+rows using a statement:
+  [conn 12] prepare q
+  [conn 12] close statement s2
+  [conn 12] query q
+  [conn 12] prepare q
+  [conn 12] query q
+  r2 1
+  r2 2
+  [conn 12] close rows
+  [conn 12] close statement q
+  [conn 12] close rows
+  [conn 12] reset session
+  max 10, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+rows given up before the end:
+  [conn 12] query q
+  max 10, open 1, in use 1, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  [conn 12] close rows
+  [conn 12] reset session
+  max 10, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+  [conn 12] query q
+  [conn 12] close rows
+  [conn 12] reset session
+  next after close: FALSE
+  max 10, open 1, in use 0, idle 1, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 0
+a statement that cannot be closed when evicted:
+  [conn 12] close
+  [conn 13] connect
+  [conn 13] prepare t
+  [conn 13] close statement unclosable
+  [conn 13] run t
+  [conn 13] close statement s1
+  [conn 13] close statement s2
+  [conn 13] close statement s3
+  [conn 13] close statement s4
+  [conn 13] close statement s5
+  [conn 13] close statement s6
+  [conn 13] close statement s7
+  [conn 13] close statement s8
+  [conn 13] close statement s9
+  [conn 13] close statement s10
+  [conn 13] close statement s11
+  [conn 13] close statement s12
+  [conn 13] close statement s13
+  [conn 13] close statement s14
+  [conn 13] close statement s15
+  [conn 13] close statement s16
+  [conn 13] close statement s17
+  [conn 13] close statement s18
+  [conn 13] close statement s19
+  [conn 13] close statement s20
+  [conn 13] close statement s21
+  [conn 13] close statement s22
+  [conn 13] close statement s23
+  [conn 13] close statement s24
+  [conn 13] close statement s25
+  [conn 13] close statement s26
+  [conn 13] close statement s27
+  [conn 13] close statement s28
+  [conn 13] close statement s29
+  [conn 13] close statement s30
+  [conn 13] close statement s31
+  [conn 13] close statement t
+  [conn 13] close
+  max 10, open 0, in use 0, idle 0, waiting 0, waits 0 (0 ms), closed: max idle 0, idle timeout 0, lifetime 0, broken 1

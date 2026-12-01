@@ -34,16 +34,7 @@ const MAX_WORDS: usize = i32::MAX as usize;
 pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
     // The type information numbers (`docs/spec/rtti.md` 7.1), which `TypeInfo(T)` loads
     let (rtti_order, rtti_numbers) = rtti::numbers(m);
-    let mut consts = ConstPool {
-        entries: Vec::new(),
-        types: Vec::new(),
-        type_ids: Vec::new(),
-        table: &m.types,
-        func_index: &m.func_index,
-        intf_calls: Vec::new(),
-        rtti_numbers: &rtti_numbers,
-        debug: debug::DebugTypes::default(),
-    };
+    let mut consts = ConstPool::new(&m.types, &m.func_index, &rtti_numbers);
     let mut failed = false;
     let mut funcs = Vec::with_capacity(m.funcs.len());
     let mut func_values = Vec::with_capacity(m.funcs.len());
@@ -104,6 +95,7 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
         rtti: None,
         tests: m.tests.clone(),
         debug: None,
+        res_strs: std::mem::take(&mut consts.res_strs),
     };
     // The extension sections (`docs/spec/extensions.md` 4): the classes take their type indexes
     // (an extension unit's exception classes are put in the type section, so that the VM finds
@@ -209,16 +201,7 @@ fn instruction_count(
     rtti_numbers: &std::collections::HashMap<Ty, u32>,
     f: &ir::Function,
 ) -> u32 {
-    let mut scratch = ConstPool {
-        entries: Vec::new(),
-        types: Vec::new(),
-        type_ids: Vec::new(),
-        table: &m.types,
-        func_index: &m.func_index,
-        intf_calls: Vec::new(),
-        rtti_numbers,
-        debug: debug::DebugTypes::default(),
-    };
+    let mut scratch = ConstPool::new(&m.types, &m.func_index, rtti_numbers);
     let mut g = FuncGen::new(f, &mut scratch);
     if g.generate().is_err() {
         return u32::MAX;
@@ -259,9 +242,30 @@ struct ConstPool<'t> {
     rtti_numbers: &'t std::collections::HashMap<Ty, u32>,
     /// The entries of the debug information section (`docs/spec/semantics.md` 5.4).
     debug: debug::DebugTypes,
+    /// The resource string section (`docs/spec/semantics.md` 3.6), in order of first use.
+    res_strs: Vec<bytecode::ResStrEntry>,
 }
 
-impl ConstPool<'_> {
+impl<'t> ConstPool<'t> {
+    /// An empty pool for the types of `table`.
+    fn new(
+        table: &'t TypeTable,
+        func_index: &'t [u32],
+        rtti_numbers: &'t std::collections::HashMap<Ty, u32>,
+    ) -> Self {
+        ConstPool {
+            entries: Vec::new(),
+            types: Vec::new(),
+            type_ids: Vec::new(),
+            table,
+            func_index,
+            intf_calls: Vec::new(),
+            rtti_numbers,
+            debug: debug::DebugTypes::default(),
+            res_strs: Vec::new(),
+        }
+    }
+
     /// The type index of a type already in the type section (or a built-in type's), without
     /// adding it.
     fn existing(&self, ty: Ty) -> Option<u32> {
@@ -573,6 +577,20 @@ impl ConstPool<'_> {
             Ok(s) => ConstEntry::Str(s),
             Err(_) => ConstEntry::Utf16(units.to_vec()),
         })
+    }
+
+    /// The entry of a `resourcestring` in the resource string section (`ResStr`;
+    /// `docs/spec/bytecode.md` 3.2), adding it (and its text to the constant pool) on first use.
+    fn res_str(&mut self, name: &str, text: &[u16]) -> u32 {
+        if let Some(i) = self.res_strs.iter().position(|e| e.name == name) {
+            return i as u32;
+        }
+        let text = self.str(text);
+        self.res_strs.push(bytecode::ResStrEntry {
+            name: name.to_string(),
+            text,
+        });
+        (self.res_strs.len() - 1) as u32
     }
 }
 
@@ -1250,6 +1268,7 @@ impl<'a, 't> FuncGen<'a, 't> {
                     Operand::U8(s) => self.consts.add(ConstEntry::U8(s.clone())),
                     Operand::Type(t) => self.consts.ty(*t),
                     Operand::Agg(t, c) => self.consts.slot_const(c, *t),
+                    Operand::ResStr { name, text } => self.consts.res_str(name, text),
                     Operand::Global(i) | Operand::Func(i) | Operand::Host(i) => *i,
                     Operand::FuncValue { func, add } => {
                         self.func_values.push((self.instrs.len(), *add));
@@ -1909,16 +1928,8 @@ end.
             inlines: Vec::new(),
         };
         let table = TypeTable::default();
-        let mut consts = ConstPool {
-            entries: Vec::new(),
-            types: Vec::new(),
-            type_ids: Vec::new(),
-            table: &table,
-            func_index: &[],
-            intf_calls: Vec::new(),
-            rtti_numbers: &std::collections::HashMap::new(),
-            debug: debug::DebugTypes::default(),
-        };
+        let rtti_numbers = std::collections::HashMap::new();
+        let mut consts = ConstPool::new(&table, &[], &rtti_numbers);
         let mut g = FuncGen::new(&f, &mut consts);
         g.generate().expect("small function").0.code
     }

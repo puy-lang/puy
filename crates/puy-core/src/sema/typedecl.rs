@@ -1685,7 +1685,7 @@ impl<'a, 's> Sema<'a, 's> {
                             self.const_out_of_range(n, Ty::Integer, x.span);
                         }
                     } else {
-                        self.error(Code::E(713), "constant expression required", x.span);
+                        self.const_required(Some(&x), x.span);
                     }
                 }
             }
@@ -1728,7 +1728,7 @@ impl<'a, 's> Sema<'a, 's> {
         }
         for b in [&lo, &hi] {
             if b.value.is_none() {
-                self.error(Code::E(713), "constant expression required", b.span);
+                self.const_required(Some(b), b.span);
                 return None;
             }
         }
@@ -2006,7 +2006,7 @@ impl<'a, 's> Sema<'a, 's> {
         }
         for b in [&lo, &hi] {
             if b.value.is_none() {
-                self.error(Code::E(713), "constant expression required", b.span);
+                self.const_required(Some(b), b.span);
                 return None;
             }
         }
@@ -2634,7 +2634,7 @@ impl<'a, 's> Sema<'a, 's> {
         match x.value {
             Some(v) => Some(v),
             None => {
-                self.error(Code::E(713), "constant expression required", x.span);
+                self.const_required(Some(&x), x.span);
                 None
             }
         }

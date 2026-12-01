@@ -113,6 +113,10 @@ pub struct Function {
     pub body: Body,
     /// What a deadline or cancellation does to a suspendable call (recorded only, until M5c).
     pub cancel: CancelMode,
+    /// Whether the warning of a long operation watches a wait of the call (W0029,
+    /// `docs/spec/tasks.md` 5.5): `false` for a function that waits for a peer or an event, which
+    /// may wait long as it should (`docs/spec/extensions.md` 7.5).
+    pub watch: bool,
 }
 
 impl Function {
@@ -122,6 +126,7 @@ impl Function {
             name,
             body: Body::Sync(f),
             cancel: CancelMode::Drop,
+            watch: true,
         }
     }
 
@@ -131,6 +136,16 @@ impl Function {
             name,
             body: Body::Async(f),
             cancel,
+            watch: true,
+        }
+    }
+
+    /// The function with its waits left out of the warning of a long operation (`watch =
+    /// false`).
+    pub const fn unwatched(self) -> Function {
+        Function {
+            watch: false,
+            ..self
         }
     }
 }
@@ -474,7 +489,7 @@ impl From<char> for Value {
 /// An owned value a function gives back, or passes to a Pascal callback
 /// (`docs/design/extensions.md` 3.5). The VM makes it the Pascal value of the declared type.
 pub enum Value {
-    /// No value (a procedure).
+    /// No value (a procedure). As a field of a record, the field's default value.
     Nothing,
     /// An ordinal: an integer, `Boolean` (0 or 1), `Char` (a UTF-16 code unit), an enumeration's
     /// ordinal. `UInt64` is held by its bits.
@@ -1268,6 +1283,50 @@ pub enum ExtWarning {
 /// The result of work passed to [`CallCtx::offload`]. Dropping it discards the result.
 pub type Offloaded<T> = Pin<Box<dyn Future<Output = Result<T, PasError>> + 'static>>;
 
+/// A serial worker taken with [`CallCtx::lane`]: kept by an extension object for as long as the
+/// resource it serves lives. Dropping it lets the thread finish the work already put on it.
+pub struct ExtLane {
+    lane: Box<dyn puy_host::Lane>,
+}
+
+impl ExtLane {
+    /// Runs `f` on the lane's thread after the work put on it before (even when the isolate has
+    /// no other task). The closure cannot capture the isolate's Pascal values. Dropping the
+    /// returned future discards the result without stopping the work.
+    pub fn run<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Offloaded<T> {
+        hand_off(|job| self.lane.run(job), f)
+    }
+}
+
+/// Hands `f` to a host's thread through `run` (an [`puy_host::Offload`] or a
+/// [`puy_host::Lane`]), its value taken back once the host has run it.
+fn hand_off<T: Send + 'static>(
+    run: impl FnOnce(Box<dyn FnOnce() + Send>) -> HostFuture<()>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Offloaded<T> {
+    let result = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&result);
+    let done = run(Box::new(move || {
+        let value = f();
+        *slot.lock().expect("only assigning a value under the lock") = Some(value);
+    }));
+    Box::pin(async move {
+        done.await.map_err(|e| PasError::host(&e, e.to_string()))?;
+        let value = result
+            .lock()
+            .expect("only moving a value under the lock")
+            .take()
+            .expect("the host completes a job only after running it");
+        Ok(value)
+    })
+}
+
+impl fmt::Debug for ExtLane {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ExtLane")
+    }
+}
+
 impl<'a> CallCtx<'a> {
     #[doc(hidden)]
     pub fn new(vm: &'a mut dyn Vm) -> CallCtx<'a> {
@@ -1395,21 +1454,21 @@ impl<'a> CallCtx<'a> {
         let Some(offload) = &self.host().offload else {
             return Box::pin(std::future::ready(Ok(f())));
         };
-        let result = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&result);
-        let done = offload.run(Box::new(move || {
-            let value = f();
-            *slot.lock().expect("only assigning a value under the lock") = Some(value);
-        }));
-        Box::pin(async move {
-            done.await.map_err(|e| PasError::host(&e, e.to_string()))?;
-            let value = result
-                .lock()
-                .expect("only moving a value under the lock")
-                .take()
-                .expect("successful offload ran the job before completing");
-            Ok(value)
-        })
+        hand_off(|job| offload.run(job), f)
+    }
+
+    /// A new serial worker (`docs/spec/extensions.md` 5.8): a thread of its own that runs the
+    /// work put on it in order, for a resource that must stay on one thread (a database
+    /// connection). Where there is no thread to start (no offload capability, or a host without
+    /// threads), its work runs where it is put. An error when the thread cannot be started.
+    pub fn lane(&mut self) -> Result<ExtLane, PasError> {
+        let lane = match &self.host().offload {
+            Some(offload) => offload
+                .lane()
+                .map_err(|e| PasError::host(&e, e.to_string()))?,
+            None => Box::new(puy_host::InlineLane),
+        };
+        Ok(ExtLane { lane })
     }
 
     /// The current isolate's usage, peak and optional limit.
@@ -1816,6 +1875,30 @@ pub mod __private {
         }
     }
 
+    /// `Nullable<T>`: a record of `HasValue` and `Value` (`docs/spec/stdlib/System/Nullable.md`
+    /// 2). The value of a `Nullable<T>` without one is not read.
+    impl<T: FromValue> FromValue for Option<T> {
+        fn from_value(v: Value) -> Result<Option<T>, PasError> {
+            let mut f = record_fields(v, 2)?;
+            if field::<bool>(&mut f)? {
+                field(&mut f).map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    /// `None` is a `Nullable<T>` without a value, whose `Value` is the default value
+    /// (`Value::Nothing` leaves it).
+    impl<T: IntoValue> IntoValue for Option<T> {
+        fn into_value(self) -> Value {
+            match self {
+                Some(v) => Value::Record(vec![Value::Int(1), v.into_value()]),
+                None => Value::Record(vec![Value::Int(0), Value::Nothing]),
+            }
+        }
+    }
+
     /// The fields of a record value, for the code generated for `#[pascal_record]`: `n` values
     /// in the order of the fields.
     pub fn record_fields(v: Value, n: usize) -> Result<std::vec::IntoIter<Value>, PasError> {
@@ -1919,6 +2002,21 @@ pub mod __private {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // On a lane without a thread (no offload capability, or a host without threads), the work
+    // runs where it is put and its value is ready at once (`docs/spec/extensions.md` 5.8).
+    #[test]
+    fn inline_lane_gives_the_value_at_once() {
+        let lane = ExtLane {
+            lane: Box::new(puy_host::InlineLane),
+        };
+        let mut fut = lane.run(|| 7);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(matches!(
+            fut.as_mut().poll(&mut cx),
+            std::task::Poll::Ready(Ok(7))
+        ));
+    }
 
     // The fingerprint is FNV-1a 64: the empty text is the offset basis, and one byte changes it.
     #[test]

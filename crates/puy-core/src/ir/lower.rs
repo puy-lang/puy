@@ -5578,6 +5578,17 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // value has already been handled above
                 self.op1(op::LOAD_ZERO, dst);
             }
+            // An empty `resourcestring` is not looked up: the empty `msgid` of a translation
+            // file is its header (`docs/spec/semantics.md` 3.6)
+            ExprKind::ResStr { text, .. } if text.is_empty() => self.load_str(dst, &[]),
+            ExprKind::ResStr { name, text } => self.op_table(
+                op::RES_STR,
+                dst,
+                Operand::ResStr {
+                    name: name.clone(),
+                    text: text.clone(),
+                },
+            ),
             ExprKind::Var(v) => self.load_place(&Place::Var(*v, e.span), dst),
             ExprKind::Global(g) => self.load_place(&Place::Global(*g), dst),
             ExprKind::Binary { first, steps } => pending = self.binary_lazy(first, steps, dst),
@@ -9147,6 +9158,7 @@ fn expr_writes_var(e: &Expr, v: VarId) -> bool {
     match &e.kind {
         ExprKind::Var(_)
         | ExprKind::Const { .. }
+        | ExprKind::ResStr { .. }
         | ExprKind::Global(_)
         | ExprKind::Error
         | ExprKind::TypeName => false,
@@ -9225,9 +9237,11 @@ struct NewIn {
 fn expr_reads_reg(e: &Expr, reg: Reg) -> bool {
     match &e.kind {
         ExprKind::Var(v) => Reg::Var(v.0) == reg,
-        ExprKind::Const { .. } | ExprKind::Global(_) | ExprKind::Error | ExprKind::TypeName => {
-            false
-        }
+        ExprKind::Const { .. }
+        | ExprKind::ResStr { .. }
+        | ExprKind::Global(_)
+        | ExprKind::Error
+        | ExprKind::TypeName => false,
         ExprKind::Binary { first, steps } => {
             expr_reads_reg(first, reg) || steps.iter().any(|s| expr_reads_reg(&s.rhs, reg))
         }
@@ -9320,6 +9334,7 @@ fn expr_has_call(e: &Expr) -> bool {
         }
         ExprKind::Var(_)
         | ExprKind::Const { .. }
+        | ExprKind::ResStr { .. }
         | ExprKind::Global(_)
         | ExprKind::Error
         | ExprKind::TypeName => false,

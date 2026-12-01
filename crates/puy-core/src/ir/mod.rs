@@ -165,6 +165,12 @@ pub enum Operand {
     DebugType(Ty),
     /// A record or static array constant (codegen puts it and its elements in the constant pool).
     Agg(Ty, Const),
+    /// A `resourcestring` (`ResStr`; `docs/spec/semantics.md` 3.6): its full name and original
+    /// text (codegen puts it in the resource string section, and the text in the constant pool).
+    ResStr {
+        name: String,
+        text: Vec<u16>,
+    },
 }
 
 #[derive(Debug, Clone)]

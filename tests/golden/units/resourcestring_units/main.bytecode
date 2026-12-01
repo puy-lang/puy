@@ -1,0 +1,50 @@
+; puyc format 0
+.const
+  0: str "Goodbye from the unit"
+  1: str "Hello from the program"
+  2: str "\n"
+  3: str "Hello from the unit"
+  4: str "!"
+.resstr
+  0: k0 Messages.SFarewell
+  1: k1 Main.SGreeting
+  2: k3 Messages.SGreeting
+.global
+.host
+  0: Console.Write params=1 ret=0
+.unit Messages file="src/Messages.pas" init=- fini=- entry=-
+.unit Main file="main.pas" init=- fini=- entry=1
+.func 0 Messages.Farewell params=0 regs=1
+  .local r0 Result
+  .line 21
+  0000  ResStr       r0, rs0
+  .line 22
+  0001  Ret          r0
+.finally r0
+.func 1 Main.<main> params=0 regs=10
+  .line 13
+  0000  ResStr       r0, rs1
+  0001  LoadConst    r1, k2
+  0002  ConcatStr    r0, r0, r1
+  0003  CallHost     r0, h0
+  .line 14
+  0004  ResStr       r2, rs2
+  0005  LoadConst    r3, k2
+  0006  ConcatStr    r2, r2, r3
+  0007  CallHost     r2, h0
+  .line 15
+  0008  Call         r9, f0
+  0009  MoveRef      r4, r9
+  000a  LoadConst    r5, k2
+  000b  ConcatStr    r4, r4, r5
+  000c  CallHost     r4, h0
+  .line 16
+  000d  ResStr       r6, rs2
+  000e  LoadConst    r7, k4
+  000f  ConcatStr    r6, r6, r7
+  0010  LoadConst    r8, k2
+  0011  ConcatStr    r6, r6, r8
+  0012  CallHost     r6, h0
+  .line 17
+  0013  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8

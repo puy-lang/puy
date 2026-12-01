@@ -387,6 +387,63 @@ impl Offload for NativeOffload {
             Ok(())
         }))
     }
+
+    fn lane(&self) -> Result<Box<dyn puy_host::Lane>, puy_host::HostError> {
+        #[cfg(not(target_family = "wasm"))]
+        return match NativeLane::start() {
+            Ok(lane) => Ok(Box::new(lane)),
+            Err(err) => Err(puy_host::HostError::from_io(&err)),
+        };
+        #[cfg(target_family = "wasm")]
+        Ok(Box::new(puy_host::InlineLane))
+    }
+}
+
+/// The number of the next lane, for the name of its thread (`puy-lane-<number>`).
+#[cfg(not(target_family = "wasm"))]
+static LANES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A thread of its own that runs the jobs put on it in order (`Offload::lane`;
+/// `docs/design/data.md` 5.1). Dropping it closes the queue: the thread runs what is left on it,
+/// then ends.
+#[cfg(not(target_family = "wasm"))]
+struct NativeLane {
+    jobs: std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl NativeLane {
+    fn start() -> std::io::Result<NativeLane> {
+        let (jobs, queue) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let number = LANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::thread::Builder::new()
+            .name(format!("puy-lane-{number}"))
+            .spawn(move || {
+                for job in queue {
+                    job();
+                }
+            })?;
+        Ok(NativeLane { jobs })
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl puy_host::Lane for NativeLane {
+    fn run(&self, f: Box<dyn FnOnce() + Send>) -> HostFuture<()> {
+        let (run, done) = job(f);
+        match self.jobs.send(run) {
+            Ok(()) => Box::pin(async move {
+                done.await;
+                Ok(())
+            }),
+            // The thread ends before the queue is closed only if a job panicked, which stops
+            // the process in a release build (requirements §5.10)
+            Err(_) => puy_host::ready(Err(puy_host::HostError::new(
+                puy_host::HostErrorKind::Other,
+                "the lane's thread has ended",
+            ))),
+        }
+    }
 }
 
 /// Does `f` on a thread of the pool without a limit: a wait that may never end until it is woken
@@ -457,6 +514,97 @@ mod tests {
         let work = super::blocking(true, || std::thread::current().id());
         assert!(matches!(work, super::Work::Now(Some(_))));
         assert_eq!(block_on(work), caller);
+    }
+
+    // A lane runs every job on one thread of its own, not the caller's, even with the host's
+    // mark "may be done where it is called" (docs/design/data.md 5.1).
+    #[test]
+    fn lane_runs_jobs_on_one_thread_of_its_own() {
+        use puy_host::Offload;
+        let inline = puy_host::InlineHint::default();
+        inline.set(true);
+        let lane = super::NativeOffload(inline)
+            .lane()
+            .expect("a thread can be started");
+        let caller = std::thread::current().id();
+        let ids: Vec<_> = (0..3)
+            .map(|_| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                block_on(lane.run(Box::new(move || {
+                    tx.send(std::thread::current().id()).expect("receiver kept");
+                })))
+                .expect("the lane's thread runs");
+                rx.recv().expect("the job ran")
+            })
+            .collect();
+        assert_ne!(ids[0], caller);
+        assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+    }
+
+    // Jobs put on a lane run in the order they were put, and two lanes are two threads.
+    #[test]
+    fn lane_keeps_order_and_lanes_are_separate() {
+        use puy_host::Offload;
+        let offload = super::NativeOffload(puy_host::InlineHint::default());
+        let (a, b) = (
+            offload.lane().expect("thread"),
+            offload.lane().expect("thread"),
+        );
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut waits = Vec::new();
+        for i in 0..20 {
+            let seen = std::sync::Arc::clone(&seen);
+            waits.push(a.run(Box::new(move || {
+                seen.lock().expect("not poisoned").push(i);
+            })));
+        }
+        for w in waits {
+            block_on(w).expect("the lane's thread runs");
+        }
+        assert_eq!(
+            *seen.lock().expect("not poisoned"),
+            (0..20).collect::<Vec<_>>()
+        );
+        let id = |lane: &dyn puy_host::Lane| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            block_on(lane.run(Box::new(move || {
+                tx.send(std::thread::current().id()).expect("receiver kept");
+            })))
+            .expect("the lane's thread runs");
+            rx.recv().expect("the job ran")
+        };
+        assert_ne!(id(a.as_ref()), id(b.as_ref()));
+    }
+
+    // Dropping a lane lets its thread finish the jobs already put on it (docs/design/data.md
+    // 5.1), even when nobody waits for them.
+    #[test]
+    fn dropped_lane_finishes_its_jobs() {
+        use puy_host::Offload;
+        let lane = super::NativeOffload(puy_host::InlineHint::default())
+            .lane()
+            .expect("a thread can be started");
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        drop(lane.run(Box::new(move || {
+            gate_rx.recv().expect("the gate is opened");
+        })));
+        drop(lane.run(Box::new(move || {
+            done_tx.send("finished").expect("receiver kept");
+        })));
+        drop(lane);
+        gate_tx.send(()).expect("the first job waits");
+        assert_eq!(
+            done_rx.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok("finished")
+        );
+    }
+
+    // The OS file system says it is the OS's own (docs/design/data.md 7.1).
+    #[test]
+    fn std_fs_is_native_os() {
+        use puy_host::Fs;
+        assert!(crate::fs::StdFs::default().is_native_os());
     }
 
     // `PUY_IO_THREADS` takes a positive integer; anything else is the message of F0006, not the

@@ -224,6 +224,8 @@ ops! {
     BOOL_TO_STR = 89, "BoolToStr", AB;
     // `docs/spec/bytecode.md` 2.23 (the units of the standard library only)
     HASH_FIND = 90, "HashFind", ABRange5;
+    // `docs/spec/bytecode.md` 2.1 (`docs/spec/semantics.md` 3.6; M5-202)
+    RES_STR = 91, "ResStr", ABx;
     STR_COPY = 92, "StrCopy", ABRange3;
     STR_POS = 93, "StrPos", ABRange2;
     STR_UPPER_ASCII = 94, "StrUpperAscii", AB;
@@ -722,15 +724,14 @@ mod tests {
 
     // The numbers freed by moving rare instructions to `Intrinsic` (M4-109;
     // `docs/spec/bytecode.md` 2.19) stay free but 90, 96 and 98 (the hash table lookups; 2.23;
-    // 91 was `HashFindKey` until M4-132), 216, 217 (the elements of a dynamic array of bytes;
+    // 91 was `HashFindKey` until M4-132 and is `ResStr` since M5-202; 2.1), 216, 217 (the elements of a dynamic array of bytes;
     // 2.9), 218 to 223 (the paths through a frozen value; 2.26), 230 (`CallExt`; M5-7) and 231,
     // 237, 238 (the tables of the frozen dictionaries and sets; 2.26), `Ext` took one of them, and
     // no instruction is numbered past 255 yet besides the one of the unit tests.
     #[test]
     fn freed_numbers_and_ext() {
-        for code in [91, 157] {
-            assert!(info(code).is_none(), "{code}");
-        }
+        assert!(info(157).is_none());
+        assert_eq!(info(91).map(|i| i.name), Some("ResStr"));
         assert_eq!(info(231).map(|i| i.name), Some("FrozenFind"));
         assert_eq!(info(237).map(|i| i.name), Some("FrozenLookup"));
         assert_eq!(info(238).map(|i| i.name), Some("FrozenLookupAgg"));

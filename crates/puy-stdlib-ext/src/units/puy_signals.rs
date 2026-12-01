@@ -25,7 +25,7 @@ pub mod native {
     #[pascal_methods]
     impl NativeSignalWatch {
         /// Completes once a signal is queued, leaving it there.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn wait_ready(&mut self) -> impl Future<Output = Result<(), PasError>> + 'static {
             let ready = self.watch.ready();
             async move {

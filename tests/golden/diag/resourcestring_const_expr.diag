@@ -1,0 +1,136 @@
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:31:14
+    |
+ 31 |   CUntyped = SHello;
+    |              ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SWorld` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:32:20
+    |
+ 32 |   CTyped: string = SWorld;
+    |                    ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:33:23
+    |
+ 33 |   CJoined = 'Say: ' + SHello;
+    |                       ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:34:20
+    |
+ 34 |   CLength = Length(SHello);
+    |                    ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:35:25
+    |
+ 35 |   CPair: TPair = (Name: SHello; Code: 1);
+    |                         ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:38:15
+    |
+ 38 |   SGreeting = SHello + ', ' + SWorld;
+    |               ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:41:15
+    |
+ 41 |   G: string = SHello;
+    |               ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SWorld` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:42:27
+    |
+ 42 |   Counts: array[0..Length(SWorld)] of Integer;
+    |                           ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:45:22
+    |
+ 45 |   TSmall = 0..Length(SHello);
+    |                      ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SWorld` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:46:28
+    |
+ 46 |   TLevel = (lvLow = Length(SWorld), lvHigh);
+    |                            ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:48:9
+    |
+ 48 |   [Note(SHello)] TNoted = class
+    |         ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SWorld` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:51:38
+    |
+ 51 | procedure Greet(const Name: string = SWorld);
+    |                                      ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:53:12
+    |
+ 53 |   CLocal = SHello;
+    |            ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SWorld` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:55:19
+    |
+ 55 |   const CInline = SWorld;
+    |                   ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error[E0779]: `SHello` is a `resourcestring` and cannot be used in a constant expression
+   --> resourcestring_const_expr.pas:63:5
+    |
+ 63 |     SHello: WriteLn('hello');
+    |     ^^^^^^
+    |
+    = note: a `resourcestring` is looked up at run time, so that it can be translated
+    = note: read it into a variable, or use it where a value is computed at run time
+
+error: aborting due to 15 errors

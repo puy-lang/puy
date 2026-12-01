@@ -721,7 +721,7 @@ impl Values<'_> {
 
     fn expr(&mut self, e: &Expr, cur: &mut Cursor) {
         match &e.kind {
-            ExprKind::Const { .. } | ExprKind::Global(_) => {}
+            ExprKind::Const { .. } | ExprKind::ResStr { .. } | ExprKind::Global(_) => {}
             ExprKind::Error | ExprKind::TypeName => {
                 for i in 0..self.sema_reads.len() {
                     let (id, at) = self.sema_reads[i];

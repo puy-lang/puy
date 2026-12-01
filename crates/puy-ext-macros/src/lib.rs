@@ -46,7 +46,8 @@ macro_rules! inner_attributes {
 inner_attributes! {
     /// A routine: `#[pascal_function]`, with `name = "…"` (the Pascal name; `snake_case`
     /// becomes `PascalCase` by default) and, for an `async fn`, `cancel = "drop" | "detach" |
-    /// "complete"`. On a method, also `getter = "Prop"` / `setter = "Prop"`.
+    /// "complete"` and `watch = false` (its waits are left out of the warning of a long
+    /// operation). On a method, also `getter = "Prop"` / `setter = "Prop"`.
     pascal_function,
     /// A struct whose values are the instances of a reference-counted class:
     /// `#[pascal_class(name = "TZipArchive")]`.

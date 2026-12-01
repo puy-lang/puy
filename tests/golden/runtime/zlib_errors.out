@@ -1,0 +1,19 @@
+EZDecompressionError: invalid DEFLATE block type
+EZDecompressionError: invalid DEFLATE Huffman code
+EZDecompressionError: invalid DEFLATE Huffman code
+EZDecompressionError: DEFLATE distance is outside the window
+EZDecompressionError: compressed data checksum mismatch
+EZDecompressionError: unexpected end of compressed data
+EZDecompressionError: invalid DEFLATE stored block length
+EZDecompressionError: zlib preset dictionaries are not supported
+EZDecompressionError: invalid zlib header
+EZDecompressionError: invalid gzip header
+EZDecompressionError: gzip member size mismatch
+EZDecompressionError: unexpected end of compressed data
+0 EArgumentException: invalid WindowBits
+7 EArgumentException: invalid WindowBits
+16 EArgumentException: invalid WindowBits
+-16 EArgumentException: invalid WindowBits
+23 EArgumentException: invalid WindowBits
+32 EArgumentException: invalid WindowBits
+-2147483648 EArgumentException: invalid WindowBits

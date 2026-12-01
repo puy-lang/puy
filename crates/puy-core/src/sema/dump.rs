@@ -1053,6 +1053,9 @@ impl<'a> Dumper<'a> {
         let folded = "";
         match &e.kind {
             ExprKind::Const { .. } => self.line(depth, &format!("const {ty} -")),
+            ExprKind::ResStr { name, text } => {
+                self.line(depth, &format!("resstr {name} {}", escape_units(text)))
+            }
             ExprKind::Var(v)
                 if matches!(
                     self.vars[v.0 as usize].kind,

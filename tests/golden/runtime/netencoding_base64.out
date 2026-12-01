@@ -1,0 +1,26 @@
+[] []
+[Zg==] [f]
+[Zm8=] [fo]
+[Zm9v] [foo]
+[Zm9vYg==] [foob]
+[Zm9vYmE=] [fooba]
+[Zm9vYmFy] [foobar]
+TRUE TRUE
+82 13 10 YQ== TRUE
+76
+Zm9|vYg|==
+Zm9vYg==
++/8= -_8
+251 255 251 255
+f
+f fo
+EEncodingError: base64: invalid character at position 3
+EEncodingError: base64: character after padding at position 6
+EEncodingError: base64: invalid length at position 1
+EEncodingError: base64: invalid padding at position 3
+EEncodingError: base64: missing padding at position 2
+43 61 251 255
+TRUE
+8 7 9 >Zm9vYmFy
+6 foobar
+0 6

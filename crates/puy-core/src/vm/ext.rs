@@ -48,9 +48,10 @@ pub(super) const MAX_CALLBACK_DEPTH: u32 = 64;
 
 /// The extension functions and classes of an isolate, and the state of its callbacks.
 pub(super) struct ExtState {
-    /// The body of each function of the module's extension section, and its cancel mode
-    /// (`docs/spec/tasks.md` 5.4).
-    fns: Vec<(Body, CancelMode)>,
+    /// The body of each function of the module's extension section, its cancel mode
+    /// (`docs/spec/tasks.md` 5.4), and whether the warning of a long operation watches its waits
+    /// (5.5).
+    fns: Vec<(Body, CancelMode, bool)>,
     /// Each extension class: its type index, and the type of the Rust value its instances hold.
     classes: Vec<(u32, TypeId)>,
     /// The references Rust let go of, let go of by the VM when it can.
@@ -95,6 +96,9 @@ enum Exit {
 pub(super) struct CallWait {
     pub(super) abandon: Option<AbandonToken>,
     pub(super) target: Option<String>,
+    /// The call waits for a peer or an event, and the warning of a long operation does not watch
+    /// it (`watch = false`; `docs/spec/tasks.md` 5.5).
+    pub(super) unwatched: bool,
     /// The tasks the call started (`spawn_call` / `spawn_detached`), which its future may wait
     /// for ([`Isolate::note_awaited`]).
     pub(super) spawned: Vec<TaskId>,
@@ -153,7 +157,7 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
                 ext.unit, e.name
             )));
         };
-        fns.push((f.body, f.cancel));
+        fns.push((f.body, f.cancel, f.watch));
     }
     Ok(ExtState {
         fns,
@@ -494,7 +498,7 @@ impl Isolate {
     pub(super) fn call_ext(&mut self, index: usize, ra: u32, pc: u32, next: u32) -> Step {
         let module = Arc::clone(&self.module);
         let entry = &module.exts[index];
-        let (body, _) = self.ext.fns[index];
+        let (body, ..) = self.ext.fns[index];
         // While the function runs, the frame is at its return address, as a caller's frame is
         // during a call: a stack trace taken in a callback shows the line of the call
         // (`docs/spec/diagnostics.md` chapter 8). A failure is raised at the instruction.
@@ -565,7 +569,9 @@ impl Isolate {
                         Step::Error(rt(exc::INVALID_OPERATION, WAIT_IN_CALLBACK))
                     }
                     Poll::Pending => {
-                        let wait = std::mem::take(&mut self.sched.call_wait);
+                        let mut wait = std::mem::take(&mut self.sched.call_wait);
+                        let (_, mode, watch) = self.ext.fns[index];
+                        wait.unwatched = !watch;
                         let module = Arc::clone(&self.module);
                         self.set_pending(
                             fut,
@@ -574,7 +580,7 @@ impl Isolate {
                                 index: index as u32,
                             },
                             next,
-                            self.ext.fns[index].1,
+                            mode,
                             || {
                                 let e = &module.exts[index];
                                 format!("{}.{}", module.ext_units[e.unit as usize].name, e.name)
@@ -883,7 +889,11 @@ impl Isolate {
     ) -> Result<(), ValueFail> {
         let mut k = at;
         for (f, item) in fields.into_iter().zip(&s.items) {
-            self.ext_fill(b, k, f, item, name)?;
+            // A field with no value (the value of a `Nullable<T>` without one): the block is new,
+            // and holds the field's default value
+            if !matches!(f, Value::Nothing) {
+                self.ext_fill(b, k, f, item, name)?;
+            }
             k += item.width(&self.module.types);
         }
         Ok(())

@@ -9,12 +9,16 @@ license.workspace = true
 
 [features]
 tls = ["dep:rustls", "dep:puy-tls-roots"]
+# SQLite (docs/design/data.md 6.3): only the native runtime enables it, so that the wasm32 builds
+# need no C toolchain
+sqlite = ["dep:rusqlite"]
 
 [dependencies]
 puy-ext.workspace = true
 regex.workspace = true
 rustls = { workspace = true, optional = true }
 puy-tls-roots = { workspace = true, optional = true, features = ["pem"] }
+rusqlite = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

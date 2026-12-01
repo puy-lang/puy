@@ -1,0 +1,43 @@
+error[E0799]: type argument `TObject` of `Nullable<T>` cannot be a reference type; use `nil` for no value
+   --> nullable_reference.pas:25:14
+    |
+ 25 |   A: Nullable<TObject>;
+    |              ^^^^^^^^^
+
+error[E0799]: type argument `IInterface` of `Nullable<T>` cannot be a reference type; use `nil` for no value
+   --> nullable_reference.pas:26:14
+    |
+ 26 |   B: Nullable<IInterface>;
+    |              ^^^^^^^^^^^^
+
+error[E0799]: type argument `TProc` of `Nullable<T>` cannot be a reference type; use `nil` for no value
+   --> nullable_reference.pas:27:14
+    |
+ 27 |   C: Nullable<TProc>;
+    |              ^^^^^^^
+
+error[E0799]: type argument `TNodeClass` of `Nullable<T>` cannot be a reference type; use `nil` for no value
+   --> nullable_reference.pas:28:14
+    |
+ 28 |   D: Nullable<TNodeClass>;
+    |              ^^^^^^^^^^^^
+
+error[E0799]: type argument `TNode` of `Nullable<T>` cannot be a reference type; use `nil` for no value
+   --> nullable_reference.pas:29:10
+    |
+ 16 |     Item: Nullable<T>;
+    |                   --- `Nullable<T>` written here
+...
+ 29 |   E: TBox<TNode>;
+    |          ^^^^^^^
+
+error[E0799]: type argument `TLeaf` of `Nullable<T>` cannot be a reference type; use `nil` for no value
+   --> nullable_reference.pas:33:7
+    |
+ 19 | function Wrap<T>(const V: T): Nullable<T>;
+    |                                       --- `Nullable<T>` written here
+...
+ 33 |   Wrap<TLeaf>(nil);
+    |       ^^^^^^^
+
+error: aborting due to 6 errors

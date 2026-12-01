@@ -974,7 +974,7 @@ impl<'a, 's> Sema<'a, 's> {
             return x;
         }
         let span = x.span;
-        self.error(Code::E(713), "constant expression required", span);
+        self.const_required(Some(&x), span);
         Expr {
             kind: ExprKind::Error,
             ty: Ty::Error,

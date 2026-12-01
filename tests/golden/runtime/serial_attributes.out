@@ -1,0 +1,7 @@
+a b c d e f []
+3 kind circle
+2 TCircle TSquare
+8 TSquare
+SerialIgnoreAttribute RequiredAttribute SerialOmitDefaultAttribute DenyUnknownKeysAttribute SerialAsOrdinalAttribute
+a 1 TBase
+0 0 0 FALSE FALSE FALSE FALSE 0 0 0

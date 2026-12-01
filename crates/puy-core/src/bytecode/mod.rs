@@ -1142,6 +1142,18 @@ pub struct Module {
     /// The debug information section (3.2, section 14): how the values `Assert` records are
     /// shown, when some `Assert` records one.
     pub debug: Option<debug::DebugSection>,
+    /// The resource string section (3.2, section 15; `docs/spec/semantics.md` 3.6): the
+    /// `resourcestring`s the module reads, the `Bx` of `ResStr`.
+    pub res_strs: Vec<ResStrEntry>,
+}
+
+/// A `resourcestring` of the resource string section (3.2, section 15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResStrEntry {
+    /// The full name (`Unit.SName`), the context its translations are looked up by.
+    pub name: String,
+    /// The constant (a string of kind 2 or 4) of the original text.
+    pub text: u32,
 }
 
 /// A test of the test table (3.2, section 13).
@@ -1172,8 +1184,10 @@ const SECTION_RTTI: u32 = 12;
 const SECTION_TESTS: u32 = 13;
 /// The kind of the debug information section (3.1; `docs/spec/semantics.md` 5.4).
 const SECTION_DEBUG: u32 = 14;
+/// The kind of the resource string section (3.1; `docs/spec/semantics.md` 3.6).
+const SECTION_RES_STRS: u32 = 15;
 /// One past the largest section kind.
-const SECTION_END: usize = 15;
+const SECTION_END: usize = 16;
 
 /// A load failure (F0004).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1354,6 +1368,16 @@ impl Module {
         }
         if let Some(d) = &self.debug {
             sections.push((SECTION_DEBUG, d.encode()));
+        }
+        // And so is the resource string section (`docs/spec/semantics.md` 3.6)
+        if !self.res_strs.is_empty() {
+            let mut w = Writer { buf: Vec::new() };
+            w.u32(self.res_strs.len() as u32);
+            for e in &self.res_strs {
+                w.lp_utf8(&e.name);
+                w.u32(e.text);
+            }
+            sections.push((SECTION_RES_STRS, w.buf));
         }
         let mut w = Writer { buf: Vec::new() };
         w.buf.extend_from_slice(b"PUYC");
@@ -1766,6 +1790,7 @@ impl Module {
                     | SECTION_RTTI
                     | SECTION_TESTS
                     | SECTION_DEBUG
+                    | SECTION_RES_STRS
             ) {
                 return Err(LoadError::Invalid(format!("unknown section {kind}")));
             }
@@ -1818,6 +1843,10 @@ impl Module {
             Some(b) => Some(debug::DebugSection::decode(b)?),
             None => None,
         };
+        let res_strs = match sections[SECTION_RES_STRS as usize] {
+            Some(b) => Self::decode_res_strs(b)?,
+            None => Vec::new(),
+        };
         let m = Module {
             consts,
             types,
@@ -1833,12 +1862,25 @@ impl Module {
             rtti,
             tests,
             debug,
+            res_strs,
         };
         m.verify()?;
         Ok(m)
     }
 
     /// The test table (3.2, section 13).
+    fn decode_res_strs(buf: &[u8]) -> Result<Vec<ResStrEntry>, LoadError> {
+        let mut r = Reader { buf, pos: 0 };
+        let n = r.count("resource string")?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let name = r.lp_utf8()?;
+            let text = r.u32()?;
+            out.push(ResStrEntry { name, text });
+        }
+        Ok(out)
+    }
+
     fn decode_tests(buf: &[u8]) -> Result<Vec<TestEntry>, LoadError> {
         let mut r = Reader { buf, pos: 0 };
         let n = r.count("test")?;
@@ -2456,6 +2498,18 @@ impl Module {
         self.verify_exts()?;
         self.verify_rtti()?;
         self.verify_debug()?;
+        // The resource string section (3.3): each text is a string constant
+        for e in &self.res_strs {
+            if !matches!(
+                self.consts.get(e.text as usize),
+                Some(ConstEntry::Str(_) | ConstEntry::Utf16(_))
+            ) {
+                return Err(LoadError::Invalid(format!(
+                    "resource string `{}`: text is not a string constant",
+                    e.name
+                )));
+            }
+        }
         // The test table (3.3): each test's function takes no parameters, its file is a source
         // file of the module, and the names differ
         let mut names = std::collections::HashSet::new();
@@ -3008,6 +3062,13 @@ impl Module {
                                 return Err(err(format!("constant {bx} out of range at {pc:04x}")));
                             }
                         }
+                        op::RES_STR => {
+                            if bx as usize >= self.res_strs.len() {
+                                return Err(err(format!(
+                                    "resource string {bx} out of range at {pc:04x}"
+                                )));
+                            }
+                        }
                         op::LOAD_GLOBAL
                         | op::STORE_GLOBAL
                         | op::MAKE_GLOBAL_REF
@@ -3451,6 +3512,12 @@ pub fn disassemble(m: &Module) -> String {
     if let Some(d) = &m.debug {
         debug::disassemble(d, &mut out);
     }
+    if !m.res_strs.is_empty() {
+        out.push_str(".resstr\n");
+        for (i, e) in m.res_strs.iter().enumerate() {
+            out.push_str(&format!("  {i}: k{} {}\n", e.text, e.name));
+        }
+    }
     if !m.intf_calls.is_empty() {
         out.push_str(".intfcall\n");
         for (i, (intf, k)) in m.intf_calls.iter().enumerate() {
@@ -3730,6 +3797,7 @@ pub fn disassemble_one(code: &[u32], pc: usize) -> (String, usize) {
         ABx => {
             let prefix = match opc {
                 op::LOAD_CONST => "k",
+                op::RES_STR => "rs",
                 op::LOAD_GLOBAL
                 | op::STORE_GLOBAL
                 | op::MAKE_GLOBAL_REF
@@ -3869,6 +3937,7 @@ mod tests {
             ext_units: Vec::new(),
             tests: Vec::new(),
             debug: None,
+            res_strs: Vec::new(),
         }
     }
 
@@ -3950,6 +4019,69 @@ mod tests {
             ),
             "{d}"
         );
+    }
+
+    /// The sample with a resource string section of two entries (the texts are constants 0 and
+    /// 2) and a `ResStr` of the second one at 0001.
+    fn res_str_sample() -> Module {
+        let mut m = sample();
+        m.res_strs = vec![
+            ResStrEntry {
+                name: "Hello.SGreeting".into(),
+                text: 0,
+            },
+            ResStrEntry {
+                name: "Hello.SOdd".into(),
+                text: 2,
+            },
+        ];
+        m.funcs[0].code[1] = encode(op::RES_STR, 0, 1, 0);
+        m
+    }
+
+    // The resource string section goes through the module file as it is, and the disassembly
+    // lists it and names its entries in `ResStr` (3.2, 5.2; semantics.md 3.6).
+    #[test]
+    fn res_str_table_round_trips() {
+        let m = res_str_sample();
+        assert_eq!(Module::decode(&m.encode("0.0.0"), "0.0.0").unwrap(), m);
+        let d = disassemble(&m);
+        assert!(
+            d.contains(".resstr\n  0: k0 Hello.SGreeting\n  1: k2 Hello.SOdd\n.global\n"),
+            "{d}"
+        );
+        assert!(d.contains("  0001  ResStr       r0, rs1\n"), "{d}");
+    }
+
+    // An entry whose text is not a string constant, and a `ResStr` past the section, are refused
+    // at load (3.3).
+    #[test]
+    fn res_str_table_is_checked_at_load() {
+        assert!(res_str_sample().verify().is_ok());
+        type Change = fn(&mut Module);
+        let cases: [(Change, &str); 3] = [
+            (
+                |m| m.res_strs[1].text = 1,
+                "resource string `Hello.SOdd`: text is not a string constant",
+            ),
+            (
+                |m| m.res_strs[0].text = 3,
+                "resource string `Hello.SGreeting`: text is not a string constant",
+            ),
+            (
+                |m| m.res_strs.truncate(1),
+                "function 0 (Hello.<main>): resource string 1 out of range at 0001",
+            ),
+        ];
+        for (idx, (change, msg)) in cases.into_iter().enumerate() {
+            let mut m = res_str_sample();
+            change(&mut m);
+            assert_eq!(
+                Module::decode(&m.encode("0.0.0"), "0.0.0"),
+                Err(LoadError::Invalid(msg.into())),
+                "{idx}"
+            );
+        }
     }
 
     // A test whose function is out of range or takes parameters, whose file is out of range, or

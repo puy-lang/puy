@@ -1949,24 +1949,38 @@ impl<'a, 's> Sema<'a, 's> {
                 .iface
                 .map(|i| of_unit(self, i, *k))
                 .unwrap_or_default(),
-            GenericScope::Unit(super::UnitRef::System) => self
-                .types
-                .system_generics_named(lower)
-                .into_iter()
-                .map(|(arity, id)| {
-                    (
-                        GenericTypeName {
-                            lower: lower.to_string(),
-                            arity,
-                            id,
-                            span: TextRange::default(),
-                            interface: true,
-                            through: None,
-                        },
-                        None,
-                    )
-                })
-                .collect(),
+            GenericScope::Unit(super::UnitRef::System) => {
+                let mut found: Vec<(GenericTypeName, Option<usize>)> = self
+                    .types
+                    .system_generics_named(lower)
+                    .into_iter()
+                    .map(|(arity, id)| {
+                        (
+                            GenericTypeName {
+                                lower: lower.to_string(),
+                                arity,
+                                id,
+                                span: TextRange::default(),
+                                interface: true,
+                                through: None,
+                            },
+                            None,
+                        )
+                    })
+                    .collect();
+                // The generic types of the part of `System` written in Pascal (`Nullable<T>`;
+                // `docs/spec/stdlib/System/README.md` 1), read when first named
+                if let Some(i) = self.system_pas_unit(lower) {
+                    found.extend(
+                        self.units[i]
+                            .generics
+                            .iter()
+                            .filter(|g| g.lower == lower)
+                            .map(|g| (g.clone(), None)),
+                    );
+                }
+                found
+            }
             GenericScope::Unit(super::UnitRef::SysUtils) => self
                 .sysutils_part()
                 .and_then(|k| self.used_units[k].iface.map(|i| of_unit(self, i, k)))

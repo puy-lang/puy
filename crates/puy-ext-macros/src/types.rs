@@ -53,6 +53,8 @@ pub(crate) enum Ty {
     Array(Box<Ty>),
     /// `&[T]` with `T` other than `u8`: an argument copied into a `Vec<T>` it borrows.
     SliceRef(Box<Ty>),
+    /// `Option<T>` with a value type `T`: a `Nullable<T>` record, copied (`None` has no value).
+    Nullable(Box<Ty>),
     /// `&mut CallCtx<'_>`: the context, not a Pascal parameter.
     Ctx,
     /// `()`: no result.
@@ -70,6 +72,7 @@ impl Ty {
             Ty::Func { sig, .. } => sig.clone(),
             Ty::Enum(e) | Ty::Record(e) => e.clone(),
             Ty::Array(t) | Ty::SliceRef(t) => format!("TArray<{}>", t.pascal()?),
+            Ty::Nullable(t) => format!("Nullable<{}>", t.pascal()?),
             Ty::Ctx | Ty::Unit => return None,
         })
     }
@@ -171,10 +174,16 @@ pub(crate) fn classify(ty: &Type, known: &KnownTypes, this: Option<&str>) -> syn
                         Ty::Obj { class, opt: false } => Ok(Ty::Obj { class, opt: true }),
                         Ty::NewObj { class, opt: false } => Ok(Ty::NewObj { class, opt: true }),
                         Ty::Func { sig, opt: false } => Ok(Ty::Func { sig, opt: true }),
+                        t if is_element(&t) => Ok(Ty::Nullable(Box::new(t))),
+                        Ty::StrRef | Ty::PasStr | Ty::BytesRef | Ty::SliceRef(_) => err(
+                            "`Option` of a value type is a `Nullable<T>`, copied with its value: \
+                             take an owned value (`Option<String>`, `Option<PasString>`, \
+                             `Option<Vec<T>>`)"
+                                .to_string(),
+                        ),
                         _ => err(
-                            "`Option` is passed only around a class or a callable value (as \
-                             `nil`); `Option` of a value type stands for `Nullable<T>`, which \
-                             does not exist yet"
+                            "`Option` is passed around a class or a callable value (as `nil`) or \
+                             around a value type (as `Nullable<T>`)"
                                 .to_string(),
                         ),
                     }
@@ -273,8 +282,8 @@ pub(crate) fn classify_return(
 }
 
 /// The type of a field of a record or an element of a dynamic array: an ordinal, a real, an
-/// owned string, a `Vec`, an enumeration or a record (`docs/spec/extensions.md` 3: copied with
-/// the value that holds it).
+/// owned string, a `Vec`, an enumeration, a record or an `Option` of one of them
+/// (`docs/spec/extensions.md` 3: copied with the value that holds it).
 pub(crate) fn element(ty: &Type, known: &KnownTypes) -> syn::Result<Ty> {
     let t = classify(ty, known, None)?;
     if is_element(&t) {
@@ -283,8 +292,8 @@ pub(crate) fn element(ty: &Type, known: &KnownTypes) -> syn::Result<Ty> {
     Err(syn::Error::new(
         ty.span(),
         "a field of a record or an element of a dynamic array is an ordinal, a real, an owned \
-         string (`String`, `PasString`, `Utf8String`), a `Vec`, a `#[pascal_enum]` or a \
-         `#[pascal_record]` (`docs/spec/extensions.md` 3)",
+         string (`String`, `PasString`, `Utf8String`), a `Vec`, a `#[pascal_enum]`, a \
+         `#[pascal_record]` or an `Option` of one of them (`docs/spec/extensions.md` 3)",
     ))
 }
 
@@ -292,7 +301,7 @@ pub(crate) fn element(ty: &Type, known: &KnownTypes) -> syn::Result<Ty> {
 pub(crate) fn is_element(t: &Ty) -> bool {
     match t {
         Ty::Scalar(_) | Ty::Text(_) | Ty::Bytes | Ty::Enum(_) | Ty::Record(_) => true,
-        Ty::Array(t) => is_element(t),
+        Ty::Array(t) | Ty::Nullable(t) => is_element(t),
         _ => false,
     }
 }
@@ -381,6 +390,18 @@ mod tests {
             ("Vec<Vec<String>>", "TArray<TArray<string>>"),
             ("Vec<Vec<u8>>", "TArray<TArray<Byte>>"),
             ("&[Color]", "TArray<TColor>"),
+            ("Option<i32>", "Nullable<Integer>"),
+            ("Option<f64>", "Nullable<Double>"),
+            ("Option<String>", "Nullable<string>"),
+            ("Option<Utf8String>", "Nullable<UTF8String>"),
+            ("Option<Vec<u8>>", "Nullable<TArray<Byte>>"),
+            (
+                "Option<Vec<Option<i64>>>",
+                "Nullable<TArray<Nullable<Int64>>>",
+            ),
+            ("Option<Point>", "Nullable<TPoint>"),
+            ("Option<Color>", "Nullable<TColor>"),
+            ("Option<Option<bool>>", "Nullable<Nullable<Boolean>>"),
         ] {
             assert_eq!(pascal(rust), p, "{rust}");
         }
@@ -397,7 +418,12 @@ mod tests {
             ),
             ("Vec<PasObj<Counter>>", "a field of a record or an element"),
             ("&[&[u8]]", "a field of a record or an element"),
-            ("Option<i32>", "`Nullable<T>`"),
+            ("Option<&str>", "take an owned value (`Option<String>`"),
+            ("Option<PasStr<'_>>", "take an owned value"),
+            ("Option<&[u8]>", "take an owned value"),
+            ("Option<&[i32]>", "take an owned value"),
+            ("Option<IntFunc>", "`PasFn<IntFunc>`"),
+            ("Option<usize>", "`usize` has no Pascal counterpart"),
             ("PasFn", "name the signature"),
             ("&mut [u8]", "`&mut` reference"),
             ("&i32", "takes references only"),

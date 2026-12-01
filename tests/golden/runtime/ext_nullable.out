@@ -1,0 +1,25 @@
+42 -
+8
+-
+- - - - - - - - -
+9223372036854775807 1.5 "日本" "é" [1, 2] '😀' false "Loud" (3, "три")
+TRUE ababab
+FALSE []
+TRUE 5 five
+FALSE 0 []
+TRUE 2 104 105
+FALSE 0
+TRUE FALSE
+TRUE TRUE TRUE
+FALSE
+5 -
+EArgumentException: 3 is odd
+- FALSE FALSE FALSE FALSE FALSE 2
+FALSE -1
+80 localhost FALSE 0 FALSE FALSE FALSE -10
+8080 localhost 0.25 1 1 one 3 filled
+- 20 30 
+- 100
+10 10
+- 100
+5 5

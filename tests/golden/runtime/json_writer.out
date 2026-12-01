@@ -1,0 +1,69 @@
+{"name":"a","tags":[true,null,false],"empty object":{},"empty array":[]}
+{
+    "name": "a",
+    "tags": [
+        true,
+        null,
+        false
+    ],
+    "empty object": {},
+    "empty array": []
+}
+{
+  "name": "a",
+  "tags": [
+    true,
+    null,
+    false
+  ],
+  "empty object": {},
+  "empty array": []
+}
+{
+"name": "a",
+"tags": [
+true,
+null,
+false
+],
+"empty object": {},
+"empty array": []
+}
+[-9223372036854775808,18446744073709551615,0.30000000000000004,0.0001,1E20,1.5E-7,-0,0.1,1.5,2,-0.0001,-922337203685477.5808,1E+400,-0,0.10,"\"\\/\b\t\n\f\r\u0000\u001f<DEL>é<LS>😀�x�","\"\\/\b\t\n\f\r\u0000\u001f\u007f\u00e9\u2028\ud83d\ude00\ufffdx\ufffd"]
+EJSONException: WriteEndArray does not match: nothing is open []
+a property name is not allowed here []
+a property name is expected [{]
+a property name is not allowed here [{"array":]
+WriteEndObject does not match the open object [{"array":]
+WriteEndObject does not match the open array [{"array":[]
+maximum nesting depth of 2 exceeded [{"array":[] depth=2
+'x' is not a valid JSON number [{"array":[]
+'' is not a valid JSON number [{"array":[]
+' 1' is not a valid JSON number [{"array":[]
+'1 ' is not a valid JSON number [{"array":[]
+'1e' is not a valid JSON number [{"array":[]
+'1.' is not a valid JSON number [{"array":[]
+'01' is not a valid JSON number [{"array":[]
+'+1' is not a valid JSON number [{"array":[]
+'0x1' is not a valid JSON number [{"array":[]
+'1+2' is not a valid JSON number [{"array":[]
+NaN cannot be written as a JSON number [{"array":[]
+INF cannot be written as a JSON number [{"array":[]
+-INF cannot be written as a JSON number [{"array":[]
+the top-level value is already written [{"array":[42]}] depth=0
+the top-level value is already written [{"array":[42]}]
+4 512 TRUE FALSE 0
+[
+                                "a","\u00e9"]
+maximum nesting depth of 512 exceeded 512 512
+0 1024
+before flush: 1 TJsonTextWriter
+after flush: 2
+stream: 4104 TRUE
+before drop: 0
+text writer: ["pending"]
+top-level flush: ["pending"]null
+the text writer of a TJsonTextWriter is nil
+the stream of a TJsonTextWriter is nil
+EWriteError: could not write JSON text to the stream; suppressed: original failure
+open

@@ -334,7 +334,7 @@ pub mod native {
     #[pascal_methods]
     impl TcpHandle {
         /// Up to `Count` bytes; none at the end of the stream.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn read(&mut self, count: i32) -> impl Future<Output = Result<Vec<u8>, PasError>> + 'static {
             let count = usize::try_from(count).map_err(|_| PasError::range_error("negative read count"));
             let call = count.and_then(|count| Ok(self.stream()?.read(count)));
@@ -437,7 +437,7 @@ pub mod native {
     #[pascal_methods]
     impl TcpListenerHandle {
         /// Waits for the next connection. Abandoning the call leaves it for the next one.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn accept(&mut self) -> impl Future<Output = Result<TcpHandle, PasError>> + 'static {
             let call = self
                 .listener
@@ -490,7 +490,7 @@ pub mod native {
     #[pascal_methods]
     impl UnixHandle {
         /// Up to `Count` bytes; none at the end of the stream.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn read(&mut self, count: i32) -> impl Future<Output = Result<Vec<u8>, PasError>> + 'static {
             let count = usize::try_from(count).map_err(|_| PasError::range_error("negative read count"));
             let call = count.and_then(|count| Ok(self.stream()?.read(count)));
@@ -563,7 +563,7 @@ pub mod native {
     #[pascal_methods]
     impl UnixListenerHandle {
         /// Waits for the next connection. Abandoning the call leaves it for the next one.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn accept(&mut self) -> impl Future<Output = Result<UnixHandle, PasError>> + 'static {
             let call = self
                 .listener
@@ -651,7 +651,7 @@ pub mod native {
         }
 
         /// The next datagram, cut to `MaxSize` bytes, with its source.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn receive_from(&mut self, max_size: i32)
             -> impl Future<Output = Result<NativeDatagram, PasError>> + 'static
         {

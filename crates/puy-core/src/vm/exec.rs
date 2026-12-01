@@ -163,6 +163,11 @@ impl Isolate {
                 Ok(false) => return None,
                 Err(e) => Err(e),
             },
+            op::word::RES_STR => match self.op_res_str(ra, bx) {
+                Ok(true) => Ok(()),
+                Ok(false) => return None,
+                Err(e) => Err(e),
+            },
             op::word::ASSIGN_REF => self.op_assign_ref(ra, rb),
             op::word::MOVE_REF => self.op_move_ref(ra, rb),
             op::word::ADD_REF => self.op_add_ref(ra),

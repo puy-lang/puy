@@ -1,0 +1,25 @@
+[null,true,false,9007199254740991,9007199254740992,-9007199254740991,-9007199254740992,-9223372036854775808,9007199254740991,18446744073709551615,0.1,1E21,0.1,1.5,2,-0.0001,"a\"\\\né😀�","AAEC+vv8/Q==","","2026-11-01T12:04:05.123","0001-01-01T00:00:00","1899-12-29T06:00:00","2025-11-01T03:04:05.123Z","1970-01-01T00:00:00Z","Green",1E+400,-0.10,{"x":1,"":[]}]
+[null,true,false,9007199254740991,"9007199254740992",-9007199254740991,"-9007199254740992","-9223372036854775808",9007199254740991,"18446744073709551615",0.1,1E21,0.1,1.5,2,-0.0001,"a\"\\\né😀�","AAEC+vv8/Q==","","2026-11-01T12:04:05.123","0001-01-01T00:00:00","1899-12-29T06:00:00","2025-11-01T03:04:05.123Z","1970-01-01T00:00:00Z","Green",1E+400,-0.10,{"x":1,"":[]}]
+FloatSpecials off:
+  ESerializationError: /0: NaN cannot be written as a JSON number [sekInvalidValue, 1 error(s), inner nil]
+  ESerializationError: /0: Infinity cannot be written as a JSON number [sekInvalidValue, 1 error(s), inner nil]
+  ESerializationError: /0: -Infinity cannot be written as a JSON number [sekInvalidValue, 1 error(s), inner nil]
+  ESerializationError: /0: Infinity cannot be written as a JSON number [sekInvalidValue, 1 error(s), inner nil]
+  []
+FloatSpecials on:
+  ["NaN","Infinity","-Infinity","Infinity"]
+[] [] [/a~1b~0c] [/a~1b~0c/0] [/a~1b~0c/1] [/a~1b~0c/1/zip] [/a~1b~0c/1] [/a~1b~0c/2] [] [] {"a/b~c":[1,{"zip":"x"}]}
+errors:
+  ESerializationError: /0/deep: maximum nesting depth of 2 exceeded [sekDepth, 1 error(s), inner nil]
+  ESerializationError: /0/deep: invalid writer call: WriteEndArray does not match the open object [sekInvalidValue, 1 error(s), inner EJSONException]
+  ESerializationError: /0/deep: invalid writer call: '01' is not a valid JSON number [sekInvalidValue, 1 error(s), inner EJSONException]
+  ESerializationError: /0/deep: -700000 is out of range for `TDateTime` [sekOutOfRange, 1 error(s), inner nil]
+  [{"deep":null}]
+  maximum nesting depth of 512 exceeded at depth 512, path of 1024 characters
+  EArgumentException: the writer of a TJsonSerialWriter is nil
+{
+  "tags": [
+    "x"
+  ]
+}
+0 2

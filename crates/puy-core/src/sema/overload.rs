@@ -165,7 +165,7 @@ impl<'a, 's> Sema<'a, 's> {
             return fail;
         }
         if const_init_value(&e).is_none() {
-            self.error(Code::E(713), "constant expression required", e.span);
+            self.const_required(Some(&e), e.span);
             return fail;
         }
         e

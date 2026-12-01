@@ -1,0 +1,214 @@
+scalars:
+  ReadBoolean True
+  ReadBoolean False (1 errors)
+  ReadInt64 /2 42
+  ReadInt64 /3 -9223372036854775808
+  ReadInt64 /4 False (2 errors)
+  ReadInt64 /5 False (3 errors)
+  ReadInt64 /6 False (4 errors)
+  ReadInt64 /7 False (5 errors)
+  ReadInt64 /8 False (6 errors)
+  ReadUInt64 /9 18446744073709551615
+  ReadUInt64 /10 False (7 errors)
+  ReadUInt64 /11 False (8 errors)
+  ReadUInt64 /12 0
+  ReadDouble /13 1.5
+  ReadDouble /14 False (9 errors)
+  ReadDouble /15 False (10 errors)
+  ReadDouble /16 False (11 errors)
+  ReadDouble /17 False (12 errors)
+  ReadSingle /18 False (13 errors)
+  ReadSingle /19 0.1
+  ReadCurrency /20 1.5
+  ReadCurrency /21 100
+  ReadCurrency /22 1.2345
+  ReadCurrency /23 False (14 errors)
+  ReadCurrency /24 922337203685477.5807
+  ReadCurrency /25 False (15 errors)
+  ReadCurrency /26 -922337203685477.5808
+  ReadString /27 a
+  ReadString /28 False (16 errors)
+  ReadBytes /29 000102
+  ReadBytes /30 000102FB
+  ReadBytes /31 False (17 errors)
+  ReadDateTime /32 2026-11-01 00:00:00.000
+  ReadDateTime /33 2026-11-01 12:04:00.000
+  ReadDateTime /34 2026-11-01 12:04:05.123
+  ReadDateTime /35 False (18 errors)
+  ReadInstant /36 2026-11-01T03:04:05Z
+  ReadInstant /37 False (19 errors)
+  ReadNumberText /38 -0
+  ReadNumberText /39 1E+2
+  ReadNumberText /40 False (20 errors)
+  ReadNumberText /41 False (21 errors)
+  NextElement FALSE []
+  ESerializationError: /1: expected a boolean but found a number (and 20 more errors)
+    inner nil
+    sekTypeMismatch [/1] /1: expected a boolean but found a number
+    sekOutOfRange [/4] /4: 9223372036854775808 is out of range for `Int64`
+    sekTypeMismatch [/5] /5: expected an integer but found 1.0
+    sekTypeMismatch [/6] /6: expected an integer but found 1e2
+    sekTypeMismatch [/7] /7: expected an integer but found a string
+    sekTypeMismatch [/8] /8: expected an integer but found a string
+    sekOutOfRange [/10] /10: 18446744073709551616 is out of range for `UInt64`
+    sekOutOfRange [/11] /11: -1 is out of range for `UInt64`
+    sekOutOfRange [/14] /14: 1e400 is out of range for `Double`
+    sekTypeMismatch [/15] /15: expected a number but found a string
+    sekTypeMismatch [/16] /16: expected a number but found a string
+    sekTypeMismatch [/17] /17: expected a number but found a boolean
+    sekOutOfRange [/18] /18: 1e39 is out of range for `Single`
+    sekOutOfRange [/23] /23: 0.12345 cannot be represented as `Currency`
+    sekOutOfRange [/25] /25: 922337203685477.5808 cannot be represented as `Currency`
+    sekTypeMismatch [/28] /28: expected a string but found a number
+    sekInvalidValue [/31] /31: invalid Base64: base64: invalid character at position 1
+    sekInvalidValue [/35] /35: '2026-11-01T12:04:05Z' is not a valid date and time
+    sekInvalidValue [/37] /37: 'x' is not a valid RFC 3339 date and time
+    sekTypeMismatch [/40] /40: expected a number but found a string
+    sekTypeMismatch [/41] /41: expected a number but found null
+scalars with LargeIntegersAsString and FloatSpecials:
+  ReadBoolean True
+  ReadBoolean False (1 errors)
+  ReadInt64 /2 42
+  ReadInt64 /3 -9223372036854775808
+  ReadInt64 /4 False (2 errors)
+  ReadInt64 /5 False (3 errors)
+  ReadInt64 /6 False (4 errors)
+  ReadInt64 /7 12
+  ReadInt64 /8 False (5 errors)
+  ReadUInt64 /9 18446744073709551615
+  ReadUInt64 /10 False (6 errors)
+  ReadUInt64 /11 False (7 errors)
+  ReadUInt64 /12 0
+  ReadDouble /13 1.5
+  ReadDouble /14 False (8 errors)
+  ReadDouble /15 NAN
+  ReadDouble /16 -INF
+  ReadDouble /17 False (9 errors)
+  ReadSingle /18 False (10 errors)
+  ReadSingle /19 0.1
+  ReadCurrency /20 1.5
+  ReadCurrency /21 100
+  ReadCurrency /22 1.2345
+  ReadCurrency /23 False (11 errors)
+  ReadCurrency /24 922337203685477.5807
+  ReadCurrency /25 False (12 errors)
+  ReadCurrency /26 -922337203685477.5808
+  ReadString /27 a
+  ReadString /28 False (13 errors)
+  ReadBytes /29 000102
+  ReadBytes /30 000102FB
+  ReadBytes /31 False (14 errors)
+  ReadDateTime /32 2026-11-01 00:00:00.000
+  ReadDateTime /33 2026-11-01 12:04:00.000
+  ReadDateTime /34 2026-11-01 12:04:05.123
+  ReadDateTime /35 False (15 errors)
+  ReadInstant /36 2026-11-01T03:04:05Z
+  ReadInstant /37 False (16 errors)
+  ReadNumberText /38 -0
+  ReadNumberText /39 1E+2
+  ReadNumberText /40 False (17 errors)
+  ReadNumberText /41 False (18 errors)
+  NextElement FALSE []
+  ESerializationError: /1: expected a boolean but found a number (and 17 more errors)
+    inner nil
+    sekTypeMismatch [/1] /1: expected a boolean but found a number
+    sekOutOfRange [/4] /4: 9223372036854775808 is out of range for `Int64`
+    sekTypeMismatch [/5] /5: expected an integer but found 1.0
+    sekTypeMismatch [/6] /6: expected an integer but found 1e2
+    sekTypeMismatch [/8] /8: expected an integer but found a string
+    sekOutOfRange [/10] /10: 18446744073709551616 is out of range for `UInt64`
+    sekOutOfRange [/11] /11: -1 is out of range for `UInt64`
+    sekOutOfRange [/14] /14: 1e400 is out of range for `Double`
+    sekTypeMismatch [/17] /17: expected a number but found a boolean
+    sekOutOfRange [/18] /18: 1e39 is out of range for `Single`
+    sekOutOfRange [/23] /23: 0.12345 cannot be represented as `Currency`
+    sekOutOfRange [/25] /25: 922337203685477.5808 cannot be represented as `Currency`
+    sekTypeMismatch [/28] /28: expected a string but found a number
+    sekInvalidValue [/31] /31: invalid Base64: base64: invalid character at position 1
+    sekInvalidValue [/35] /35: '2026-11-01T12:04:05Z' is not a valid date and time
+    sekInvalidValue [/37] /37: 'x' is not a valid RFC 3339 date and time
+    sekTypeMismatch [/40] /40: expected a number but found a string
+    sekTypeMismatch [/41] /41: expected a number but found null
+kinds:
+  skArray TRUE
+  /0 skNull null=TRUE
+  /1 skBoolean null=FALSE
+  /2 skNumber null=FALSE
+  /3 skNumber null=FALSE
+  /4 skString null=FALSE
+  /5 skObject null=FALSE
+  /6 skArray null=FALSE
+  finished
+objects:
+  BeginObject TRUE [] /k /3
+  key a [/a] /m~1n
+  key b/~ [/b~1~0] /m~1n
+  null TRUE
+  key c [/c] /m~1n
+  element [/c/0] TRUE /c/0
+  after the array [/c]
+  key d [/d] /m~1n
+  after the object []
+  finished
+type keys:
+  /0 TRUE "circle" skObject: $type r
+  /1 TRUE "square" skObject: r $type s
+  /2 FALSE "" skObject: $type
+  /3 FALSE "" skObject: r
+  /4 FALSE "" skArray:
+  /5 FALSE "" skString:
+  /6 FALSE "" skObject:
+  finished
+limits:
+  ESerializationError: /0: expected an integer but found a string (and 2 more errors) (stopped after 3 errors)
+    inner nil
+    sekTypeMismatch [/0] /0: expected an integer but found a string
+    sekTypeMismatch [/1] /1: expected an integer but found a string
+    sekTypeMismatch [/2] /2: expected an integer but found a string
+  read 1
+  ESerializationError: /0: expected an integer but found a string (and 1 more error)
+    inner EJSONParseException
+    sekTypeMismatch [/0] /0: expected an integer but found a string
+    sekSyntax [/2] /2: invalid literal 'x' at line 1, column 10
+  ESerializationError: /a/0: maximum nesting depth of 2 exceeded at line 1, column 8
+    inner EJSONParseException
+    sekDepth [/a/0] /a/0: maximum nesting depth of 2 exceeded at line 1, column 8
+  read 1
+  ESerializationError: (root): unexpected data after the top-level value at line 1, column 3
+    inner EJSONParseException
+    sekSyntax [] (root): unexpected data after the top-level value at line 1, column 3
+  currency 1
+  ESerializationError: /0: 123456789012345678901234567890.1234e-26 cannot be represented as `Currency` (and 1 more error)
+    inner nil
+    sekOutOfRange [/0] /0: 123456789012345678901234567890.1234e-26 cannot be represented as `Currency`
+    sekOutOfRange [/2] /2: 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000… cannot be represented as `Currency`
+  ESerializationError: /0: invalid reader call: the value is not read to its end
+    inner nil
+    sekInvalidValue [/0] /0: invalid reader call: the value is not read to its end
+  ESerializationError: (root): invalid reader call: an element is read only in an array
+    inner nil
+    sekInvalidValue [] (root): invalid reader call: an element is read only in an array
+  ESerializationError: (root): invalid reader call: a key is read only in an object
+    inner nil
+    sekInvalidValue [] (root): invalid reader call: a key is read only in an object
+  ESerializationError: (root): invalid reader call: there is no value to read here
+    inner nil
+    sekInvalidValue [] (root): invalid reader call: there is no value to read here
+  EArgumentException: the reader of a TJsonSerialReader is nil
+duplicate keys (sdError):
+  a = 1
+  b = 2
+  ESerializationError: (root): duplicate key "a" at line 1, column 18
+    inner EJSONParseException
+    sekSyntax [] (root): duplicate key "a" at line 1, column 18
+duplicate keys (sdLastWins):
+  a = 1
+  b = 2
+  a = 3
+  finished
+recorded:
+  errors 2
+  ESerializationError: /address/zip: missing required key "zip" (and 1 more error)
+    inner nil
+    sekMissingRequired [/address/zip] /address/zip: missing required key "zip"
+    sekUnknownKey [] (root): unknown key "foo"

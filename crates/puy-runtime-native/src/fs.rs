@@ -318,6 +318,12 @@ fn ordinary_path(p: String) -> String {
 }
 
 impl Fs for StdFs {
+    // On WASI it reaches only the preopened directories; whether SQLite may open them itself
+    // there is decided with WASI's SQLite (M6; docs/design/data.md 6.4)
+    fn is_native_os(&self) -> bool {
+        cfg!(not(target_family = "wasm"))
+    }
+
     fn open(&mut self, path: &str, options: OpenOptions) -> HostFuture<Box<dyn File>> {
         let path = path.to_string();
         let inline = self.inline.clone();

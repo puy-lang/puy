@@ -1,0 +1,34 @@
+; puyc format 0
+.const
+  0: str ":"
+  1: str "Error: failed"
+  2: str "\n"
+.resstr
+  0: k0 DumpResourceString.SColon
+  1: k1 DumpResourceString.SFailed
+.global
+  0: ref S
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpResourceString file="dump_resourcestring.pas" init=- fini=- entry=0
+.func 0 DumpResourceString.<main> params=0 regs=8
+  .line 20
+  0000  ResStr       r0, rs0
+  0001  StoreGlobalRef r0, g0
+  .line 21
+  0002  ResStr       r1, rs1
+  0003  LoadGlobalRef r2, g0
+  0004  ConcatStr    r1, r1, r2
+  0005  ResStr       r4, rs0
+  0006  StrLen       r7, r4
+  0007  IntToStr     r3, r7
+  0008  ConcatStr    r1, r1, r3
+  0009  Release      r5
+  000a  ConcatStr    r1, r1, r5
+  000b  LoadConst    r6, k2
+  000c  ConcatStr    r1, r1, r6
+  000d  CallHost     r1, h0
+  000e  Release      r2
+  .line 22
+  000f  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6

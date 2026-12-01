@@ -545,6 +545,32 @@ pub trait Offload {
     /// where it is called ([`HostSet::inline`]) or the runtime has no threads.
     /// Dropping the returned future discards the result without stopping the job.
     fn run(&self, job: Box<dyn FnOnce() + Send>) -> HostFuture<()>;
+    /// A new serial worker (`docs/design/data.md` 5.1): one thread of its own that runs the jobs
+    /// put on it one after another, in the order they came. A runtime without threads gives an
+    /// [`InlineLane`]. An error when the thread cannot be started.
+    fn lane(&self) -> Result<Box<dyn Lane>, HostError>;
+}
+
+/// A serial worker (returned by [`Offload::lane`]): what a resource that must stay on one thread
+/// (a database connection) runs its operations on. Dropping it lets the thread finish the jobs
+/// already put on it, then end.
+pub trait Lane {
+    /// Runs `job` on the worker's thread after the jobs put on it before, even when the isolate
+    /// has no other task ([`HostSet::inline`]), so that every job of the lane runs on the same
+    /// thread. Dropping the returned future discards the result without stopping the job.
+    fn run(&self, job: Box<dyn FnOnce() + Send>) -> HostFuture<()>;
+}
+
+/// The lane of a runtime without threads: each job is run at once where it is put, which keeps
+/// the order of the jobs.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InlineLane;
+
+impl Lane for InlineLane {
+    fn run(&self, job: Box<dyn FnOnce() + Send>) -> HostFuture<()> {
+        job();
+        ready(Ok(()))
+    }
 }
 
 /// Bundle of host capabilities (`docs/design/host-interface.md` 3.1). `None` means "no permission /
@@ -787,6 +813,35 @@ mod tests {
             self.0 = self.0.wrapping_add(1);
             buf.fill(self.0);
             Ok(())
+        }
+    }
+
+    // The lane of a runtime without threads runs each job at once where it is put, so the jobs
+    // keep their order and the future is ready (docs/design/data.md 5.1).
+    #[test]
+    fn inline_lane_runs_at_once_in_order() {
+        use std::sync::{Arc, Mutex};
+        let lane = InlineLane;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..3 {
+            let pushed = Arc::clone(&seen);
+            let caller = std::thread::current().id();
+            let mut fut = Lane::run(
+                &lane,
+                Box::new(move || {
+                    assert_eq!(std::thread::current().id(), caller);
+                    pushed.lock().expect("not poisoned").push(i);
+                }),
+            );
+            assert_eq!(
+                *seen.lock().expect("not poisoned"),
+                (0..=i).collect::<Vec<_>>()
+            );
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(matches!(
+                fut.as_mut().poll(&mut cx),
+                std::task::Poll::Ready(Ok(()))
+            ));
         }
     }
 

@@ -195,7 +195,7 @@ pub mod native {
     #[pascal_methods]
     impl NamedPipeListenerHandle {
         /// Waits for the next connection. Abandoning the call leaves it for the next one.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn accept(&mut self) -> impl Future<Output = Result<PipeHandle, PasError>> + 'static {
             let call = self
                 .listener
@@ -252,7 +252,7 @@ pub mod native {
     }
 
     /// Opens the reading end of a FIFO once a writer has written. Abandoning the call closes it.
-    #[pascal_function(cancel = "drop")]
+    #[pascal_function(cancel = "drop", watch = false)]
     pub fn open_fifo_reader(
         ctx: &mut CallCtx<'_>, path: &str,
     ) -> impl Future<Output = Result<PipeHandle, PasError>> + 'static {
@@ -275,7 +275,7 @@ pub mod native {
 
     #[pascal_methods]
     impl PipeHandle {
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn read(&mut self, count: i32) -> impl Future<Output = Result<Vec<u8>, PasError>> + 'static {
             let count = usize::try_from(count).map_err(|_| PasError::range_error("negative read count"));
             let call = count.and_then(|count| {

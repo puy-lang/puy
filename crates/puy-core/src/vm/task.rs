@@ -168,6 +168,17 @@ pub struct WakeQueue {
     /// Set by every wake, taken by the root that runs the isolate among its own
     /// (`local.rs`): whether it may run again since it last waited.
     woke: std::sync::atomic::AtomicBool,
+    /// The isolate waits and no wake came since (`run` returned `Waiting`): another isolate does
+    /// not count it as running ([`Isolate::isolates_running`]). Cleared by every wake.
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl std::fmt::Debug for WakeQueue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WakeQueue")
+            .field("stopped", &self.is_stopped())
+            .finish_non_exhaustive()
+    }
 }
 
 impl WakeQueue {
@@ -182,6 +193,8 @@ impl WakeQueue {
             .unwrap_or_else(|e| e.into_inner())
             .push(id);
         self.woke.store(true, std::sync::atomic::Ordering::Release);
+        self.stopped
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         self.notify();
     }
 
@@ -194,6 +207,8 @@ impl WakeQueue {
         self.has_tokens
             .store(true, std::sync::atomic::Ordering::Release);
         self.woke.store(true, std::sync::atomic::Ordering::Release);
+        self.stopped
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         self.notify();
     }
 
@@ -202,6 +217,30 @@ impl WakeQueue {
         if let Some(f) = &*self.notify.lock().unwrap_or_else(|e| e.into_inner()) {
             f();
         }
+    }
+
+    /// The isolate waits (`run` returned `Waiting`): stopped until the next wake. A wake
+    /// pushed before this but not taken yet leaves it running; one pushed after clears it, as
+    /// the wake clears the mark after it pushes.
+    pub(super) fn set_stopped(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if !self.is_empty() {
+            self.stopped
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The isolate runs again (woken, or its time came without a wake): another isolate counts
+    /// it as running until it waits again.
+    pub(super) fn clear_stopped(&self) {
+        self.stopped
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the isolate waits and no wake came since ([`WakeQueue::set_stopped`]).
+    pub(super) fn is_stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether a wake came since the last call (`local.rs`).

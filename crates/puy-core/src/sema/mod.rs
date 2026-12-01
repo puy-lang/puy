@@ -22,6 +22,7 @@ pub mod invoke;
 mod keys;
 mod methods;
 pub(crate) mod native;
+mod nullable;
 mod operators;
 mod overload;
 mod probes;
@@ -160,6 +161,8 @@ pub struct ModuleState {
     typed_consts: std::collections::HashSet<Span>,
     /// The declarations of the constants whose type was written (`docs/spec/semantics.md` 3.2).
     explicit_consts: std::collections::HashSet<Span>,
+    /// The `resourcestring`s: their declarations and full names (`docs/spec/semantics.md` 3.6).
+    res_strings: std::collections::HashMap<Span, String>,
     /// The type parameter of `KeyEquals` / `KeyHash` for inference, shared by the units.
     key_param: Option<types::TypeId>,
     /// The built-in helpers (lowercase names) whose members the part of `System` written in
@@ -282,16 +285,16 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
     }
     // The values passed between isolates (`docs/spec/isolates.md` 1.3, 2.3, 4.2)
     let unit_files: Vec<FileId> = state.parts.iter().map(|u| u.file).collect();
-    transferable::check_program(
-        &transferable::Program {
-            types: &state.types,
-            routines: &state.routines,
-            inst: &state.instances,
-            isolate: &state.instances.isolate,
-            unit_files: &unit_files,
-        },
-        &mut diags,
-    );
+    let program = transferable::Program {
+        types: &state.types,
+        routines: &state.routines,
+        inst: &state.instances,
+        isolate: &state.instances.isolate,
+        unit_files: &unit_files,
+    };
+    transferable::check_program(&program, &mut diags);
+    // The type arguments of `Nullable<T>` (`docs/spec/stdlib/System/Nullable.md`)
+    nullable::check_program(&program, &mut diags);
     for d in diags {
         sink.push(d);
     }
@@ -1707,6 +1710,9 @@ struct Sema<'a, 's> {
     /// it: a declared type, a conversion or `High` / `Low` (`docs/spec/semantics.md` 3.2). An
     /// integer constant named by one keeps its type in the computation-type table.
     explicit_consts: std::collections::HashSet<Span>,
+    /// The `resourcestring`s of this file and those before it: their declarations and full names
+    /// (`Unit.SName`). A use reads the text at run time (`docs/spec/semantics.md` 3.6).
+    res_strings: std::collections::HashMap<Span, String>,
     /// The type parameter of `KeyEquals` / `KeyHash` for inference, made the first time a unit
     /// of the compilation needs it (`docs/spec/equality.md` chapter 4).
     key_param: Option<types::TypeId>,
@@ -1968,6 +1974,35 @@ impl<'a, 's> Sema<'a, 's> {
         self.last_mut()
     }
 
+    /// A value that is not a constant expression where one is required: E0779 at the first
+    /// `resourcestring` it reads (one is not a constant; `docs/spec/semantics.md` 3.6), or
+    /// E0713 at `at`.
+    pub(super) fn const_required(&mut self, e: Option<&Expr>, at: TextRange) {
+        match e.and_then(first_res_str) {
+            Some(r) => {
+                let name = self.src(r);
+                let d = Diagnostic::error(
+                    Code::E(779),
+                    format!(
+                        "`{name}` is a `resourcestring` and cannot be used in a constant expression"
+                    ),
+                    Stage::Sema,
+                )
+                .with_primary(self.span(r), "")
+                .with_note(
+                    "a `resourcestring` is looked up at run time, so that it can be translated",
+                )
+                .with_note(
+                    "read it into a variable, or use it where a value is computed at run time",
+                );
+                self.push(d);
+            }
+            None => {
+                self.error(Code::E(713), "constant expression required", at);
+            }
+        }
+    }
+
     fn deleted_name(&mut self, code: Code, name: &str, range: TextRange) {
         let in_unicode_guard =
             code == Code::E(3003) && self.input.directives.in_unicode_guard(range.start());
@@ -2120,6 +2155,7 @@ impl<'a, 's> Sema<'a, 's> {
         state.instances = std::mem::take(&mut self.instances);
         state.typed_consts = std::mem::take(&mut self.typed_consts);
         state.explicit_consts = std::mem::take(&mut self.explicit_consts);
+        state.res_strings = std::mem::take(&mut self.res_strings);
         state.key_param = self.key_param;
         for h in std::mem::take(&mut self.wanted_helpers) {
             if !state.wanted_helpers.contains(&h) {
@@ -3052,6 +3088,22 @@ impl<'a, 's> Sema<'a, 's> {
         Some(self.export_resolved(system, sym))
     }
 
+    /// The unit of the part of `System` written in Pascal (index into `units`) when it declares
+    /// `lower` and the part declaring it has been read; if it has not, the driver is asked for it
+    /// (as by [`Self::system_pas_name`]) and `None` is returned until the next pass.
+    pub(super) fn system_pas_unit(&mut self, lower: &str) -> Option<usize> {
+        if self.is_system_source() {
+            return None;
+        }
+        puy_stdlib::system_export_part(lower)?;
+        if !self.system_part_known(lower) {
+            return None;
+        }
+        self.units
+            .iter()
+            .position(|u| u.name.eq_ignore_ascii_case("System"))
+    }
+
     /// A Pascal export of `System` used in a type position.
     fn system_pas_type(&mut self, lower: &str) -> Option<Ty> {
         puy_stdlib::system_type_part(lower)?;
@@ -3133,8 +3185,11 @@ impl<'a, 's> Sema<'a, 's> {
             }
             self.note_typed_const(typed, range);
             self.note_explicit_const(explicit, range);
-            if self.cur.is_some() {
-                // Script top level: placed in the global scope
+            if resource {
+                // Read at run time under its full name (`docs/spec/semantics.md` 3.6)
+                let at = self.span(range);
+                let full = format!("{}.{name}", self.program_name);
+                self.res_strings.insert(at, full);
             }
             self.global_scope.push((
                 lower,
@@ -3217,7 +3272,7 @@ impl<'a, 's> Sema<'a, 's> {
             }
             None => {
                 if !e.ty.is_error() {
-                    self.error(Code::E(713), "constant expression required", range);
+                    self.const_required(Some(&e), range);
                 }
                 (None, Ty::Error, false)
             }
@@ -3261,7 +3316,7 @@ impl<'a, 's> Sema<'a, 's> {
                 let e = self.lower_init(&initializer, ty, true);
                 if const_init_value(&e).is_none() && !e.ty.is_error() {
                     let r = e.span;
-                    self.error(Code::E(713), "constant expression required", r);
+                    self.const_required(Some(&e), r);
                 }
                 if names.len() == 1
                     && let Some(&id) = ids.first()
@@ -6865,6 +6920,23 @@ pub(crate) fn const_init_value(e: &hir::Expr) -> Option<Const> {
             .map(Const::Agg),
         _ => None,
     }
+}
+
+/// The range of the first `resourcestring` an expression reads (`ExprKind::ResStr`).
+fn first_res_str(e: &hir::Expr) -> Option<TextRange> {
+    struct Find(Option<TextRange>);
+    impl hirwalk::HirVisit for Find {
+        fn ty(&mut self, _: &mut Ty) {}
+        fn expr(&mut self, e: &mut hir::Expr) {
+            if self.0.is_none() && matches!(e.kind, hir::ExprKind::ResStr { .. }) {
+                self.0 = Some(e.span);
+            }
+        }
+    }
+    let mut f = Find(None);
+    // A copy, as the walk takes the expression mutably (only on the error path)
+    hirwalk::walk_expr(&mut e.clone(), &mut f);
+    f.0
 }
 
 /// The names that are identifiers but cannot be declared (E0701; `docs/spec/semantics.md` 4.1):

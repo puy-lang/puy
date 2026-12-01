@@ -15,6 +15,7 @@ getrandom.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mio.workspace = true
+puy-stdlib-ext = { workspace = true, features = ["sqlite"] }
 
 [target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dependencies]
 puy-stdlib-ext = { workspace = true, features = ["tls"] }

@@ -277,7 +277,7 @@ pub(super) fn check_program(p: &Program<'_>, diags: &mut Vec<Diagnostic>) {
 impl Program<'_> {
     /// Where an instantiation was asked for, from the user's code, and the places in the generic
     /// definitions on the way, outermost first (1.3).
-    fn type_site(&self, id: TypeId) -> (Option<Span>, Vec<Span>) {
+    pub(super) fn type_site(&self, id: TypeId) -> (Option<Span>, Vec<Span>) {
         let mut inner = Vec::new();
         let mut at = Some(id);
         let mut last = id;

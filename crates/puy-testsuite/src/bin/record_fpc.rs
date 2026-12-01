@@ -28,6 +28,8 @@ mod native {
         // FPC 3.2.2 has no `System.RegularExpressions`
         ("regex_basics", "no System.RegularExpressions"),
         ("regex_replace", "no System.RegularExpressions"),
+        // FPC 3.2.2 has no Delphi-style System.ZLib unit
+        ("zlib_api", "no System.ZLib"),
         // FPC 3.2.2's `TStream` has no `TBytes` forms of `Read` / `Write`
         ("memory_stream", "no TStream.Read / Write of TBytes"),
         // FPC 3.2.2 has no `TStreamReader` / `TStreamWriter` / `TBinaryReader` / `TBinaryWriter`

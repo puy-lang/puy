@@ -5,7 +5,7 @@
 pub mod native {
     use std::future::{Future, poll_fn};
     use std::rc::Rc;
-    use std::task::Poll;
+    use std::task::{Context, Poll, Waker};
 
     use puy_ext::prelude::*;
     use puy_ext::{IoBackend, PollHandle, PollSource as HostPollSource, Readiness};
@@ -33,6 +33,12 @@ pub mod native {
                     format!("{what} cannot be polled on this host"),
                 )
             })
+        }
+
+        /// The same handle seen through a wrapper of its host source (a stream layered on
+        /// another, such as `TTlsStream`, that closes on its own).
+        pub fn wrap(&self, wrap: impl FnOnce(Rc<dyn HostPollSource>) -> Rc<dyn HostPollSource>) -> Self {
+            Self { source: wrap(Rc::clone(&self.source)), what: Rc::clone(&self.what) }
         }
     }
 
@@ -166,7 +172,7 @@ pub mod native {
 
         /// The ready events of each source, in order (0 for one not ready). With `block`, waits
         /// until one is ready; a source closed while waiting is ready with all its events.
-        #[pascal_function(cancel = "drop")]
+        #[pascal_function(cancel = "drop", watch = false)]
         pub fn wait(
             &mut self, ctx: &mut CallCtx<'_>, block: bool,
         ) -> impl Future<Output = Result<Vec<i32>, PasError>> + 'static {
@@ -226,9 +232,11 @@ pub mod native {
     fn reactor_wait(
         entries: Vec<(Rc<dyn HostPollSource>, Readiness)>, block: bool,
     ) -> impl Future<Output = Result<Vec<i32>, PasError>> {
+        let mut closing = Closing { entries, waker: None };
         poll_fn(move |cx| {
             let mut any = false;
-            let masks = entries
+            let masks = closing
+                .entries
                 .iter()
                 .map(|(source, wanted)| {
                     if wanted.is_empty() {
@@ -247,11 +255,54 @@ pub mod native {
                 })
                 .collect();
             if any || !block {
-                Poll::Ready(Ok(masks))
-            } else {
-                Poll::Pending
+                return Poll::Ready(Ok(masks));
             }
+            // A source can close without its handle closing (a TLS stream over an open
+            // socket); only its poll_closed wakes this wait then.
+            if closing.watch(cx) {
+                cx.waker().wake_by_ref();
+            }
+            Poll::Pending
         })
+    }
+
+    /// The waker a reactor wait left with its sources for their closing, taken back when the
+    /// wait ends (`puy-runtime-native`'s `poll_set.rs` does the same for the other backends).
+    struct Closing {
+        entries: Vec<(Rc<dyn HostPollSource>, Readiness)>,
+        waker: Option<Waker>,
+    }
+
+    impl Closing {
+        /// Leaves the waker of `cx` with the sources; whether one closed meanwhile.
+        fn watch(&mut self, cx: &mut Context<'_>) -> bool {
+            if self.waker.as_ref().is_some_and(|old| old.will_wake(cx.waker())) {
+                return false;
+            }
+            self.forget();
+            self.waker = Some(cx.waker().clone());
+            let mut closed = false;
+            for (source, wanted) in &self.entries {
+                if !wanted.is_empty() {
+                    closed |= source.poll_closed(cx).is_ready();
+                }
+            }
+            closed
+        }
+
+        fn forget(&mut self) {
+            if let Some(waker) = self.waker.take() {
+                for (source, _) in &self.entries {
+                    source.forget_closed(&waker);
+                }
+            }
+        }
+    }
+
+    impl Drop for Closing {
+        fn drop(&mut self) {
+            self.forget();
+        }
     }
 
     fn out_of_range(index: i32) -> PasError {

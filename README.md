@@ -121,6 +121,7 @@ More samples are in [`examples/`](examples/):
 | `legacy_objects.pas` | The non-generic `System.Contnrs.TObjectList` with ownership and `Extract` |
 | `pipeline.pas` | Lightweight tasks: futures, a pipeline of buffered channels, a pool of workers in a task group, a failing child canceling its siblings, `TTask.Select` with a timer, `TTask.WithTimeout` |
 | `parallel.pas` | Isolates for several cores: `TIsolate.Run<T>` futures, `TParallel.Map`, a channel between isolates, `TShared<T>` |
+| `multicore.pas` | Lightweight tasks in one isolate per core, with a job queue shared across isolates, `TTask.Group`, and task switching during `Sleep` |
 | `sockets.pas` | A line-based TCP key-value server with a task per connection and concurrent clients, UDP datagrams, waiting on several sockets with `TPoll` |
 | `http_service.pas` | A small HTTP service with `THttpServer` (routing on method and path, query parameters, bodies, cookies, redirects, status codes) called by `THTTPClient`, and a graceful `Shutdown` |
 | `processes.pas` | Child processes of Puy itself (`GetExecutablePath`): output and exit status, standard input, `ECommandFailed`, a pipe between two children, stopping a child, and a `TSupervisor` restarting a failing child |

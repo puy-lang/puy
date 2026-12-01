@@ -18,6 +18,7 @@ mod lend;
 mod local;
 mod pool;
 pub mod report;
+mod resstr;
 mod rtti;
 mod sort;
 mod strconv;
@@ -499,6 +500,8 @@ pub struct Isolate {
     args: Vec<String>,
     /// The constant cache (`docs/design/vm.md` 3.11), one entry per constant of the module.
     const_cache: Vec<CachedConst>,
+    /// The texts `ResStr` reads in the current language (`resstr.rs`).
+    res_strs: resstr::ResStrs,
     /// The shared short strings, each made on first use and holding one reference like the
     /// constant cache (0 until made; [`Isolate::small_str`]).
     small_strs: Vec<Slot>,
@@ -827,6 +830,7 @@ impl Isolate {
             sched,
             args: Vec::new(),
             const_cache,
+            res_strs: resstr::ResStrs::default(),
             small_strs: vec![0; SMALL_STRS],
             loan_buf: Vec::new(),
             loan_container_buf: Vec::new(),
@@ -986,9 +990,16 @@ impl Isolate {
 
     /// [`Isolate::run`] of this isolate alone.
     fn run_own(&mut self, budget: u32) -> RunOutcome {
+        // Running again, woken or not (a runtime runs it again when its timer comes): another
+        // isolate counts it as running
+        self.sched.wakes.clear_stopped();
         let o = self.run_tasks(budget);
         // What an isolate canceled from outside does, for the report past the grace period
         self.report_tasks_outside();
+        if matches!(o, RunOutcome::Waiting) {
+            // Another isolate does not count this one as running until it is woken
+            self.sched.wakes.set_stopped();
+        }
         o
     }
 
@@ -3173,6 +3184,19 @@ impl Isolate {
                     Err(PollError::Halt) => return Step::Halt(None),
                 };
                 try_op!(self.op_load_cached_const(ra, bx as usize));
+            }
+            op::word::RES_STR => {
+                // The original text is a constant made on first use, as for `LoadConst`
+                if let Some(k) = self.res_str_original(bx as usize) {
+                    match self.load_const(k) {
+                        Ok(_) => {}
+                        Err(PollError::Rt(e)) => return Step::Error(e),
+                        Err(PollError::Fatal(e)) => return Step::Fatal(e.message),
+                        Err(PollError::Throw(x)) => return Step::Throw(x),
+                        Err(PollError::Halt) => return Step::Halt(None),
+                    };
+                }
+                try_op!(self.op_res_str(ra, bx as usize));
             }
             op::word::LOAD_GLOBAL => r!(ra) = self.globals[bx as usize],
             op::word::STORE_GLOBAL => self.globals[bx as usize] = r!(ra),
@@ -8394,6 +8418,7 @@ end.
             ext_units: Vec::new(),
             tests: Vec::new(),
             debug: None,
+            res_strs: Vec::new(),
         };
         let module = Module::decode(&module.encode(crate::VERSION), crate::VERSION).unwrap();
         module.verify().expect("valid module");
@@ -11640,6 +11665,7 @@ end.";
             ext_units: Vec::new(),
             tests: Vec::new(),
             debug: None,
+            res_strs: Vec::new(),
         };
         let module = Module::decode(&module.encode(crate::VERSION), crate::VERSION).unwrap();
         module.verify().expect("valid module");

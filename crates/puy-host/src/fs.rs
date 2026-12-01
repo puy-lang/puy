@@ -130,6 +130,12 @@ pub trait Fs {
     fn canonicalize(&mut self, path: &str) -> HostFuture<String>;
     /// The target a symbolic link points to, as stored in the link.
     fn read_link(&mut self, path: &str) -> HostFuture<String>;
+    /// Whether this is the OS's own file system, unrestricted, so that a library may open the
+    /// same paths itself (SQLite's OS VFS; `docs/design/data.md` 7.1). `false` for a file system
+    /// the embedder implemented or narrowed, and by default.
+    fn is_native_os(&self) -> bool {
+        false
+    }
 }
 
 /// An open file (returned by [`Fs::open`]). Dropping it closes the OS handle.
