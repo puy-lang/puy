@@ -118,6 +118,12 @@ type
     FClosed: Boolean;
     function Where(Index: Integer): string;
     function CurrentValue(Index: Integer): TDbValue;
+    // The reader of the current row as an object of its columns, or (Single) of the value of
+    // its first column (docs/spec/stdlib/Puy.Data/README.md 3.5)
+    function RowReader(Single: Boolean): TSerialReader;
+    // Raises EDbError for the errors of reading a row; Column names the column of an error at
+    // the top level (the value QueryValue reads), '' for none
+    class procedure ReadFailed(const E: ESerializationError; const Column: string); static;
   public
     // Names: the names of the columns, read from Rows by the caller.
     constructor Create(const Lease: TDbLease; const Entry: TDbCachedStatement;
@@ -149,6 +155,10 @@ type
     function GetDateTime(const Name: string): TDateTime; overload;
     function GetInstant(Index: Integer): TInstant; overload;
     function GetInstant(const Name: string): TInstant; overload;
+    function GetGUID(Index: Integer): TGUID; overload;
+    function GetGUID(const Name: string): TGUID; overload;
+    // The current row read into a record or a class by the rules of Puy.Serialization (3.5)
+    function Read<T>: T;
   end;
 
   TDbTransaction = class;
@@ -162,6 +172,11 @@ type
       const Named: TDbArgs): TDbExecResult;
     function Open(const SQL: string; const Values: TArray<TDbValue>;
       const Named: TDbArgs): TDbRows;
+    // The rows read into values of T: all of them, the one row (none: EDbNoRows, or Default(T)
+    // when OrDefault), the value of the one column of the one row (3.5)
+    class function AllOf<T>(const Rows: TDbRows): TArray<T>; static;
+    class function OneOf<T>(const Rows: TDbRows; OrDefault: Boolean): T; static;
+    class function ValueOf<T>(const Rows: TDbRows): T; static;
   protected
     // The connection to run on (raises when it cannot be used).
     function Lease: TDbLease; virtual; abstract;
@@ -172,6 +187,18 @@ type
     function Query(const SQL: string): TDbRows; overload;
     function Query(const SQL: string; const Args: array of const): TDbRows; overload;
     function Query(const SQL: string; const Args: TDbArgs): TDbRows; overload;
+    function QueryAll<T>(const SQL: string): TArray<T>; overload;
+    function QueryAll<T>(const SQL: string; const Args: array of const): TArray<T>; overload;
+    function QueryAll<T>(const SQL: string; const Args: TDbArgs): TArray<T>; overload;
+    function QueryOne<T>(const SQL: string): T; overload;
+    function QueryOne<T>(const SQL: string; const Args: array of const): T; overload;
+    function QueryOne<T>(const SQL: string; const Args: TDbArgs): T; overload;
+    function QueryOneOrDefault<T>(const SQL: string): T; overload;
+    function QueryOneOrDefault<T>(const SQL: string; const Args: array of const): T; overload;
+    function QueryOneOrDefault<T>(const SQL: string; const Args: TDbArgs): T; overload;
+    function QueryValue<T>(const SQL: string): T; overload;
+    function QueryValue<T>(const SQL: string; const Args: array of const): T; overload;
+    function QueryValue<T>(const SQL: string; const Args: TDbArgs): T; overload;
   end;
 
   // A transaction (docs/spec/stdlib/Puy.Data/README.md 5): rolled back when the last reference

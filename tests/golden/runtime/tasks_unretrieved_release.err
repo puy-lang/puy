@@ -1,4 +1,4 @@
-warning[W0030]: exception in task 1 was never retrieved: EInvalidOperation: lost
+WARN  puy.runtime: exception in task 1 was never retrieved: EInvalidOperation: lost code=W0030 name=unretrieved-task-exception task=1
   at TasksUnretrievedRelease.Start.<anon1> (tasks_unretrieved_release.pas:12)
   task started at:
   at TasksUnretrievedRelease.Start

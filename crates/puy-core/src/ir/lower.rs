@@ -2373,7 +2373,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             return self.assign_from_fields(target, first, ty);
         }
         if let Some((steps, kind)) = append_steps(target, self.place_type(target), value) {
-            return self.append(target, steps, kind);
+            return self.append(target, value, steps, kind);
         }
         match target {
             Place::Var(..) | Place::Global(_) => {
@@ -2393,6 +2393,16 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     // routine ends (`docs/design/lifetime.md` 3.4)
                     let t = self.expr_any(value);
                     self.store_place(target, t);
+                    // A temporary holding the value (a new instance, a copy of another place) is
+                    // let go of once the place has its own reference, as if the value were moved
+                    // into the place: the place keeps it alive, so no destructor runs here, and
+                    // the place's next write frees it at once (a captured variable, a `var`
+                    // parameter, a global; `docs/design/lifetime.md` 3.4). A constant (`nil`, a
+                    // literal) holds no instance and is left as it is
+                    if value.value.is_none() && matches!(t, Reg::Temp(_)) && self.owns(t) {
+                        self.owned.retain(|&r| r != t);
+                        self.clear_value(value.ty, t);
+                    }
                 }
             }
             Place::StrIndex { base, index, span } => {
@@ -2419,6 +2429,17 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // The indices of the target, the right-hand side, then the range checks and the
                 // target itself (`docs/spec/types.md` chapter 3)
                 let part = self.eval_part(target);
+                if self.copies_flat_place(target, value) {
+                    // A flat place whole: its cursor, then the copy into the target's place
+                    let src = self.flat_cursor(value);
+                    self.part_check(&part);
+                    debug_assert!(
+                        !part.steps.is_empty(),
+                        "a field or element place has a step"
+                    );
+                    self.part_access(&part, true, |this, h, c| this.hop_copy(h, c, src));
+                    return;
+                }
                 let v = self.weak_aware_value(target, value);
                 self.part_check(&part);
                 self.part_store(&part, v);
@@ -2429,11 +2450,62 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // the handle is then copied first
                 let b =
                     self.obj_handle(base, expr_has_call(value) && !self.stable_var(base, value));
-                let v = self.weak_aware_value(target, value);
                 let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty);
+                if self.copies_flat_place(target, value) {
+                    let src = self.flat_cursor(value);
+                    self.hop_copy(&h, b, src);
+                    return;
+                }
+                let v = self.weak_aware_value(target, value);
                 self.hop_store(&h, b, v);
             }
         }
+    }
+
+    /// Whether the assignment `target := value` copies a flat place whole into another (`docs/
+    /// design/records.md` 3.5): a record or static array laid out flat, read from a field or an
+    /// element of the same type (not through a frozen value), which `AggCopy` copies without the
+    /// block a register would hold between `AggLoad` and `AggStore`.
+    fn copies_flat_place(&self, target: &Place, value: &Expr) -> bool {
+        let ty = self.place_type(target);
+        value.value.is_none()
+            && value.ty == ty
+            && self.is_flat(ty)
+            && matches!(
+                value.kind,
+                ExprKind::Field { .. } | ExprKind::Elem { .. } | ExprKind::ObjField { .. }
+            )
+            && frozen::frozen_path(value).is_none()
+    }
+
+    /// The cursor of the flat place a field, element or instance's field expression reads
+    /// ([`FuncLower::copies_flat_place`]), its containers read as `read_field` reads them. The
+    /// cursor holds no reference: the place's block stays alive until the copy, as opening the
+    /// target's containers only copies a block that something else still holds.
+    fn flat_cursor(&mut self, value: &Expr) -> Reg {
+        let old = self.set_line(value.span);
+        let mut cur = None;
+        self.read_field_with(value, |this, h, c| {
+            cur = Some(this.hop_cursor(h, c, true).0)
+        });
+        self.line = old;
+        cur.expect("the last hop of a flat place gives its cursor")
+    }
+
+    /// `AggCopy`: the flat place at the address of `h` in the opened container `c` := the flat
+    /// place at the cursor `src`.
+    fn hop_copy(&mut self, h: &Hop, c: Reg, src: Reg) {
+        let (cur, _) = self.hop_cursor(h, c, true);
+        self.plain(
+            op::AGG_COPY,
+            vec![
+                Operand::Reg(cur),
+                Operand::Reg(cursor_next(cur)),
+                Operand::Reg(src),
+                Operand::Reg(cursor_next(src)),
+                Operand::Type(h.val),
+            ],
+        );
     }
 
     /// The register with the right-hand side of an assignment to `target`: for a `[weak]`
@@ -2453,19 +2525,39 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// (`modify_root` / `modify_part`), which appends to the place's own string when nothing else
     /// refers to it. The operands run after the copy is taken: if they change the place, the copy
     /// is no longer its value and the instruction makes a new string from the copy, as the
-    /// left-to-right order of `T + X1` asks (`docs/spec/semantics.md` 3.1).
-    fn append(&mut self, target: &Place, steps: &[BinStep], kind: AppendKind) {
+    /// left-to-right order of `T + X1` asks (`docs/spec/semantics.md` 3.1). For an instance's
+    /// field, the handle is read once, before the operands (`docs/spec/objects.md` 2.2), and the
+    /// slot is changed through it. When no operand calls code (`expr_has_call`), nothing can
+    /// change the place before the instruction, so no copy is taken and the instruction is
+    /// `AppendStr T, T, X` (`docs/spec/bytecode.md` 2.4); an element or a field of a record in a
+    /// variable always takes the copy.
+    fn append(&mut self, target: &Place, value: &Expr, steps: &[BinStep], kind: AppendKind) {
         let ty = self.place_type(target);
         let part = is_part(target).then(|| {
             let part = self.eval_part(target);
             self.part_check(&part);
             part
         });
-        let snap = self.alloc(ty);
-        match &part {
-            Some(part) => self.part_load(part, snap),
-            None => self.load_place(target, snap),
-        }
+        let obj = match target {
+            Place::ObjField { base, slot, .. } => {
+                debug_assert!(!self.is_flat(ty), "a string field is a single slot");
+                let copy = expr_has_call(value) && !self.stable_var(base, value);
+                let b = self.obj_handle(base, copy);
+                Some((b, self.obj_slot(base.ty, *slot)))
+            }
+            _ => None,
+        };
+        // Operands that call no code cannot change the place, so its value is read only by the
+        // instruction (`AppendStr A A C`); otherwise a counted copy is taken first
+        let snap = (part.is_some() || steps.iter().any(|s| expr_has_call(&s.rhs))).then(|| {
+            let snap = self.alloc(ty);
+            match (&part, obj) {
+                (Some(part), _) => self.part_load(part, snap),
+                (None, Some((b, s))) => self.obj_get(snap, b, s, ty, true),
+                (None, None) => self.load_place(target, snap),
+            }
+            snap
+        });
         let (join, joined_ty) = match kind {
             AppendKind::U8 => (op::CONCAT_U8, Ty::Utf8String),
             AppendKind::Str | AppendKind::U8ViaStr => (op::CONCAT_STR, Ty::String),
@@ -2510,17 +2602,27 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             AppendKind::U8 | AppendKind::U8ViaStr => op::APPEND_U8,
         };
         let old = self.set_line(steps[0].span);
-        let f = |this: &mut Self, t: Reg| this.op3(opc, t, snap, x);
-        match &part {
-            Some(part) => self.modify_part(part, f),
-            None => {
+        let f = |this: &mut Self, t: Reg| this.op3(opc, t, snap.unwrap_or(t), x);
+        match (&part, obj) {
+            (Some(part), _) => self.modify_part(part, f),
+            (None, Some((b, s))) => {
+                // The slot read without counting and written back without counting, like a
+                // variable's in `modify_root`
+                let t = self.alloc_borrow(ty);
+                self.obj_get(t, b, s, ty, false);
+                f(self, t);
+                self.obj_set(b, s, t, ty, false);
+            }
+            (None, None) => {
                 self.modify_root(target, f);
             }
         }
         // The copy is let go at once: held on, it would be a second reference to the place's
         // string at the next append in another statement (`S := S + 'a'; S := S + 'b'` in a
         // loop), which would then copy. A string has no destructor, so when is not observable
-        self.op1(op::RELEASE, snap);
+        if let Some(snap) = snap {
+            self.op1(op::RELEASE, snap);
+        }
         self.line = old;
     }
 
@@ -2797,6 +2899,45 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.op1(op::LOAD_ZERO, z);
         self.store_place(target, z);
         self.bind(end);
+        self.op2(op::MOVE, dst, t);
+    }
+
+    /// `Supports(X, G[, V])` / `Supports(C, G)` with a `TGUID` (`docs/spec/objects.md` 7.6,
+    /// 14.7): `SupportsGuid` on `X` held counted in a temporary (the GUID is evaluated after it),
+    /// then `V` is written as by [`Self::supports`].
+    fn supports_guid(
+        &mut self,
+        operand: &Expr,
+        intf: TypeId,
+        guid: &Expr,
+        target: Option<&Place>,
+        class_ref: bool,
+        dst: Reg,
+    ) {
+        let x = self.alloc(operand.ty);
+        self.expr(operand, x);
+        let b = self.alloc_arg(Some(operand.ty));
+        let k = self.alloc_arg(Some(Ty::Integer));
+        let g = self.alloc_arg(Some(guid.ty));
+        let i = self.alloc_arg(Some(Ty::Integer));
+        self.borrowed_into(guid, g);
+        self.op2(op::MOVE, b, x);
+        self.load_int(k, i64::from(class_ref));
+        self.op_table(op::LOAD_INT, i, Operand::Type(Ty::Intf(intf)));
+        let t = self.alloc_borrow(Ty::Boolean);
+        self.intrinsic(op::intr::SUPPORTS_GUID, &[t, b]);
+        if let Some(target) = target {
+            let other = self.new_block();
+            let end = self.new_block();
+            self.branch(op::JMP_IF_FALSE, t, None, other);
+            self.store_place(target, x);
+            self.jump(end);
+            self.bind(other);
+            let z = self.alloc(Ty::Intf(intf));
+            self.op1(op::LOAD_ZERO, z);
+            self.store_place(target, z);
+            self.bind(end);
+        }
         self.op2(op::MOVE, dst, t);
     }
 
@@ -5164,12 +5305,50 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         if elems.is_empty() {
             return self.load_str(dst, &[]);
         }
+        let elem = self
+            .program
+            .types
+            .elem_of(ty)
+            .expect("an array constructor makes an array");
+        // A new `TValue` of an `array of const` (`docs/spec/rtti.md` 4.1) is written in the
+        // element where it is: only its value is taken here, and its slots are written into the
+        // new array (no block of its own to copy and let go of)
+        //
+        // The value is taken as it is now: when a later element has a call (which may change the
+        // variable it is read from), it is copied to a temporary. An object (a class instance or
+        // an interface) then keeps its box: its class and whether it is counted are read when the
+        // element is evaluated, before a later call can free the instance. Without a later call,
+        // nothing evaluated after it can change the variable, so it is read where it is.
+        let flat_tvalue = self.is_flat(elem) && self.program.types.is_tvalue(elem);
+        let in_place: Vec<bool> = elems
+            .iter()
+            .enumerate()
+            .map(|(i, x)| match &x.kind {
+                ExprKind::Builtin { args, .. } if flat_tvalue && self.is_new_wrap(x) => {
+                    !elems[i + 1..].iter().any(expr_has_call)
+                        || self.program.types.slot_kind(args[0].ty) != bytecode::SLOT_OBJ
+                }
+                _ => false,
+            })
+            .collect();
         let vals: Vec<Reg> = elems
             .iter()
-            .map(|x| {
-                let t = self.alloc(x.ty);
-                self.expr(x, t);
-                t
+            .enumerate()
+            .map(|(i, x)| match &x.kind {
+                ExprKind::Builtin { args, .. } if in_place[i] => {
+                    if elems[i + 1..].iter().any(expr_has_call) {
+                        let t = self.alloc(args[0].ty);
+                        self.expr(&args[0], t);
+                        t
+                    } else {
+                        self.expr_any(&args[0])
+                    }
+                }
+                _ => {
+                    let t = self.alloc(x.ty);
+                    self.expr(x, t);
+                    t
+                }
             })
             .collect();
         let a = self.alloc_borrow(ty);
@@ -5183,9 +5362,6 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
         let k = self.alloc_borrow(Ty::Int64);
         let types = &self.program.types;
-        let elem = types
-            .elem_of(ty)
-            .expect("an array constructor makes an array");
         let mut h = Hop {
             kind: if dynamic { HopKind::Dyn } else { HopKind::Agg },
             ty,
@@ -5197,14 +5373,21 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             start: 0,
             val: elem,
         };
-        for (i, v) in vals.into_iter().enumerate() {
+        for (i, (v, x)) in vals.into_iter().zip(elems).enumerate() {
             h.elem = Some(if dynamic {
                 self.load_int(k, i as i64);
                 Idx::Reg(k)
             } else {
                 Idx::Const(i as i64)
             });
-            self.hop_store(&h, a, v);
+            match &x.kind {
+                ExprKind::Builtin { args, .. } if in_place[i] => {
+                    let (cur, _) = self.hop_cursor(&h, a, true);
+                    let ft = self.wrap_type(args, v);
+                    self.wrap_fields(args[0].ty, v, ft, tvalue::WrapAt::Cursor(cur));
+                }
+                _ => self.hop_store(&h, a, v),
+            }
         }
         self.op2(op::MOVE_REF, dst, a);
     }
@@ -5806,7 +5989,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 intf,
                 target,
                 class_ref,
-            } => self.supports(operand, *intf, target.as_ref(), *class_ref, dst),
+                guid: None,
+            } => self.supports(operand, *intf, target.as_deref(), *class_ref, dst),
+            ExprKind::Supports {
+                operand,
+                intf,
+                target,
+                class_ref,
+                guid: Some(g),
+            } => self.supports_guid(operand, *intf, g, target.as_deref(), *class_ref, dst),
             ExprKind::ClassName { base } => {
                 // `docs/spec/objects.md` 14.3: the intrinsic checks the handle
                 let b = self.borrowed_value(base);
@@ -7001,16 +7192,28 @@ impl<'m, 'a> FuncLower<'m, 'a> {
 
     /// `FreeAndNil(X)` (`docs/spec/objects.md` 3.2): `X` is copied to a temporary and set to
     /// `nil`, then the copy is freed, so the destructor reads `nil` in `X`. A field or element
-    /// is not lent: its path is evaluated once, read and written before `Free`.
+    /// is not lent: its path is evaluated once, read and written before `Free`. A `TObject`
+    /// place may hold an instance of a reference counted class, whose only reference may be the
+    /// place's: the copy then counts it (by its contents), so that writing `nil` does not destroy
+    /// it and `Free` raises `EInvalidOperation` on a live instance, which the copy lets go of when
+    /// the routine ends.
     fn free_and_nil(&mut self, target: &Place) {
         let ty = self.place_type(target);
         let t = self.alloc_borrow(ty);
         let z = self.alloc_borrow(ty);
         self.op1(op::LOAD_ZERO, z);
+        let by_contents = self.program.types.slot_kind(ty) == bytecode::SLOT_OBJ;
+        let held = by_contents.then(|| self.alloc(ty));
+        let hold = |this: &mut Self| {
+            if let Some(o) = held {
+                this.op2(op::ASSIGN_OBJ, o, t);
+            }
+        };
         match target {
             Place::Var(..) | Place::Global(_) => {
                 let r = self.root_borrowed(target);
                 self.op2(op::MOVE, t, r);
+                hold(self);
                 self.store_place(target, z);
             }
             Place::ObjField { base, slot, .. } => {
@@ -7018,16 +7221,29 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let h = part.handle.expect("an instance's field has its handle");
                 let s = self.obj_slot(base.ty, *slot);
                 self.obj_get(t, h, s, ty, false);
-                self.obj_set(h, s, z, ty, false);
+                hold(self);
+                // The field's own reference (by its contents) is let go of
+                self.obj_set(h, s, z, ty, by_contents);
             }
             _ => {
                 let part = self.eval_part(target);
                 self.part_check(&part);
-                self.part_load(&part, t);
+                // The read counts the value: into the copy that owns it, when there is one
+                match held {
+                    Some(o) => {
+                        self.part_load(&part, o);
+                        self.op2(op::MOVE, t, o);
+                    }
+                    None => self.part_load(&part, t),
+                }
                 self.part_store(&part, z);
             }
         }
         self.intrinsic(op::intr::FREE, &[t]);
+        // `Free` returned: the instance was not reference counted, and the copy counted nothing
+        if let Some(o) = held {
+            self.op1(op::LOAD_ZERO, o);
+        }
     }
 
     /// `Lend` of a place whose registers `eval_lending` filled.
@@ -8280,7 +8496,16 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             | Builtin::ChannelSend
             | Builtin::PoolSubmit
             | Builtin::PoolOp
-            | Builtin::PoolPut => {
+            | Builtin::PoolPut
+            | Builtin::LogThreshold
+            | Builtin::LogWrite
+            | Builtin::LogScope
+            | Builtin::LogEmit
+            | Builtin::LogFormatJson
+            | Builtin::TrRegister
+            | Builtin::TrInfo
+            | Builtin::TrSelect
+            | Builtin::TrPlural => {
                 // The arguments in the consecutive registers from `B`, read without counting
                 let regs: Vec<Reg> = args.iter().map(|e| self.alloc_arg(Some(e.ty))).collect();
                 for (e, r) in args.iter().zip(&regs) {
@@ -8295,6 +8520,14 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     Builtin::PoolSubmit => op::intr::POOL_SUBMIT,
                     Builtin::PoolOp => op::intr::POOL_OP,
                     Builtin::PoolPut => op::intr::POOL_PUT,
+                    Builtin::LogThreshold => op::intr::LOG_THRESHOLD,
+                    Builtin::LogWrite => op::intr::LOG_WRITE,
+                    Builtin::LogScope => op::intr::LOG_SCOPE,
+                    Builtin::LogEmit | Builtin::LogFormatJson => op::intr::LOG_EMIT,
+                    Builtin::TrRegister => op::intr::TR_REGISTER,
+                    Builtin::TrInfo => op::intr::TR_INFO,
+                    Builtin::TrSelect => op::intr::TR_SELECT,
+                    Builtin::TrPlural => op::intr::TR_PLURAL,
                     _ => op::intr::WAIT_TOKEN_WAIT_TASKS,
                 };
                 let mut operands = vec![dst];
@@ -8449,6 +8682,28 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let mut ops = vec![dst];
                 ops.extend(regs);
                 self.intrinsic(id, &ops);
+            }
+            Builtin::ValueMake | Builtin::ValueTest => {
+                // `docs/spec/bytecode.md` 2.24: the mode, the type, the integer and the `TValue`
+                // block (read without counting) in the consecutive registers from `B`; a value
+                // made is written into the new unique `TValue` block in `A`
+                let regs: Vec<Reg> = args.iter().map(|e| self.alloc_arg(Some(e.ty))).collect();
+                for (e, r) in args.iter().zip(&regs) {
+                    self.borrowed_into(e, *r);
+                }
+                let mut ops = vec![dst];
+                ops.extend(regs);
+                if func == Builtin::ValueTest {
+                    self.intrinsic(op::intr::VALUE_MAKE, &ops);
+                } else {
+                    let tvalue = ty;
+                    let t = self.alloc(tvalue);
+                    self.clear_value(tvalue, t);
+                    self.op_table(op::UNIQUE, t, Operand::Type(tvalue));
+                    ops[0] = t;
+                    self.intrinsic(op::intr::VALUE_MAKE, &ops);
+                    self.move_value(tvalue, dst, t);
+                }
             }
             Builtin::RttiMethodRef
             | Builtin::RttiPropRef
@@ -9211,9 +9466,14 @@ fn expr_writes_var(e: &Expr, v: VarId) -> bool {
             expr_writes_var(s, v) || place_root(target) == Some(v)
         }
         ExprKind::Supports {
-            operand, target, ..
+            operand,
+            target,
+            guid,
+            ..
         } => {
-            expr_writes_var(operand, v) || target.as_ref().is_some_and(|t| place_root(t) == Some(v))
+            expr_writes_var(operand, v)
+                || guid.as_ref().is_some_and(|g| expr_writes_var(g, v))
+                || target.as_ref().is_some_and(|t| place_root(t) == Some(v))
         }
     }
 }
@@ -9305,9 +9565,14 @@ fn expr_reads_reg(e: &Expr, reg: Reg) -> bool {
             expr_reads_reg(s, reg) || place_reads_reg(target, reg)
         }
         ExprKind::Supports {
-            operand, target, ..
+            operand,
+            target,
+            guid,
+            ..
         } => {
-            expr_reads_reg(operand, reg) || target.as_ref().is_some_and(|t| place_reads_reg(t, reg))
+            expr_reads_reg(operand, reg)
+                || guid.as_ref().is_some_and(|g| expr_reads_reg(g, reg))
+                || target.as_ref().is_some_and(|t| place_reads_reg(t, reg))
         }
     }
 }
@@ -9390,8 +9655,15 @@ fn expr_has_call(e: &Expr) -> bool {
         ExprKind::SetCtor(elems) => set_ctor_exprs(elems).any(expr_has_call),
         ExprKind::TryStrToInt { s, target } => expr_has_call(s) || place_has_call(target),
         ExprKind::Supports {
-            operand, target, ..
-        } => expr_has_call(operand) || target.as_ref().is_some_and(place_has_call),
+            operand,
+            target,
+            guid,
+            ..
+        } => {
+            expr_has_call(operand)
+                || guid.as_ref().is_some_and(|g| expr_has_call(g))
+                || target.as_ref().is_some_and(|t| place_has_call(t))
+        }
     }
 }
 
@@ -9454,9 +9726,9 @@ fn append_steps<'e>(
     (!steps.is_empty() && expr_is_place(first, target)).then_some((steps, kind))
 }
 
-/// Whether reading `e` reads the place `p` itself: the same variable, global, field or element,
-/// with the same index expressions, which run no code (so evaluating them once for the place gives
-/// what evaluating them again would; [`same_pure_expr`]).
+/// Whether reading `e` reads the place `p` itself: the same variable, global, field, element or
+/// instance's field, with the same index and instance expressions, which run no code (so
+/// evaluating them once for the place gives what evaluating them again would; [`same_pure_expr`]).
 fn expr_is_place(e: &Expr, p: &Place) -> bool {
     if e.value.is_some() {
         return false;
@@ -9480,13 +9752,19 @@ fn expr_is_place(e: &Expr, p: &Place) -> bool {
                 ..
             },
         ) => same_pure_expr(index, pi) && expr_is_place(base, pb),
+        (
+            ExprKind::ObjField { base, slot, .. },
+            Place::ObjField {
+                base: pb, slot: ps, ..
+            },
+        ) => slot == ps && same_pure_expr(base, pb),
         _ => false,
     }
 }
 
 /// Whether two expressions are written the same and run no code (constants, variables, globals,
-/// fields, elements, operators and conversions of those): evaluated one after the other with
-/// nothing in between, they give the same value.
+/// fields, elements, instances' fields, operators and conversions of those): evaluated one after
+/// the other with nothing in between, they give the same value.
 fn same_pure_expr(a: &Expr, b: &Expr) -> bool {
     if a.ty != b.ty {
         return false;
@@ -9510,6 +9788,14 @@ fn same_pure_expr(a: &Expr, b: &Expr) -> bool {
         (ExprKind::Elem { base: x, index: i }, ExprKind::Elem { base: y, index: j }) => {
             same_pure_expr(x, y) && same_pure_expr(i, j)
         }
+        (
+            ExprKind::ObjField {
+                base: x, slot: i, ..
+            },
+            ExprKind::ObjField {
+                base: y, slot: j, ..
+            },
+        ) => i == j && same_pure_expr(x, y),
         (
             ExprKind::Binary {
                 first: f1,

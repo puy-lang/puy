@@ -15,4 +15,8 @@ type
     class procedure Advance(Milliseconds: Int64); static;
     // Sets the wall clock to At (back too); the monotonic clock does not move.
     class procedure SetNow(const At: TInstant); static;
+    // Makes the isolate's current time zone the zone Name of the bundled time zone data
+    // (Asia/Tokyo): Now and the other local times follow it. EArgumentException for a name the
+    // data lacks. The clock may be real or frozen.
+    class procedure SetLocalZone(const Name: string); static;
   end;

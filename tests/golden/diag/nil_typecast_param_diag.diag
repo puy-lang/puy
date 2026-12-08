@@ -1,0 +1,12 @@
+error[E0762]: cannot assign `nil` to a value of type parameter `T`
+   --> nil_typecast_param_diag.pas:13:13
+    |
+  7 |   TBox<T> = class
+    |        - type parameter declared here
+...
+ 13 |   Result := T(nil);
+    |             ^^^^^^
+    |
+    = note: add a `class` or interface constraint to compare references; to compare values, use `KeyEquals`
+
+error: aborting due to 1 error

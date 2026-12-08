@@ -1,0 +1,60 @@
+// The parts of `System` that each part of the standard library uses: what the analysis of its
+// code asks for (a member of a built-in helper, a name `System` declares). The compiler reads
+// them with the part, so that its analysis need not run again (docs/spec/stdlib/System/README.md
+// chapter 2). Made by the analysis; to remake it after changing the standard library, run
+// `PUY_UPDATE_GOLDEN=1 cargo test -p puy-core system_uses_table`.
+//
+// <unit (its own file) or part>: <parts of System>
+Puy.Collections: TStringHelper
+Puy.CommandLine/TCommandLineDef: TInstant
+Puy.Csv/TCsvSerial: TInstant
+Puy.Data/TDatabase: TGUID TInstant TStringHelper TValue
+Puy.Data/TDbArgs: TValue
+Puy.Data/TDbValue: TGUID TInstant TValue
+Puy.DotEnv/TDotEnvSerialReader: TInstant
+Puy.Json/TJsonDom: TInstant
+Puy.Json/TJsonSerialReader: TInstant
+Puy.Json/TJsonSerialWriter: TInstant
+Puy.Logging/TLogField: TValue
+Puy.Logging/TLogHandler: TInstant TValue
+Puy.Logging/TLogger: TValue
+Puy.Net.HttpClient/TCookieManager: TInstant TStringHelper
+Puy.Net.HttpClient/THTTPClient: TStringHelper
+Puy.Net.HttpServer/THttpFileHandler: TInstant
+Puy.Net.HttpServer/THttpServer: TInstant TStringHelper TTimeSpan TValue
+Puy.Serialization/TSerialGen: TGUID TTimeSpan
+Puy.Serialization/TSerialReader: TInstant
+Puy.Serialization/TSerialRecorder: TInstant
+Puy.Serialization/TSerialRtti: TGUID TInstant TTimeSpan TValue
+Puy.Serialization/TSerialRules: TGUID TTimeSpan
+Puy.Serialization/TSerialWriter: TInstant
+Puy.Service: IntegerHelpers
+Puy.Testing/TMemoryFileSystem: TInstant TStringHelper
+Puy.Testing/TTestClock: TInstant
+Puy.Time: TInstant TTimeSpan
+Puy.Toml/TTomlSerialReader: TInstant
+Puy.Toml/TTomlSerialWriter: TInstant
+Puy.Toml/TTomlValue: TInstant TStringHelper
+Puy.Translations/TTranslations: TStringHelper
+Puy.Uuid/TUuid: TGUID TInstant
+Puy.Xml/TXmlConvert: IntegerHelpers TValue
+System.Character: TCharHelper
+System.DateUtils/TimeZone: TTimeSpan
+System.Diagnostics: TTimeSpan
+System.IOUtils/TDirectory: TStringHelper
+System.IOUtils/TFile: TInstant
+System.JSON.Readers/TJsonTextReader: TValue
+System.JSON.Writers/TJsonTextWriter: TValue
+System.JSON/TJSONNumber: IntegerHelpers
+System.JSON/TJSONValue: IntegerHelpers TValue
+System.Rtti: TGUID TValue
+System.StrUtils/Edit: TStringHelper
+System.StrUtils/Search: TStringHelper
+System.SysUtils/GUID: TGUID
+System.SysUtils/TDateTimeHelper: TTimeSpan
+System.TimeSpan: TTimeSpan
+System/Nullable: TStringHelper
+Xml.XMLDoc/TXMLDocument: TValue
+Xml.XMLDoc/TXMLNode: TValue
+Xml.XMLDoc/XmlDom: TValue
+Xml.XMLIntf/XmlInterfaces: TValue

@@ -13,12 +13,9 @@ type
     FLength: Int64;
     FStatusCode: Integer;
     function FillBuffer: Boolean;
-    function ReadByte: Integer;
+    function ReadMore: Boolean;
     function ReadBuffered(var Buffer: TBytes; Offset, Count: Integer): Integer;
-    function ReadLine(out Line: string; Limit: Integer; const TooLong, UnexpectedEnd: string;
-      Status: Integer; AllowEof: Boolean): Int64;
-    function ReadStartLine(out Line: string; IsRequest: Boolean): Int64;
-    procedure ReadHeaders(const Headers: THttpHeaders; Total: Int64; const UnexpectedEnd: string);
+    procedure TakeFraming(const Headers: THttpHeaders; Version: THttpVersion; Framed: Boolean);
     procedure CheckBodyFinished;
     function OpenBody(const Head: TRefObject; NoBody: Boolean): TStream;
   public

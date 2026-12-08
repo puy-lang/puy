@@ -1,0 +1,6 @@
+msgid ""
+msgstr "Language: fr\n"
+
+msgctxt "App.SHello"
+msgid "Hello, %s!"
+msgstr "Bonjour, %s !"

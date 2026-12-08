@@ -5,15 +5,17 @@ unit System.DateUtils;
 // a day, a week, a month and a year, comparisons, ISO 8601 text and UNIX time. Written from the
 // specification only, not from any other implementation.
 //
-// Every routine works on the milliseconds from 1899-12-30 that System.SysUtils's DecodeDate and
-// DecodeTime give (DuToMillis / DuFromMillis), so that a value is rounded to the millisecond in
-// the same way as there, and the calendar is the one of System.SysUtils.
+// Every routine works on the milliseconds from 1899-12-30 (DuToMillis / DuFromMillis), rounded and
+// split by System.SysUtils.Native as System.SysUtils rounds and splits them, so that a value is
+// rounded to the millisecond in the same way as there, and the calendar is the one of
+// System.SysUtils.
 //
 // Split as System.Generics.Collections (docs/spec/collections.md 1.2): Name.Interface.inc holds
 // the declarations and Name.Implementation.inc the bodies of one group of routines, read only
 // when a program names one of them. Parts is the parts of a value, validity and comparisons;
 // Arith adding to a value and the distance between two; Bounds the start and the end of a period;
-// Convert ISO 8601 text and UNIX time.
+// Convert ISO 8601 text and UNIX time; TimeZone the time zones (with the bundled time zone data,
+// through System.DateUtils.Native).
 
 interface
 
@@ -51,7 +53,12 @@ const
 
 {$I System.DateUtils/Convert.Interface.inc}
 
+{$I System.DateUtils/TimeZone.Interface.inc}
+
 implementation
+
+uses
+  System.DateUtils.Native, System.SysUtils.Native;
 
 const
   // The milliseconds from 1899-12-30 of 0001-01-01 and of 10000-01-01
@@ -78,27 +85,15 @@ begin
     Result := '0' + Result;
 end;
 
-type
-  // The parts of a date and time
-  TDuParts = record
-    Year, Month, Day, Hour, Minute, Second, MilliSecond: Word;
-  end;
-
-// The parts of a TDateTime, rounded to the millisecond as System.SysUtils rounds it;
-// ERangeError outside the years 1 to 9999 (from DecodeDate).
-function DuParts(const DateTime: TDateTime): TDuParts;
-begin
-  Result := Default(TDuParts);
-  DecodeDate(DateTime, Result.Year, Result.Month, Result.Day);
-  DecodeTime(DateTime, Result.Hour, Result.Minute, Result.Second, Result.MilliSecond);
-end;
-
-// The milliseconds from 1899-12-30 of a TDateTime (as DuParts).
+// The milliseconds from 1899-12-30 of a TDateTime, rounded to the millisecond as
+// System.SysUtils rounds it; ERangeError outside the years 1 to 9999 (from DayOfWeek).
 function DuToMillis(const DateTime: TDateTime): Int64;
 begin
-  var P := DuParts(DateTime);
-  Result := Trunc(EncodeDate(P.Year, P.Month, P.Day)) * Int64(MSecsPerDay) +
-    ((Int64(P.Hour) * 60 + P.Minute) * 60 + P.Second) * 1000 + P.MilliSecond;
+  Result := MillisOfDateTime(DateTime);
+  // Low(Int64) outside the years 1 to 9999 (and for NaN): the exception of System.SysUtils, which
+  // DayOfWeek raises for the same value
+  if Result = Low(Int64) then
+    DayOfWeek(DateTime);
 end;
 
 // The days from 1899-12-30 of Millis.
@@ -118,19 +113,7 @@ function DuFromMillis(const Millis: Int64): TDateTime;
 begin
   if (Millis < DuMinMillis) or (Millis >= DuEndMillis) then
     raise ERangeError.Create('the resulting date is out of range (the years 1 to 9999)');
-  Result := DuDays(Millis);
-  // ReplaceTime puts the time on either side of 1899-12-30 as System.SysUtils reads it
-  ReplaceTime(Result, DuInDay(Millis) / MSecsPerDay);
-end;
-
-// Millis + N * Unit, ERangeError when the result is outside the years 1 to 9999 (or does not
-// fit in Int64 on the way).
-function DuAddMillis(const Millis, N, Unit_: Int64): TDateTime;
-begin
-  // The whole range is below 2^49 milliseconds, so a larger step is out of it anyway
-  if (N > (Int64(1) shl 50) div Unit_) or (N < -((Int64(1) shl 50) div Unit_)) then
-    raise ERangeError.Create('the resulting date is out of range (the years 1 to 9999)');
-  Result := DuFromMillis(Millis + N * Unit_);
+  Result := DateTimeOfMillis(Millis);
 end;
 
 // The ISO 8601 day of the week of Days from 1899-12-30 (1, Monday, to 7).
@@ -174,5 +157,11 @@ end;
 {$I System.DateUtils/Bounds.Implementation.inc}
 
 {$I System.DateUtils/Convert.Implementation.inc}
+
+{$I System.DateUtils/TimeZone.Implementation.inc}
+
+finalization
+
+{$I System.DateUtils/TimeZone.Finalization.inc}
 
 end.

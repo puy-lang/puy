@@ -1,0 +1,7 @@
+Bytes: ENotSupportedException: the source of random numbers is not permitted by the host
+UInt64: ENotSupportedException: the source of random numbers is not permitted by the host
+Range: ENotSupportedException: the source of random numbers is not permitted by the host
+Token: ENotSupportedException: the source of random numbers is not permitted by the host
+Fill: ENotSupportedException: the source of random numbers is not permitted by the host
+HMAC: 32
+SecureEquals: TRUE

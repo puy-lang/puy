@@ -15,12 +15,13 @@
   .line 41
   0000  New          r0, ty64
   0001  StoreGlobalRef r0, g2
+  0002  Release      r0
   .line 42
-  0002  LoadGlobalRef r1, g2
-  0003  Move         r2, r1
-  0004  Call         r2, f1
+  0003  LoadGlobalRef r1, g2
+  0004  Move         r2, r1
+  0005  Call         r2, f1
   .line 43
-  0005  RetVoid
+  0006  RetVoid
 .finally r0, r1
 .func 1 DumpWeak.Link params=1 regs=13
   .local r0 N

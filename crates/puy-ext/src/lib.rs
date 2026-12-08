@@ -55,14 +55,19 @@ pub use puy_ext_macros::{
     pascal_function, pascal_methods, pascal_module, pascal_record,
 };
 pub use puy_host::{
-    Absent, BorrowedOsHandle, ByteStream, CancelMode, Capability, Child, ClientVerification,
+    Absent, BorrowedOsHandle, ByteStream, CancelMode, Capability, Child, ClientVerification, Clock,
     ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind, HostFuture, HostSet,
-    IoBackend, KillHow, MAX_UNIX_SOCKET_PATH, MemoryStats, NamedPipeListener, OpenOptions,
-    OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace, PollHandle, PollSets, PollSource,
-    Readiness, SeekFrom, ServerVerification, Signal, SignalWatch, SilentSignalWatch, SocketOption,
-    SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec, TcpListener, TcpStream, TestRunner,
-    TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings, TlsVerifyError,
-    UdpSocket, UnixListener, UnixStream,
+    IoBackend, KillHow, LocalZone, MAX_UNIX_SOCKET_PATH, MemoryStats, NamedPipeListener,
+    OpenOptions, OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace, PollHandle, PollSets,
+    PollSource, Readiness, SeekFrom, ServerVerification, Signal, SignalWatch, SilentSignalWatch,
+    SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec, TcpListener, TcpStream,
+    TestRunner, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings,
+    TlsVerifyError, UdpSocket, UnixListener, UnixStream,
+};
+pub use puy_host::{
+    IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo,
+    RuntimeSection, RuntimeSetting, RuntimeSettings, SHUTDOWN_GRACE_SETTING, SettingSource,
+    TlsSection, byte_count, grace_millis,
 };
 
 mod env;
@@ -310,9 +315,14 @@ impl Eq for ExtensionSet {}
 /// A Pascal `string` borrowed as the VM holds it (`docs/design/extensions.md` 3.5, D): one byte
 /// per character when every character is below U+0080, UTF-16 code units otherwise. Lengths and
 /// positions count UTF-16 code units, as Pascal's do.
+///
+/// The one-byte form is bytes, not `&str`: every byte is below 0x80, so it is valid UTF-8, but
+/// handing out a `&str` would mean checking the whole string on every call (or `unsafe`).
+/// [`PasStr::as_ascii`] gives the `&str` when one is needed, checking it then.
 #[derive(Debug, Clone, Copy)]
 pub enum PasStr<'a> {
-    Ascii(&'a str),
+    /// One byte per character, every byte below 0x80.
+    Ascii(&'a [u8]),
     Utf16(&'a [u16]),
 }
 
@@ -332,7 +342,7 @@ impl<'a> PasStr<'a> {
     /// The UTF-16 code unit at the 0-based position `i`.
     pub fn unit(&self, i: usize) -> Option<u16> {
         match self {
-            PasStr::Ascii(s) => s.as_bytes().get(i).map(|&b| u16::from(b)),
+            PasStr::Ascii(s) => s.get(i).map(|&b| u16::from(b)),
             PasStr::Utf16(u) => u.get(i).copied(),
         }
     }
@@ -340,7 +350,7 @@ impl<'a> PasStr<'a> {
     /// The UTF-16 code units.
     pub fn units(&self) -> impl Iterator<Item = u16> + 'a {
         let (a, u): (&'a [u8], &'a [u16]) = match *self {
-            PasStr::Ascii(s) => (s.as_bytes(), &[]),
+            PasStr::Ascii(s) => (s, &[]),
             PasStr::Utf16(u) => (&[], u),
         };
         a.iter().map(|&b| u16::from(b)).chain(u.iter().copied())
@@ -351,18 +361,39 @@ impl<'a> PasStr<'a> {
         char::decode_utf16(self.units()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
     }
 
-    /// The text without converting, when it is one byte per character.
+    /// The text without converting, when it is one byte per character. Reads the whole string
+    /// to check it is UTF-8; one-byte text that is not ASCII is a broken [`PasStr::Ascii`] and
+    /// panics.
     pub fn as_ascii(&self) -> Option<&'a str> {
         match *self {
-            PasStr::Ascii(s) => Some(s),
+            PasStr::Ascii(s) => Some(std::str::from_utf8(s).expect("a one-byte string is ASCII")),
             PasStr::Utf16(_) => None,
         }
+    }
+
+    /// The 0-based index of the first occurrence of `sub` that lies within the code units
+    /// `start..end` (`end` cut to the length), compared in place without copying either string;
+    /// `None` when `sub` is empty, the range is empty or `sub` does not occur in it.
+    pub fn find_in(&self, sub: &PasStr<'_>, start: usize, end: usize) -> Option<usize> {
+        let end = end.min(self.len());
+        if start >= end {
+            return None;
+        }
+        let found = match (*self, *sub) {
+            (PasStr::Ascii(s), PasStr::Ascii(t)) => find_units(&s[start..end], t),
+            (PasStr::Ascii(s), PasStr::Utf16(t)) => find_units(&s[start..end], t),
+            (PasStr::Utf16(s), PasStr::Ascii(t)) => find_units(&s[start..end], t),
+            (PasStr::Utf16(s), PasStr::Utf16(t)) => find_units(&s[start..end], t),
+        };
+        found.map(|i| start + i)
     }
 
     /// The string copied, in the same form.
     pub fn to_pas_string(&self) -> PasString {
         match *self {
-            PasStr::Ascii(s) => PasString(PasStringRepr::Ascii(s.to_string())),
+            PasStr::Ascii(_) => PasString(PasStringRepr::Ascii(
+                self.as_ascii().expect("the one-byte form").to_string(),
+            )),
             PasStr::Utf16(u) => PasString(PasStringRepr::Utf16(u.to_vec())),
         }
     }
@@ -371,16 +402,37 @@ impl<'a> PasStr<'a> {
 impl fmt::Display for PasStr<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PasStr::Ascii(s) => f.write_str(s),
+            PasStr::Ascii(_) => f.write_str(self.as_ascii().expect("the one-byte form")),
             PasStr::Utf16(_) => self.chars().try_for_each(|c| fmt::Write::write_char(f, c)),
         }
     }
 }
 
+/// The 0-based index of the first occurrence of `sub` in `s`, comparing UTF-16 code units (a
+/// one-byte string's bytes are its code units); `None` when `sub` is empty or does not occur.
+/// Shared by the VM's `Pos` and [`PasStr::find_in`]; not part of the extension API.
+#[doc(hidden)]
+pub fn find_units<A, B>(s: &[A], sub: &[B]) -> Option<usize>
+where
+    A: Copy + Into<u16>,
+    B: Copy + Into<u16>,
+{
+    let (first, rest) = sub.split_first()?;
+    let first: u16 = (*first).into();
+    let last = s.len().checked_sub(sub.len())?;
+    (0..=last).find(|&i| {
+        s[i].into() == first
+            && s[i + 1..i + sub.len()]
+                .iter()
+                .zip(rest)
+                .all(|(x, y)| (*x).into() == (*y).into())
+    })
+}
+
 impl PartialEq<str> for PasStr<'_> {
     fn eq(&self, other: &str) -> bool {
         match self {
-            PasStr::Ascii(s) => *s == other,
+            PasStr::Ascii(s) => *s == other.as_bytes(),
             PasStr::Utf16(u) => u.iter().copied().eq(other.encode_utf16()),
         }
     }
@@ -420,7 +472,7 @@ impl PasString {
     /// The string borrowed as a [`PasStr`].
     pub fn as_pas_str(&self) -> PasStr<'_> {
         match &self.0 {
-            PasStringRepr::Ascii(s) => PasStr::Ascii(s),
+            PasStringRepr::Ascii(s) => PasStr::Ascii(s.as_bytes()),
             PasStringRepr::Utf16(u) => PasStr::Utf16(u),
         }
     }
@@ -680,6 +732,11 @@ pub enum PasError {
     /// A callback ran `Halt`: the VM goes on with it once the function returns, whatever the
     /// function does with this error.
     Halt,
+    /// A fatal error (F0001; `docs/spec/extensions.md` 5.3): the isolate ends at once, running
+    /// no `except` or `finally`. Only for a failure after which going on is not safe (the
+    /// source of random numbers failed). The VM shows `message` with the function's name after
+    /// it.
+    Fatal { message: String },
 }
 
 /// The value of the property a built-in exception class adds.
@@ -823,6 +880,7 @@ impl fmt::Debug for PasError {
             PasError::Raise { class, message, .. } => write!(f, "{class}: {message}"),
             PasError::Pascal(r) => write!(f, "Pascal({})", r.raw),
             PasError::Halt => f.write_str("Halt"),
+            PasError::Fatal { message } => write!(f, "Fatal: {message}"),
         }
     }
 }
@@ -990,6 +1048,15 @@ impl<T: 'static> PasObj<T> {
         self.cell()
             .try_borrow_mut()
             .map_err(|_| PasError::invalid_operation(REENTERED))
+    }
+
+    /// Whether the instance has exactly one reference besides the one this `PasObj` holds: the
+    /// Pascal variable the caller passed it from, when no other variable, field or element holds
+    /// it (copy on write; `docs/design/crypto.md` 4.3). It only reads the reference count, which
+    /// no other task changes during the call. Other references Rust holds to the instance (another
+    /// `PasObj`, one dropped but not yet let go of) count too, so the answer errs towards `false`.
+    pub fn is_unique(&self, ctx: &CallCtx<'_>) -> bool {
+        ctx.vm.object_ref_count(self.handle.raw) == 2
     }
 }
 
@@ -1181,6 +1248,12 @@ pub trait Vm {
     /// A managed argument, counted (`None`: `nil`).
     fn arg_ref(&mut self, i: usize) -> Result<Option<PasRef>, PasError>;
     fn host(&mut self) -> &mut HostSet;
+    /// The reference count of the instance `handle` (a handle Rust holds counted;
+    /// [`PasObj::is_unique`]).
+    fn object_ref_count(&self, handle: i64) -> u32;
+    /// The wall clock of the isolate's clock layer in UNIX nanoseconds (the virtual clock of a
+    /// test when frozen), or `None` when the host has no clock ([`CallCtx::wall_clock`]).
+    fn wall_clock(&mut self) -> Option<i64>;
     fn runtime_warning(&mut self, warning: ExtWarning);
     fn isolate_memory(&self) -> IsolateMemory;
     fn reset_isolate_peak(&mut self);
@@ -1209,6 +1282,10 @@ pub trait Vm {
     /// Sets the grace period of the ends of the program that start from now on; only in the
     /// root isolate (elsewhere it does nothing).
     fn set_shutdown_grace(&mut self, grace: std::time::Duration);
+    /// The runtime information as the isolate sees it now ([`CallCtx::runtime_info`]).
+    fn runtime_info(&mut self) -> puy_host::RuntimeInfo;
+    /// [`Vm::runtime_info`] as one line of JSON ([`CallCtx::runtime_info_json`]).
+    fn runtime_info_json(&mut self) -> String;
 }
 
 /// Tells the future of a suspendable call that the VM abandoned it (`docs/spec/tasks.md` 5.4):
@@ -1440,6 +1517,30 @@ impl<'a> CallCtx<'a> {
         self.vm.host()
     }
 
+    /// The time the program reads (`TInstant.Now`) in UNIX nanoseconds: the wall clock of the
+    /// isolate's clock layer, which is the virtual clock of a test once frozen
+    /// (`docs/spec/stdlib/Puy.Testing/README.md` 6.1), else the host's `Clock`. `None` when the
+    /// host has no clock (or its clock fails). An extension that gives the program the time
+    /// reads it here rather than from the OS.
+    pub fn wall_clock(&mut self) -> Option<i64> {
+        self.vm.wall_clock()
+    }
+
+    /// Fills `buf` from the isolate's source of random numbers (§8.9; `docs/design/crypto.md` 7):
+    /// `ENotSupportedException` when the host has none (with the reason of its absence), and
+    /// the fatal error [`PasError::Fatal`] when the source fails (never a weaker substitute).
+    pub fn random_fill(&mut self, buf: &mut [u8]) -> Result<(), PasError> {
+        let host = self.host();
+        let absent = host.absent.random;
+        let random = host
+            .random
+            .as_deref_mut()
+            .ok_or_else(|| absent.error("the source of random numbers"))?;
+        random.fill(buf).map_err(|e| PasError::Fatal {
+            message: puy_host::random_failure(&e),
+        })
+    }
+
     /// Emits a runtime warning with the current task's Pascal stack trace.
     pub fn runtime_warning(&mut self, warning: ExtWarning) {
         self.vm.runtime_warning(warning);
@@ -1474,6 +1575,18 @@ impl<'a> CallCtx<'a> {
     /// The current isolate's usage, peak and optional limit.
     pub fn isolate_memory(&self) -> IsolateMemory {
         self.vm.isolate_memory()
+    }
+
+    /// The runtime information (requirements §9.6; `docs/spec/stdlib/Puy.Runtime/README.md` 5):
+    /// the process's sections and the current isolate's, collected now. Collecting it reads the
+    /// whole runtime, so it is not cheap.
+    pub fn runtime_info(&mut self) -> puy_host::RuntimeInfo {
+        self.vm.runtime_info()
+    }
+
+    /// The same values as [`CallCtx::runtime_info`], as one line of JSON (`puy.runtime-info/1`).
+    pub fn runtime_info_json(&mut self) -> String {
+        self.vm.runtime_info_json()
     }
 
     /// Resets the current isolate's peak to its usage at this call.

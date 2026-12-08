@@ -35,6 +35,7 @@ bb0:
   Call         t1, f2(t1)
   MoveRef      t0, t1
   StoreGlobalRef t0, g0
+  Release      t0
   .line 53
   LoadGlobalRef t5, g0
   Move         t3, t5
@@ -45,6 +46,7 @@ bb0:
   Call         t3, f1(t3, t4)
   MoveRef      t2, t3
   StoreGlobalRef t2, g0
+  Release      t2
   Release      t5
   .line 54
   LoadGlobalRef t11, g0
@@ -58,6 +60,7 @@ bb0:
   .line 55
   New          t13, DumpOperators.TNode
   StoreGlobalRef t13, g1
+  Release      t13
   .line 56
   LoadGlobalRef t18, g1
   Move         t16, t18

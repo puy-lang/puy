@@ -1,0 +1,56 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+#. The title of the main window.
+#: src/App/Strings.pas:7
+msgctxt "App.Strings.STitle"
+msgid "Puy Notes"
+msgstr ""
+
+#. Shown after saving.
+#. %s is the file name.
+#: src/App/Strings.pas:10
+#, object-pascal-format
+msgctxt "App.Strings.SSaved"
+msgid "Saved %s."
+msgstr ""
+
+#. The greeting.
+#: main.pas:12
+#, object-pascal-format
+msgctxt "Notes.SHello"
+msgid "Hello, %s!"
+msgstr ""
+
+#: main.pas:13
+msgctxt "Notes.SPrefixed"
+msgid "Note: ready"
+msgstr ""
+
+#: main.pas:17
+msgctxt "Notes.SBye"
+msgid "Goodbye."
+msgstr ""
+
+#. How many notes were removed.
+#. Another place of the same text
+#: main.pas:22
+#: main.pas:29
+#, object-pascal-format
+msgid "%d note was removed."
+msgid_plural "%d notes were removed."
+msgstr[0] ""
+msgstr[1] ""
+
+#: main.pas:23
+msgctxt "Menu"
+msgid "item"
+msgid_plural "items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: main.pas:31
+msgid "100%% done"
+msgid_plural "100%% done"
+msgstr[0] ""
+msgstr[1] ""

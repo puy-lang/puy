@@ -12,11 +12,12 @@
   0001  Call         r2, f1
   0002  MoveRef      r0, r2
   0003  StoreGlobalRef r0, g0
+  0004  Release      r0
   .line 44
-  0004  LoadGlobalRef r1, g0
-  0005  CallClosure  r2, r1
+  0005  LoadGlobalRef r1, g0
+  0006  CallClosure  r2, r1
   .line 45
-  0006  RetVoid
+  0007  RetVoid
 .finally r0, r1
 .func 1 DumpNestedRef.Make params=1 regs=17
   .local r0 Start

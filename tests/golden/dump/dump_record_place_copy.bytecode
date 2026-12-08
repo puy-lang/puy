@@ -1,0 +1,83 @@
+; puyc format 0
+.const
+  0: str "`array[0..1] of TItem` (0..1)"
+.type
+  64: class DumpRecordPlaceCopy.THolder slots=6 refs=0,2,4 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  65: dynarray TArray<DumpRecordPlaceCopy.TItem> slots=0 width=2 elem=ref,val
+  66: record DumpRecordPlaceCopy.TItem slots=2 refs=0
+.global
+  0: int H
+.host
+.unit DumpRecordPlaceCopy file="dump_record_place_copy.pas" init=- fini=- entry=0
+.func 0 DumpRecordPlaceCopy.<main> params=0 regs=10
+  .line 36
+  0000  LoadZero     r2
+  0001  New          r2, ty64
+  0002  StoreGlobal  r2, g0
+  .line 37
+  0003  Release      r1
+  0004  LoadInt      r6, 1
+  0005  NewArr       r6, ty65
+  0006  LoadZero     r7
+  0007  ElemAt       r8, r6, r7
+  0008  AggStore     r8, r1, ty66
+  000a  MoveRef      r0, r6
+  000b  Move         r3, r0
+  000c  LoadZero     r4
+  000d  LoadZero     r5
+  000e  Call         r2, f2
+  000f  Release      r0
+  .line 38
+  0010  LoadGlobal   r2, g0
+  0011  Free         r2
+  .line 39
+  0012  RetVoid
+.finally r0, r1
+.func 1 DumpRecordPlaceCopy.Make params=0 regs=2
+  .local r0 Result
+  .line 20
+  0000  Release      r0
+  .line 21
+  0001  LoadInt      r1, 1
+  0002  Unique       r0, ty66
+  0003  FieldSet     r0, 1, r1
+  .line 22
+  0004  Ret          r0
+.finally r0
+.func 2 DumpRecordPlaceCopy.CopyAll params=4 regs=14
+  .local r0 H
+  .local r1 L
+  .local r2 I
+  .local r3 J
+  .line 26
+  0000  Move         r5, r2
+  0001  ElemAt       r6, r1, r5
+  0002  LoadZero     r8
+  0003  Move         r9, r0
+  0004  AggCopy      r8, r6, ty66
+  .line 27
+  0006  Move         r5, r3
+  0007  LoadZero     r6
+  0008  Move         r7, r0
+  0009  ElemAt       r8, r1, r5
+  000a  AggCopy      r8, r6, ty66
+  .line 28
+  000c  Move         r6, r3
+  000d  Move         r7, r2
+  000e  ElemAt       r8, r1, r7
+  000f  LoadInt      r10, 2
+  0010  ChkIndex     r6, r10, k0
+  0011  MulIntI      r13, r6, 2
+  0012  AddIntI      r13, r13, 2
+  0013  Move         r11, r13
+  0014  Move         r12, r0
+  0015  AggCopy      r11, r8, ty66
+  .line 29
+  0017  Move         r5, r2
+  0018  Call         r6, f1
+  0019  MoveRef      r4, r6
+  001a  ElemAt       r6, r1, r5
+  001b  AggStore     r6, r4, ty66
+  .line 30
+  001d  RetVoid
+.finally r4

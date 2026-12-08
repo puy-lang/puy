@@ -1,0 +1,4 @@
+# The examples of CommonMark 0.31.2 that puy-markdown does not pass, one number per line
+# followed by `#` and the reason. The examples themselves are not copied here (they are
+# CC-BY-SA 4.0; docs/design/apps.md 3.7). An example listed here that passes fails the test,
+# so that the list stays exact.

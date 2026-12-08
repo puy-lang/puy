@@ -1,0 +1,81 @@
+members: same {"Id":7,"fullName":"Ann Lee","e-mail":"a@example.com","phone_json":"123","country":"JP","age":30,"nick":"an","upper":"ANN LEE"}
+BeginObject TPerson
+WriteName Id
+WriteInt64 7
+WriteName fullName
+WriteString Ann Lee
+WriteName e-mail
+WriteString a@example.com
+WriteName phone_json
+WriteString 123
+WriteName country
+WriteString JP
+WriteName age
+WriteInt64 30
+WriteName nick
+WriteString an
+WriteName upper
+WriteString ANN LEE
+EndObject
+members in TOML: TRUE
+members in CSV: TRUE
+omitted defaults: same {"Id":7,"fullName":"Ann Lee","e-mail":"a@example.com","phone_json":"123","country":"JP","note":"n","age":30,"upper":"ANN LEE"}
+members read: same {"Id":7,"fullName":"Ann Lee","e-mail":"a@example.com","phone_json":"123","country":"JP","note":"n","age":30,"nick":"","upper":"ANN LEE"}
+members read: same /country: missing required key "country"
+  /country: missing required key "country"
+unknown keys read: same /id: unknown key "id" (and 1 more error)
+  /id: unknown key "id"
+  /other: unknown key "other"
+keys of any case read: same {"Id":2,"fullName":"","e-mail":"","phone_json":"","country":"y","age":3,"nick":"","upper":""}
+a type omitting defaults: same {}
+a type omitting defaults: same {"A":1}
+a type denying unknown keys read: same /C: unknown key "C"
+  /C: unknown key "C"
+records omitted by their key equality: same {"Counter":{"Count":3}}
+records omitted by their key equality: same {"Counter":{"Count":3},"Version":{"Major":1,"Minor":2}}
+a record property written by its method read: same {"Counter":{"Count":9},"Version":{"Major":2,"Minor":5}}
+naming of the options: same {"level":5,"tag":"default"}
+naming of the options read: same {"level":9,"tag":"default"}
+subtypes: same {"Options":{"Level":1,"Tag":"default"},"Shapes":[{"kind":"circle","Name":"c","Radius":2},{"kind":"TSquare","Name":"","Side":3}],"Main":{"kind":"circle","Name":"c","Radius":2}}
+BeginObject TConfig
+WriteName Options
+BeginObject TOptions
+WriteName Level
+WriteInt64 1
+WriteName Tag
+WriteString default
+EndObject
+WriteName Shapes
+BeginArray 2
+BeginObject TCircle
+WriteName kind
+WriteString circle
+WriteName Name
+WriteString c
+WriteName Radius
+WriteDouble 2
+EndObject
+BeginObject TSquare
+WriteName kind
+WriteString TSquare
+WriteName Name
+WriteString
+WriteName Side
+WriteInt64 3
+EndObject
+EndArray
+WriteName Main
+BeginObject TCircle
+WriteName kind
+WriteString circle
+WriteName Name
+WriteString c
+WriteName Radius
+WriteDouble 2
+EndObject
+EndObject
+subtypes read: same {"Options":{"Level":1,"Tag":"default"},"Shapes":[{"kind":"circle","Name":"c","Radius":2},{"kind":"TSquare","Name":"","Side":3}],"Main":{"kind":"circle","Name":"c","Radius":2}}
+an instance read into read: same {"Options":{"Level":4,"Tag":"default"},"Shapes":[],"Main":null}
+subtypes read: same /Shapes/1: unknown type name "hexagon" for `TShape` (and 1 more error)
+  /Shapes/1: unknown type name "hexagon" for `TShape`
+  /Shapes/2: missing type key "kind" for abstract class `TShape`

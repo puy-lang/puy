@@ -17,56 +17,59 @@
   0001  Call         r16, f2
   0002  MoveRef      r0, r16
   0003  StoreGlobalRef r0, g0
+  0004  Release      r0
   .line 53
-  0004  LoadGlobalRef r2, g0
-  0005  Move         r16, r2
-  0006  LoadInt      r18, 2
-  0007  Call         r18, f2
-  0008  MoveRef      r3, r18
-  0009  Move         r17, r3
-  000a  Call         r16, f1
-  000b  MoveRef      r1, r16
-  000c  StoreGlobalRef r1, g0
-  000d  Release      r2
+  0005  LoadGlobalRef r2, g0
+  0006  Move         r16, r2
+  0007  LoadInt      r18, 2
+  0008  Call         r18, f2
+  0009  MoveRef      r3, r18
+  000a  Move         r17, r3
+  000b  Call         r16, f1
+  000c  MoveRef      r1, r16
+  000d  StoreGlobalRef r1, g0
+  000e  Release      r1
+  000f  Release      r2
   .line 54
-  000e  LoadGlobalRef r5, g0
-  000f  Move         r17, r5
+  0010  LoadGlobalRef r5, g0
+  0011  Move         r17, r5
   .inline f3 DumpOperators.TVec.explicit line=54
   .line 35
-  0010  FieldGet     r16, r17, 0
+  0012  FieldGet     r16, r17, 0
   .endinline
   .line 54
-  0011  IntToStr     r4, r16
-  0012  LoadConst    r6, k0
-  0013  ConcatStr    r4, r4, r6
-  0014  CallHost     r4, h0
-  0015  Release      r5
+  0013  IntToStr     r4, r16
+  0014  LoadConst    r6, k0
+  0015  ConcatStr    r4, r4, r6
+  0016  CallHost     r4, h0
+  0017  Release      r5
   .line 55
-  0016  New          r7, ty64
-  0017  StoreGlobalRef r7, g1
+  0018  New          r7, ty64
+  0019  StoreGlobalRef r7, g1
+  001a  Release      r7
   .line 56
-  0018  LoadGlobalRef r9, g1
-  0019  Move         r17, r9
-  001a  LoadGlobalRef r10, g1
-  001b  Move         r18, r10
+  001b  LoadGlobalRef r9, g1
+  001c  Move         r17, r9
+  001d  LoadGlobalRef r10, g1
+  001e  Move         r18, r10
   .inline f4 DumpOperators.TNode.Equal line=56
   .line 40
-  001c  LoadInt      r16, 1
+  001f  LoadInt      r16, 1
   .endinline
   .line 56
-  001d  BoolToStr    r8, r16
-  001e  LoadConst    r11, k1
-  001f  ConcatStr    r8, r8, r11
-  0020  LoadGlobalRef r13, g1
-  0021  Release      r14
-  0022  EqInt        r17, r13, r14
-  0023  BoolToStr    r12, r17
-  0024  ConcatStr    r8, r8, r12
-  0025  LoadConst    r15, k0
-  0026  ConcatStr    r8, r8, r15
-  0027  CallHost     r8, h0
+  0020  BoolToStr    r8, r16
+  0021  LoadConst    r11, k1
+  0022  ConcatStr    r8, r8, r11
+  0023  LoadGlobalRef r13, g1
+  0024  Release      r14
+  0025  EqInt        r17, r13, r14
+  0026  BoolToStr    r12, r17
+  0027  ConcatStr    r8, r8, r12
+  0028  LoadConst    r15, k0
+  0029  ConcatStr    r8, r8, r15
+  002a  CallHost     r8, h0
   .line 57
-  0028  RetVoid
+  002b  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15
 .func 1 DumpOperators.TVec.Add params=2 regs=5
   .local r0 A

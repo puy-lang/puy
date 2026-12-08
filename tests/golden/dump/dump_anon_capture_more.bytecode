@@ -16,27 +16,30 @@
   .line 44
   0000  New          r0, ty64
   0001  StoreGlobalRef r0, g0
+  0002  Release      r0
   .line 45
-  0002  LoadGlobal   r7, g0
-  0003  LoadConst    r1, k0
-  0004  ObjSetRef    r7, 0, r1
+  0003  LoadGlobal   r7, g0
+  0004  LoadConst    r1, k0
+  0005  ObjSetRef    r7, 0, r1
   .line 46
-  0005  LoadGlobalRef r3, g0
-  0006  Move         r7, r3
-  0007  CallMethod   r7, f1
-  0008  MoveRef      r2, r7
-  0009  StoreGlobalRef r2, g1
+  0006  LoadGlobalRef r3, g0
+  0007  Move         r7, r3
+  0008  CallMethod   r7, f1
+  0009  MoveRef      r2, r7
+  000a  StoreGlobalRef r2, g1
+  000b  Release      r2
   .line 47
-  000a  LoadGlobalRef r4, g1
-  000b  CallClosure  r7, r4
+  000c  LoadGlobalRef r4, g1
+  000d  CallClosure  r7, r4
   .line 48
-  000c  LoadConst    r6, k1
-  000d  Move         r7, r6
-  000e  Call         r7, f3
-  000f  MoveRef      r5, r7
-  0010  StoreGlobalRef r5, g1
+  000e  LoadConst    r6, k1
+  000f  Move         r7, r6
+  0010  Call         r7, f3
+  0011  MoveRef      r5, r7
+  0012  StoreGlobalRef r5, g1
+  0013  Release      r5
   .line 49
-  0011  RetVoid
+  0014  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6
 .func 1 DumpAnonCaptureMore.TBox.Show params=1 regs=6
   .local r0 Self
@@ -92,27 +95,28 @@
   000c  AddRefObj    r8
   000d  StoreRef     r2, r8
   000e  ReleaseObj   r9
+  000f  ReleaseObj   r8
   .line 33
-  000f  LoadZero     r9
-  0010  StoreRef     r3, r9
+  0010  LoadZero     r9
+  0011  StoreRef     r3, r9
   .line 34
-  0011  Move         r9, r4
-  0012  Call         r9, f4
+  0012  Move         r9, r4
+  0013  Call         r9, f4
   .line 35
-  0013  LoadInt      r9, 5
-  0014  LoadInt      r10, 3
-  0015  Move         r11, r5
-  0016  Move         r12, r6
-  0017  Move         r13, r7
-  0018  MakeClosure  r1, r9
+  0014  LoadInt      r9, 5
+  0015  LoadInt      r10, 3
+  0016  Move         r11, r5
+  0017  Move         r12, r6
+  0018  Move         r13, r7
+  0019  MakeClosure  r1, r9
   .line 36
-  0019  CallClosure  r9, r1
+  001a  CallClosure  r9, r1
   .line 37
-  001a  Move         r9, r4
-  001b  LoadInt      r10, 4
-  001c  ClosureWith  r1, r9
+  001b  Move         r9, r4
+  001c  LoadInt      r10, 4
+  001d  ClosureWith  r1, r9
   .line 38
-  001d  Ret          r1
+  001e  Ret          r1
 .finally r1, r4, r5, r6, r7, r8:obj
 .func 4 DumpAnonCaptureMore.Make.Down params=1 regs=5
   .local r1 Total

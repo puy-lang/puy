@@ -1,0 +1,22 @@
+ProcessingInstruction 0 go [] [now] FALSE @2:1
+Element 0 p:r [urn:p] [] FALSE @2:11
+  id  id [] [hi!]
+  xmlns:p xmlns p [http://www.w3.org/2000/xmlns/] [urn:p]
+Text 1  [] [
+] FALSE @2:45
+Element 1 p:item [urn:p] [] TRUE @3:1
+Text 1  [] [A😀&] FALSE @3:7
+CData 1  [] [<>] FALSE @3:22
+Comment 1  [] [ok] FALSE @3:36
+EndElement 0 p:r [urn:p] [] FALSE @3:45
+end: None FALSE
+Element 0 a [] [] FALSE @1:40
+Text 1  [] [é😀] FALSE @1:43
+EndElement 0 a [] [] FALSE @1:46
+end: None FALSE
+stream open: TRUE
+Element 0 a [] [] FALSE @1:42
+Text 1  [] [日] FALSE @1:45
+EndElement 0 a [] [] FALSE @1:46
+end: None FALSE
+pull: TRUE TRUE

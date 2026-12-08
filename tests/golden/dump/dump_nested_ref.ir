@@ -12,6 +12,7 @@ bb0:
   Call         t1, f1(t1)
   MoveRef      t0, t1
   StoreGlobalRef t0, g0
+  Release      t0
   .line 44
   LoadGlobalRef t2, g0
   CallClosure  -, t2()

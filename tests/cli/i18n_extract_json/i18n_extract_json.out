@@ -1,0 +1,1 @@
+{"schema":"puy.i18n/1","command":"extract","files":[{"file":"out/strings.pot","messages":1}],"warnings":["main.pas:9: `%d cat` is already extracted with another plural text; this one is left out"],"error":null}

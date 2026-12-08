@@ -14,14 +14,21 @@ begin
   if FDepth = Length(FFrames) then
     SetLength(FFrames, FDepth + 1);
   FFrames[FDepth].IsObject := IsObject;
-  FFrames[FDepth].Path := FPath;
   FFrames[FDepth].Index := -1;
+  FFrames[FDepth].HasName := False;
   Inc(FDepth);
 end;
 
 procedure TSerialReader.Named(const Name: string);
 begin
-  FPath := ChildPath(Name);
+  if FDepth = 0 then
+  begin
+    FHasRootName := True;
+    FRootName := Name;
+    Exit;
+  end;
+  FFrames[FDepth - 1].HasName := True;
+  FFrames[FDepth - 1].Name := Name;
 end;
 
 procedure TSerialReader.NextIndex;
@@ -29,7 +36,7 @@ begin
   if FDepth = 0 then
     Exit;
   Inc(FFrames[FDepth - 1].Index);
-  FPath := ChildPath(FFrames[FDepth - 1].Index);
+  FFrames[FDepth - 1].HasName := False;
 end;
 
 procedure TSerialReader.Left;
@@ -37,7 +44,7 @@ begin
   if FDepth = 0 then
     Exit;
   Dec(FDepth);
-  FPath := FFrames[FDepth].Path;
+  FFrames[FDepth].Name := '';
 end;
 
 function TSerialReader.InObject: Boolean;
@@ -50,18 +57,35 @@ begin
   Result := (FDepth > 0) and not FFrames[FDepth - 1].IsObject;
 end;
 
+function TSerialReader.PathOf(Count: Integer): string;
+begin
+  Result := '';
+  if FHasRootName then
+    Result := '/' + SerialPointerSegment(FRootName);
+  for var I := 0 to Count - 1 do
+    if FFrames[I].HasName then
+      Result := Result + '/' + SerialPointerSegment(FFrames[I].Name)
+    else if FFrames[I].Index >= 0 then
+      Result := Result + '/' + IntToStr(FFrames[I].Index);
+end;
+
+function TSerialReader.GetPath: string;
+begin
+  Result := PathOf(FDepth);
+end;
+
 function TSerialReader.ChildPath(const Name: string): string;
 begin
   Result := '/' + SerialPointerSegment(Name);
   if FDepth > 0 then
-    Result := FFrames[FDepth - 1].Path + Result;
+    Result := PathOf(FDepth - 1) + Result;
 end;
 
 function TSerialReader.ChildPath(Index: Int64): string;
 begin
   Result := '/' + IntToStr(Index);
   if FDepth > 0 then
-    Result := FFrames[FDepth - 1].Path + Result;
+    Result := PathOf(FDepth - 1) + Result;
 end;
 
 procedure TSerialReader.AddError(Kind: TSerialErrorKind; const Path, Message: string);
@@ -99,6 +123,16 @@ end;
 class function TSerialReader.IsIntegerText(const Text: string): Boolean;
 begin
   Result := SerialIsIntegerText(Text);
+end;
+
+class function TSerialReader.IsNumberText(const Text: string): Boolean;
+begin
+  Result := SerialIsNumberText(Text);
+end;
+
+class function TSerialReader.TryParseCurrency(const Text: string; out V: Currency): Boolean;
+begin
+  Result := TSerialRules.TryDecimalToCurrency(Text, False, V);
 end;
 
 class function TSerialReader.ShownValue(const S: string): string;

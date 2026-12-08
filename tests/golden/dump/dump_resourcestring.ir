@@ -14,6 +14,7 @@ bb0:
   .line 20
   ResStr       t0, DumpResourceString.SColon ":"
   StoreGlobalRef t0, g0
+  Release      t0
   .line 21
   ResStr       t1, DumpResourceString.SFailed "Error: failed"
   LoadGlobalRef t2, g0

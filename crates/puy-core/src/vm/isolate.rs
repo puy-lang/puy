@@ -376,6 +376,11 @@ impl Program {
         self.lock().live.is_empty()
     }
 
+    /// The isolates started from the root that are alive.
+    pub(super) fn live_count(&self) -> usize {
+        self.lock().live.len()
+    }
+
     /// Whether an isolate alive other than `except` runs ([`IsolateBody::runs`]).
     fn runs_other(&self, except: Option<&IsolateBody>) -> bool {
         let live = self.lock().live.clone();
@@ -445,6 +450,9 @@ struct Start {
     /// The parent's table of the environment variables it set, as it was at the start
     /// (`docs/spec/isolates.md` 15).
     env: puy_ext::EnvTable,
+    /// The parent's translations and default language
+    /// (`docs/spec/stdlib/Puy.Translations/README.md`).
+    translations: super::resstr::TranslationSeed,
     name: Option<String>,
     /// An isolate of a pool (`docs/spec/isolates.md` 17.4): what it shares with the isolate
     /// whose pool it is.
@@ -611,6 +619,7 @@ impl Isolate {
             clock,
             args,
             env,
+            translations,
             name,
             pool,
         } = *start;
@@ -640,6 +649,7 @@ impl Isolate {
         };
         iso.clock = clock;
         iso.env = env;
+        iso.res_strs = super::resstr::ResStrs::from_seed(translations);
         iso.link.counter = counter;
         iso.link.number = number;
         iso.link.name = name;
@@ -988,6 +998,7 @@ impl Isolate {
             clock: self.clock,
             args: self.args.clone(),
             env: self.env.clone(),
+            translations: self.res_strs.seed(),
             name,
             pool: member.clone(),
         };
@@ -1559,6 +1570,17 @@ impl Isolate {
         Step::Continue
     }
 
+    /// The settings the isolate was started with (`None` only in an isolate that cannot start
+    /// others).
+    pub(super) fn started_config(&self) -> Option<&IsolateConfig> {
+        self.link.template.as_ref()
+    }
+
+    /// The isolates of the program alive, the main one counted.
+    pub(super) fn live_isolates(&self) -> usize {
+        1 + self.link.program.live_count()
+    }
+
     /// Whether the isolate is the main one: a root (`docs/spec/isolates.md` 12.1, 15).
     pub(super) fn is_main(&self) -> bool {
         self.link.number == 0
@@ -1719,6 +1741,15 @@ mod tests {
 
     /// The root isolate of the program `src`, its random seed 42, started on `starts`.
     fn start_root(src: &str, starts: &Arc<KeepStarts>) -> Isolate {
+        start_root_with(src, starts, Arc::default())
+    }
+
+    /// [`start_root`] with the table of the runtime settings `settings`.
+    fn start_root_with(
+        src: &str,
+        starts: &Arc<KeepStarts>,
+        settings: Arc<puy_host::RuntimeSettings>,
+    ) -> Isolate {
         let mut provider = MemorySourceProvider::new();
         let out = crate::driver::compile(
             "t.pas",
@@ -1741,6 +1772,7 @@ mod tests {
             hash_seed: super::super::HashSeed::Fixed(0),
             random_seed: Some(42),
             extensions: crate::driver::test_options().extensions,
+            settings,
             ..Default::default()
         };
         let mut root = Isolate::new(module, host, config).unwrap();
@@ -1771,6 +1803,28 @@ end.
         run_to_wait(&mut root);
         let seeds: Vec<_> = starts.take().iter().map(|s| s.config.random_seed).collect();
         assert_eq!(seeds, vec![Some(0xBDD7_3226_2FEB_6E95)]);
+    }
+
+    // The isolates the program starts get the root's table of the runtime settings
+    // (`docs/design/logging.md` 7.2): the runtime reads the settings once, for the process.
+    #[test]
+    fn started_isolates_share_the_runtime_settings() {
+        let src = "program T;
+uses Puy.Tasks, Puy.Isolates;
+begin
+  var A := TIsolate.Detached(procedure begin end);
+  A.Wait;
+end.
+";
+        let mut table = puy_host::RuntimeSettings::new();
+        table.set("io-threads", "4", puy_host::SettingSource::Environment);
+        let settings = Arc::new(table);
+        let starts = Arc::new(KeepStarts::default());
+        let mut root = start_root_with(src, &starts, Arc::clone(&settings));
+        run_to_wait(&mut root);
+        let started = starts.take();
+        assert_eq!(started.len(), 1);
+        assert!(Arc::ptr_eq(&started[0].config.settings, &settings));
     }
 
     // A signal makes the program task raise where it waits, and a second one ends the program

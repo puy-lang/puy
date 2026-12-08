@@ -1,0 +1,15 @@
+OnResponse: /small 200 5
+/small: 1 writes, 121 bytes written
+OnResponse: /limit 200 16384
+/limit: 1 writes, 16503 bytes written
+OnResponse: /empty 204 0
+/empty: 1 writes, 64 bytes written
+OnResponse: /large 200 16385
+/large: 2 writes, 16504 bytes written
+OnResponse: /stream 200 10
+/stream: 2 writes, 112 bytes written
+OnResponse: /writer 200 3
+/writer: 3 writes, 123 bytes written
+/small: 1 writes, 0 bytes written
+OnResponse: /stream 200 0
+/stream: 2 writes, 102 bytes written

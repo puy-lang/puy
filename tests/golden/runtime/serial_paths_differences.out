@@ -1,0 +1,27 @@
+BeginObject TWithJson
+WriteName J
+WriteNumber 1
+EndObject
+{"Name":"rex","Barks":true}
+TRUE
+(root): the actual class `TDog` differs from the declared type `TAnimal`; list it in [SerialSubtypes]
+  (root): the actual class `TDog` differs from the declared type `TAnimal`; list it in [SerialSubtypes] [sekUnlistedSubtype]
+/Animal: the actual class `TDog` differs from the declared type `TAnimal`; list it in [SerialSubtypes]
+  /Animal: the actual class `TDog` differs from the declared type `TAnimal`; list it in [SerialSubtypes] [sekUnlistedSubtype]
+/Animal: the actual class `TDog` differs from the declared type `TAnimal`; list it in [SerialSubtypes]
+  /Animal: the actual class `TDog` differs from the declared type `TAnimal`; list it in [SerialSubtypes] [sekUnlistedSubtype]
+/Callback: type `TProc` cannot be serialized
+  /Callback: type `TProc` cannot be serialized [sekNotSerializable]
+/Callback: type `TProc` cannot be deserialized
+  /Callback: type `TProc` cannot be deserialized [sekNotSerializable]
+/Item: `TNoDefault` has no constructor without parameters
+  /Item: `TNoDefault` has no constructor without parameters [sekNoConstructor]
+(root): `TNoDefault` has no constructor without parameters
+  (root): `TNoDefault` has no constructor without parameters [sekNoConstructor]
+/Item: `THidden` has no constructor without parameters
+  /Item: `THidden` has no constructor without parameters [sekNoConstructor]
+{"Item":null,"Count":0}
+(root): two members of `TTwice` are serialized as "Id"
+  (root): two members of `TTwice` are serialized as "Id" [sekDuplicateName]
+(root): two members of `TTwice` are serialized as "Id"
+  (root): two members of `TTwice` are serialized as "Id" [sekDuplicateName]

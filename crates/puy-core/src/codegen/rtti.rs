@@ -1,13 +1,14 @@
 //! The type information section (`docs/spec/rtti.md` chapter 7, `docs/spec/bytecode.md` 3.2)
 //! from the types `ir::reach` found: their numbers, and their entries.
 
+use crate::sema::types::DECLARED_ELEM;
 use std::collections::HashMap;
 
 use super::ConstPool;
 use crate::bytecode::NONE_INDEX;
 use crate::bytecode::rtti::*;
 use crate::ir::{self, RttiType};
-use crate::sema::types::{Ty, TypeKind, TypeTable};
+use crate::sema::types::{Ty, TypeId, TypeKind, TypeTable};
 use crate::syntax::ast::ParamMode;
 
 /// The type information numbers (`docs/spec/rtti.md` 7.1): the entries in the order of their
@@ -116,6 +117,7 @@ impl Build<'_, '_> {
             max: max as i64,
             base,
             values,
+            attrs: (0, 0),
         };
         if let Some(id) = ty.type_id()
             && let Some(&root) = types.distinct_roots.get(&id)
@@ -139,6 +141,7 @@ impl Build<'_, '_> {
                             max,
                             base,
                             values: Vec::new(),
+                            attrs: (0, 0),
                         },
                     )
                 }
@@ -207,24 +210,26 @@ impl Build<'_, '_> {
                     },
                 )
             }
-            Ty::Array(_) => {
+            Ty::Array(id) => {
                 let (index, lo, hi, elem) = types.array(ty).expect("a static array");
+                let declared = types.rtti_declared_ty(id, DECLARED_ELEM, elem);
                 (
                     TK_ARRAY,
                     RttiExt::Array {
-                        elem: self.info(elem),
+                        elem: self.info(declared),
                         width: types.slot_width(elem),
                         count: (hi - lo + 1) as u32,
                         index: self.info(index),
                     },
                 )
             }
-            Ty::DynArray(_) => {
+            Ty::DynArray(id) => {
                 let elem = types.dyn_elem(ty).expect("a dynamic array");
+                let declared = types.rtti_declared_ty(id, DECLARED_ELEM, elem);
                 (
                     TK_DYNARRAY,
                     RttiExt::DynArray {
-                        elem: self.info(elem),
+                        elem: self.info(declared),
                     },
                 )
             }
@@ -278,6 +283,7 @@ impl Build<'_, '_> {
         // when the code uses it
         let type_index = match t.ty {
             Ty::Class(_) | Ty::Record(_) => self.consts.ty(t.ty),
+            ty if t.in_types => self.consts.ty(ty),
             ty => self.consts.existing(ty).unwrap_or(NONE_INDEX),
         };
         let (kind, ext) = match t.ty {
@@ -338,7 +344,18 @@ impl Build<'_, '_> {
                     _ => unreachable!(),
                 }
             }
-            ty => self.scalar(ty),
+            ty => {
+                let (kind, mut ext) = self.scalar(ty);
+                // An enumeration's attributes (`docs/spec/rtti.md` 1.3): the range is written
+                // only when there are some
+                if let RttiExt::Ordinal { attrs, .. } = &mut ext
+                    && !t.attrs.is_empty()
+                {
+                    *attrs = self.attrs(&t.attrs);
+                    flags |= RTTI_ATTRS;
+                }
+                (kind, ext)
+            }
         };
         let generic =
             t.ty.type_id()
@@ -352,6 +369,21 @@ impl Build<'_, '_> {
         if generic.is_some() {
             flags |= RTTI_INSTANCE;
         }
+        // What the typed conversion through RTTI asks (`docs/spec/rtti.md` 7.5)
+        if t.serial {
+            if is_datetime(types, t.ty) {
+                flags |= RTTI_DATETIME;
+            }
+            if let Ty::Class(id) = t.ty
+                && !has_plain_ctor(types, id)
+            {
+                flags |= RTTI_NO_CTOR;
+            }
+        }
+        let default_func = t.default_func.unwrap_or(NONE_INDEX);
+        if t.default_func.is_some() {
+            flags |= RTTI_DEFAULT_FUNC;
+        }
         RttiTypeEntry {
             kind,
             flags,
@@ -360,6 +392,7 @@ impl Build<'_, '_> {
             type_index,
             ext,
             generic,
+            default_func,
         }
     }
 
@@ -480,4 +513,28 @@ pub(super) fn section(
         b.out.types.push(e);
     }
     Some(b.out)
+}
+
+/// Whether a type is `TDateTime` or a distinct type made from it (`TDate`, `TTime`, the user's).
+fn is_datetime(types: &TypeTable, ty: Ty) -> bool {
+    let mut t = ty;
+    for _ in 0..64 {
+        let Ty::Distinct(id) = t else {
+            return false;
+        };
+        if types.get(id).full_name.as_deref() == Some("System.TDateTime") {
+            return true;
+        }
+        match types.get(id).kind {
+            TypeKind::Distinct { base } => t = base,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the typed conversion can make an instance of the class `id` with a constructor
+/// `Create` without parameters (`TypeTable::plain_ctor`).
+fn has_plain_ctor(types: &TypeTable, id: TypeId) -> bool {
+    types.plain_ctor(id).is_ok()
 }

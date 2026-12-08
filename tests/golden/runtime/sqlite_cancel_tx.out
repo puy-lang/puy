@@ -1,0 +1,20 @@
+given up: ETimeoutError
+Exec: EDbError: the transaction was rolled back by an interrupt
+Query: EDbError: the transaction was rolled back by an interrupt
+Commit: EDbError: the transaction was rolled back by an interrupt
+Commit again: EDbError: the transaction has already been rolled back
+rows: 0
+given up: ETimeoutError
+Rollback: no error
+rows: 0
+given up: ETimeoutError
+dropped, rows: 0
+InTransaction: ETimeoutError: the time limit of 50 ms was exceeded
+rows: 0
+given up: ETimeoutError
+written after a read-only transaction: 1
+BeginTransaction: ETimeoutError: the time limit of 0 ms was exceeded
+begun again, rows: 2
+Commit past the deadline: ETimeoutError: the time limit of 0 ms was exceeded
+Commit after: EDbError: the transaction has already been rolled back
+rows: 2

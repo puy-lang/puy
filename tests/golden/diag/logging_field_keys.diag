@@ -1,0 +1,73 @@
+warning[W0034]: expected a key (a string or a `TLogField`) in the fields of the log, found `Integer` (log-field-key)
+   --> logging_field_keys.pas:20:31
+    |
+ 20 |   Log.Info('number', ['a', 1, 42, 'b', 2]);
+    |                               ^^
+    |
+    = note: the element is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: key has no value in the fields of the log (log-field-key)
+   --> logging_field_keys.pas:21:33
+    |
+ 21 |   Log.Warn('dangling', ['a', 1, 'b']);
+    |                                 ^^^
+    |
+    = note: the key is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: expected a key (a string or a `TLogField`) in the fields of the log, found nil (log-field-key)
+   --> logging_field_keys.pas:22:21
+    |
+ 22 |   Log.Error('nil', [nil, 1]);
+    |                     ^^^
+    |
+    = note: the element is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: expected a key (a string or a `TLogField`) in the fields of the log, found `Integer` (log-field-key)
+   --> logging_field_keys.pas:22:26
+    |
+ 22 |   Log.Error('nil', [nil, 1]);
+    |                          ^
+    |
+    = note: the element is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: expected a key (a string or a `TLogField`) in the fields of the log, found `Double` (log-field-key)
+   --> logging_field_keys.pas:24:22
+    |
+ 24 |   var L := Log.Bind([3.5, 'x']);
+    |                      ^^^
+    |
+    = note: the element is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: key has no value in the fields of the log (log-field-key)
+   --> logging_field_keys.pas:24:27
+    |
+ 24 |   var L := Log.Bind([3.5, 'x']);
+    |                           ^^^
+    |
+    = note: the key is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: key has no value in the fields of the log (log-field-key)
+   --> logging_field_keys.pas:26:20
+    |
+ 26 |   TLog.WithFields(['id'], procedure begin end);
+    |                    ^^^^
+    |
+    = note: the key is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning[W0034]: expected a key (a string or a `TLogField`) in the fields of the log, found `Boolean` (log-field-key)
+   --> logging_field_keys.pas:27:27
+    |
+ 27 |   var G := LogGroup('g', [True, 'x', 'y']);
+    |                           ^^^^
+    |
+    = note: the element is written as the value of a field `!BADKEY`
+    = note: disable with `{$WARN log-field-key OFF}`
+
+warning: 8 warnings emitted

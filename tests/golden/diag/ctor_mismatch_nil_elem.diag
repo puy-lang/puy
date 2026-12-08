@@ -1,0 +1,19 @@
+error[E0702]: type mismatch: expected `TA`, found an array constructor
+   --> ctor_mismatch_nil_elem.pas:18:10
+    |
+ 18 |   Q('z', [1, nil]);   // E0702 for the constructor only
+    |          ^^^^^^^^
+
+error[E0702]: type mismatch: expected `TA`, found an array constructor
+   --> ctor_mismatch_nil_elem.pas:19:10
+    |
+ 19 |   Q('z', [[nil]]);    // nested: E0702 for the outer constructor only
+    |          ^^^^^^^
+
+error[E0702]: type mismatch: expected `TA`, found an array constructor
+   --> ctor_mismatch_nil_elem.pas:20:8
+    |
+ 20 |   X := [1, nil];      // E0702 for the constructor only
+    |        ^^^^^^^^
+
+error: aborting due to 3 errors

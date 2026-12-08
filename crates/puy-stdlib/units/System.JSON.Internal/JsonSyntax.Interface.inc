@@ -11,4 +11,3 @@ type
 
 function JsonDepthLimit(Limit: Integer): Integer;
 function JsonDepthError(Limit: Integer): string;
-function JsonEscapeAt(const Text: string; var Index: Integer; EscapeNonAscii: Boolean): string;

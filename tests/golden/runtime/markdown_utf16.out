@@ -1,0 +1,13 @@
+--- high: <p>a � b</p>
+U+FFFD: 1
+--- low: <p><em>�</em></p>
+U+FFFD: 1
+--- reversed pair: <h1>��</h1>
+U+FFFD: 2
+--- pair: <p><strong>😀</strong> 日本語 <code>é</code></p>
+U+FFFD: 0
+--- in url: <p><a href="/%EF%BF%BD">x</a></p>
+U+FFFD: 0
+--- at end: <p>x�</p>
+U+FFFD: 1
+empty: []

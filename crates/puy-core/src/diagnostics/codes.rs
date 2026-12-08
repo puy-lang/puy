@@ -181,6 +181,7 @@ pub const CODES: &[CodeInfo] = &[
     e(779, 5),
     e(780, 5),
     e(781, 5),
+    e(782, 5),
     e(785, 5),
     e(786, 5),
     e(787, 5),
@@ -191,6 +192,9 @@ pub const CODES: &[CodeInfo] = &[
     e(793, 5),
     e(794, 5),
     e(795, 5),
+    e(796, 5),
+    e(797, 5),
+    e(798, 5),
     e(799, 5),
     // 4.5 Control flow
     e(2000, 1),
@@ -273,6 +277,10 @@ pub const CODES: &[CodeInfo] = &[
     w(31, 5, "isolate-still-running"),
     w(32, 5, "unretrieved-isolate-exception"),
     w(33, 5, "tls-verification-disabled"),
+    // Given by the compiler (after the runtime warnings above)
+    w(34, 5, "log-field-key"),
+    // Given by the VM while the program runs (`docs/spec/tasks.md` 10.3)
+    w(35, 5, "log-handler-failed"),
     // 4.9 Fatal errors
     f(1, 1),
     f(2, 1),

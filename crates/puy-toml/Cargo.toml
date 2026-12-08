@@ -1,0 +1,8 @@
+[package]
+name = "puy-toml"
+description = "A TOML 1.0 parser with positions (no dependencies, no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true

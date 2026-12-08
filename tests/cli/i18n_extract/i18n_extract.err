@@ -1,0 +1,2 @@
+warning: main.pas:30: `%d note was removed.` is already extracted with another plural text; this one is left out
+extracted 8 messages to `locales/messages.pot`

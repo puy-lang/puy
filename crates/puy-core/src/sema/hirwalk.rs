@@ -498,10 +498,14 @@ pub(crate) fn walk_expr(e: &mut Expr, v: &mut impl HirVisit) {
             operand,
             intf,
             target,
+            guid,
             ..
         } => {
             walk_expr(operand, v);
             v.type_id(intf);
+            if let Some(g) = guid {
+                walk_expr(g, v);
+            }
             if let Some(t) = target {
                 walk_place(t, v);
             }

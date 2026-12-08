@@ -1,0 +1,44 @@
+error[E0701]: overloads of `F<U>` have the same parameters
+   --> generic_overload_same_params_errors.pas:14:10
+    |
+  9 | function F<T>(X: T): Integer; overload;
+    |          ---- declared here
+...
+ 14 | function F<U>(X: U): Integer; overload;
+    |          ^^^^ declared again here
+
+error[E0701]: overloads of `H<U>` have the same parameters
+   --> generic_overload_same_params_errors.pas:24:10
+    |
+ 19 | function H<T>(const S: string): Integer; overload;
+    |          ---- declared here
+...
+ 24 | function H<U>(const S: string): string; overload;
+    |          ^^^^ declared again here
+
+error[E0723]: forward declaration of `P` has no body
+   --> generic_overload_same_params_errors.pas:29:11
+    |
+ 29 | procedure P<T>; forward;
+    |           ^^^^
+
+error[E0701]: `P` is already declared
+   --> generic_overload_same_params_errors.pas:31:11
+    |
+ 29 | procedure P<T>; forward;
+    |           ---- declared here
+ 30 |
+ 31 | procedure P;
+    |           ^ declared again here
+    |
+    = fix: add `overload`
+
+error[E0701]: `G` is already declared
+   --> generic_overload_same_params_errors.pas:38:14
+    |
+ 37 |     function G<T>(X: T): Integer; overload;
+    |              ---- declared here
+ 38 |     function G<U>(X: U): Integer; overload;
+    |              ^^^^ declared again here
+
+error: aborting due to 5 errors

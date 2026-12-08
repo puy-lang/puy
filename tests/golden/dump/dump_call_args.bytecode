@@ -27,65 +27,67 @@
   .line 51
   0002  New          r1, ty65
   0003  StoreGlobalRef r1, g0
+  0004  Release      r1
   .line 52
-  0004  LoadGlobalRef r2, g0
-  0005  Move         r19, r2
-  0006  LoadGlobalRef r3, g3
-  0007  LoadConst    r4, k1
-  0008  ConcatStr    r3, r3, r4
-  0009  Move         r20, r3
-  000a  LoadInt      r21, 1
-  000b  CallVirtual  r19, 6
+  0005  LoadGlobalRef r2, g0
+  0006  Move         r19, r2
+  0007  LoadGlobalRef r3, g3
+  0008  LoadConst    r4, k1
+  0009  ConcatStr    r3, r3, r4
+  000a  Move         r20, r3
+  000b  LoadInt      r21, 1
+  000c  CallVirtual  r19, 6
   .line 53
-  000c  LoadGlobalRef r5, g0
-  000d  Move         r19, r5
-  000e  LoadGlobalRef r6, g3
-  000f  Move         r20, r6
-  0010  LoadGlobal   r23, g0
-  0011  AssignObj    r7, r23
-  0012  Move         r21, r7
-  0013  LoadGlobalRef r8, g3
-  0014  LoadConst    r9, k2
-  0015  ConcatStr    r8, r8, r9
-  0016  Move         r22, r8
-  0017  CallVirtual  r19, 7
-  0018  Release      r6
+  000d  LoadGlobalRef r5, g0
+  000e  Move         r19, r5
+  000f  LoadGlobalRef r6, g3
+  0010  Move         r20, r6
+  0011  LoadGlobal   r23, g0
+  0012  AssignObj    r7, r23
+  0013  Move         r21, r7
+  0014  LoadGlobalRef r8, g3
+  0015  LoadConst    r9, k2
+  0016  ConcatStr    r8, r8, r9
+  0017  Move         r22, r8
+  0018  CallVirtual  r19, 7
+  0019  Release      r6
   .line 54
-  0019  LoadGlobalRef r10, g0
-  001a  Move         r19, r10
-  001b  LoadGlobalRef r11, g3
-  001c  LoadConst    r12, k3
-  001d  ConcatStr    r11, r11, r12
-  001e  Move         r20, r11
-  001f  CallMethod   r19, f3
+  001a  LoadGlobalRef r10, g0
+  001b  Move         r19, r10
+  001c  LoadGlobalRef r11, g3
+  001d  LoadConst    r12, k3
+  001e  ConcatStr    r11, r11, r12
+  001f  Move         r20, r11
+  0020  CallMethod   r19, f3
   .line 55
-  0020  LoadInt      r19, 66
-  0021  StoreGlobal  r19, g2
+  0021  LoadInt      r19, 66
+  0022  StoreGlobal  r19, g2
   .line 56
-  0022  LoadGlobalRef r13, g3
-  0023  LoadConst    r14, k4
-  0024  ConcatStr    r13, r13, r14
-  0025  Move         r20, r13
-  0026  CallVirtualClass r19, 8
+  0023  LoadGlobalRef r13, g3
+  0024  LoadConst    r14, k4
+  0025  ConcatStr    r13, r13, r14
+  0026  Move         r20, r13
+  0027  CallVirtualClass r19, 8
   .line 57
-  0027  LoadGlobal   r19, g0
-  0028  AssignObj    r15, r19
-  0029  LoadGlobal   r19, g1
-  002a  AddRefObj    r15
-  002b  StoreGlobal  r15, g1
-  002c  ReleaseObj   r19
+  0028  LoadGlobal   r19, g0
+  0029  AssignObj    r15, r19
+  002a  LoadGlobal   r19, g1
+  002b  AddRefObj    r15
+  002c  StoreGlobal  r15, g1
+  002d  ReleaseObj   r19
+  002e  ReleaseObj   r15
   .line 58
-  002d  LoadGlobal   r22, g1
-  002e  AssignObj    r16, r22
-  002f  Move         r19, r16
-  0030  LoadGlobalRef r17, g3
-  0031  LoadConst    r18, k5
-  0032  ConcatStr    r17, r17, r18
-  0033  Move         r20, r17
-  0034  LoadInt      r21, 5
-  0035  CallIntf     r19, ic0
+  002f  LoadGlobal   r22, g1
+  0030  AssignObj    r16, r22
+  0031  Move         r19, r16
+  0032  LoadGlobalRef r17, g3
+  0033  LoadConst    r18, k5
+  0034  ConcatStr    r17, r17, r18
+  0035  Move         r20, r17
+  0036  LoadInt      r21, 5
+  0037  CallIntf     r19, ic0
   .line 59
-  0036  RetVoid
+  0038  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7:obj, r8, r9, r10, r11, r12, r13, r14, r15:obj, r16:obj, r17, r18
 .func 1 DumpCallArgs.TBase.Run params=3 regs=6
   .local r0 Self

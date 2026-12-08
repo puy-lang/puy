@@ -1,0 +1,85 @@
+arrays: same {"Fixed":[1,0,3],"Grid":[[0,0],[9,0]],"Numbers":[5,6],"Points":[{"X":0,"Y":0},{"X":2,"Y":0}],"Nested":[["a"],[],["b","c"]],"Empty":[],"Items":[{"Name":"one"},null]}
+BeginObject TArrays
+WriteName Fixed
+BeginArray 3
+WriteInt64 1
+WriteInt64 0
+WriteInt64 3
+EndArray
+WriteName Grid
+BeginArray 2
+BeginArray 2
+WriteInt64 0
+WriteInt64 0
+EndArray
+BeginArray 2
+WriteInt64 9
+WriteInt64 0
+EndArray
+EndArray
+WriteName Numbers
+BeginArray 2
+WriteInt64 5
+WriteInt64 6
+EndArray
+WriteName Points
+BeginArray 2
+BeginObject TPoint
+WriteName X
+WriteInt64 0
+WriteName Y
+WriteInt64 0
+EndObject
+BeginObject TPoint
+WriteName X
+WriteInt64 2
+WriteName Y
+WriteInt64 0
+EndObject
+EndArray
+WriteName Nested
+BeginArray 3
+BeginArray 1
+WriteString a
+EndArray
+BeginArray 0
+EndArray
+BeginArray 2
+WriteString b
+WriteString c
+EndArray
+EndArray
+WriteName Empty
+BeginArray 0
+EndArray
+WriteName Items
+BeginArray 2
+BeginObject TItem
+WriteName Name
+WriteString one
+EndObject
+WriteNull
+EndArray
+EndObject
+arrays read: same {"Fixed":[1,0,3],"Grid":[[0,0],[9,0]],"Numbers":[5,6],"Points":[{"X":0,"Y":0},{"X":2,"Y":0}],"Nested":[["a"],[],["b","c"]],"Empty":[],"Items":[{"Name":"one"},null]}
+arrays read: same /Fixed: expected 3 elements but found 2 (and 4 more errors)
+  /Fixed: expected 3 elements but found 2
+  /Grid/0: expected 2 elements but found 1
+  /Grid/1: expected 2 elements but found 3
+  /Numbers/1: expected an integer but found a string
+  /Items/0/Name: expected a string but found a number
+containers: same {"List":[3,1,2],"Objects":[{"Name":"a"}],"Tags":["x"],"Ages":{"ann":30,"bob":41},"ById":{"-7":"seven"},"ByColor":{"Green":{"X":0,"Y":0}},"Owned":{"k":{"Name":"v"}},"Missing":null}
+containers read: same {"List":[3,1,2],"Objects":[{"Name":"a"}],"Tags":["x"],"Ages":{"ann":30,"bob":41},"ById":{"-7":"seven"},"ByColor":{"Green":{"X":0,"Y":0}},"Owned":{"k":{"Name":"v"}},"Missing":null}
+containers read: same /List/1: expected an integer but found a string (and 2 more errors)
+  /List/1: expected an integer but found a string
+  /ById/1.5: '1.5' is not a valid key of `TDictionary<Integer,string>`
+  /ByColor/Purple: 'Purple' is not a valid key of `TDictionary<TColor,TPoint>`
+record: TRUE
+record read: {"Origin":{"X":1,"Y":0},"Corners":[{"X":0,"Y":0},{"X":0,"Y":4}],"Caption":"box"}
+JSON values: same {"Title":"t","Extra":[1,2.50,{"a":null}],"Meta":{"k":true},"Rows":[],"Nothing":null}
+JSON values read: same {"Title":"t","Extra":[1,2.50,{"a":null}],"Meta":{"k":true},"Rows":[],"Nothing":null}
+JSON values read: same /Meta: expected an object but found an array (and 1 more error)
+  /Meta: expected an object but found an array
+  /Rows: expected an array but found an object
+[1,2] null "s"
+3 FALSE

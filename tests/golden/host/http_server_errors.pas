@@ -1,10 +1,9 @@
-// puy-test: clock=1795178096000000000
+// puy-test: clock=1795178096000000000, random=12345
 program HttpServerErrors;
 
 // Exceptions of the handler: OnError gets the request and the exception, the client gets 500
-// before the answer starts and a cut connection after; with no OnError (or when OnError
-// fails) a line and the stack trace go to the standard error. Also the checks of the
-// arguments.
+// before the answer starts and a cut connection after. With no OnError (or when OnError
+// fails), the server writes a structured error log. Also checks the arguments.
 
 uses
   System.SysUtils, System.Classes, Puy.Net.Sockets, Puy.Net.Http, Puy.Net.HttpServer;
@@ -92,11 +91,13 @@ begin
 end;
 
 begin
+  var ServerOptions := THttpServerOptions.Default;
+  ServerOptions.TrustRequestIdHeader := True;
   var Server := THttpServer.Create(
     function(const Request: THttpServerRequest): THttpServerResponse
     begin
       Result := Fail(Request);
-    end);
+    end, ServerOptions);
   Server.OnError :=
     procedure(Request: THttpServerRequest; E: Exception)
     begin
@@ -111,15 +112,15 @@ begin
   // ECanceledError closes the connection with no answer and no report.
   Serve(Server, 'GET /canceled HTTP/1.1'#13#10'Host: h'#13#10#13#10);
 
-  // An exception of OnError, and no OnError: a line and the stack trace on the standard error.
+  // An exception of OnError, and no OnError: a structured error log.
   Server.OnError :=
     procedure(Request: THttpServerRequest; E: Exception)
     begin
       raise EInvalidOperation.Create('OnError failed too');
     end;
-  Serve(Server, 'GET /fail?x HTTP/1.1'#13#10'Host: h'#13#10#13#10);
+  Serve(Server, 'GET /fail?x HTTP/1.1'#13#10'Host: h'#13#10'X-Request-Id: on-error'#13#10#13#10);
   Server.OnError := nil;
-  Serve(Server, 'POST /fail HTTP/1.0'#13#10#13#10);
+  Serve(Server, 'POST /fail HTTP/1.0'#13#10'X-Request-Id: handler-error'#13#10#13#10);
 
   // The arguments.
   Check('Create nil', procedure begin THttpServer.Create(nil); end);

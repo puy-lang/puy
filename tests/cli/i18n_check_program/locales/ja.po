@@ -1,0 +1,6 @@
+msgid ""
+msgstr "Language: ja\nPlural-Forms: nplurals=1; plural=0;\n"
+
+msgctxt "Hi.SHi"
+msgid "Hi"
+msgstr "やあ"

@@ -49,6 +49,29 @@ begin
   Result := Count > 0;
 end;
 
+// The milliseconds from 1899-12-30 of a TDateTime, rounded as System.SysUtils rounds it (its
+// core, System.Native.MillisOfDateTime); ERangeError with System.SysUtils's text outside the
+// years 1 to 9999 (System does not see that unit). Keep the two texts here the same as
+// DtToMillis's and DtAddMillis's in System.SysUtils/DateTime.Implementation.inc.
+function TimeSpanMillisOfDateTime(const Value: TDateTime): Int64;
+begin
+  Result := System.Native.MillisOfDateTime(Value);
+  if Result = Low(Int64) then
+    raise ERangeError.Create('TDateTime value ' + FloatToStr(Value) +
+      ' is out of range (the years 1 to 9999)');
+end;
+
+// Value moved by Ticks (back when Back) rounded to the millisecond, as AddMilliseconds moves it;
+// ERangeError with its text when the result is outside the years 1 to 9999.
+function TimeSpanShiftDateTime(const Value: TDateTime; const Ticks: Int64;
+  Back: Boolean): TDateTime;
+begin
+  Result := System.Native.DateTimeShifted(TimeSpanMillisOfDateTime(Value), Ticks, Back);
+  // NaN: the result is out of the range
+  if Result <> Result then
+    raise ERangeError.Create('the resulting date is out of range (the years 1 to 9999)');
+end;
+
 class function TTimeSpan.Make(const Ticks: Int64): TTimeSpan;
 begin
   Result := Default(TTimeSpan);
@@ -238,6 +261,13 @@ begin
   Result := TryParseText(S, Value);
 end;
 
+class function TTimeSpan.Between(const StartDateTime, EndDateTime: TDateTime): TTimeSpan;
+begin
+  // Both are below 2^49 milliseconds either way, so the ticks of the difference fit in Int64
+  Result := Make((TimeSpanMillisOfDateTime(EndDateTime) - TimeSpanMillisOfDateTime(StartDateTime))
+    * TicksPerMillisecond);
+end;
+
 function TTimeSpan.GetDays: Integer;
 begin
   Result := FTicks div TicksPerDay;
@@ -357,6 +387,21 @@ end;
 class operator TTimeSpan.Subtract(const A, B: TTimeSpan): TTimeSpan;
 begin
   Result := A.Subtract(B);
+end;
+
+class operator TTimeSpan.Add(const A: TDateTime; const B: TTimeSpan): TDateTime;
+begin
+  Result := TimeSpanShiftDateTime(A, B.FTicks, False);
+end;
+
+class operator TTimeSpan.Add(const A: TTimeSpan; const B: TDateTime): TDateTime;
+begin
+  Result := TimeSpanShiftDateTime(B, A.FTicks, False);
+end;
+
+class operator TTimeSpan.Subtract(const A: TDateTime; const B: TTimeSpan): TDateTime;
+begin
+  Result := TimeSpanShiftDateTime(A, B.FTicks, True);
 end;
 
 class operator TTimeSpan.Negative(const A: TTimeSpan): TTimeSpan;

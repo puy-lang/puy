@@ -1,0 +1,11 @@
+default: Hallo [de]
+fr: Bonjour [fr]
+xx: Hello [xx]
+empty: Hallo [de]
+fr again: Bonjour [fr]
+after: Hallo [de]
+after failed: Hallo [de]
+Bonjour
+future: Bonjour [fr]
+detached: Bonjour
+outside: Hallo

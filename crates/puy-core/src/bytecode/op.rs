@@ -73,6 +73,9 @@ pub enum Shape {
     ABCursorType,
     /// `A B` (`A`, `A+1` are the cursor, `B` a register), followed by a type word (`AggStore`)
     ACursorBType,
+    /// `A B` (`A`, `A+1` the cursor written to, `B`, `B+1` the cursor read from), followed by a
+    /// type word (`AggCopy`)
+    ACursorBCursorType,
     /// `A B` (`A`, `A+1` are registers; `B` is the number of `Jmp`s that follow; `EndFinally`)
     AJumps,
     /// `A B C` (`B` is a register of the frame `C` levels out, `C` an immediate; `OuterRef`)
@@ -90,6 +93,7 @@ impl Shape {
         match self {
             Shape::ACursorBC | Shape::ACursorSlotC | Shape::ACursorBType => Some(a + 1),
             Shape::ABCursorSlot | Shape::ABCursorType => Some(b + 1),
+            Shape::ACursorBCursorType => Some(a.max(b) + 1),
             _ => Option::None,
         }
     }
@@ -293,6 +297,8 @@ ops! {
     LEND = 154, "Lend", ABPath;
     LOAD_GLOBAL_REF = 155, "LoadGlobalRef", ABx;
     LOAD_REF_REF = 156, "LoadRefRef", AB;
+    // `docs/spec/bytecode.md` 2.8 (a flat place copied to another; M5-278)
+    AGG_COPY = 157, "AggCopy", ACursorBCursorType;
     UNIQUE_VAL = 158, "UniqueVal", A;
     MATERIALIZE = 159, "Materialize", ABx;
     REF_FIELD_GET = 160, "RefFieldGet", ABSlot;
@@ -564,6 +570,9 @@ pub mod intr {
         RTTI_PROP_REF = 144, "RttiPropRef", ABRange3;
         // `docs/spec/bytecode.md` 2.19 (the generated routines of the tests of classes)
         ADD_SUPPRESSED = 145, "AddSuppressed", AB;
+        // `docs/spec/bytecode.md` 2.24 (the values the typed conversion through RTTI makes;
+        // `Puy.Serialization`)
+        VALUE_MAKE = 146, "ValueMake", ABRange4;
         // `docs/spec/bytecode.md` 2.10 (`Assert` under `{$C+}`; `docs/spec/semantics.md` 5.4)
         ASSERT_VALUE = 147, "AssertValue", ABRange3;
         // `docs/spec/bytecode.md` 2.22 (the virtual clock of `Puy.Testing` and `Sleep`)
@@ -630,6 +639,18 @@ pub mod intr {
         POOL_SUBMIT = 204, "PoolSubmit", ABRange6;
         POOL_AWAIT = 205, "PoolAwait", AB;
         POOL_OP = 206, "PoolOp", ABRange2;
+        // `docs/spec/bytecode.md` 2.28 (`Puy.Logging`)
+        LOG_THRESHOLD = 209, "LogThreshold", AB;
+        LOG_WRITE = 210, "LogWrite", ABRange6;
+        LOG_SCOPE = 211, "LogScope", ABRange2;
+        LOG_EMIT = 212, "LogEmit", ABRange6;
+        // `docs/spec/bytecode.md` 2.27 (`Puy.Translations`)
+        TR_REGISTER = 214, "TrRegister", ABRange4;
+        TR_INFO = 215, "TrInfo", ABRange2;
+        TR_SELECT = 216, "TrSelect", ABRange3;
+        TR_PLURAL = 217, "TrPlural", ABRange5;
+        // `docs/spec/objects.md` 7.6, 14.7 (`Supports` with a `TGUID`)
+        SUPPORTS_GUID = 218, "SupportsGuid", ABRange4;
     }
 
     /// Looks up the information of an intrinsic.
@@ -712,6 +733,8 @@ mod tests {
             (229, "AggLoad"),
             (249, "SlotGet"),
             (253, "AggStore"),
+            // The last number left free by M4-109 (M5-278)
+            (157, "AggCopy"),
         ] {
             assert_eq!(info(code).map(|i| i.name), Some(name), "{code}");
         }
@@ -723,14 +746,14 @@ mod tests {
     }
 
     // The numbers freed by moving rare instructions to `Intrinsic` (M4-109;
-    // `docs/spec/bytecode.md` 2.19) stay free but 90, 96 and 98 (the hash table lookups; 2.23;
+    // `docs/spec/bytecode.md` 2.19) stay free but 157 (`AggCopy`; M5-278), 90, 96 and 98 (the hash table lookups; 2.23;
     // 91 was `HashFindKey` until M4-132 and is `ResStr` since M5-202; 2.1), 216, 217 (the elements of a dynamic array of bytes;
     // 2.9), 218 to 223 (the paths through a frozen value; 2.26), 230 (`CallExt`; M5-7) and 231,
     // 237, 238 (the tables of the frozen dictionaries and sets; 2.26), `Ext` took one of them, and
     // no instruction is numbered past 255 yet besides the one of the unit tests.
     #[test]
     fn freed_numbers_and_ext() {
-        assert!(info(157).is_none());
+        assert_eq!(info(157).map(|i| i.name), Some("AggCopy"));
         assert_eq!(info(91).map(|i| i.name), Some("ResStr"));
         assert_eq!(info(231).map(|i| i.name), Some("FrozenFind"));
         assert_eq!(info(237).map(|i| i.name), Some("FrozenLookup"));

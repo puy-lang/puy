@@ -11,7 +11,7 @@
 .host
   0: Console.Write params=1 ret=0
 .extunit
-  0: TestExt fingerprint=7d7f686273ce4e58 classes=[TCounter=ty64,THolder=ty65,TTicket=ty66]
+  0: TestExt fingerprint=503a4a458bf1aeee classes=[TCounter=ty64,THolder=ty65,TTicket=ty66]
 .ext
   0: Negate unit=0 params=[int] ret=int[0..1]
   1: Add unit=0 params=[int,int] ret=int[-2147483648..2147483647]

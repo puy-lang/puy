@@ -1,0 +1,5 @@
+all EAliasError: array element 2 is passed to a var parameter of a call in progress
+upper EAliasError: array element 5 is passed to a var parameter of a call in progress
+lower EAliasError: array element 2 is passed to a var parameter of a call in progress
+between read 7
+after read 7

@@ -25,7 +25,7 @@
   0: Console.Write params=1 ret=0
 .extunit
   0: System.Classes.Native fingerprint=a1c19121964b4c35 classes=[TFileHandle=ty70]
-  1: System.SysUtils.Native fingerprint=1c2f67c8ff109e6e classes=[]
+  1: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
   2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
   3: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
 .unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
@@ -43,7 +43,7 @@
 .file 12 "<stdlib>/System.Generics.Collections/List.Implementation.inc"
 .file 13 "<stdlib>/System.Generics.Collections/Array.Implementation.inc"
 .func 0 System.SysUtils.<fini> params=0 regs=1
-  .line 64
+  .line 76
   0000  RetVoid
 .func 1 System.Generics.Collections.GrownCapacity params=1 regs=3 file=11
   .local r0 Current

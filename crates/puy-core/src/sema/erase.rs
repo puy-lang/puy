@@ -25,6 +25,7 @@ pub fn erase(p: &Program) -> Option<Program> {
     let mut q = p.clone();
     let storage = storage_types(&mut q.types);
     q.types.distinct_roots = storage.iter().map(|(id, (_, root))| (*id, *root)).collect();
+    q.types.rtti_declared = declared_types(&q.types, &storage);
     visit_table(&mut q.types, &mut |t: &mut Ty| {
         if let Ty::Distinct(id) = *t {
             *t = storage[&id].0;
@@ -78,6 +79,56 @@ impl HirVisit for Left {
         self.0 |= matches!(t, Ty::Distinct(_));
     }
     fn type_info(&mut self, _t: &mut Ty) {}
+}
+
+/// The distinct types erased into their root (not into a subrange) of the fields, properties and
+/// array elements, as declared, for the type information (`TypeTable::rtti_declared`).
+fn declared_types(
+    types: &TypeTable,
+    storage: &HashMap<TypeId, (Ty, Ty)>,
+) -> HashMap<(TypeId, u32), Ty> {
+    use super::types::{DECLARED_ELEM, DECLARED_PROP};
+    let kept = |t: Ty| matches!(t, Ty::Distinct(d) if storage[&d].0 != Ty::Subrange(d));
+    let mut out = HashMap::new();
+    for (k, d) in types.defs.iter().enumerate() {
+        let id = TypeId(k as u32);
+        let mut put = |index: u32, t: Ty| {
+            if kept(t) {
+                out.insert((id, index), t);
+            }
+        };
+        match &d.kind {
+            TypeKind::Record {
+                fields, properties, ..
+            } => {
+                fields
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, f)| put(i as u32, f.ty));
+                properties
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, p)| put(DECLARED_PROP | i as u32, p.ty));
+            }
+            TypeKind::Class {
+                fields, properties, ..
+            } => {
+                fields
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, f)| put(i as u32, f.ty));
+                properties
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, p)| put(DECLARED_PROP | i as u32, p.ty));
+            }
+            TypeKind::Array { elem, .. } | TypeKind::DynArray { elem, .. } => {
+                put(DECLARED_ELEM, *elem)
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The type in storage and the root of each distinct type, turning the definitions of those

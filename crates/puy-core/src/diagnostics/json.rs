@@ -164,6 +164,13 @@ impl JsonWriter {
         self
     }
 
+    /// `key: raw`, the value being JSON already written.
+    pub fn field_raw(&mut self, k: &str, raw: &str) -> &mut Self {
+        self.key(k).raw(raw);
+        self.end_value();
+        self
+    }
+
     /// Starts `key: {`. Call `end_field` after `end_object`.
     pub fn field_object(&mut self, k: &str) -> &mut Self {
         self.key(k).begin_object();

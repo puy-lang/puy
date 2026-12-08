@@ -8,6 +8,7 @@ type
     MaxConnections: Integer;
     HandleSignals: Boolean;
     ShutdownTimeout: Integer;
+    TrustRequestIdHeader: Boolean;
     class function Default: THttpServerOptions; static;
   end;
 
@@ -21,6 +22,7 @@ type
   private
     FHandler: THttpHandler;
     FOptions: THttpServerOptions;
+    FRequestIds: TRandom;
     FListeners: TArray<TTcpListener>;
     FListenerTls: TArray<Boolean>;
     FListenerTlsOptions: TArray<TTlsServerOptions>;
@@ -28,10 +30,14 @@ type
     FRun: TRefObject;
     FOnError: TProc<THttpServerRequest, Exception>;
     FOnResponse: TProc<THttpServerRequest, THttpServerResponseInfo>;
+    FDateSecond: Int64;
+    FDateText: string;
     procedure Setup(const Handler: THttpHandler; const Options: THttpServerOptions);
     procedure AddListener(const Listener: TTcpListener; IsTls: Boolean; const Tls: TTlsServerOptions);
     procedure CloseListeners;
-    procedure Report(const Request: THttpServerRequest; const E: Exception);
+    function RequestId(const Headers: THttpHeaders): string;
+    function Date: string;
+    procedure Report(const Request: THttpServerRequest; const E: Exception; const Msg: string);
   public
     constructor Create(const Handler: THttpHandler); overload;
     constructor Create(const Handler: THttpHandler; const Options: THttpServerOptions); overload;

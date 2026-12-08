@@ -1,4 +1,4 @@
-// puy-test: native-only, tls, test-ext, test-net=native
+// puy-test: native-only, tls, test-ext, test-net=native, random=12345
 program HttpClientHttps;
 
 // THTTPClient over HTTPS against a THttpServer with a TLS and a plain listener: requests share a

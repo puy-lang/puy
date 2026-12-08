@@ -1,4 +1,4 @@
-// puy-test: clock=1795178096000000000
+// puy-test: clock=1795178096000000000, random=12345
 program HttpServerReject;
 
 // The answers to the requests the server refuses (http.md 5.6): the status of the failure,

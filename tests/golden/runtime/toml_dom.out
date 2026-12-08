@@ -1,0 +1,51 @@
+name = "app"
+"quoted key" = true
+"" = -1
+floats = [1.0, 0.1, -0.0, 1e300, 1.5e-7, 1.2345678901234568e17, nan, inf, -inf]
+dates = [2026-11-01T09:30:05+09:00, 2026-11-01T09:30:05.120-01:30, 1970-01-01T00:00:00.000001500Z, 1970-01-01T09:00:00+09:00, 1969-12-31T23:59:00-00:01, 2026-02-03T04:05:06.007, 2026-02-03, 04:05:06, 23:59:59.999999999]
+point = { x = 1, n = { y = 2 } }
+mixed = [1, { y = 2 }, []]
+
+[server]
+host = "a\"b\\c\t\n\u0001�é"
+port = 8080
+
+[empty]
+
+[outer.inner]
+k = "v"
+
+[[products]]
+id = 1
+
+[products.dims]
+w = 0.5
+
+[[products]]
+id = 2
+
+[products.dims]
+w = 1.0
+(parses back)
+-- values
+"x" [1.0, 0.1, -0.0, 1e300, 1.5e-7, 1.2345678901234568e17, nan, inf, -inf] x = 1
+
+[n]
+y = 2
+
+1500 1970-01-01T00:00:00Z
+-- editing
+12 replaced 12 k3
+TRUE FALSE 11 k2 12 FALSE
+k2=2
+["zero", 1, 2] 3
+-- argument errors
+EArgumentException: a TOML array cannot hold nil
+EArgumentException: a TOML table cannot hold nil
+EArgumentOutOfRangeException: index 5 is out of the bounds of the TOML array
+EArgumentOutOfRangeException: index -1 is out of the bounds of the TOML table
+EArgumentException: invalid TOML date 2023-2-29
+EArgumentException: invalid TOML time 24:0:0.0
+EArgumentException: invalid TOML offset of 1440 minutes
+EArgumentException: a TDateTime has no offset; use TTomlDateTime.FromInstant
+ETomlError: 2300-01-01T00:00:00Z is outside the range of TInstant

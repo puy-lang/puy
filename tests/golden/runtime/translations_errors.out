@@ -1,0 +1,14 @@
+LoadText: ETranslationError "2:1: invalid PO entry" file="" 2:1
+registered: 
+LoadFile bad: ok
+LoadFile missing: ok
+LoadFile latin1: ok
+registered: sv,missing,latin1
+default sv: ETranslationError "bad.po:2:10: unterminated PO string" file="bad.po" 2:10
+default: "" Hello
+with missing: ETranslationError "missing.po: cannot read file 'missing.po': file not found" file="missing.po" 0:0
+with latin1: ETranslationError "latin1.po: invalid UTF-8 at byte 7" file="latin1.po" 0:0
+replace sv: ok
+default sv: ok
+default: "sv-SE" Hej b
+LoadText empty: EArgumentException "the language of a translation is empty"

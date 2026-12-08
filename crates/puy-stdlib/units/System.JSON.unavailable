@@ -1,0 +1,11 @@
+// Names of System.JSON that Puy does not provide (docs/spec/stdlib/System.JSON/README.md, chapter 9).
+TJSONAncestor: `TJSONValue`
+TJSONValue.Owned: reference counting (assign `nil`)
+TJSONPair.Owned: reference counting (assign `nil`)
+TJSONObject.Size: `Count`
+TJSONArray.Size: `Count`
+TJSONArray.Get: `Items`
+TJSONObject.SetPairs: `AddPair`
+TJSONObject.ParseJSONValueUTF8: `ParseJSONValue` with `TBytes`
+TJSONMarshal: `TJson.Serialize<T>` in `Puy.Json`
+TJSONUnMarshal: `TJson.Deserialize<T>` in `Puy.Json`

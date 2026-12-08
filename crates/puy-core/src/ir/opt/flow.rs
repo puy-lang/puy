@@ -952,6 +952,7 @@ fn wants_place(inst: &Inst, t: Reg) -> Option<bool> {
                         op::Shape::ACursorBC
                             | op::Shape::ACursorSlotC
                             | op::Shape::ACursorBType
+                            | op::Shape::ACursorBCursorType
                             | op::Shape::Intrinsic
                     )
                 )

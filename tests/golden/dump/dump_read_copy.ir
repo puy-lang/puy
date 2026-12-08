@@ -9,7 +9,7 @@
   g6 I: Integer
 .func f0 System.SysUtils.<fini> params=0
 bb0:
-  .line 64
+  .line 76
   RetVoid
 .finally
 .func f1 DumpReadCopy.<main> params=0
@@ -51,48 +51,46 @@ bb0:
   .reg t34: string temp
   .reg t35: string temp
   .reg t36: string temp
-  .reg t37: string temp
-  .reg t38: string temp
-  .reg t39: Int64 temp
-  .reg t40: array of string temp
-  .reg t41: array of string temp
-  .reg t42: Int64 temp
-  .reg t43: string temp
-  .reg t44: array of string temp
-  .reg t45: Int64 temp
-  .reg t46: string temp
-  .reg t47: Integer temp
-  .reg t48: Integer temp
+  .reg t37: Int64 temp
+  .reg t38: array of string temp
+  .reg t39: array of string temp
+  .reg t40: Int64 temp
+  .reg t41: string temp
+  .reg t42: array of string temp
+  .reg t43: Int64 temp
+  .reg t44: string temp
+  .reg t45: Integer temp
+  .reg t46: Integer temp
+  .reg t47: TBox temp
+  .reg t48: string temp
   .reg t49: TBox temp
   .reg t50: string temp
-  .reg t51: TBox temp
-  .reg t52: string temp
-  .reg t53: Integer temp
-  .reg t54: Integer temp
-  .reg t55: TBox temp
-  .reg t56: string temp
-  .reg t57: string temp
-  .reg t58: Integer temp
-  .reg t59: Integer temp
-  .reg t60: string temp
-  .reg t61: Int64 temp
-  .reg t62: array of TObject temp
-  .reg t63: array of TObject temp
-  .reg t64: Int64 temp
-  .reg t65: TObject temp
-  .reg t66: array of TObject temp
-  .reg t67: Int64 temp
-  .reg t68: Int64 temp
-  .reg t69: TObject temp
-  .reg t70: Integer temp
+  .reg t51: Integer temp
+  .reg t52: Integer temp
+  .reg t53: TBox temp
+  .reg t54: string temp
+  .reg t55: string temp
+  .reg t56: Integer temp
+  .reg t57: Integer temp
+  .reg t58: string temp
+  .reg t59: Int64 temp
+  .reg t60: array of TObject temp
+  .reg t61: array of TObject temp
+  .reg t62: Int64 temp
+  .reg t63: TObject temp
+  .reg t64: array of TObject temp
+  .reg t65: Int64 temp
+  .reg t66: Int64 temp
+  .reg t67: TObject temp
+  .reg t68: Integer temp
+  .reg t69: Integer temp
+  .reg t70: string temp
   .reg t71: Integer temp
   .reg t72: string temp
-  .reg t73: Integer temp
+  .reg t73: string temp
   .reg t74: string temp
   .reg t75: string temp
   .reg t76: string temp
-  .reg t77: string temp
-  .reg t78: string temp
 bb0:
   .line 31
   LoadZero     t0
@@ -202,12 +200,10 @@ bb14:
   CallHost     -, h0(t28)
   Release      t29
   .line 44
-  LoadGlobalRef t30, g0
-  LoadConst    t31, "x"
-  LoadGlobal   t32, g0
-  AppendStr    t32, t30, t31
-  StoreGlobal  t32, g0
-  Release      t30
+  LoadConst    t30, "x"
+  LoadGlobal   t31, g0
+  AppendStr    t31, t31, t30
+  StoreGlobal  t31, g0
   .line 33
   Jmp          bb15
 bb15:
@@ -223,134 +219,132 @@ bb17:
   Jmp          bb18
 bb18:
   .line 46
-  LoadConst    t33, "\n"
-  CallHost     -, h0(t33)
+  LoadConst    t32, "\n"
+  CallHost     -, h0(t32)
   .line 47
   Jmp          bb19
 bb19:
   .line 47
-  LoadGlobalRef t34, g0
-  LoadConst    t35, "axxxxx"
-  JmpIfEqStr   t34, t35, bb21, bb20
+  LoadGlobalRef t33, g0
+  LoadConst    t34, "axxxxx"
+  JmpIfEqStr   t33, t34, bb21, bb20
 bb20:
   .line 47
-  Release      t34
+  Release      t33
   .line 48
-  LoadGlobalRef t36, g0
-  LoadConst    t37, "x"
-  LoadGlobal   t38, g0
-  AppendStr    t38, t36, t37
-  StoreGlobal  t38, g0
-  Release      t36
+  LoadConst    t35, "x"
+  LoadGlobal   t36, g0
+  AppendStr    t36, t36, t35
+  StoreGlobal  t36, g0
   .line 47
   Jmp          bb19
 bb21:
   .line 47
-  Release      t34
+  Release      t33
   .line 49
-  LoadInt      t39, 1
-  LoadGlobal   t40, g2
-  Move         t41, t40
-  Move         t42, t39
-  SetLen       t41, array of string, t42
-  Move         t40, t41
-  StoreGlobal  t40, g2
+  LoadInt      t37, 1
+  LoadGlobal   t38, g2
+  Move         t39, t38
+  Move         t40, t37
+  SetLen       t39, array of string, t40
+  Move         t38, t39
+  StoreGlobal  t38, g2
   .line 50
-  LoadGlobal   t44, g2
-  LoadZero     t45
-  DynGetRef    t43, t44, t45
-  Release      t46
-  JmpIfNeStr   t43, t46, bb23, bb22
+  LoadGlobal   t42, g2
+  LoadZero     t43
+  DynGetRef    t41, t42, t43
+  Release      t44
+  JmpIfNeStr   t41, t44, bb23, bb22
 bb22:
   .line 50
-  Release      t43
+  Release      t41
   .line 51
-  LoadGlobal   t47, g5
-  LoadInt      t48, 1
-  AddInt       t47, t47, t48
-  NarrowOvf    t47, t47, 4
-  StoreGlobal  t47, g5
+  LoadGlobal   t45, g5
+  LoadInt      t46, 1
+  AddInt       t45, t45, t46
+  NarrowOvf    t45, t45, 4
+  StoreGlobal  t45, g5
   .line 50
   Jmp          bb24
 bb23:
   .line 50
-  Release      t43
+  Release      t41
   Jmp          bb24
 bb24:
   .line 52
-  LoadZero     t49
-  New          t49, DumpReadCopy.TBox
-  StoreGlobal  t49, g4
+  LoadZero     t47
+  New          t47, DumpReadCopy.TBox
+  StoreGlobal  t47, g4
   .line 53
-  LoadGlobal   t51, g4
-  ObjGetRef    t50, t51, 0
-  Release      t52
-  JmpIfNeStr   t50, t52, bb26, bb25
+  LoadGlobal   t49, g4
+  ObjGetRef    t48, t49, 0
+  Release      t50
+  JmpIfNeStr   t48, t50, bb26, bb25
 bb25:
   .line 53
-  Release      t50
+  Release      t48
   .line 54
-  LoadGlobal   t53, g5
-  LoadInt      t54, 1
-  AddInt       t53, t53, t54
-  NarrowOvf    t53, t53, 4
-  StoreGlobal  t53, g5
+  LoadGlobal   t51, g5
+  LoadInt      t52, 1
+  AddInt       t51, t51, t52
+  NarrowOvf    t51, t51, 4
+  StoreGlobal  t51, g5
   .line 53
   Jmp          bb27
 bb26:
   .line 53
-  Release      t50
+  Release      t48
   Jmp          bb27
 bb27:
   .line 55
-  LoadGlobal   t55, g4
-  Free         t55
+  LoadGlobal   t53, g4
+  Free         t53
   .line 56
-  LoadGlobalRef t56, g0
+  LoadGlobalRef t54, g0
   .line 57
-  LoadConst    t57, "axxxxx"
-  JmpIfEqStr   t56, t57, bb29, bb28
+  LoadConst    t55, "axxxxx"
+  JmpIfEqStr   t54, t55, bb29, bb28
 bb28:
   .line 56
   Jmp          bb30
 bb29:
   .line 57
-  LoadGlobal   t58, g5
-  LoadInt      t59, 1
-  AddInt       t58, t58, t59
-  NarrowOvf    t58, t58, 4
-  StoreGlobal  t58, g5
+  LoadGlobal   t56, g5
+  LoadInt      t57, 1
+  AddInt       t56, t56, t57
+  NarrowOvf    t56, t56, 4
+  StoreGlobal  t56, g5
   .line 56
   Jmp          bb30
 bb30:
   .line 56
-  Release      t56
+  Release      t54
   .line 59
-  LoadGlobalRef t60, g0
-  StoreGlobalRef t60, g1
-  Release      t60
+  LoadGlobalRef t58, g0
+  StoreGlobalRef t58, g1
+  Release      t58
   .line 60
-  LoadInt      t61, 1
-  LoadGlobal   t62, g3
-  Move         t63, t62
-  Move         t64, t61
-  SetLen       t63, array of TObject, t64
-  Move         t62, t63
-  StoreGlobal  t62, g3
+  LoadInt      t59, 1
+  LoadGlobal   t60, g3
+  Move         t61, t60
+  Move         t62, t59
+  SetLen       t61, array of TObject, t62
+  Move         t60, t61
+  StoreGlobal  t60, g3
   .line 61
-  LoadGlobal   t66, g3
-  LoadZero     t67
-  DynGet       t68, t66, t67
-  AssignObj    t65, t68
-  ReleaseObj   t69
-  JmpIfNeInt   t65, t69, bb32, bb31
+  LoadGlobal   t64, g3
+  LoadZero     t65
+  DynGet       t66, t64, t65
+  AssignObj    t63, t66
+  ReleaseObj   t67
+  JmpIfNeInt   t63, t67, bb32, bb31
 bb31:
   .line 62
-  LoadGlobal   t70, g5
-  LoadInt      t71, 1
-  AddInt       t70, t70, t71
-  NarrowOvf    t70, t70, 4
-  StoreGlobal  t70, g5
+  LoadGlobal   t68, g5
+  LoadInt      t69, 1
+  AddInt       t68, t68, t69
+  NarrowOvf    t68, t68, 4
+  StoreGlobal  t68, g5
   .line 61
   Jmp          bb33
 bb32:
@@ -358,24 +352,24 @@ bb32:
   Jmp          bb33
 bb33:
   .line 63
-  LoadGlobal   t73, g5
-  IntToStr     t72, t73
+  LoadGlobal   t71, g5
+  IntToStr     t70, t71
+  LoadConst    t72, " "
+  ConcatStr    t70, t70, t72
+  LoadGlobalRef t73, g0
+  ConcatStr    t70, t70, t73
   LoadConst    t74, " "
-  ConcatStr    t72, t72, t74
-  LoadGlobalRef t75, g0
-  ConcatStr    t72, t72, t75
-  LoadConst    t76, " "
-  ConcatStr    t72, t72, t76
-  LoadGlobalRef t77, g1
-  ConcatStr    t72, t72, t77
-  LoadConst    t78, "\n"
-  ConcatStr    t72, t72, t78
-  CallHost     -, h0(t72)
-  Release      t77
+  ConcatStr    t70, t70, t74
+  LoadGlobalRef t75, g1
+  ConcatStr    t70, t70, t75
+  LoadConst    t76, "\n"
+  ConcatStr    t70, t70, t76
+  CallHost     -, h0(t70)
   Release      t75
+  Release      t73
   .line 64
   RetVoid
-.finally t1, t3, t4, t8, t9, t22, t28, t29, t30, t31, t33, t34, t35, t36, t37, t43, t46, t50, t52, t56, t57, t60, t65:obj, t69:obj, t72, t74, t75, t76, t77, t78
+.finally t1, t3, t4, t8, t9, t22, t28, t29, t30, t32, t33, t34, t35, t41, t44, t48, t50, t54, t55, t58, t63:obj, t67:obj, t70, t72, t73, t74, t75, t76
 .func f2 DumpReadCopy.One params=0
   .reg v0 Result: Integer result
 bb0:

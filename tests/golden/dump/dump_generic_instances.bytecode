@@ -116,325 +116,326 @@
   .line 75
   003a  Release      r1
   003b  StoreGlobalRef r1, g10
+  003c  Release      r1
   .line 76
-  003c  LoadGlobal   r12, g2
-  003d  LoadGlobalRef r2, g10
-  003e  Move         r13, r2
-  003f  ClassType    r19, r12
+  003d  LoadGlobal   r12, g2
+  003e  LoadGlobalRef r2, g10
+  003f  Move         r13, r2
+  0040  ClassType    r19, r12
   .inline f4 DumpGenericInstances.TList<DumpGenericInstances.TPoint>.Add line=76
   .line 38
-  0040  ObjGet       r14, r12, 1
-  0041  ObjGet       r16, r12, 0
-  0042  ArrLen       r15, r16
-  0043  JmpIfNeInt   r14, r15, -> 004f
+  0041  ObjGet       r14, r12, 1
+  0042  ObjGet       r16, r12, 0
+  0043  ArrLen       r15, r16
+  0044  JmpIfNeInt   r14, r15, -> 0050
   .line 39
-  0044  ObjGet       r14, r12, 1
-  0045  MulIntI      r14, r14, 2
-  0046  NarrowOvf    r14, r14, 4
-  0047  AddIntI      r14, r14, 4
-  0048  NarrowOvf    r14, r14, 4
-  0049  ObjGet       r15, r12, 0
-  004a  Move         r16, r15
-  004b  Move         r17, r14
-  004c  SetLen       r16, ty69
-  004d  Move         r15, r16
-  004e  ObjSet       r12, 0, r15
+  0045  ObjGet       r14, r12, 1
+  0046  MulIntI      r14, r14, 2
+  0047  NarrowOvf    r14, r14, 4
+  0048  AddIntI      r14, r14, 4
+  0049  NarrowOvf    r14, r14, 4
+  004a  ObjGet       r15, r12, 0
+  004b  Move         r16, r15
+  004c  Move         r17, r14
+  004d  SetLen       r16, ty69
+  004e  Move         r15, r16
+  004f  ObjSet       r12, 0, r15
   .line 40
-  004f  ObjGet       r15, r12, 1
-  0050  ObjGet       r16, r12, 0
-  0051  ElemAt       r17, r16, r15
-  0052  AggStore     r17, r13, ty70
+  0050  ObjGet       r15, r12, 1
+  0051  ObjGet       r16, r12, 0
+  0052  ElemAt       r17, r16, r15
+  0053  AggStore     r17, r13, ty70
   .line 41
-  0054  ObjGet       r14, r12, 1
-  0055  AddIntI      r14, r14, 1
-  0056  NarrowOvf    r14, r14, 4
-  0057  ObjSet       r12, 1, r14
+  0055  ObjGet       r14, r12, 1
+  0056  AddIntI      r14, r14, 1
+  0057  NarrowOvf    r14, r14, 4
+  0058  ObjSet       r12, 1, r14
   .endinline
   .line 76
-  0058  Release      r2
+  0059  Release      r2
   .line 77
-  0059  LoadZero     r12
-  005a  New          r12, ty71
-  005b  StoreGlobal  r12, g3
+  005a  LoadZero     r12
+  005b  New          r12, ty71
+  005c  StoreGlobal  r12, g3
   .line 78
-  005c  LoadZero     r13
-  005d  ClassType    r18, r12
+  005d  LoadZero     r13
+  005e  ClassType    r18, r12
   .inline f2 DumpGenericInstances.TList<T>.Add line=78
   .line 38
-  005e  ObjGet       r14, r12, 1
-  005f  ObjGet       r16, r12, 0
-  0060  ArrLen       r15, r16
-  0061  JmpIfNeInt   r14, r15, -> 006d
+  005f  ObjGet       r14, r12, 1
+  0060  ObjGet       r16, r12, 0
+  0061  ArrLen       r15, r16
+  0062  JmpIfNeInt   r14, r15, -> 006e
   .line 39
-  0062  ObjGet       r14, r12, 1
-  0063  MulIntI      r14, r14, 2
-  0064  NarrowOvf    r14, r14, 4
-  0065  AddIntI      r14, r14, 4
-  0066  NarrowOvf    r14, r14, 4
-  0067  ObjGet       r15, r12, 0
-  0068  Move         r16, r15
-  0069  Move         r17, r14
-  006a  SetLen       r16, ty72
-  006b  Move         r15, r16
-  006c  ObjSet       r12, 0, r15
+  0063  ObjGet       r14, r12, 1
+  0064  MulIntI      r14, r14, 2
+  0065  NarrowOvf    r14, r14, 4
+  0066  AddIntI      r14, r14, 4
+  0067  NarrowOvf    r14, r14, 4
+  0068  ObjGet       r15, r12, 0
+  0069  Move         r16, r15
+  006a  Move         r17, r14
+  006b  SetLen       r16, ty72
+  006c  Move         r15, r16
+  006d  ObjSet       r12, 0, r15
   .line 40
-  006d  ObjGet       r15, r12, 1
-  006e  ObjGet       r16, r12, 0
-  006f  DynSet       r16, r15, r13
+  006e  ObjGet       r15, r12, 1
+  006f  ObjGet       r16, r12, 0
+  0070  DynSet       r16, r15, r13
   .line 41
-  0070  ObjGet       r14, r12, 1
-  0071  AddIntI      r14, r14, 1
-  0072  NarrowOvf    r14, r14, 4
-  0073  ObjSet       r12, 1, r14
+  0071  ObjGet       r14, r12, 1
+  0072  AddIntI      r14, r14, 1
+  0073  NarrowOvf    r14, r14, 4
+  0074  ObjSet       r12, 1, r14
   .endinline
   .line 79
-  0074  LoadZero     r12
-  0075  New          r12, ty73
-  0076  StoreGlobal  r12, g4
+  0075  LoadZero     r12
+  0076  New          r12, ty73
+  0077  StoreGlobal  r12, g4
   .line 80
-  0077  LoadZero     r13
-  0078  ClassType    r18, r12
+  0078  LoadZero     r13
+  0079  ClassType    r18, r12
   .inline f2 DumpGenericInstances.TList<T>.Add line=80
   .line 38
-  0079  ObjGet       r14, r12, 1
-  007a  ObjGet       r16, r12, 0
-  007b  ArrLen       r15, r16
-  007c  JmpIfNeInt   r14, r15, -> 0088
+  007a  ObjGet       r14, r12, 1
+  007b  ObjGet       r16, r12, 0
+  007c  ArrLen       r15, r16
+  007d  JmpIfNeInt   r14, r15, -> 0089
   .line 39
-  007d  ObjGet       r14, r12, 1
-  007e  MulIntI      r14, r14, 2
-  007f  NarrowOvf    r14, r14, 4
-  0080  AddIntI      r14, r14, 4
-  0081  NarrowOvf    r14, r14, 4
-  0082  ObjGet       r15, r12, 0
-  0083  Move         r16, r15
-  0084  Move         r17, r14
-  0085  SetLen       r16, ty74
-  0086  Move         r15, r16
-  0087  ObjSet       r12, 0, r15
+  007e  ObjGet       r14, r12, 1
+  007f  MulIntI      r14, r14, 2
+  0080  NarrowOvf    r14, r14, 4
+  0081  AddIntI      r14, r14, 4
+  0082  NarrowOvf    r14, r14, 4
+  0083  ObjGet       r15, r12, 0
+  0084  Move         r16, r15
+  0085  Move         r17, r14
+  0086  SetLen       r16, ty74
+  0087  Move         r15, r16
+  0088  ObjSet       r12, 0, r15
   .line 40
-  0088  ObjGet       r15, r12, 1
-  0089  ObjGet       r16, r12, 0
-  008a  DynSet       r16, r15, r13
+  0089  ObjGet       r15, r12, 1
+  008a  ObjGet       r16, r12, 0
+  008b  DynSet       r16, r15, r13
   .line 41
-  008b  ObjGet       r14, r12, 1
-  008c  AddIntI      r14, r14, 1
-  008d  NarrowOvf    r14, r14, 4
-  008e  ObjSet       r12, 1, r14
+  008c  ObjGet       r14, r12, 1
+  008d  AddIntI      r14, r14, 1
+  008e  NarrowOvf    r14, r14, 4
+  008f  ObjSet       r12, 1, r14
   .endinline
   .line 81
-  008f  LoadZero     r12
-  0090  New          r12, ty75
-  0091  StoreGlobal  r12, g5
+  0090  LoadZero     r12
+  0091  New          r12, ty75
+  0092  StoreGlobal  r12, g5
   .line 82
-  0092  New          r3, ty76
-  0093  Move         r13, r3
-  0094  ClassType    r18, r12
+  0093  New          r3, ty76
+  0094  Move         r13, r3
+  0095  ClassType    r18, r12
   .inline f3 DumpGenericInstances.TList<T>.Add line=82
   .line 38
-  0095  ObjGet       r14, r12, 1
-  0096  ObjGet       r16, r12, 0
-  0097  ArrLen       r15, r16
-  0098  JmpIfNeInt   r14, r15, -> 00a4
+  0096  ObjGet       r14, r12, 1
+  0097  ObjGet       r16, r12, 0
+  0098  ArrLen       r15, r16
+  0099  JmpIfNeInt   r14, r15, -> 00a5
   .line 39
-  0099  ObjGet       r14, r12, 1
-  009a  MulIntI      r14, r14, 2
-  009b  NarrowOvf    r14, r14, 4
-  009c  AddIntI      r14, r14, 4
-  009d  NarrowOvf    r14, r14, 4
-  009e  ObjGet       r15, r12, 0
-  009f  Move         r16, r15
-  00a0  Move         r17, r14
-  00a1  SetLen       r16, ty77
-  00a2  Move         r15, r16
-  00a3  ObjSet       r12, 0, r15
+  009a  ObjGet       r14, r12, 1
+  009b  MulIntI      r14, r14, 2
+  009c  NarrowOvf    r14, r14, 4
+  009d  AddIntI      r14, r14, 4
+  009e  NarrowOvf    r14, r14, 4
+  009f  ObjGet       r15, r12, 0
+  00a0  Move         r16, r15
+  00a1  Move         r17, r14
+  00a2  SetLen       r16, ty77
+  00a3  Move         r15, r16
+  00a4  ObjSet       r12, 0, r15
   .line 40
-  00a4  ObjGet       r15, r12, 1
-  00a5  ObjGet       r16, r12, 0
-  00a6  DynSetRef    r16, r15, r13
+  00a5  ObjGet       r15, r12, 1
+  00a6  ObjGet       r16, r12, 0
+  00a7  DynSetRef    r16, r15, r13
   .line 41
-  00a7  ObjGet       r14, r12, 1
-  00a8  AddIntI      r14, r14, 1
-  00a9  NarrowOvf    r14, r14, 4
-  00aa  ObjSet       r12, 1, r14
+  00a8  ObjGet       r14, r12, 1
+  00a9  AddIntI      r14, r14, 1
+  00aa  NarrowOvf    r14, r14, 4
+  00ab  ObjSet       r12, 1, r14
   .endinline
   .line 83
-  00ab  LoadZero     r12
-  00ac  New          r12, ty78
-  00ad  StoreGlobal  r12, g6
+  00ac  LoadZero     r12
+  00ad  New          r12, ty78
+  00ae  StoreGlobal  r12, g6
   .line 84
-  00ae  New          r4, ty79
-  00af  Move         r13, r4
-  00b0  ClassType    r18, r12
+  00af  New          r4, ty79
+  00b0  Move         r13, r4
+  00b1  ClassType    r18, r12
   .inline f3 DumpGenericInstances.TList<T>.Add line=84
   .line 38
-  00b1  ObjGet       r14, r12, 1
-  00b2  ObjGet       r16, r12, 0
-  00b3  ArrLen       r15, r16
-  00b4  JmpIfNeInt   r14, r15, -> 00c0
+  00b2  ObjGet       r14, r12, 1
+  00b3  ObjGet       r16, r12, 0
+  00b4  ArrLen       r15, r16
+  00b5  JmpIfNeInt   r14, r15, -> 00c1
   .line 39
-  00b5  ObjGet       r14, r12, 1
-  00b6  MulIntI      r14, r14, 2
-  00b7  NarrowOvf    r14, r14, 4
-  00b8  AddIntI      r14, r14, 4
-  00b9  NarrowOvf    r14, r14, 4
-  00ba  ObjGet       r15, r12, 0
-  00bb  Move         r16, r15
-  00bc  Move         r17, r14
-  00bd  SetLen       r16, ty80
-  00be  Move         r15, r16
-  00bf  ObjSet       r12, 0, r15
+  00b6  ObjGet       r14, r12, 1
+  00b7  MulIntI      r14, r14, 2
+  00b8  NarrowOvf    r14, r14, 4
+  00b9  AddIntI      r14, r14, 4
+  00ba  NarrowOvf    r14, r14, 4
+  00bb  ObjGet       r15, r12, 0
+  00bc  Move         r16, r15
+  00bd  Move         r17, r14
+  00be  SetLen       r16, ty80
+  00bf  Move         r15, r16
+  00c0  ObjSet       r12, 0, r15
   .line 40
-  00c0  ObjGet       r15, r12, 1
-  00c1  ObjGet       r16, r12, 0
-  00c2  DynSetRef    r16, r15, r13
+  00c1  ObjGet       r15, r12, 1
+  00c2  ObjGet       r16, r12, 0
+  00c3  DynSetRef    r16, r15, r13
   .line 41
-  00c3  ObjGet       r14, r12, 1
-  00c4  AddIntI      r14, r14, 1
-  00c5  NarrowOvf    r14, r14, 4
-  00c6  ObjSet       r12, 1, r14
+  00c4  ObjGet       r14, r12, 1
+  00c5  AddIntI      r14, r14, 1
+  00c6  NarrowOvf    r14, r14, 4
+  00c7  ObjSet       r12, 1, r14
   .endinline
   .line 85
-  00c7  LoadZero     r12
-  00c8  New          r12, ty81
-  00c9  StoreGlobal  r12, g7
+  00c8  LoadZero     r12
+  00c9  New          r12, ty81
+  00ca  StoreGlobal  r12, g7
   .line 86
-  00ca  LoadInt      r13, 3
-  00cb  ClassType    r18, r12
+  00cb  LoadInt      r13, 3
+  00cc  ClassType    r18, r12
   .inline f2 DumpGenericInstances.TList<T>.Add line=86
   .line 38
-  00cc  ObjGet       r14, r12, 1
-  00cd  ObjGet       r16, r12, 0
-  00ce  ArrLen       r15, r16
-  00cf  JmpIfNeInt   r14, r15, -> 00db
+  00cd  ObjGet       r14, r12, 1
+  00ce  ObjGet       r16, r12, 0
+  00cf  ArrLen       r15, r16
+  00d0  JmpIfNeInt   r14, r15, -> 00dc
   .line 39
-  00d0  ObjGet       r14, r12, 1
-  00d1  MulIntI      r14, r14, 2
-  00d2  NarrowOvf    r14, r14, 4
-  00d3  AddIntI      r14, r14, 4
-  00d4  NarrowOvf    r14, r14, 4
-  00d5  ObjGet       r15, r12, 0
-  00d6  Move         r16, r15
-  00d7  Move         r17, r14
-  00d8  SetLen       r16, ty82
-  00d9  Move         r15, r16
-  00da  ObjSet       r12, 0, r15
+  00d1  ObjGet       r14, r12, 1
+  00d2  MulIntI      r14, r14, 2
+  00d3  NarrowOvf    r14, r14, 4
+  00d4  AddIntI      r14, r14, 4
+  00d5  NarrowOvf    r14, r14, 4
+  00d6  ObjGet       r15, r12, 0
+  00d7  Move         r16, r15
+  00d8  Move         r17, r14
+  00d9  SetLen       r16, ty82
+  00da  Move         r15, r16
+  00db  ObjSet       r12, 0, r15
   .line 40
-  00db  ObjGet       r15, r12, 1
-  00dc  ObjGet       r16, r12, 0
-  00dd  DynSet       r16, r15, r13
+  00dc  ObjGet       r15, r12, 1
+  00dd  ObjGet       r16, r12, 0
+  00de  DynSet       r16, r15, r13
   .line 41
-  00de  ObjGet       r14, r12, 1
-  00df  AddIntI      r14, r14, 1
-  00e0  NarrowOvf    r14, r14, 4
-  00e1  ObjSet       r12, 1, r14
+  00df  ObjGet       r14, r12, 1
+  00e0  AddIntI      r14, r14, 1
+  00e1  NarrowOvf    r14, r14, 4
+  00e2  ObjSet       r12, 1, r14
   .endinline
   .line 87
-  00e2  LoadZero     r12
-  00e3  StoreGlobal  r12, g9
+  00e3  LoadZero     r12
+  00e4  StoreGlobal  r12, g9
   .line 88
-  00e4  MakeGlobalRef r12, g8
-  00e5  MakeGlobalRef r13, g9
-  00e6  LoadInt      r14, 2
+  00e5  MakeGlobalRef r12, g8
+  00e6  MakeGlobalRef r13, g9
+  00e7  LoadInt      r14, 2
   .inline f1 DumpGenericInstances.AddInt line=88
   .line 51
-  00e7  LoadRef      r15, r13
-  00e8  LoadRef      r17, r12
-  00e9  ArrLen       r16, r17
-  00ea  JmpIfNeInt   r15, r16, -> 00f6
+  00e8  LoadRef      r15, r13
+  00e9  LoadRef      r17, r12
+  00ea  ArrLen       r16, r17
+  00eb  JmpIfNeInt   r15, r16, -> 00f7
   .line 52
-  00eb  LoadRef      r15, r13
-  00ec  MulIntI      r15, r15, 2
-  00ed  NarrowOvf    r15, r15, 4
-  00ee  AddIntI      r15, r15, 4
-  00ef  NarrowOvf    r15, r15, 4
-  00f0  LoadRef      r16, r12
-  00f1  Move         r17, r16
-  00f2  Move         r18, r15
-  00f3  SetLen       r17, ty65
-  00f4  Move         r16, r17
-  00f5  StoreRef     r12, r16
+  00ec  LoadRef      r15, r13
+  00ed  MulIntI      r15, r15, 2
+  00ee  NarrowOvf    r15, r15, 4
+  00ef  AddIntI      r15, r15, 4
+  00f0  NarrowOvf    r15, r15, 4
+  00f1  LoadRef      r16, r12
+  00f2  Move         r17, r16
+  00f3  Move         r18, r15
+  00f4  SetLen       r17, ty65
+  00f5  Move         r16, r17
+  00f6  StoreRef     r12, r16
   .line 53
-  00f6  LoadRef      r15, r13
-  00f7  LoadRef      r16, r12
-  00f8  DynSet       r16, r15, r14
+  00f7  LoadRef      r15, r13
+  00f8  LoadRef      r16, r12
+  00f9  DynSet       r16, r15, r14
   .line 54
-  00f9  LoadRef      r15, r13
-  00fa  AddIntI      r15, r15, 1
-  00fb  NarrowOvf    r15, r15, 4
-  00fc  StoreRef     r13, r15
+  00fa  LoadRef      r15, r13
+  00fb  AddIntI      r15, r15, 1
+  00fc  NarrowOvf    r15, r15, 4
+  00fd  StoreRef     r13, r15
   .endinline
   .line 89
-  00fd  LoadGlobal   r13, g0
-  00fe  LoadZero     r14
-  00ff  ClassType    r18, r13
+  00fe  LoadGlobal   r13, g0
+  00ff  LoadZero     r14
+  0100  ClassType    r18, r13
   .inline f5 DumpGenericInstances.TList<T>.Get line=89
   .line 46
-  0100  ObjGet       r16, r13, 0
-  0101  Move         r17, r14
-  0102  DynGet       r12, r16, r17
+  0101  ObjGet       r16, r13, 0
+  0102  Move         r17, r14
+  0103  DynGet       r12, r16, r17
   .endinline
   .line 89
-  0103  IntToStr     r5, r12
-  0104  LoadGlobal   r13, g1
-  0105  LoadZero     r14
-  0106  CallMethod   r13, f6
-  0107  MoveRef      r6, r13
-  0108  ConcatStr    r5, r5, r6
-  0109  LoadGlobal   r14, g2
-  010a  LoadZero     r15
-  010b  CallMethod   r14, f7
-  010c  MoveRef      r8, r14
-  010d  FieldGet     r13, r8, 0
-  010e  IntToStr     r7, r13
-  010f  ConcatStr    r5, r5, r7
-  0110  LoadGlobal   r15, g7
-  0111  LoadZero     r16
-  0112  ClassType    r20, r15
+  0104  IntToStr     r5, r12
+  0105  LoadGlobal   r13, g1
+  0106  LoadZero     r14
+  0107  CallMethod   r13, f6
+  0108  MoveRef      r6, r13
+  0109  ConcatStr    r5, r5, r6
+  010a  LoadGlobal   r14, g2
+  010b  LoadZero     r15
+  010c  CallMethod   r14, f7
+  010d  MoveRef      r8, r14
+  010e  FieldGet     r13, r8, 0
+  010f  IntToStr     r7, r13
+  0110  ConcatStr    r5, r5, r7
+  0111  LoadGlobal   r15, g7
+  0112  LoadZero     r16
+  0113  ClassType    r20, r15
   .inline f5 DumpGenericInstances.TList<T>.Get line=89
   .line 46
-  0113  ObjGet       r18, r15, 0
-  0114  Move         r19, r16
-  0115  DynGet       r17, r18, r19
+  0114  ObjGet       r18, r15, 0
+  0115  Move         r19, r16
+  0116  DynGet       r17, r18, r19
   .line 47
-  0116  Move         r14, r17
+  0117  Move         r14, r17
   .endinline
   .line 89
-  0117  IntToStr     r9, r14
-  0118  ConcatStr    r5, r5, r9
-  0119  LoadGlobal   r16, g8
-  011a  ArrLen       r15, r16
-  011b  IntToStr     r10, r15
-  011c  ConcatStr    r5, r5, r10
-  011d  LoadConst    r11, k1
-  011e  ConcatStr    r5, r5, r11
-  011f  CallHost     r5, h0
+  0118  IntToStr     r9, r14
+  0119  ConcatStr    r5, r5, r9
+  011a  LoadGlobal   r16, g8
+  011b  ArrLen       r15, r16
+  011c  IntToStr     r10, r15
+  011d  ConcatStr    r5, r5, r10
+  011e  LoadConst    r11, k1
+  011f  ConcatStr    r5, r5, r11
+  0120  CallHost     r5, h0
   .line 90
-  0120  LoadGlobal   r12, g0
-  0121  Free         r12
+  0121  LoadGlobal   r12, g0
+  0122  Free         r12
   .line 91
-  0122  LoadGlobal   r12, g1
-  0123  Free         r12
+  0123  LoadGlobal   r12, g1
+  0124  Free         r12
   .line 92
-  0124  LoadGlobal   r12, g2
-  0125  Free         r12
+  0125  LoadGlobal   r12, g2
+  0126  Free         r12
   .line 93
-  0126  LoadGlobal   r12, g3
-  0127  Free         r12
+  0127  LoadGlobal   r12, g3
+  0128  Free         r12
   .line 94
-  0128  LoadGlobal   r12, g4
-  0129  Free         r12
+  0129  LoadGlobal   r12, g4
+  012a  Free         r12
   .line 95
-  012a  LoadGlobal   r12, g5
-  012b  Free         r12
+  012b  LoadGlobal   r12, g5
+  012c  Free         r12
   .line 96
-  012c  LoadGlobal   r12, g6
-  012d  Free         r12
+  012d  LoadGlobal   r12, g6
+  012e  Free         r12
   .line 97
-  012e  LoadGlobal   r12, g7
-  012f  Free         r12
+  012f  LoadGlobal   r12, g7
+  0130  Free         r12
   .line 98
-  0130  RetVoid
+  0131  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11
 .func 1 DumpGenericInstances.AddInt params=3 regs=7
   .local r0 Items

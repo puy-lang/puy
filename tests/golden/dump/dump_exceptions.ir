@@ -31,6 +31,7 @@ bb0:
   New          t0, EConvertError
   ObjSetRef    t0, 0, t1
   StoreGlobalRef t0, g0
+  Release      t0
   .line 25
   LoadGlobal   t5, g0
   ObjGetRef    t4, t5, 2
@@ -86,10 +87,10 @@ bb0:
   New          v1, DumpExceptions.EConfigError
   ObjSetRef    v1, 0, v0
   .line 16
-  ObjGetRef    t0, v1, 0
-  LoadConst    t1, "!"
-  ConcatStr    t0, t0, t1
-  ObjSetRef    v1, 0, t0
+  LoadConst    t0, "!"
+  ObjGet       t1, v1, 0
+  AppendStr    t1, t1, t0
+  ObjSet       v1, 0, t1
   .line 17
   ClassName    t2, v1
   LoadConst    t3, ": "
@@ -106,4 +107,4 @@ bb0:
 bb1:
   .line 19
   RetVoid
-.finally v1, t0, t1, t2, t3, t4, t5, t6
+.finally v1, t0, t2, t3, t4, t5, t6

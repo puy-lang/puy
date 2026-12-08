@@ -1,0 +1,318 @@
+[
+  {
+    "schema": "puy.diagnostics/1",
+    "diagnostics": [
+      {
+        "code": "E0702",
+        "severity": "error",
+        "name": null,
+        "message": "type mismatch: expected `Nullable<TDateTime>`, found `Double`",
+        "primary": {
+          "file": "nullable_distinct_root.pas",
+          "start": 828,
+          "end": 829,
+          "line": 28,
+          "column": 8,
+          "end_line": 28,
+          "end_column": 9,
+          "label": ""
+        },
+        "secondary": [],
+        "notes": [
+          "`Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`"
+        ],
+        "fixes": [
+          {
+            "title": "convert with `TDateTime(…)`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 828,
+                "end": 828,
+                "line": 28,
+                "column": 8,
+                "end_line": 28,
+                "end_column": 8,
+                "original": "",
+                "replacement": "TDateTime("
+              },
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 829,
+                "end": 829,
+                "line": 28,
+                "column": 9,
+                "end_line": 28,
+                "end_column": 9,
+                "original": "",
+                "replacement": ")"
+              }
+            ]
+          }
+        ],
+        "rendered": "error[E0702]: type mismatch: expected `Nullable<TDateTime>`, found `Double`\n   --> nullable_distinct_root.pas:28:8\n    |\n 28 |   N := X;\n    |        ^\n    |\n    = note: `Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`\n    = suggestion: convert with `TDateTime(…)`"
+      },
+      {
+        "code": "E0702",
+        "severity": "error",
+        "name": null,
+        "message": "type mismatch: expected `Nullable<TDateTime>`, found `Double`",
+        "primary": {
+          "file": "nullable_distinct_root.pas",
+          "start": 838,
+          "end": 841,
+          "line": 29,
+          "column": 8,
+          "end_line": 29,
+          "end_column": 11,
+          "label": ""
+        },
+        "secondary": [],
+        "notes": [
+          "`Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`"
+        ],
+        "fixes": [
+          {
+            "title": "convert with `TDateTime(…)`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 838,
+                "end": 838,
+                "line": 29,
+                "column": 8,
+                "end_line": 29,
+                "end_column": 8,
+                "original": "",
+                "replacement": "TDateTime("
+              },
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 841,
+                "end": 841,
+                "line": 29,
+                "column": 11,
+                "end_line": 29,
+                "end_column": 11,
+                "original": "",
+                "replacement": ")"
+              }
+            ]
+          }
+        ],
+        "rendered": "error[E0702]: type mismatch: expected `Nullable<TDateTime>`, found `Double`\n   --> nullable_distinct_root.pas:29:8\n    |\n 29 |   N := 1.5;\n    |        ^^^\n    |\n    = note: `Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`\n    = suggestion: convert with `TDateTime(…)`"
+      },
+      {
+        "code": "E0702",
+        "severity": "error",
+        "name": null,
+        "message": "type mismatch: expected `Nullable<TUserId>`, found `Integer`",
+        "primary": {
+          "file": "nullable_distinct_root.pas",
+          "start": 850,
+          "end": 852,
+          "line": 30,
+          "column": 8,
+          "end_line": 30,
+          "end_column": 10,
+          "label": ""
+        },
+        "secondary": [],
+        "notes": [
+          "`Nullable<TUserId>.Implicit` takes the distinct type `TUserId`; a value of `Integer` is not converted to it before `Implicit`"
+        ],
+        "fixes": [
+          {
+            "title": "convert with `TUserId(…)`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 850,
+                "end": 850,
+                "line": 30,
+                "column": 8,
+                "end_line": 30,
+                "end_column": 8,
+                "original": "",
+                "replacement": "TUserId("
+              },
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 852,
+                "end": 852,
+                "line": 30,
+                "column": 10,
+                "end_line": 30,
+                "end_column": 10,
+                "original": "",
+                "replacement": ")"
+              }
+            ]
+          }
+        ],
+        "rendered": "error[E0702]: type mismatch: expected `Nullable<TUserId>`, found `Integer`\n   --> nullable_distinct_root.pas:30:8\n    |\n 30 |   U := 42;\n    |        ^^\n    |\n    = note: `Nullable<TUserId>.Implicit` takes the distinct type `TUserId`; a value of `Integer` is not converted to it before `Implicit`\n    = suggestion: convert with `TUserId(…)`"
+      },
+      {
+        "code": "E0702",
+        "severity": "error",
+        "name": null,
+        "message": "type mismatch: expected `Nullable<TDateTime>`, found `Double`",
+        "primary": {
+          "file": "nullable_distinct_root.pas",
+          "start": 861,
+          "end": 866,
+          "line": 31,
+          "column": 8,
+          "end_line": 31,
+          "end_column": 13,
+          "label": ""
+        },
+        "secondary": [],
+        "notes": [
+          "`Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`"
+        ],
+        "fixes": [
+          {
+            "title": "convert with `TDateTime(…)`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 861,
+                "end": 861,
+                "line": 31,
+                "column": 8,
+                "end_line": 31,
+                "end_column": 8,
+                "original": "",
+                "replacement": "TDateTime("
+              },
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 866,
+                "end": 866,
+                "line": 31,
+                "column": 13,
+                "end_line": 31,
+                "end_column": 13,
+                "original": "",
+                "replacement": ")"
+              }
+            ]
+          }
+        ],
+        "rendered": "error[E0702]: type mismatch: expected `Nullable<TDateTime>`, found `Double`\n   --> nullable_distinct_root.pas:31:8\n    |\n 31 |   N := D + 1;\n    |        ^^^^^\n    |\n    = note: `Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`\n    = suggestion: convert with `TDateTime(…)`"
+      },
+      {
+        "code": "E0724",
+        "severity": "error",
+        "name": null,
+        "message": "a value of type `Double` cannot be converted to `Nullable<TDateTime>`",
+        "primary": {
+          "file": "nullable_distinct_root.pas",
+          "start": 875,
+          "end": 901,
+          "line": 32,
+          "column": 8,
+          "end_line": 32,
+          "end_column": 34,
+          "label": ""
+        },
+        "secondary": [],
+        "notes": [
+          "`Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`"
+        ],
+        "fixes": [
+          {
+            "title": "convert with `TDateTime(…)`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 895,
+                "end": 895,
+                "line": 32,
+                "column": 28,
+                "end_line": 32,
+                "end_column": 28,
+                "original": "",
+                "replacement": "TDateTime("
+              },
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 900,
+                "end": 900,
+                "line": 32,
+                "column": 33,
+                "end_line": 32,
+                "end_column": 33,
+                "original": "",
+                "replacement": ")"
+              }
+            ]
+          }
+        ],
+        "rendered": "error[E0724]: a value of type `Double` cannot be converted to `Nullable<TDateTime>`\n   --> nullable_distinct_root.pas:32:8\n    |\n 32 |   N := Nullable<TDateTime>(D + 1);\n    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^\n    |\n    = note: `Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`\n    = suggestion: convert with `TDateTime(…)`"
+      },
+      {
+        "code": "E0702",
+        "severity": "error",
+        "name": null,
+        "message": "type mismatch: expected `Nullable<TDateTime>`, found `Double` (argument 1, parameter `A`)",
+        "primary": {
+          "file": "nullable_distinct_root.pas",
+          "start": 910,
+          "end": 915,
+          "line": 33,
+          "column": 8,
+          "end_line": 33,
+          "end_column": 13,
+          "label": ""
+        },
+        "secondary": [],
+        "notes": [
+          "`Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`"
+        ],
+        "fixes": [
+          {
+            "title": "convert with `TDateTime(…)`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 910,
+                "end": 910,
+                "line": 33,
+                "column": 8,
+                "end_line": 33,
+                "end_column": 8,
+                "original": "",
+                "replacement": "TDateTime("
+              },
+              {
+                "file": "nullable_distinct_root.pas",
+                "start": 915,
+                "end": 915,
+                "line": 33,
+                "column": 13,
+                "end_line": 33,
+                "end_column": 13,
+                "original": "",
+                "replacement": ")"
+              }
+            ]
+          }
+        ],
+        "rendered": "error[E0702]: type mismatch: expected `Nullable<TDateTime>`, found `Double` (argument 1, parameter `A`)\n   --> nullable_distinct_root.pas:33:8\n    |\n 33 |   Take(D - 7);\n    |        ^^^^^\n    |\n    = note: `Nullable<TDateTime>.Implicit` takes the distinct type `TDateTime`; a value of `Double` is not converted to it before `Implicit`\n    = suggestion: convert with `TDateTime(…)`"
+      }
+    ],
+    "summary": {
+      "errors": 6,
+      "warnings": 0,
+      "notes": 0
+    }
+  }
+]

@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{Catalog, Comment, MAX_INPUT_BYTES, parse::ESCAPES};
+use crate::{Catalog, Comment, Entry, MAX_INPUT_BYTES, parse::ESCAPES};
 
 pub(super) fn catalog(catalog: &Catalog) -> String {
     let mut out = render(catalog, false);
@@ -23,20 +23,36 @@ fn render(catalog: &Catalog, compact: bool) -> String {
             out.push('\n');
         }
         comments(&mut out, &entry.comments, compact);
-        if let Some(context) = &entry.context {
-            field(&mut out, "msgctxt", context, compact);
+        fields(&mut out, entry, compact);
+    }
+    for entry in catalog.obsolete() {
+        if !compact && !out.is_empty() {
+            out.push('\n');
         }
-        field(&mut out, "msgid", &entry.msgid, compact);
-        if let Some(plural) = &entry.msgid_plural {
-            field(&mut out, "msgid_plural", plural, compact);
-            for (index, form) in entry.translations.iter().enumerate() {
-                if let Some(form) = form {
-                    write!(out, "msgstr[{index}]").expect("writing to String is infallible");
-                    quoted(&mut out, form, compact);
+        // The previous message of an obsolete entry is written `#~|` after its other comments
+        let (previous, others): (Vec<Comment>, Vec<Comment>) = entry
+            .comments
+            .iter()
+            .cloned()
+            .partition(|comment| matches!(comment, Comment::Previous(_)));
+        comments(&mut out, &others, compact);
+        for comment in previous {
+            if let Comment::Previous(text) = comment {
+                out.push_str("#~|");
+                if !text.is_empty() {
+                    out.push(' ');
+                    out.push_str(&text);
                 }
+                out.push('\n');
             }
-        } else if let Some(Some(translation)) = entry.translations.first() {
-            field(&mut out, "msgstr", translation, compact);
+        }
+        let marker = if compact { "#~" } else { "#~ " };
+        let mut body = String::new();
+        fields(&mut body, entry, compact);
+        for line in body.lines() {
+            out.push_str(marker);
+            out.push_str(line);
+            out.push('\n');
         }
     }
     if !catalog.trailing_comments().is_empty() {
@@ -46,6 +62,24 @@ fn render(catalog: &Catalog, compact: bool) -> String {
         comments(&mut out, catalog.trailing_comments(), compact);
     }
     out
+}
+
+fn fields(out: &mut String, entry: &Entry, compact: bool) {
+    if let Some(context) = &entry.context {
+        field(out, "msgctxt", context, compact);
+    }
+    field(out, "msgid", &entry.msgid, compact);
+    if let Some(plural) = &entry.msgid_plural {
+        field(out, "msgid_plural", plural, compact);
+        for (index, form) in entry.translations.iter().enumerate() {
+            if let Some(form) = form {
+                write!(out, "msgstr[{index}]").expect("writing to String is infallible");
+                quoted(out, form, compact);
+            }
+        }
+    } else if let Some(Some(translation)) = entry.translations.first() {
+        field(out, "msgstr", translation, compact);
+    }
 }
 
 fn comments(out: &mut String, comments: &[Comment], compact: bool) {
@@ -90,4 +124,13 @@ fn quoted(out: &mut String, text: &str, compact: bool) {
         }
     }
     out.push_str("\"\n");
+}
+
+pub(super) fn quote(text: &str) -> String {
+    let mut out = String::new();
+    quoted(&mut out, text, false);
+    // Without the leading space and the newline the field writer adds
+    out.trim_start_matches(' ')
+        .trim_end_matches('\n')
+        .to_string()
 }

@@ -60,4 +60,9 @@ pub trait Os {
     fn set_current_dir(&mut self, path: &str) -> Result<(), HostError>;
     /// The name and the version of the OS.
     fn os_version(&mut self) -> Result<OsVersion, HostError>;
+    /// The OS language tags in preference order, without empty or duplicate tags
+    /// (compared ignoring ASCII case). If unavailable, returns an empty list.
+    fn preferred_languages(&mut self) -> Result<Vec<String>, HostError> {
+        Ok(Vec::new())
+    }
 }

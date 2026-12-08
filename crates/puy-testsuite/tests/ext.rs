@@ -302,6 +302,10 @@ type
     A: Byte;
     B: string;
   end;
+  TStrPair = record
+    S: string;
+    B: Byte;
+  end;
 
 function Big: Byte; native;
 function StrAsObj(const S: string): TRefObject; native;
@@ -312,6 +316,10 @@ function ShortRecord: TPair; native;
 function NotArray: TArray<Integer>; native;
 function BigInArray: TArray<TPair>; native;
 function ArrayForRecord: TPair; native;
+function StrThenBig: TStrPair; native;
+function NothingThenBig: TStrPair; native;
+function StrThenBigInArray: TArray<TStrPair>; native;
+function NothingThenBigInArray: TArray<TStrPair>; native;
 
 implementation
 
@@ -359,6 +367,29 @@ fn array_for_record(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasErro
     Ok(Value::Array((0..100_000).map(Value::Int).collect()))
 }
 
+fn str_then_big(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    Ok(Value::Record(vec![
+        Value::Str("x".into()),
+        Value::Int(1000),
+    ]))
+}
+
+fn nothing_then_big(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    Ok(Value::Record(vec![Value::Nothing, Value::Int(1000)]))
+}
+
+fn str_then_big_in_array(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let first = Value::Record(vec![Value::Str("a".into()), Value::Int(1)]);
+    let bad = Value::Record(vec![Value::Str("x".into()), Value::Int(1000)]);
+    Ok(Value::Array(vec![first, bad]))
+}
+
+fn nothing_then_big_in_array(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let first = Value::Record(vec![Value::Str("a".into()), Value::Int(1)]);
+    let bad = Value::Record(vec![Value::Nothing, Value::Int(1000)]);
+    Ok(Value::Array(vec![first, bad]))
+}
+
 /// An extension whose functions break what their declarations say.
 static BAD_EXT: Extension = Extension {
     unit: "BadExt",
@@ -374,6 +405,10 @@ static BAD_EXT: Extension = Extension {
         Function::sync("NotArray", not_array),
         Function::sync("BigInArray", big_in_array),
         Function::sync("ArrayForRecord", array_for_record),
+        Function::sync("StrThenBig", str_then_big),
+        Function::sync("NothingThenBig", nothing_then_big),
+        Function::sync("StrThenBigInArray", str_then_big_in_array),
+        Function::sync("NothingThenBigInArray", nothing_then_big_in_array),
     ],
     classes: &[],
     capabilities: &[],
@@ -381,6 +416,11 @@ static BAD_EXT: Extension = Extension {
 
 /// How a program using [`BAD_EXT`] ends: the message of its internal error (F0001).
 fn fatal_of(body: &str) -> String {
+    fatal_and_memory(body).0
+}
+
+/// [`fatal_of`], with the bytes the isolate's heap still holds once the run stopped.
+fn fatal_and_memory(body: &str) -> (String, usize) {
     use puy_core::vm::RunOutcome;
     let src = format!("program P;\nuses BadExt;\nbegin\n  {body}\nend.\n");
     let opts = CompileOptions {
@@ -394,7 +434,7 @@ fn fatal_of(body: &str) -> String {
     iso.start_main(vec!["p".into()]).unwrap();
     loop {
         match iso.run(10_000) {
-            RunOutcome::Fatal(e) => return e.message,
+            RunOutcome::Fatal(e) => return (e.message, iso.memory_used()),
             RunOutcome::Finished(st) => panic!("finished: {st:?}"),
             _ => {}
         }
@@ -454,6 +494,26 @@ fn records_and_arrays_against_the_declaration_are_fatal() {
     );
 }
 
+// A record or an element an extension gives that fails after a managed field was written lets
+// go of that field: the heap holds as much as when the same field had no value (M5-286).
+#[test]
+fn failing_records_let_go_of_written_fields() {
+    let (msg, written) = fatal_and_memory("WriteLn(StrThenBig.B);");
+    assert_eq!(
+        msg,
+        "extension function `StrThenBig` gave 1000, outside the range 0..255 of its type"
+    );
+    let (_, unwritten) = fatal_and_memory("WriteLn(NothingThenBig.B);");
+    assert_eq!(written, unwritten, "record");
+    let (msg, written) = fatal_and_memory("WriteLn(Length(StrThenBigInArray));");
+    assert_eq!(
+        msg,
+        "extension function `StrThenBigInArray` gave 1000, outside the range 0..255 of its type"
+    );
+    let (_, unwritten) = fatal_and_memory("WriteLn(Length(NothingThenBigInArray));");
+    assert_eq!(written, unwritten, "array");
+}
+
 mod macros {
     include!("../../puy-ext-macros/src/reserved.rs");
 }
@@ -485,4 +545,132 @@ fn cancel_modes_are_recorded_in_the_table() {
             .unwrap_or_else(|| panic!("{name} is in the table"));
         assert_eq!(f.cancel, mode, "{name}");
     }
+}
+
+/// A source of random numbers that always fails.
+struct FailingRandom;
+
+impl puy_host::Random for FailingRandom {
+    fn fill(&mut self, _: &mut [u8]) -> Result<(), puy_host::HostError> {
+        Err(puy_host::HostError::new(
+            puy_host::HostErrorKind::Other,
+            "device gone",
+        ))
+    }
+}
+
+/// Writes standard output into a shared buffer.
+struct Stdout(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl puy_host::Console for Stdout {
+    fn write(&mut self, _: puy_host::OutStream, bytes: &[u8]) -> puy_host::HostFuture<()> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        puy_host::ready(Ok(()))
+    }
+    fn read(&mut self, _: usize) -> puy_host::HostFuture<Vec<u8>> {
+        puy_host::ready(Ok(Vec::new()))
+    }
+}
+
+/// How the program `src` ends on a host whose source of random numbers is `random`: its fatal
+/// error (or `None` when it finished), and what it wrote.
+fn run_program(
+    src: &str,
+    random: Option<Box<dyn puy_host::Random>>,
+) -> (Option<puy_core::vm::VmError>, String) {
+    use puy_core::vm::RunOutcome;
+    let out = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut host = puy_host::HostSet::empty();
+    host.console = Some(Box::new(Stdout(out.clone())));
+    host.random = random;
+    let config = IsolateConfig {
+        hash_seed: HashSeed::Fixed(0),
+        extensions: puy_testsuite::ext::extensions(),
+        ..Default::default()
+    };
+    let mut iso = Isolate::new(Arc::new(module(src)), host, config).expect("isolate");
+    iso.start_main(vec!["p".into()]).unwrap();
+    let fatal = loop {
+        match iso.run(10_000) {
+            RunOutcome::Fatal(e) => break Some(e),
+            RunOutcome::Finished(_) => break None,
+            _ => {}
+        }
+    };
+    let text = String::from_utf8(out.borrow().clone()).expect("UTF-8 output");
+    (fatal, text)
+}
+
+/// How `body` ends in a program using `TRandom` on a host whose source is `random`.
+fn run_with_random(
+    body: &str,
+    random: Option<Box<dyn puy_host::Random>>,
+) -> (Option<puy_core::vm::VmError>, String) {
+    let src = format!("program P;\nuses Puy.Random;\nvar R: TRandom;\nbegin\n{body}\nend.\n");
+    run_program(&src, random)
+}
+
+/// Runs `stmt` inside a `try`/`except` inside a `try`/`finally`, in a program using `TestExt`.
+fn run_guarded(stmt: &str) -> (Option<puy_core::vm::VmError>, String) {
+    let src = format!(
+        "program P;\nuses TestExt;\nvar C: TCounter;\nbegin\n  C := TCounter.Create(2);\n  \
+         try\n    try\n      {stmt}\n      WriteLn('after');\n    except\n      \
+         WriteLn('caught');\n    end;\n  finally\n    WriteLn('finally');\n  end;\nend.\n"
+    );
+    run_program(&src, None)
+}
+
+// A failure of the source of random numbers in `TRandom.Create` ends the isolate with F0001
+// (requirements §8.9; `docs/spec/extensions.md` 5.3): no `except` or `finally` runs, and the
+// message names the extension function, not an internal error.
+#[test]
+fn failing_random_source_is_fatal_in_trandom_create() {
+    let body = "  try\n    try\n      R := TRandom.Create;\n      WriteLn('created');\n    \
+                except\n      WriteLn('caught');\n    end;\n  finally\n    WriteLn('finally');\n  \
+                end;";
+    let (fatal, out) = run_with_random(body, Some(Box::new(FailingRandom)));
+    let fatal = fatal.expect("the run ends with a fatal error");
+    assert_eq!(
+        fatal.text(),
+        "random source failed: device gone (in `Puy.Random.Native.OsSeed`)"
+    );
+    assert!(!fatal.internal);
+    assert_eq!(out, "");
+}
+
+// Without a source, `TRandom.Create` raises `ENotSupportedException`, which the program can
+// catch (`docs/spec/stdlib/Puy.Random/README.md` 2): only a failing source is fatal.
+#[test]
+fn absent_random_source_is_an_exception() {
+    let body = "  try\n    R := TRandom.Create;\n  except\n    on E: Exception do \
+                WriteLn(E.ClassName, ': ', E.Message);\n  end;";
+    let (fatal, out) = run_with_random(body, None);
+    assert_eq!(fatal, None);
+    assert_eq!(
+        out,
+        "ENotSupportedException: the source of random numbers is not permitted by the host\n"
+    );
+}
+
+// An extension's fatal error returned inside a callback reaches the outer extension call and
+// ends the isolate as the extension's, not as an internal error (`docs/spec/extensions.md` 5.3):
+// its text is carried unchanged from the callback to the run's end.
+#[test]
+fn extension_fatal_inside_a_callback_ends_the_isolate() {
+    let (fatal, out) = run_guarded("C.Each(procedure(X: Integer) begin FatalNow end);");
+    let fatal = fatal.expect("the run ends with a fatal error");
+    assert_eq!(fatal.text(), "fatal now (in `TestExt.FatalNow`)");
+    assert!(!fatal.internal);
+    assert_eq!(out, "");
+}
+
+// An extension's fatal error that a suspendable function's future returns after waiting comes
+// back through the host's poll, and ends the isolate the same way.
+#[test]
+fn extension_fatal_from_a_waiting_future_ends_the_isolate() {
+    let (fatal, out) = run_guarded("FatalLater;");
+    let fatal = fatal.expect("the run ends with a fatal error");
+    assert_eq!(fatal.text(), "fatal later (in `TestExt.FatalLater`)");
+    assert!(!fatal.internal);
+    assert_eq!(out, "");
 }

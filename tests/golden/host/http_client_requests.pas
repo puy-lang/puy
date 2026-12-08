@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpClientRequests;
 
 // THTTPClient against a THttpServer on the runner's loopback network: what the request carries

@@ -1,0 +1,181 @@
+== src --name n
+ok src 0 n
+== 
+outcome=3 exit=2
+[<SOURCE>] 4 the argument '<SOURCE>' is required
+[--name] 4 the argument '--name <NAME>' is required
+error: the argument '<SOURCE>' is required
+error: the argument '--name <NAME>' is required
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --prot 80 --nmae=x -x --zzzzzz
+outcome=3 exit=2
+[--prot] 5 unknown option '--prot' (did you mean '--port'?)
+[] 5 unexpected argument '80'
+[--nmae] 5 unknown option '--nmae' (did you mean '--name'?)
+[-x] 5 unknown option '-x'
+[--zzzzzz] 5 unknown option '--zzzzzz'
+error: unknown option '--prot' (did you mean '--port'?)
+error: unexpected argument '80'
+error: unknown option '--nmae' (did you mean '--name'?)
+error: unknown option '-x'
+error: unknown option '--zzzzzz'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name
+outcome=3 exit=2
+[--name] 3 option '--name <NAME>' requires a value
+error: option '--name <NAME>' requires a value
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --port --dry
+outcome=3 exit=2
+[--port] 3 option '--port <PORT>' requires a value
+error: option '--port <PORT>' requires a value
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name a --name b --name c extra more
+outcome=3 exit=2
+[--name] 3 option '--name <NAME>' was given more than once
+[] 5 unexpected argument 'extra'
+[] 5 unexpected argument 'more'
+error: option '--name <NAME>' was given more than once
+error: unexpected argument 'extra'
+error: unexpected argument 'more'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n -p 70000 --color purple --ratio 1e400 --price 0.12345 --initial ab --at 2026-13-01 --span P1Y --dry=yes --items 1 --items x --verbose=2
+outcome=3 exit=2
+[--verbose] 3 option '--verbose' does not take a value
+[--port] 2 invalid value for '--port <PORT>': 70000 is out of range for `Word`
+[--color] 3 invalid value for '--color <COLOR>': 'purple' is not a value of `TColor`
+[--ratio] 2 invalid value for '--ratio <RATIO>': 1e400 is out of range for `Single`
+[--price] 2 invalid value for '--price <PRICE>': 0.12345 cannot be represented as `Currency`
+[--initial] 3 invalid value for '--initial <INITIAL>': expected a single character but found 2 characters
+[--at] 3 invalid value for '--at <AT>': '2026-13-01' is not a valid date and time
+[--span] 3 invalid value for '--span <SPAN>': 'P1Y' is not a valid ISO 8601 duration
+[--dry] 1 invalid value for '--dry': expected true or false but found 'yes'
+[--items] 1 invalid value for '--items <ITEMS>': expected an integer but found 'x'
+error: option '--verbose' does not take a value
+error: invalid value for '--port <PORT>': 70000 is out of range for `Word`
+error: invalid value for '--color <COLOR>': 'purple' is not a value of `TColor`
+error: invalid value for '--ratio <RATIO>': 1e400 is out of range for `Single`
+error: invalid value for '--price <PRICE>': 0.12345 cannot be represented as `Currency`
+error: invalid value for '--initial <INITIAL>': expected a single character but found 2 characters
+error: invalid value for '--at <AT>': '2026-13-01' is not a valid date and time
+error: invalid value for '--span <SPAN>': 'P1Y' is not a valid ISO 8601 duration
+error: invalid value for '--dry': expected true or false but found 'yes'
+error: invalid value for '--items <ITEMS>': expected an integer but found 'x'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --port 8.5 --price cheap --ratio x
+outcome=3 exit=2
+[--port] 1 invalid value for '--port <PORT>': expected an integer but found '8.5'
+[--ratio] 1 invalid value for '--ratio <RATIO>': expected a number but found 'x'
+[--price] 1 invalid value for '--price <PRICE>': expected a number but found 'cheap'
+error: invalid value for '--port <PORT>': expected an integer but found '8.5'
+error: invalid value for '--ratio <RATIO>': expected a number but found 'x'
+error: invalid value for '--price <PRICE>': expected a number but found 'cheap'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --price 922337203685477.5808
+outcome=3 exit=2
+[--price] 2 invalid value for '--price <PRICE>': 922337203685477.5808 cannot be represented as `Currency`
+error: invalid value for '--price <PRICE>': 922337203685477.5808 cannot be represented as `Currency`
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --price 1e2
+outcome=3 exit=2
+[--price] 2 invalid value for '--price <PRICE>': 1e2 cannot be represented as `Currency`
+error: invalid value for '--price <PRICE>': 1e2 cannot be represented as `Currency`
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v -v
+outcome=3 exit=2
+[--verbose] 2 invalid value for '--verbose': 256 is out of range for `Byte`
+error: invalid value for '--verbose': 256 is out of range for `Byte`
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== --bad --help --port x
+outcome=1 exit=0
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+
+Arguments:
+  <SOURCE>
+
+Options:
+  -p, --port <PORT>
+      --name <NAME>
+      --color <COLOR>
+      --ratio <RATIO>
+      --price <PRICE>
+      --initial <INITIAL>
+      --at <AT>
+      --span <SPAN>
+  -v, --verbose...
+      --dry
+      --items <ITEMS>
+  -h, --help               Print help.
+  -V, --version            Print version.
+== --bad -V
+outcome=2 exit=0
+commandline_errors 0.3.1
+== --version -h
+outcome=1 exit=0
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+
+Arguments:
+  <SOURCE>
+
+Options:
+  -p, --port <PORT>
+      --name <NAME>
+      --color <COLOR>
+      --ratio <RATIO>
+      --price <PRICE>
+      --initial <INITIAL>
+      --at <AT>
+      --span <SPAN>
+  -v, --verbose...
+      --dry
+      --items <ITEMS>
+  -h, --help               Print help.
+  -V, --version            Print version.
+== -- --help
+outcome=3 exit=2
+[--name] 4 the argument '--name <NAME>' is required
+error: the argument '--name <NAME>' is required
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --ratio=007
+outcome=3 exit=2
+[--ratio] 1 invalid value for '--ratio <RATIO>': expected a number but found '007'
+error: invalid value for '--ratio <RATIO>': expected a number but found '007'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --price=007
+outcome=3 exit=2
+[--price] 1 invalid value for '--price <PRICE>': expected a number but found '007'
+error: invalid value for '--price <PRICE>': expected a number but found '007'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.
+== src --name n --price=-01.5
+outcome=3 exit=2
+[--price] 1 invalid value for '--price <PRICE>': expected a number but found '-01.5'
+error: invalid value for '--price <PRICE>': expected a number but found '-01.5'
+
+Usage: commandline_errors [OPTIONS] --name <NAME> <SOURCE>
+Try 'commandline_errors --help' for more information.

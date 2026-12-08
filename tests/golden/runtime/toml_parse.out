@@ -1,0 +1,87 @@
+root: table
+  title: a string "TOML \"Example\"é"
+  path: a string "C:\\Users\\nodejs"
+  multi: a string "one two\n"
+  raw: a string "line 'one'\nline two"
+  ints: array of 6
+    - an integer 99
+    - an integer -17
+    - an integer 1000
+    - an integer 3735928559
+    - an integer 493
+    - an integer 13
+  floats: array of 8
+    - a float 3.1415
+    - a float -0.01
+    - a float 5e22
+    - a float 6.626e-34
+    - a float inf
+    - a float -inf
+    - a float nan
+    - a float -0.0
+  flags: array of 2
+    - a boolean true
+    - a boolean false
+  dates: array of 5
+    - an offset date-time 1979-05-27T07:32:00Z
+    - an offset date-time 1979-05-27T00:32:00.999999-07:00
+    - a local date-time 1979-05-27T07:32:00
+    - a local date 1979-05-27
+    - a local time 00:32:00.500
+  point: table (inline)
+    x: an integer 1
+    y: table (inline)
+      z: an integer 2
+  quoted key: an integer 1
+  a: table
+    b: table
+      c: a string "dotted"
+  server: table
+    host: a string "localhost"
+    tls: table
+  products: array of 2
+    - table
+      name: a string "Hammer"
+      dims: table
+        w: an integer 1
+    - table
+      name: a string "Nail"
+-- values
+TOML "Example"é
+3735928559
+3735928559
+1979 5 27 0 32 0 999999000 -420
+1979-05-27T07:32:00.999999Z
+1979-05-27T07:32:00
+1979-05-27T00:00:00
+00:32:00
+localhost FALSE TRUE
+TRUE a string
+-- wrong kinds
+ETomlError: expected an integer but found a string
+ETomlError: expected a string but found an integer
+ETomlError: expected an integer but found a float
+ETomlError: expected a table but found a string
+ETomlError: expected a local date-time but found an offset date-time
+ETomlError: expected an offset date-time but found a local date-time
+-- errors
+2:1 key `a` is already defined at line 2, column 1
+3:2 table `a` is already defined at line 3, column 2
+2:2 table `a` is already defined at line 2, column 2
+2:2 `a` is an inline table and cannot be extended at line 2, column 2
+2:3 `a` is an array of values and cannot be extended with `[[…]]` at line 2, column 3
+1:5 unterminated string at line 1, column 5
+1:6 invalid escape sequence at line 1, column 6
+1:5 invalid number `0x` at line 1, column 5
+1:5 integer `9223372036854775808` is out of range at line 1, column 5
+1:5 invalid date at line 1, column 5
+1:12 expected a key at line 1, column 12
+1:8 expected ',' or ']' in an array at line 1, column 8
+1:6 a carriage return must be followed by a line feed at line 1, column 6
+1:10 expected a value at line 1, column 10
+1:1024 maximum nesting depth of 512 exceeded at line 1, column 1024
+-- deep
+511 TRUE
+-- load
+app 1.0
+EFileNotFoundException

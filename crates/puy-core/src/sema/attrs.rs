@@ -85,7 +85,7 @@ enum Found {
 
 /// The names declared by a declaration's node: those of its identifier list, its routine
 /// heading's name, or its own name.
-fn decl_names(decl: &SyntaxNode) -> Vec<TextRange> {
+pub(super) fn decl_names(decl: &SyntaxNode) -> Vec<TextRange> {
     if let Some(h) = decl
         .children()
         .find(|n| n.kind() == SyntaxKind::ROUTINE_HEADER)
@@ -699,6 +699,13 @@ impl Sema<'_, '_> {
             .full_name
             .clone()
             .unwrap_or_else(|| self.types.name(Ty::Class(class)));
+        // The attributes of the typed conversion (E0797)
+        if let Some(short) = class_name.strip_prefix("Puy.Serialization.") {
+            let lower = short.to_ascii_lowercase();
+            if let Some(n) = lower.strip_suffix("attribute") {
+                self.check_serial_attribute(n, &u.decl, name_range, &args);
+            }
+        }
         for decl in u.names {
             self.attr_uses.push(AttrUse {
                 unit: self.unit_index,
@@ -798,7 +805,9 @@ impl Sema<'_, '_> {
         };
         let mut ok = true;
         let mut out = Vec::new();
-        for (a, v) in args.iter().zip(values) {
+        // The arguments not written are the defaults of the parameters, constants
+        let mut values = values.into_iter();
+        for (a, v) in args.iter().zip(values.by_ref()) {
             let e = match v {
                 CallArg::Value(e) => e,
                 CallArg::Ref { .. } | CallArg::Temp(_) => {
@@ -822,6 +831,10 @@ impl Sema<'_, '_> {
             }
             out.push(e);
         }
+        out.extend(values.filter_map(|v| match v {
+            CallArg::Value(e) => Some(e),
+            CallArg::Ref { .. } | CallArg::Temp(_) => None,
+        }));
         ok.then_some((Some(ctor), out))
     }
 

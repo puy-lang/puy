@@ -1,6 +1,6 @@
 use crate::{
     Catalog, Comment, Entry, Header, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PLURAL_FORMS,
-    MAX_STRING_BYTES, PoError, PoErrorKind, plural::Rule,
+    MAX_STRING_BYTES, PoError, PoErrorKind, has_fuzzy_flag, plural::Rule,
 };
 
 #[derive(Clone, Copy)]
@@ -59,17 +59,22 @@ pub(super) fn catalog(src: &str) -> Result<Catalog, PoError> {
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let mut catalog = Catalog::default();
     let mut draft = Draft::default();
+    let mut obsolete = Obsolete::default();
     for (index, raw) in src.lines().enumerate() {
         let line = Line::new(raw, index + 1).trim_start();
+        if let Some(rest) = line.text.strip_prefix("#~") {
+            draft.finish(src, &mut catalog)?;
+            // The comments before an obsolete entry belong to it
+            obsolete.draft.comments.append(&mut draft.comments);
+            obsolete.line(line.tail(line.text.len() - rest.len()), &mut catalog);
+            continue;
+        }
+        obsolete.finish(&mut catalog);
         match line.text.as_bytes().first() {
             None => draft.finish(src, &mut catalog)?,
             Some(b'#') => {
                 draft.finish(src, &mut catalog)?;
-                if line.text.starts_with("#~") {
-                    draft.comments.clear();
-                } else {
-                    draft.comments.push(comment(line.text));
-                }
+                draft.comments.push(comment(line.text));
             }
             Some(b'"') => draft.continue_string(line)?,
             _ => {
@@ -81,9 +86,68 @@ pub(super) fn catalog(src: &str) -> Result<Catalog, PoError> {
             }
         }
     }
+    obsolete.finish(&mut catalog);
     draft.finish(src, &mut catalog)?;
     catalog.trailing_comments = draft.comments;
     Ok(catalog)
+}
+
+/// The obsolete entry being read (`#~` lines). A block that cannot be read is dropped up to the
+/// next line that is not obsolete: the runtime skips obsolete entries, so they never fail a
+/// catalog.
+#[derive(Default)]
+struct Obsolete<'a> {
+    draft: Draft<'a>,
+    broken: bool,
+}
+
+impl<'a> Obsolete<'a> {
+    /// A line after its `#~` marker.
+    fn line(&mut self, line: Line<'a>, catalog: &mut Catalog) {
+        if self.broken {
+            return;
+        }
+        if let Some(rest) = line.text.strip_prefix('|') {
+            // `#~|` is the previous message of the next obsolete entry: it ends the one before
+            if self.draft.msgid.is_some() {
+                self.push(catalog);
+            }
+            let text = rest.strip_prefix(' ').unwrap_or(rest);
+            self.draft.comments.push(Comment::Previous(text.to_owned()));
+            return;
+        }
+        let line = line.trim_start();
+        let result = match line.text.as_bytes().first() {
+            None => Ok(()),
+            Some(b'"') => self.draft.continue_string(line),
+            _ => field(line).and_then(|(field, value)| {
+                if self.draft.msgid.is_some() && matches!(field, Field::Context | Field::Id) {
+                    self.push(catalog);
+                }
+                self.draft.start_string(field, line.start, value)
+            }),
+        };
+        if result.is_err() {
+            self.draft = Draft::default();
+            self.broken = true;
+        }
+    }
+
+    /// Ends the block at a line that is not obsolete.
+    fn finish(&mut self, catalog: &mut Catalog) {
+        if !self.broken {
+            self.push(catalog);
+        }
+        self.draft = Draft::default();
+        self.broken = false;
+    }
+
+    fn push(&mut self, catalog: &mut Catalog) {
+        let draft = std::mem::take(&mut self.draft);
+        if let Some(entry) = draft.entry() {
+            catalog.obsolete.push(entry);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -264,9 +328,7 @@ impl<'a> Draft<'a> {
                 .map_err(|(kind, offset)| value.source_position(src, offset).error(kind))?;
         }
 
-        let fuzzy = draft.comments.iter().any(|comment| {
-            matches!(comment, Comment::Flags(flags) if flags.iter().any(|flag| flag == "fuzzy"))
-        });
+        let fuzzy = has_fuzzy_flag(&draft.comments);
         catalog.entries.push(Entry {
             context,
             msgid,
@@ -281,6 +343,29 @@ impl<'a> Draft<'a> {
             fuzzy,
         });
         Ok(())
+    }
+}
+
+impl Draft<'_> {
+    /// The finished obsolete entry, or `None` when it lacks a message ID or a translation.
+    fn entry(self) -> Option<Entry> {
+        let start = self.start?;
+        let msgid = self.msgid?.value;
+        if self.translations.is_empty() {
+            return None;
+        }
+        let mut entry = Entry::new(
+            self.context.map(|text| text.value),
+            msgid,
+            self.plural_id.map(|text| text.value),
+            self.translations
+                .into_iter()
+                .map(|form| form.map(|text| text.value))
+                .collect(),
+            self.comments,
+        );
+        entry.line = start.line;
+        Some(entry)
     }
 }
 

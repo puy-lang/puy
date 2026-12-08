@@ -1,0 +1,57 @@
+records:
+  1 [pen] 1.25 1 TRUE weight=0.5 note=[]
+  2 [ink, blue] 10 2 FALSE weight=none note=none
+Id,item name,price_csv,Color,InStock,Weight,Note\r\n
+1,pen,1.25,Green,true,0.5,""\r\n
+2,"ink, blue",10,Blue,false,,\r\n
+  1 [pen] 1.25 1 TRUE weight=0.5 note=[]
+  2 [ink, blue] 10 2 FALSE weight=none note=none
+missing columns keep the value:
+  7 [] 0 0 FALSE weight=none note=none
+classes:
+  Ann 30 ann@example.com none
+  Bob 0 bob@example.com none
+no header:
+  3 [cup] 2.5 0 TRUE weight=100 note=[hot]
+3,cup,2.5,Red,true,100,hot\r\n
+naming through the options:
+at,data,big,ratio
+1899-12-30T00:00:00,"",0,0
+other values:
+  2026-11-01T12:04:05.123 hi 18446744073709551615 0.25
+At,Data,Big,Ratio\r\n
+2026-11-01T12:04:05.123,aGk=,18446744073709551615,0.25\r\n
+errors of the values:
+  ESerializationError: /0/Id: expected an integer but found 'x' (and 5 more errors)
+    /0/Id: expected an integer but found 'x'
+    /0/price_csv: 1.23456 cannot be represented as `Currency`
+    /0/Color: 'Purple' is not a value of `TColor`
+    /0/InStock: expected true or false but found 'yes'
+    /1/Id: 99999999999 is out of range for `Integer`
+    /1/Weight: expected a number but found 'heavy'
+  ESerializationError: /0/email: missing required key "email" (and 2 more errors)
+    /0/email: missing required key "email"
+    /1/age: expected an integer but found ''
+    /1/email: missing required key "email"
+  ESerializationError: /0/B: unknown key "B"
+    /0/B: unknown key "B"
+  ESerializationError: /0/At: '2026-13-01' is not a valid date and time (and 1 more error)
+    /0/At: '2026-13-01' is not a valid date and time
+    /0/Data: invalid Base64: base64: invalid character at position 1
+the range of Currency and the form of numbers:
+  922337203685477.5807 0
+  -922337203685477.5808 -0.5
+  ESerializationError: /0/Amount: 922337203685477.5808 cannot be represented as `Currency` (and 4 more errors)
+    /0/Amount: 922337203685477.5808 cannot be represented as `Currency`
+    /0/Ratio: expected a number but found '007'
+    /1/Amount: -922337203685477.5809 cannot be represented as `Currency`
+    /1/Ratio: expected a number but found '-01.5'
+    /2/Amount: 922337203685478 cannot be represented as `Currency`
+a row with another number of fields:
+  ECsvParseError: expected 2 fields but found 1 at line 3, column 1
+streams:
+  1 [pen] 1.25 1 TRUE weight=0.5 note=[]
+  2 [ink, blue] 10 2 FALSE weight=none note=none
+empty:
+Id,item name,price_csv,Color,InStock,Weight,Note
+  0

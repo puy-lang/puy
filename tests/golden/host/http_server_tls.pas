@@ -1,4 +1,4 @@
-// puy-test: native-only, tls, test-ext, test-net=native
+// puy-test: native-only, tls, test-ext, test-net=native, random=12345
 // ListenTls serves HTTPS next to a plain listener: ALPN offers only http/1.1, requests over TLS
 // have IsTls, a connection carries several requests, a failed handshake closes the connection
 // without a report, and ServeConnection serves a TTlsStream the caller made.

@@ -1,6 +1,7 @@
 //! Reporting uncaught exceptions and leaks (`docs/spec/diagnostics.md` chapter 8).
 
 use crate::diagnostics::json::JsonWriter;
+use crate::log::{LogField, LogLevel, LogRecord, LogTimestamp, LogValue, RUNTIME_LOGGER};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackFrame {
@@ -80,7 +81,7 @@ impl ExceptionReport {
 
     /// The values of a failed `Assert`, the stack trace and the attached exceptions, each line
     /// starting with `indent` and two spaces (a value four).
-    fn render_body(&self, out: &mut String, indent: &str) {
+    pub(super) fn render_body(&self, out: &mut String, indent: &str) {
         for (_, v) in &self.properties {
             if let PropValue::Values(values) = v {
                 for (expr, value) in values {
@@ -113,6 +114,16 @@ impl ExceptionReport {
         let mut w = JsonWriter::new();
         w.begin_object();
         w.field_string("schema", "puy.exception/1");
+        self.json_fields(&mut w);
+        w.end_object();
+        w.finish()
+    }
+
+    /// The JSON object of `puy.exception/1` without `schema` (one line): the value of a field of
+    /// a record of the log (`docs/design/logging.md` 5.2).
+    pub(super) fn to_json_object(&self) -> String {
+        let mut w = JsonWriter::new();
+        w.begin_object();
         self.json_fields(&mut w);
         w.end_object();
         w.finish()
@@ -385,8 +396,9 @@ mod tests {
     }
 }
 
-/// A warning the VM gives while the program runs (`docs/spec/tasks.md` chapter 10): written to
-/// standard error as it happens, as text or as one line of JSON (`puy.runtime-warning/1`).
+/// A warning the VM gives while the program runs (`docs/spec/tasks.md` chapter 10): a record of
+/// the log of the logger `puy.runtime` at the level `Warn` ([`RuntimeWarning::to_record`]),
+/// written as it happens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeWarning {
     /// `W0029`.
@@ -394,8 +406,8 @@ pub struct RuntimeWarning {
     /// `long-host-operation`.
     pub name: &'static str,
     pub message: String,
-    /// The fields the warning adds to its JSON, after `message` (`stack` and `omitted` follow
-    /// them).
+    /// The fields the warning adds after `code` and `name`. `task` and `isolate` are not fields
+    /// of the record: they are the task and the isolate the record is of.
     pub fields: Vec<(&'static str, WarningField)>,
     /// Innermost first, as an exception's.
     pub stack: Vec<StackFrame>,
@@ -407,11 +419,11 @@ pub struct RuntimeWarning {
     /// file (`file` empty) is a function alone (a release build).
     pub started: Vec<StackFrame>,
     /// What [`RuntimeWarning::started`] is the start of (`task`, `isolate`); `None`: the
-    /// warning shows its stack instead (W0029).
+    /// warning shows its stack instead (W0029), or its exception alone (W0035).
     pub started_by: Option<&'static str>,
 }
 
-/// The value of a field of a [`RuntimeWarning`]'s JSON.
+/// The value of a field of a [`RuntimeWarning`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WarningField {
     Str(Option<String>),
@@ -419,9 +431,77 @@ pub enum WarningField {
 }
 
 impl RuntimeWarning {
-    /// Text: `warning[code]: message` and the stack trace (including the trailing newline).
-    pub fn render(&self) -> String {
-        let mut out = format!("warning[{}]: {}\n", self.code, self.message);
+    /// The record of the warning (`docs/spec/tasks.md` 10): its message, the fields `code`,
+    /// `name` and its own, then (JSON only) `exception` and `started`, `exception` alone, or
+    /// `stack` and `omitted`;
+    /// the text shows those in the trailing lines. The record is of the task and the isolate the
+    /// warning names in its fields `task` and `isolate`; without them, of `task` and `isolate`
+    /// (where it is written). A warning about an isolate is of that isolate's program task (0),
+    /// not of the task that happens to run where it is written.
+    pub fn to_record(&self, time: Option<LogTimestamp>, task: u64, isolate: u64) -> LogRecord {
+        let mut record = LogRecord {
+            time,
+            level: LogLevel::Warn,
+            logger: RUNTIME_LOGGER.to_string(),
+            message: self.message.clone(),
+            task,
+            isolate,
+            fields: vec![
+                LogField::new("code", LogValue::Str(self.code.to_string())),
+                LogField::new("name", LogValue::Str(self.name.to_string())),
+            ],
+            trailer: self.trailer(),
+        };
+        if self.fields.iter().any(|(k, _)| *k == "isolate") {
+            record.task = 0;
+        }
+        for (k, v) in &self.fields {
+            match (*k, v) {
+                ("task", WarningField::Int(n)) => record.task = *n,
+                ("isolate", WarningField::Int(n)) => record.isolate = *n,
+                (k, WarningField::Str(Some(s))) => record
+                    .fields
+                    .push(LogField::new(k, LogValue::Str(s.clone()))),
+                (k, WarningField::Str(None)) => {
+                    record.fields.push(LogField::new(k, LogValue::Null))
+                }
+                (k, WarningField::Int(n)) => {
+                    record.fields.push(LogField::new(k, LogValue::UInt(*n)))
+                }
+            }
+        }
+        if let Some(e) = &self.exception {
+            record.fields.push(LogField::new(
+                "exception",
+                LogValue::Json(e.to_json_object()),
+            ));
+        }
+        if self.started_by.is_some() {
+            let mut w = JsonWriter::new();
+            started_array(&mut w, &self.started);
+            record
+                .fields
+                .push(LogField::new("started", LogValue::Json(w.finish())));
+        } else if self.exception.is_none() {
+            let mut w = JsonWriter::new();
+            stack_array(&mut w, &self.stack);
+            record
+                .fields
+                .push(LogField::new("stack", LogValue::Json(w.finish())));
+            // A part of the stack: in the text, the line of the frames left out
+            record.fields.push(LogField::new(
+                "omitted",
+                LogValue::Json(self.omitted.to_string()),
+            ));
+        }
+        record
+    }
+
+    /// The lines after the first in the text: the exception's stack trace and the exceptions
+    /// attached to it, then where the task or isolate was started; or the stack trace (each line
+    /// ending with a newline).
+    fn trailer(&self) -> String {
+        let mut out = String::new();
         if let Some(e) = &self.exception {
             e.render_body(&mut out, "");
         }
@@ -441,36 +521,6 @@ impl RuntimeWarning {
             }
         }
         out
-    }
-
-    /// JSON (`puy.runtime-warning/1`; one line, no trailing newline).
-    pub fn to_json(&self) -> String {
-        let mut w = JsonWriter::new();
-        w.begin_object();
-        w.field_string("schema", "puy.runtime-warning/1");
-        w.field_string("code", self.code);
-        w.field_string("name", self.name);
-        w.field_string("message", &self.message);
-        for (k, v) in &self.fields {
-            match v {
-                WarningField::Str(Some(s)) => w.field_string(k, s),
-                WarningField::Str(None) => w.field_null(k),
-                WarningField::Int(n) => w.field_number(k, n),
-            };
-        }
-        if let Some(e) = &self.exception {
-            w.field_object("exception");
-            e.json_fields(&mut w);
-            w.end_object().end_field();
-        }
-        if self.started_by.is_some() {
-            started_json(&mut w, &self.started);
-        } else {
-            stack_json(&mut w, &self.stack);
-            w.field_number("omitted", self.omitted);
-        }
-        w.end_object();
-        w.finish()
     }
 }
 
@@ -515,7 +565,14 @@ fn count_text(n: usize, what: &str) -> String {
 /// The `started` field of a report: each frame, a frame of a release build without its file
 /// and line.
 fn started_json(w: &mut JsonWriter, started: &[StackFrame]) {
-    w.field_array("started");
+    w.key("started");
+    started_array(w, started);
+    w.end_field();
+}
+
+/// The frames of where a task or isolate was started, as an array.
+fn started_array(w: &mut JsonWriter, started: &[StackFrame]) {
+    w.begin_array();
     for f in started {
         w.begin_object();
         w.field_string("function", &f.function);
@@ -528,7 +585,7 @@ fn started_json(w: &mut JsonWriter, started: &[StackFrame]) {
         }
         w.end_object();
     }
-    w.end_array().end_field();
+    w.end_array();
 }
 
 /// One task of a report (`puy.shutdown/1`).
@@ -672,7 +729,14 @@ impl ShutdownReport {
 
 /// The `stack` field of a report: its frames, a boundary as `{"boundary": kind}`.
 fn stack_json(w: &mut JsonWriter, stack: &[StackFrame]) {
-    w.field_array("stack");
+    w.key("stack");
+    stack_array(w, stack);
+    w.end_field();
+}
+
+/// The frames of a stack trace, as an array.
+fn stack_array(w: &mut JsonWriter, stack: &[StackFrame]) {
+    w.begin_array();
     for f in stack {
         w.begin_object();
         if let Some(kind) = f.boundary {
@@ -685,5 +749,5 @@ fn stack_json(w: &mut JsonWriter, stack: &[StackFrame]) {
         w.field_number("line", f.line);
         w.end_object();
     }
-    w.end_array().end_field();
+    w.end_array();
 }

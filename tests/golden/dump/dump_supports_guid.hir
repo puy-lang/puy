@@ -1,0 +1,45 @@
+program DumpSupportsGuid uses=System.SysUtils
+.type IShape = interface(IInterface) guid={0F8FAD5B-D9CB-469F-A165-70867728950E}
+  .method #0 Area: Integer
+.type TSquare = class(TRefObject) ref
+  .method f0 Area
+  .implements IInterface
+  .implements IShape #0=f0
+.global g0 O: TObject
+.global g1 S: IShape
+.global g2 G: TGUID
+.routine f0 TSquare.Area(): Integer
+  .var v0 Self: TSquare self
+  .var v1 Result: Integer result
+  assign @24 R+
+    var v1 Result
+    const Integer 4
+.routine <main>
+  assign @32 R+
+    global g0 O
+    create TSquare builtin
+  assign @33 R+
+    global g2 G
+    const TGUID (D1: 261074267; D2: 55755; D3: 18079; D4: (161, 101, 112, 134, 119, 40, 149, 14))
+  writeln @34
+    arg
+      supports-guid IInterface
+        global g0 O: TObject
+        global g2 G: TGUID
+  if @35
+    cond
+      supports-guid IShape
+        global g0 O: TObject
+        global g2 G: TGUID
+        out
+          global g1 S
+    then
+      writeln @36
+        arg
+          intfcall IShape.Area #0: Integer
+            global g1 S: IShape
+  writeln @37
+    arg
+      supports-class-guid IInterface
+        classref TSquare
+        global g2 G: TGUID

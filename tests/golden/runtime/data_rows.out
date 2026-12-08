@@ -1,0 +1,73 @@
+records:
+  1 Alice 30
+  2 Bob 25
+  rows: 0
+  [driver] bind 1 20
+  2
+  [driver] bind age 20
+  2
+classes:
+  1 Alice
+  2 Bob
+  free TUserObj 1
+  free TUserObj 2
+  free TUserObj 2
+  free TUserObj 1
+  EDbError: column 'name': cannot read the integer 5 as `string`
+names:
+  alice a@example.com
+  []
+missing and unknown columns:
+  0 Alice 0
+  EDbError: column 'Age': missing required key "Age"
+  EDbError: column 'extra': unknown key "extra"
+  EDbError: column 'a': unknown key "a" (and 1 more error)
+NULL:
+  Alice FALSE 0
+  Bob TRUE 25
+  EDbError: column 'age': cannot read NULL as `Int64`
+  EDbError: column 'name': cannot read NULL as `string`
+two columns for one member:
+  EDbError: the columns 'name' and 'NAME' match the same member
+  EDbError: the columns 'id' and 'id' match the same member
+  a
+values:
+  TRUE 200 12.5 3 2 1 2026-11-01T03:00:00Z
+  FALSE 0 7 0.5 2 0 2026-11-01T03:04:05.123Z
+  EDbError: column 'ratio': cannot read the text '1.5' as `Double`
+  EDbError: column 'flag': cannot read the integer 2 as `Boolean`
+  EDbError: column 'small': 300 is out of range for `Byte`
+  EDbError: column 'color': 'Blue' is not a value of `TColor`
+  EDbError: column 'small': 300 is out of range for `Byte` (and 1 more error)
+dates:
+  2026-11-01T12:04:05.123 2026-11-01T00:00:00 0.25 1.5
+  EDbError: column 'number': cannot read the text '2026-11-01' as `Double`
+  EDbError: column 'stamp': cannot read the real 1.5 as `TDateTime`
+  EDbError: column 'stamp': cannot read the text '2026-11-01T12:00:00Z' as `TDateTime`
+QueryOne:
+  Alice
+  EDbNoRows: the query returned no rows
+  EDbError: the query returned more than one row
+  []
+  Alice
+  TRUE
+  EDbError: the query returned more than one row
+  free TUserObj 7
+  EDbError: the query returned more than one row
+QueryValue:
+  42
+  [driver] bind 1 1
+  42
+  Alice
+  FALSE
+  EDbError: column 'x': cannot read NULL as `Int64`
+  EDbNoRows: the query returned no rows
+  EDbError: the query returned 2 columns, but QueryValue reads 1
+  EDbError: the query returned 2 columns, but QueryValue reads 1
+  EDbError: the query returned more than one row
+  EDbError: column 'n': 300 is out of range for `Byte`
+  EDbError: column 'count(*)': cannot read the integer 42 as a record or a class
+Rows.Read<T>:
+  EDbError: there is no current row
+  Alice 30 Alice
+  Bob 25 Bob

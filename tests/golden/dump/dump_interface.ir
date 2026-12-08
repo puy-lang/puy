@@ -26,6 +26,7 @@ bb0:
   AddRefObj    t0
   StoreGlobal  t0, g0
   ReleaseObj   t1
+  ReleaseObj   t0
   .line 50
   LoadGlobal   t5, g0
   AssignObj    t4, t5

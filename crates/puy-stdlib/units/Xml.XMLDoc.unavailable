@@ -1,0 +1,7 @@
+// Component and pluggable DOM APIs are not part of the reference-counted XML document.
+TXMLDocument.DOMVendor: the built-in XML parser
+TXMLDocument.Owner: reference counting
+TXMLDocument.Active: `LoadFromXML`, `LoadFromFile`, or `NewXMLDocument`
+IXMLDocument.DOMVendor: the built-in XML parser
+IXMLDocument.Owner: reference counting
+IXMLDocument.Active: `LoadFromXML`, `LoadFromFile`, or `NewXMLDocument`

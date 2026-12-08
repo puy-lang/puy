@@ -58,7 +58,4 @@ begin
   WriteLn(FormatDateTime('h:nn am/pm', T), ' ', FormatDateTime('h:nn AM/PM', EncodeTime(0, 5, 0, 0)));
   WriteLn(FormatDateTime('h a/p', T), ' ', FormatDateTime('hh A/P', EncodeTime(12, 0, 0, 0)));
   WriteLn(FormatDateTime('"yyyy" ''mm'' yyyy', T));
-  // The date alone when the time is midnight
-  WriteLn(Length(DateTimeToStr(D)) = Length(DateToStr(D)), ' ',
-    Length(DateTimeToStr(D + 0.5)) > Length(DateToStr(D)));
 end.

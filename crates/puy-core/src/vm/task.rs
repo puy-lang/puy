@@ -353,9 +353,9 @@ pub(super) struct Scheduler {
     /// The first time a host call waited for is to be warned of (`warn.rs`; `None`: none is
     /// watched).
     pub(super) watch_due: Option<u64>,
-    /// `IsolateConfig::long_host_operation` and `runtime_warnings_json` (`warn.rs`).
+    /// `IsolateConfig::long_host_operation` and `log` (`warn.rs`).
     pub(super) long_host_operation: std::time::Duration,
-    pub(super) warnings_json: bool,
+    pub(super) log: crate::log::LogConfig,
     pub(super) warn_tls_verification_disabled: bool,
     /// What the running call of an extension asked for its wait (`ext.rs`).
     pub(super) call_wait: super::ext::CallWait,
@@ -415,7 +415,7 @@ impl Scheduler {
             started: 0,
             watch_due: None,
             long_host_operation: std::time::Duration::ZERO,
-            warnings_json: false,
+            log: crate::log::LogConfig::default(),
             warn_tls_verification_disabled: true,
             call_wait: super::ext::CallWait::default(),
             raising: None,
@@ -1143,6 +1143,12 @@ impl Isolate {
         let start = self.start_of(serial, trace);
         let mut task = Task::spawned(id, waker, self.spawn_scope(parent), serial);
         task.cold.start = Some(start);
+        // The language of the task that starts it (`docs/spec/stdlib/Puy.Translations/README.md`)
+        self.res_strs.task_started(self.sched.current, id);
+        // The fields of the scope of the log, likewise (`logging.rs`)
+        if let Err(b) = self.log_scope_started(id) {
+            return Err(rt(exc::INVALID_OPERATION, b.message));
+        }
         task.regs.resize(TASK_REGS as usize, 0);
         task.regs[0] = proc_;
         // The boundary frame at `pc` 0: the procedure is entered when the task first runs
@@ -1216,6 +1222,7 @@ impl Isolate {
         debug_assert_eq!(fr.func, TASK_FN);
         let v = std::mem::take(&mut self.task.regs[fr.base as usize]);
         self.heap.release(v)?;
+        self.log_scope_finished()?;
         // The result of a task an extension started goes to its future (`ext.rs`)
         self.ext_task_end()
     }
@@ -1231,6 +1238,7 @@ impl Isolate {
         }
         self.stdin_left(id);
         self.sched.drop_lock_owner(id);
+        self.res_strs.task_finished(id);
         // Read when its future is let go of (W0030)
         if let Some(start) = self.task.cold.start.take() {
             self.sched.starts.insert(id, start);
@@ -1344,7 +1352,7 @@ impl Isolate {
             PollError::Halt => self.halt(None),
             PollError::Fatal(e) => {
                 self.flush_stdout().ok();
-                Some(RunOutcome::Fatal(VmError { message: e.message }))
+                Some(RunOutcome::Fatal(self.vm_error(e.message)))
             }
         }
     }
@@ -1521,9 +1529,7 @@ impl Isolate {
                 self.switch_to(PROGRAM_TASK);
                 return Some(self.end_program(kind));
             }
-            return Some(RunOutcome::Fatal(VmError {
-                message: "no task to run".into(),
-            }));
+            return Some(RunOutcome::Fatal(VmError::internal("no task to run")));
         }
         let leaves: Vec<TaskId> = waiting
             .iter()

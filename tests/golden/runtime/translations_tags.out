@@ -1,0 +1,19 @@
+zh,zh-Hant,en_GB,pt-BR
+zh-Hant-TW -> 顏色 (available: TRUE)
+ZH_hant -> 顏色 (available: TRUE)
+zh-Hans-CN -> 颜色 (available: TRUE)
+en-gb -> Colour (available: TRUE)
+en -> Color (available: FALSE)
+pt -> Color (available: FALSE)
+ -> Color (available: FALSE)
+zh,zh-Hant,en_GB,PT_br: Cor
+Cor (2) [pt-BR]
+"" -> "none"
+"de" -> "none"
+"de, zh-Hant-TW;q=0.5, en-GB;q=0.8" -> "en_GB"
+"en-US, en-GB" -> "en_GB"
+"zh;q=0.5, pt-br;q=0.5" -> "zh"
+" zh-TW ; q=0.9 , *;q=1, pt;q=1" -> "zh"
+"zh;q=0, en-GB;q=0.001" -> "en_GB"
+"zh;q=2, zh;q=x, zh;q=0.1234, zh;q=, zh;Q=1.0, en-GB" -> "zh"
+"a b, zh-Hant" -> "zh-Hant"

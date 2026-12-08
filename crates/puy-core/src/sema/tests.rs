@@ -602,101 +602,21 @@ fn unused_value_deeply_nested_loops() {
     assert_eq!(codes(&src), ["W0002"]);
 }
 
-/// The public names of a unit of the standard library that uses no other unit but the
-/// standard library's extensions (`puy-stdlib-ext`), analyzed alone after those.
-fn stdlib_unit_exports(name: &str) -> Vec<String> {
-    use crate::diagnostics::DiagnosticSink;
-    use crate::source::{SourceFile, SourceMap};
-    use crate::syntax::SyntaxKind;
-    let unit = puy_stdlib::find(name).expect("a unit of the standard library");
-    let extensions = puy_stdlib_ext::extensions();
-    let mut sources = SourceMap::new();
-    let mut sink = DiagnosticSink::new();
-    let mut provider = MemorySourceProvider::new();
-    let mut state = super::ModuleState::with_plan(Default::default());
-    // Analyzes one file, whose `uses` items `uses` name units already in `state`
-    let mut analyze = |path: String,
-                       source: &str,
-                       extension: Option<u64>,
-                       sources: &mut SourceMap,
-                       state: &mut super::ModuleState,
-                       sink: &mut DiagnosticSink| {
-        let file = sources.add(SourceFile::new(path, source.as_bytes().to_vec()));
-        let fr = crate::driver::front(
-            file,
-            sources,
-            &mut provider,
-            &crate::directives::BuildConfig::default(),
-            sink,
-        );
-        let bytes = sources.get(file).bytes.clone();
-        let mut uses = Vec::new();
-        for clause in crate::syntax::nodes_of_kind(&fr.root, SyntaxKind::USES_CLAUSE) {
-            for q in crate::syntax::nodes_of_kind(&clause, SyntaxKind::QUALIFIED_NAME) {
-                let text: String = q.text().to_string().split_whitespace().collect();
-                if let Some(i) = state.units.iter().position(|u| u.name == text) {
-                    uses.push(super::UsesResolution {
-                        range: q.text_range(),
-                        target: super::UsesTarget::Unit(i),
-                    });
-                }
-            }
-        }
-        super::analyze(
-            &super::SemaInput {
-                file,
-                root: &fr.root,
-                bytes: &bytes,
-                directives: &fr.dir,
-                script_name: "",
-                uses: &uses,
-                has_root: false,
-                from_tests: false,
-                stdlib: extension.is_none(),
-                extension,
-                internal_extension: extension.is_some(),
-                test: None,
-            },
-            state,
-            sink,
-        );
-    };
-    for ext in extensions.iter() {
-        analyze(
-            format!("<ext>/{}.pas", ext.unit),
-            ext.source,
-            Some(ext.fingerprint),
-            &mut sources,
-            &mut state,
-            &mut sink,
-        );
-    }
-    analyze(
-        format!("<stdlib>/{}.pas", unit.name),
-        &unit.source(),
-        None,
-        &mut sources,
-        &mut state,
-        &mut sink,
-    );
-    assert!(!sink.has_errors(), "{name} has errors");
-    state
-        .units
-        .last()
-        .expect("the unit analyzed last")
-        .exports
-        .iter()
-        .map(|(n, _)| n.clone())
-        .collect()
-}
-
 // The Pascal part of System.SysUtils declares no name of the built-in table: a qualified name
 // would resolve to the table while an unqualified one could not (docs/spec/collections.md 1.2).
+// The public names are the build's table, which `driver::tests::part_names_match_the_parser`
+// checks against the parser (the unit alone cannot be analyzed: it names types of System's
+// Pascal part, such as TInstant).
 #[test]
 fn sysutils_pascal_part_avoids_builtin_names() {
-    let names = stdlib_unit_exports("System.SysUtils");
-    assert!(names.iter().any(|n| n == "elisterror"), "{names:?}");
-    for n in &names {
+    let names: Vec<&str> = puy_stdlib::PUBLIC_EXPORTS
+        .iter()
+        .filter(|(_, units)| units.contains(&"System.SysUtils"))
+        .map(|(n, _)| n.trim_end_matches('<'))
+        .collect();
+    assert!(names.contains(&"elisterror"), "{names:?}");
+    assert!(names.contains(&"tdatetimehelper"), "{names:?}");
+    for &n in &names {
         assert!(super::builtins::lookup_sysutils(n).is_none(), "{n}");
         assert!(super::builtins::builtin_exception(n).is_none(), "{n}");
     }

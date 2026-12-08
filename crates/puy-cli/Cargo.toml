@@ -13,6 +13,7 @@ readme = "../../README.md"
 puy-core.workspace = true
 puy-host.workspace = true
 puy-fmt.workspace = true
+puy-po.workspace = true
 
 # On WASI, use puy-runtime-wasi (docs/design/host-interface.md 3.6)
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
@@ -26,7 +27,7 @@ puy-runtime-wasi.workspace = true
 puy-testsuite.workspace = true
 
 # A TLS client for the HTTPS test of `puy serve` (where the native runtime has TLS)
-[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
 rustls.workspace = true
 

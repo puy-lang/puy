@@ -2,7 +2,9 @@
 program ProcessTimeoutKills;
 
 // Output and Status kill the child when a timeout ends them: a child that would write to a pipe
-// after the timeout never does. The pipe is a FIFO on Unix and a named pipe on Windows.
+// after the timeout never does. The pipe is a FIFO on Unix and a named pipe on Windows. The
+// child sleeps longer than the runner keeps the stopped clock still for a wait on it (one second
+// of real time), so that the timeout ends it first.
 uses
   System.SysUtils, Puy.IO, Puy.IO.Pipes, Puy.Process, Puy.Tasks;
 
@@ -64,7 +66,7 @@ begin
     TTask.WithTimeout(100,
       procedure
       begin
-        TCommand.Create(ProgramName).Args(['late-write', '500', Pipe.Path]).Output;
+        TCommand.Create(ProgramName).Args(['late-write', '1500', Pipe.Path]).Output;
       end);
   except
     on E: ETimeoutError do WriteLn('Output: ', E.ClassName);
@@ -76,7 +78,7 @@ begin
     TTask.WithTimeout(100,
       procedure
       begin
-        TCommand.Create(ProgramName).Args(['late-write', '500', Pipe.Path]).Status;
+        TCommand.Create(ProgramName).Args(['late-write', '1500', Pipe.Path]).Status;
       end);
   except
     on E: ETimeoutError do WriteLn('Status: ', E.ClassName);

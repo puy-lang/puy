@@ -1,0 +1,28 @@
+msgid ""
+msgstr "Language: de\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "App.SHello"
+msgid "Hello, %s!"
+msgstr "Hallo, %d!"
+
+#, fuzzy
+msgctxt "App.SBye"
+msgid "Goodbye."
+msgstr "Tschüss."
+
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d Datei"
+
+msgctxt "App.SMoved"
+msgid "Moved %0:s to %1:s."
+msgstr "%1:s: %0:s verschoben 100%."
+
+msgctxt "App.SOld"
+msgid "Old"
+msgstr "Alt"
+
+msgid "One file"
+msgid_plural "%d files"
+msgstr[0] "Eine Datei"
+msgstr[1] "%d Dateien"

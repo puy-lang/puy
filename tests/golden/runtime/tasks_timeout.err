@@ -1,5 +1,5 @@
 error: uncaught exception ETimeoutError: the time limit of 100 ms was exceeded
-  at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:634)
+  at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:385)
   at TasksTimeout.<main>.<anon10> (tasks_timeout.pas:154)
   at Puy.Tasks.RunInScope (<stdlib>/Puy.Tasks.pas:849)
   at Puy.Tasks.TTask.WithTimeout (<stdlib>/Puy.Tasks.pas:881)

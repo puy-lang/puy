@@ -24,6 +24,7 @@ end;
 
 procedure TJsonTextWriter.Init;
 begin
+  FDirect := (FTextWriter = nil) and (FStream = nil);
   FIndentation := 4;
   FMaxDepth := JsonDepthLimit(0);
 end;
@@ -75,18 +76,19 @@ end;
 
 procedure TJsonTextWriter.Append(const Text: string);
 begin
-  AppendRange(Text, 1, Length(Text));
+  if FDirect then
+    FBuffer := FBuffer + Text
+  else if Length(FBuffer) + Length(Text) < 4096 then
+    FBuffer := FBuffer + Text
+  else
+    AppendChunks(Text);
 end;
 
-procedure TJsonTextWriter.AppendRange(const Text: string; Index, Count: Integer);
+// Appends to the buffer of a text writer or a stream, draining it every 4096 code units.
+procedure TJsonTextWriter.AppendChunks(const Text: string);
 begin
-  if Count = 0 then
-    Exit;
-  if (FTextWriter = nil) and (FStream = nil) then
-  begin
-    FBuffer := FBuffer + Copy(Text, Index, Count);
-    Exit;
-  end;
+  var Index := 1;
+  var Count := Length(Text);
   while Count > 0 do
   begin
     var Take := 4096 - Length(FBuffer);
@@ -104,25 +106,10 @@ begin
   end;
 end;
 
-procedure TJsonTextWriter.AppendQuoted(const Text: string);
-begin
-  Append('"');
-  var First := 1;
-  var Index := 1;
-  while Index <= Length(Text) do
-  begin
-    var At := Index;
-    var Escaped := JsonEscapeAt(Text, Index, FEscapeNonAscii);
-    if Escaped <> '' then
-    begin
-      AppendRange(Text, First, At - First);
-      Append(Escaped);
-      First := Index;
-    end;
-  end;
-  AppendRange(Text, First, Index - First);
-  Append('"');
-end;
+const
+  // The bits of a frame of TJsonTextWriter: an object (not an array), and one with items
+  JsonFrameObject = 1;
+  JsonFrameItems = 2;
 
 procedure TJsonTextWriter.NewLine(Depth: Integer);
 begin
@@ -136,15 +123,12 @@ begin
     Append(StringOfChar(' ', Int64(Depth) * Width));
 end;
 
-procedure TJsonTextWriter.BeforeItem(HasItems: Boolean);
+// Checks that a value can be written here and records it. Returns True when a comma goes
+// before the value and the caller is to write it (compact formatting); indented formatting
+// writes the comma and the line break here.
+function TJsonTextWriter.BeforeValue: Boolean;
 begin
-  if HasItems then
-    Append(',');
-  NewLine(FDepth);
-end;
-
-procedure TJsonTextWriter.BeforeValue;
-begin
+  Result := False;
   if FDepth = 0 then
   begin
     if FRootWritten then
@@ -153,43 +137,89 @@ begin
     Exit;
   end;
   var Frame := FFrames[FDepth - 1];
-  if Frame.IsObject then
+  if Frame and JsonFrameObject <> 0 then
   begin
-    if not Frame.HasName then
+    if not FHasName then
       raise EJSONException.Create('a property name is expected');
-    Frame.HasName := False;
+    FHasName := False;
+  end
+  else if FFormatting = TJsonFormatting.Indented then
+  begin
+    if Frame and JsonFrameItems <> 0 then
+      Append(',');
+    NewLine(FDepth);
   end
   else
-    BeforeItem(Frame.HasItems);
-  Frame.HasItems := True;
-  FFrames[FDepth - 1] := Frame;
+    Result := Frame and JsonFrameItems <> 0;
+  FFrames[FDepth - 1] := Frame or JsonFrameItems;
+end;
+
+// The key Name as it is written in compact formatting ("Name": with a comma before it when
+// Comma). The keys of the records of an array repeat, so the last key of each slot of a small
+// table (chosen by the length and the first character) is kept with its forms.
+function TJsonTextWriter.KeyText(const Name: string; Comma: Boolean): string;
+begin
+  var Slot := Length(Name) and 63;
+  if Name <> '' then
+    Slot := (Slot * 7 + Ord(Name[1])) and 63;
+  var Form := Slot * 4 + Ord(Comma) * 2 + Ord(FEscapeNonAscii);
+  if Length(FKeys) = 0 then
+  begin
+    SetLength(FKeys, 64);
+    SetLength(FKeyForms, 256);
+  end
+  else if FKeys[Slot] = Name then
+  begin
+    Result := FKeyForms[Form];
+    if Result <> '' then
+      Exit;
+  end;
+  if FKeys[Slot] <> Name then
+  begin
+    FKeys[Slot] := Name;
+    for var I := Slot * 4 to Slot * 4 + 3 do
+      FKeyForms[I] := '';
+  end;
+  Result := JsonQuote(Name, FEscapeNonAscii, Comma, True);
+  FKeyForms[Form] := Result;
 end;
 
 procedure TJsonTextWriter.WritePropertyName(const Name: string);
 begin
-  if (FDepth = 0) or not FFrames[FDepth - 1].IsObject or FFrames[FDepth - 1].HasName then
+  if (FDepth = 0) or (FFrames[FDepth - 1] and JsonFrameObject = 0) or FHasName then
     raise EJSONException.Create('a property name is not allowed here');
-  BeforeItem(FFrames[FDepth - 1].HasItems);
-  AppendQuoted(Name);
+  var Comma := FFrames[FDepth - 1] and JsonFrameItems <> 0;
   if FFormatting = TJsonFormatting.Indented then
-    Append(': ')
+  begin
+    if Comma then
+      Append(',');
+    NewLine(FDepth);
+    Append(JsonQuote(Name, FEscapeNonAscii, False, False));
+    Append(': ');
+  end
+  else if FDirect then
+    FBuffer := FBuffer + KeyText(Name, Comma)
   else
-    Append(':');
-  FFrames[FDepth - 1].HasName := True;
+    Append(KeyText(Name, Comma));
+  FHasName := True;
 end;
 
-procedure TJsonTextWriter.StartContainer(IsObject: Boolean; const Opening: string);
+procedure TJsonTextWriter.StartContainer(IsObject: Boolean; const Opening, CommaOpening: string);
 begin
   var Limit := JsonDepthLimit(FMaxDepth);
   if FDepth >= Limit then
     raise EJSONException.Create(JsonDepthError(Limit));
-  BeforeValue;
+  if BeforeValue then
+    Append(CommaOpening)
+  else
+    Append(Opening);
   if FDepth = Length(FFrames) then
-    SetLength(FFrames, FDepth + 1);
-  FFrames[FDepth] := Default(TFrame);
-  FFrames[FDepth].IsObject := IsObject;
+    SetLength(FFrames, FDepth * 2 + 8);
+  if IsObject then
+    FFrames[FDepth] := JsonFrameObject
+  else
+    FFrames[FDepth] := 0;
   Inc(FDepth);
-  Append(Opening);
 end;
 
 procedure TJsonTextWriter.EndContainer(IsObject: Boolean; const Closing, MethodName: string);
@@ -197,15 +227,16 @@ begin
   if FDepth = 0 then
     raise EJSONException.Create(MethodName + ' does not match: nothing is open');
   var Frame := FFrames[FDepth - 1];
-  if (Frame.IsObject <> IsObject) or Frame.HasName then
+  var FrameIsObject := Frame and JsonFrameObject <> 0;
+  if (FrameIsObject <> IsObject) or (FrameIsObject and FHasName) then
   begin
     var Kind := 'array';
-    if Frame.IsObject then
+    if FrameIsObject then
       Kind := 'object';
     raise EJSONException.Create(MethodName + ' does not match the open ' + Kind);
   end;
   Dec(FDepth);
-  if Frame.HasItems then
+  if Frame and JsonFrameItems <> 0 then
     NewLine(FDepth);
   Append(Closing);
   if FDepth = 0 then
@@ -214,7 +245,7 @@ end;
 
 procedure TJsonTextWriter.WriteStartObject;
 begin
-  StartContainer(True, '{');
+  StartContainer(True, '{', ',{');
 end;
 
 procedure TJsonTextWriter.WriteEndObject;
@@ -224,7 +255,7 @@ end;
 
 procedure TJsonTextWriter.WriteStartArray;
 begin
-  StartContainer(False, '[');
+  StartContainer(False, '[', ',[');
 end;
 
 procedure TJsonTextWriter.WriteEndArray;
@@ -234,7 +265,15 @@ end;
 
 procedure TJsonTextWriter.WriteScalar(const Text: string);
 begin
-  BeforeValue;
+  if FDirect then
+  begin
+    if BeforeValue then
+      FBuffer := FBuffer + ',';
+    FBuffer := FBuffer + Text;
+    Exit;
+  end;
+  if BeforeValue then
+    Append(',');
   Append(Text);
   if FDepth = 0 then
     Flush;
@@ -242,8 +281,14 @@ end;
 
 procedure TJsonTextWriter.WriteValue(const Value: string);
 begin
-  BeforeValue;
-  AppendQuoted(Value);
+  // BeforeValue first: in indented formatting it writes the line break
+  var Comma := BeforeValue;
+  if FDirect then
+  begin
+    FBuffer := FBuffer + JsonQuote(Value, FEscapeNonAscii, Comma, False);
+    Exit;
+  end;
+  Append(JsonQuote(Value, FEscapeNonAscii, Comma, False));
   if FDepth = 0 then
     Flush;
 end;
@@ -269,7 +314,11 @@ end;
 
 procedure TJsonTextWriter.WriteValue(Value: Double);
 begin
-  WriteReal(FloatToStr(Value));
+  // Only NaN and the infinities give a nonzero difference
+  if Value - Value <> 0 then
+    WriteReal(FloatToStr(Value))
+  else
+    WriteScalar(FloatToStr(Value));
 end;
 
 procedure TJsonTextWriter.WriteValue(Value: Single);

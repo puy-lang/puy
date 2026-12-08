@@ -22,7 +22,7 @@ puy-stdlib-ext.workspace = true
 puy-runtime-native.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 
-[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
 ring.workspace = true
 rustls.workspace = true

@@ -488,6 +488,26 @@ mod test_ext {
         drop(kept);
     }
 
+    thread_local! {
+        /// The callable value [`keep_func`] keeps, until [`drop_func`].
+        static KEPT_FUNC: std::cell::RefCell<Option<PasFn<IntFunc>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Keeps `F` (a counted reference) until [`drop_func`].
+    #[pascal_function]
+    pub fn keep_func(f: PasFn<IntFunc>) {
+        KEPT_FUNC.with(|k| *k.borrow_mut() = Some(f));
+    }
+
+    /// Lets go of the callable value [`keep_func`] kept: when it was the last reference, the VM
+    /// lets go of the value as the call returns.
+    #[pascal_function]
+    pub fn drop_func() {
+        let kept = KEPT_FUNC.with(|k| k.borrow_mut().take());
+        drop(kept);
+    }
+
     /// Starts a detached task that calls `F(X)` and drops its future: the task runs on.
     #[pascal_function]
     pub fn spawn_detached_proc(ctx: &mut CallCtx<'_>, f: PasFn<IntProc>, x: i32) {
@@ -550,6 +570,24 @@ mod test_ext {
             }
             Poll::Ready(())
         }
+    }
+
+    /// Ends the isolate with an extension's fatal error (`docs/spec/extensions.md` 5.3).
+    #[pascal_function]
+    pub fn fatal_now() -> Result<(), PasError> {
+        Err(PasError::Fatal {
+            message: "fatal now".into(),
+        })
+    }
+
+    /// The same, from a future that is not done the first time it is polled: the error comes
+    /// back through the host's poll rather than the call.
+    #[pascal_function]
+    pub async fn fatal_later() -> Result<(), PasError> {
+        Later(false).await;
+        Err(PasError::Fatal {
+            message: "fatal later".into(),
+        })
     }
 
     #[pascal_function]

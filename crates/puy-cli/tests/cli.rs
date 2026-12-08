@@ -45,6 +45,14 @@ fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, Str
         .args(args)
         .current_dir(cwd)
         .env("PUY_STDOUT_BUFFERING", "full")
+        // The records of the log (the runtime warnings) without their time, to the standard
+        // error (docs/design/logging.md 6.1)
+        .env("PUY_LOG_TIME", "none")
+        .env_remove("PUY_LOG_LEVEL")
+        .env_remove("PUY_LOG_FORMAT")
+        .env_remove("PUY_LOG_OUTPUT")
+        .env_remove("PUY_RUNTIME_INFO")
+        .env_remove("PUY_RUNTIME_INFO_FILE")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         // Same environment variables as the runner's (puy-testsuite) `FixedEnv`
@@ -375,6 +383,14 @@ fn runner_cases_through_puy_run() {
             args.push("--stdout-buffering".into());
             args.push(b.clone());
         }
+        if let Some(l) = &cfg.log_level {
+            args.push("--log-level".into());
+            args.push(l.clone());
+        }
+        if let Some(f) = &cfg.log_format {
+            args.push("--log-format".into());
+            args.push(f.clone());
+        }
         for d in &cfg.defines {
             args.push("--define".into());
             args.push(d.clone());
@@ -384,7 +400,11 @@ fn runner_cases_through_puy_run() {
             args.extend(parse_args(&a));
         }
         let stdin = sibling(&pas, "in").unwrap_or_default();
-        let r = run(pas.parent().unwrap(), &args, &stdin);
+        let env = match &cfg.log_time {
+            Some(t) => vec![("PUY_LOG_TIME".to_string(), t.clone())],
+            None => Vec::new(),
+        };
+        let r = run_with_env(pas.parent().unwrap(), &args, &stdin, env);
         let mut expected_err = sibling(&pas, "diag").unwrap_or_default();
         expected_err.extend(err.unwrap_or_default());
         let mut f = Vec::new();
@@ -876,6 +896,346 @@ end.
     assert_eq!(stderr, "");
 }
 
+/// The first line of the record of a runtime warning (W0030) written by `puy run` to the file
+/// `PUY_LOG_OUTPUT` names, with `PUY_LOG_TIME` and the variables `extra`, after the text the file
+/// had: the standard error stays empty, and the file is appended to (`docs/spec/tasks.md` 10.0).
+fn log_file_first_line(name: &str, time: &str, extra: &[(&str, &str)]) -> String {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let program = "program LogFile;
+uses System.SysUtils, Puy.Tasks;
+
+procedure Lose;
+begin
+  TTask.Future(procedure begin raise EInvalidOperation.Create('lost') end);
+end;
+
+begin
+  Lose;
+  TTask.Yield;
+  WriteLn('done');
+end.
+";
+    fs::write(dir.join("log_file.pas"), program).unwrap();
+    fs::write(dir.join("log.txt"), "before\n").unwrap();
+    let mut env = vec![
+        ("PUY_LOG_OUTPUT".to_string(), "log.txt".to_string()),
+        ("PUY_LOG_TIME".to_string(), time.to_string()),
+    ];
+    env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    let out = run_with_env(&dir, &["run".into(), "log_file.pas".into()], b"", env);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 0, "stderr:\n{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+    assert_eq!(stderr, "");
+    let log = fs::read_to_string(dir.join("log.txt")).unwrap();
+    let mut lines = log.lines();
+    assert_eq!(lines.next(), Some("before"), "{log}");
+    let first = lines.next().unwrap_or_default().to_string();
+    assert_eq!(
+        lines.next(),
+        Some("  at LogFile.Lose.<anon1> (log_file.pas:6)"),
+        "{log}"
+    );
+    first
+}
+
+/// Runs `program` (`runtime_info.pas`) with `puy run` and the arguments `args` before the file,
+/// and the environment `env`, in a directory of its own (`docs/spec/stdlib/Puy.Runtime/README.md`
+/// 5.6). Returns the directory with the outcome.
+fn run_runtime_info(
+    name: &str,
+    program: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> (PathBuf, Outcome) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("runtime_info.pas"), program).unwrap();
+    let mut argv: Vec<String> = vec!["run".into()];
+    argv.extend(args.iter().map(|a| a.to_string()));
+    argv.push("runtime_info.pas".into());
+    let env = env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let out = run_with_env(&dir, &argv, b"", env);
+    (dir, out)
+}
+
+/// The keys of every section of the runtime information (`puy.runtime-info/1`), in order.
+const RUNTIME_INFO_KEYS: [&str; 7] = [
+    "{\"schema\":\"puy.runtime-info/1\",\"runtime\":{",
+    ",\"settings\":[",
+    ",\"tls\":{",
+    ",\"process\":{",
+    ",\"isolate\":",
+    ",\"logging\":{",
+    "}}",
+];
+
+/// Checks that `line` is one runtime information with every section; the values differ from
+/// machine to machine, so only the keys are checked. `isolate` says whether the isolate's
+/// section is there (`null` after a fatal error).
+fn assert_runtime_info(line: &str, isolate: bool) {
+    let mut rest = line;
+    for (idx, key) in RUNTIME_INFO_KEYS.iter().enumerate() {
+        let at = rest
+            .find(key)
+            .unwrap_or_else(|| panic!("key {idx} `{key}` missing in {line}"));
+        if idx == 0 {
+            assert_eq!(at, 0, "{line}");
+        }
+        rest = &rest[at + key.len()..];
+    }
+    assert_eq!(rest, "", "{line}");
+    assert_eq!(line.contains(",\"isolate\":{\"id\":0,"), isolate, "{line}");
+    assert_eq!(line.contains(",\"isolate\":null,"), !isolate, "{line}");
+}
+
+const RUNTIME_INFO_HALT: &str = "program RuntimeInfo;
+begin
+  WriteLn('done');
+  Halt(3);
+end.
+";
+
+// `--runtime-info=startup` writes the runtime information as the first line of the standard
+// error, before the program runs, and names the argument as the source of the setting.
+#[test]
+fn runtime_info_at_startup() {
+    let program = "program RuntimeInfo;
+begin
+  WriteLn(ErrOutput, 'program');
+end.
+";
+    let (_, out) = run_runtime_info(
+        "runtime-info-startup",
+        program,
+        &["--runtime-info=startup"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 0, "stderr:\n{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    assert_runtime_info(lines[0], true);
+    assert!(
+        lines[0].contains(r#"{"name":"runtime-info","value":"startup","source":"argument"}"#),
+        "{stderr}"
+    );
+    assert_eq!(lines[1], "program", "{stderr}");
+}
+
+// `exit` writes the runtime information as the last line of the standard error even when the
+// program ends with `Halt`, whose exit code stays; the variable is read without the argument.
+#[test]
+fn runtime_info_at_exit_after_halt() {
+    let (_, out) = run_runtime_info(
+        "runtime-info-exit",
+        RUNTIME_INFO_HALT,
+        &[],
+        &[("PUY_RUNTIME_INFO", "exit")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 3, "stderr:\n{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    assert_runtime_info(lines[0], true);
+    assert!(
+        lines[0].contains(r#"{"name":"runtime-info","value":"exit","source":"environment"}"#),
+        "{stderr}"
+    );
+}
+
+// The end's runtime information comes after the report of an uncaught exception, the last of
+// the end of the program.
+#[test]
+fn runtime_info_at_exit_after_uncaught_exception() {
+    let program = "program RuntimeInfo;
+uses System.SysUtils;
+begin
+  raise EInvalidOperation.Create('boom');
+end.
+";
+    let (_, out) = run_runtime_info(
+        "runtime-info-exception",
+        program,
+        &["--runtime-info=exit"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 1, "stderr:\n{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("error: uncaught exception EInvalidOperation: boom"),
+        "{stderr}"
+    );
+    assert_runtime_info(lines.last().copied().unwrap_or_default(), true);
+}
+
+// `both` writes two lines, and the argument wins over the variable.
+#[test]
+fn runtime_info_both() {
+    let (_, out) = run_runtime_info(
+        "runtime-info-both",
+        RUNTIME_INFO_HALT,
+        &["--runtime-info", "both"],
+        &[("PUY_RUNTIME_INFO", "startup")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 3, "stderr:\n{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    for (idx, line) in lines.iter().enumerate() {
+        assert_runtime_info(line, true);
+        assert!(
+            line.contains(r#"{"name":"runtime-info","value":"both","source":"argument"}"#),
+            "{idx}: {stderr}"
+        );
+    }
+}
+
+// `PUY_RUNTIME_INFO_FILE` writes the runtime information to the file, overwriting what it had,
+// and nothing to the standard error.
+#[test]
+fn runtime_info_to_a_file() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runtime-info-file");
+    let _ = fs::remove_dir_all(&dir);
+    let (dir2, out) = run_runtime_info(
+        "runtime-info-file",
+        RUNTIME_INFO_HALT,
+        &[],
+        &[
+            ("PUY_RUNTIME_INFO", "both"),
+            ("PUY_RUNTIME_INFO_FILE", "info.jsonl"),
+        ],
+    );
+    assert_eq!(dir, dir2);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 3, "stderr:\n{stderr}");
+    assert_eq!(stderr, "");
+    let text = fs::read_to_string(dir.join("info.jsonl")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for line in &lines {
+        assert_runtime_info(line, true);
+        assert!(
+            line.contains(
+                r#"{"name":"runtime-info-file","value":"info.jsonl","source":"environment"}"#
+            ),
+            "{text}"
+        );
+    }
+    // A second run overwrites the file
+    let out = run_with_env(
+        &dir,
+        &["run".into(), "runtime_info.pas".into()],
+        b"",
+        vec![
+            ("PUY_RUNTIME_INFO".into(), "exit".into()),
+            ("PUY_RUNTIME_INFO_FILE".into(), "info.jsonl".into()),
+        ],
+    );
+    assert_eq!(out.code, 3);
+    let text = fs::read_to_string(dir.join("info.jsonl")).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+}
+
+// A run that ends before the program starts (a compile error) writes no line and leaves the file
+// as it was: it is emptied only at the first line.
+#[test]
+fn runtime_info_file_kept_without_a_run() {
+    let (dir, out) = run_runtime_info(
+        "runtime-info-file-kept",
+        "program RuntimeInfo; begin Undefined; end.",
+        &["--runtime-info=both"],
+        &[("PUY_RUNTIME_INFO_FILE", "info.jsonl")],
+    );
+    assert_eq!(out.code, 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(fs::read_to_string(dir.join("info.jsonl")).unwrap(), "");
+    fs::write(dir.join("info.jsonl"), "before\n").unwrap();
+    let out = run_with_env(
+        &dir,
+        &[
+            "run".into(),
+            "--runtime-info=both".into(),
+            "runtime_info.pas".into(),
+        ],
+        b"",
+        vec![("PUY_RUNTIME_INFO_FILE".into(), "info.jsonl".into())],
+    );
+    assert_eq!(out.code, 1);
+    assert_eq!(
+        fs::read_to_string(dir.join("info.jsonl")).unwrap(),
+        "before\n"
+    );
+}
+
+// A file that cannot be opened is F0006, and the program does not run; the file is not opened
+// unless the information is asked for.
+#[test]
+fn runtime_info_file_that_cannot_be_opened() {
+    let missing = [("PUY_RUNTIME_INFO_FILE", "no-such-dir/info.jsonl")];
+    let (_, out) = run_runtime_info(
+        "runtime-info-file-missing",
+        RUNTIME_INFO_HALT,
+        &["--runtime-info=exit"],
+        &missing,
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 101, "stderr:\n{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert!(
+        stderr.starts_with(
+            "fatal[F0006]: invalid runtime setting `PUY_RUNTIME_INFO_FILE`: cannot open `no-such-dir/info.jsonl`: "
+        ),
+        "{stderr}"
+    );
+    let (_, out) = run_runtime_info("runtime-info-file-unused", RUNTIME_INFO_HALT, &[], &missing);
+    assert_eq!(out.code, 3, "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Whether `text` is `YYYY-MM-DDTHH:MM:SS.mmm` (digits where the letters are).
+fn is_timestamp_without_zone(text: &str) -> bool {
+    let pattern = "0000-00-00T00:00:00.000";
+    text.len() == pattern.len()
+        && text
+            .chars()
+            .zip(pattern.chars())
+            .all(|(c, p)| if p == '0' { c.is_ascii_digit() } else { c == p })
+}
+
+// `PUY_LOG_OUTPUT` sends the runtime warnings to a file opened to append, and `PUY_LOG_TIME=utc`
+// starts each record with the time in UTC (`Z`).
+#[test]
+fn log_output_file_with_utc_time() {
+    let first = log_file_first_line("log-output-utc", "utc", &[]);
+    let (time, rest) = first.split_once(' ').unwrap_or_default();
+    let time = time.strip_suffix('Z').unwrap_or_default();
+    assert!(is_timestamp_without_zone(time), "{first}");
+    assert_eq!(
+        rest,
+        "WARN  puy.runtime: exception in task 1 was never retrieved: EInvalidOperation: lost code=W0030 name=unretrieved-task-exception task=1",
+        "{first}"
+    );
+}
+
+// `PUY_LOG_TIME=local` writes the time with the offset of the local time `TZ` gives.
+#[cfg(target_os = "linux")]
+#[test]
+fn log_output_file_with_local_time() {
+    let first = log_file_first_line("log-output-local", "local", &[("TZ", "XST-9")]);
+    let (time, rest) = first.split_once(' ').unwrap_or_default();
+    let time = time.strip_suffix("+09:00").unwrap_or_default();
+    assert!(is_timestamp_without_zone(time), "{first}");
+    assert!(rest.starts_with("WARN  puy.runtime: "), "{first}");
+}
+
 /// The output of one `Write` / `WriteLn` statement is not mixed with another task's
 /// (`docs/spec/tasks.md` 11.2), even past the size the buffer is written out at and with each
 /// written out on the runtime's thread while the other task runs.
@@ -1066,7 +1426,8 @@ fn wait_with_deadline(child: &mut std::process::Child) -> Option<std::process::E
 }
 
 /// `THttpServer.Run` retries accept after the child reaches its file descriptor limit and
-/// serves a new request after the held connections close. Linux only, for `ulimit -n`.
+/// serves a new request after the held connections close. Each retry logs a structured warning
+/// with the delay. Linux only, for `ulimit -n`.
 #[cfg(target_os = "linux")]
 #[test]
 fn http_server_recovers_from_accept_descriptor_exhaustion() {
@@ -1117,6 +1478,10 @@ end.
             ])
             .current_dir(&dir)
             .env("LC_ALL", "C")
+            .env("PUY_LOG_FORMAT", "json")
+            .env("PUY_LOG_LEVEL", "warn")
+            .env("PUY_LOG_TIME", "none")
+            .env_remove("PUY_LOG_OUTPUT")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -1145,12 +1510,18 @@ end.
     let held: Vec<_> = (0..fd_limit)
         .map_while(|_| TcpStream::connect_timeout(&address, timeout).ok())
         .collect();
+    let warning_prefix = concat!(
+        r#"{"schema":"puy.log/1","level":"warn","logger":"puy.http","#,
+        r#""msg":"accept failed; retrying","#,
+    );
+    let error_prefix = r#""error":{"class":"ESocketError","message":"cannot accept a connection:"#;
     for delay in [5, 10, 20, 40, 80, 160, 320, 640, 1000, 1000] {
         let line = lines.recv_timeout(timeout).expect("accept error on stderr");
         assert!(
-            line.starts_with("THttpServer: accept: ESocketError: cannot accept a connection:")
+            line.starts_with(warning_prefix)
+                && line.contains(error_prefix)
                 && line.contains("Too many open files")
-                && line.ends_with(&format!("; retrying in {delay} ms")),
+                && line.ends_with(&format!(r#","retry_ms":{delay}}}"#)),
             "expected an accept retry in {delay} ms after EMFILE, got {line:?}"
         );
     }
@@ -1237,7 +1608,7 @@ fn serve_no_listing_answers_not_found_for_a_directory() {
 /// `--tls-cert` and `--tls-key` serve HTTPS: the `Serving` line says `https://`, a client that
 /// trusts the certificate gets the file with http/1.1 by ALPN, and the request is logged
 /// (`docs/spec/serve.md` 1, 2). Where the native runtime has TLS.
-#[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn serve_tls_answers_over_https() {
     use std::io::{BufRead, Read};

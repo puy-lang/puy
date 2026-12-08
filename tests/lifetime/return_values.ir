@@ -29,6 +29,7 @@ bb0:
   Call         t1, f1(t1)
   MoveRef      t0, t1
   StoreGlobalRef t0, g0
+  Release      t0
   .line 30
   LoadGlobalRef t3, g0
   LoadConst    t4, "\n"

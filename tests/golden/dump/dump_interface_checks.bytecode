@@ -18,7 +18,7 @@
   0: Console.Write params=1 ret=0
 .extunit
   0: System.Classes.Native fingerprint=a1c19121964b4c35 classes=[TFileHandle=ty66]
-  1: System.SysUtils.Native fingerprint=1c2f67c8ff109e6e classes=[]
+  1: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
   2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
   3: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
 .unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
@@ -28,7 +28,7 @@
 .unit System.SysUtils file="<stdlib>/System.SysUtils.pas" init=- fini=0 entry=-
 .unit DumpInterfaceChecks file="dump_interface_checks.pas" init=- fini=- entry=1
 .func 0 System.SysUtils.<fini> params=0 regs=1
-  .line 64
+  .line 76
   0000  RetVoid
 .func 1 DumpInterfaceChecks.<main> params=0 regs=22
   .line 31
@@ -37,87 +37,92 @@
   0002  AddRefObj    r0
   0003  StoreGlobal  r0, g0
   0004  ReleaseObj   r15
+  0005  ReleaseObj   r0
   .line 32
-  0005  LoadGlobal   r16, g0
-  0006  Move         r15, r16
-  0007  LoadInt      r17, 64
-  0008  IsIntf       r15, r17
-  0009  BoolToStr    r1, r15
-  000a  LoadConst    r2, k0
-  000b  ConcatStr    r1, r1, r2
-  000c  CallHost     r1, h0
+  0006  LoadGlobal   r16, g0
+  0007  Move         r15, r16
+  0008  LoadInt      r17, 64
+  0009  IsIntf       r15, r17
+  000a  BoolToStr    r1, r15
+  000b  LoadConst    r2, k0
+  000c  ConcatStr    r1, r1, r2
+  000d  CallHost     r1, h0
   .line 33
-  000d  LoadGlobal   r15, g0
-  000e  AssignObj    r3, r15
-  000f  LoadInt      r15, 64
-  0010  AsIntf       r3, r15
-  0011  LoadGlobal   r15, g1
-  0012  AddRefObj    r3
-  0013  StoreGlobal  r3, g1
-  0014  ReleaseObj   r15
+  000e  LoadGlobal   r15, g0
+  000f  AssignObj    r3, r15
+  0010  LoadInt      r15, 64
+  0011  AsIntf       r3, r15
+  0012  LoadGlobal   r15, g1
+  0013  AddRefObj    r3
+  0014  StoreGlobal  r3, g1
+  0015  ReleaseObj   r15
+  0016  ReleaseObj   r3
   .line 34
-  0015  LoadGlobal   r15, g0
-  0016  AssignObj    r4, r15
-  0017  LoadInt      r15, 64
-  0018  AsIntf       r4, r15
-  0019  LoadGlobal   r15, g1
-  001a  AddRefObj    r4
-  001b  StoreGlobal  r4, g1
-  001c  ReleaseObj   r15
+  0017  LoadGlobal   r15, g0
+  0018  AssignObj    r4, r15
+  0019  LoadInt      r15, 64
+  001a  AsIntf       r4, r15
+  001b  LoadGlobal   r15, g1
+  001c  AddRefObj    r4
+  001d  StoreGlobal  r4, g1
+  001e  ReleaseObj   r15
+  001f  ReleaseObj   r4
   .line 35
-  001d  LoadGlobal   r15, g1
-  001e  AssignObj    r5, r15
-  001f  AsClass      r5, ty65
-  0020  StoreGlobalRef r5, g2
+  0020  LoadGlobal   r15, g1
+  0021  AssignObj    r5, r15
+  0022  AsClass      r5, ty65
+  0023  StoreGlobalRef r5, g2
+  0024  Release      r5
   .line 36
-  0021  LoadGlobal   r15, g1
-  0022  AssignObj    r6, r15
-  0023  LoadGlobal   r15, g0
-  0024  AddRefObj    r6
-  0025  StoreGlobal  r6, g0
-  0026  ReleaseObj   r15
+  0025  LoadGlobal   r15, g1
+  0026  AssignObj    r6, r15
+  0027  LoadGlobal   r15, g0
+  0028  AddRefObj    r6
+  0029  StoreGlobal  r6, g0
+  002a  ReleaseObj   r15
+  002b  ReleaseObj   r6
   .line 37
-  0027  LoadGlobal   r16, g0
-  0028  AssignObj    r8, r16
-  0029  Move         r16, r8
-  002a  LoadInt      r17, 64
-  002b  IsIntf       r16, r17
-  002c  JmpIfFalse   r16, -> 0032
-  002d  LoadGlobal   r17, g1
-  002e  AddRefObj    r8
-  002f  StoreGlobal  r8, g1
-  0030  ReleaseObj   r17
-  0031  Jmp          -> 0037
-  0032  LoadZero     r9
-  0033  LoadGlobal   r18, g1
-  0034  AddRefObj    r9
-  0035  StoreGlobal  r9, g1
-  0036  ReleaseObj   r18
-  0037  Move         r15, r16
-  0038  BoolToStr    r7, r15
-  0039  LoadConst    r10, k1
-  003a  ConcatStr    r7, r7, r10
-  003b  LoadGlobal   r17, g1
-  003c  Move         r18, r17
-  003d  LoadInt      r19, 64
-  003e  IsIntf       r18, r19
-  003f  Move         r16, r18
-  0040  BoolToStr    r11, r16
-  0041  ConcatStr    r7, r7, r11
-  0042  LoadConst    r12, k1
-  0043  ConcatStr    r7, r7, r12
-  0044  LoadInt      r18, 66
-  0045  LoadInt      r19, 64
-  0046  Move         r20, r18
-  0047  Move         r21, r19
-  0048  ClassSupports r17, r20
-  0049  BoolToStr    r13, r17
-  004a  ConcatStr    r7, r7, r13
-  004b  LoadConst    r14, k0
-  004c  ConcatStr    r7, r7, r14
-  004d  CallHost     r7, h0
+  002c  LoadGlobal   r16, g0
+  002d  AssignObj    r8, r16
+  002e  Move         r16, r8
+  002f  LoadInt      r17, 64
+  0030  IsIntf       r16, r17
+  0031  JmpIfFalse   r16, -> 0037
+  0032  LoadGlobal   r17, g1
+  0033  AddRefObj    r8
+  0034  StoreGlobal  r8, g1
+  0035  ReleaseObj   r17
+  0036  Jmp          -> 003c
+  0037  LoadZero     r9
+  0038  LoadGlobal   r18, g1
+  0039  AddRefObj    r9
+  003a  StoreGlobal  r9, g1
+  003b  ReleaseObj   r18
+  003c  Move         r15, r16
+  003d  BoolToStr    r7, r15
+  003e  LoadConst    r10, k1
+  003f  ConcatStr    r7, r7, r10
+  0040  LoadGlobal   r17, g1
+  0041  Move         r18, r17
+  0042  LoadInt      r19, 64
+  0043  IsIntf       r18, r19
+  0044  Move         r16, r18
+  0045  BoolToStr    r11, r16
+  0046  ConcatStr    r7, r7, r11
+  0047  LoadConst    r12, k1
+  0048  ConcatStr    r7, r7, r12
+  0049  LoadInt      r18, 66
+  004a  LoadInt      r19, 64
+  004b  Move         r20, r18
+  004c  Move         r21, r19
+  004d  ClassSupports r17, r20
+  004e  BoolToStr    r13, r17
+  004f  ConcatStr    r7, r7, r13
+  0050  LoadConst    r14, k0
+  0051  ConcatStr    r7, r7, r14
+  0052  CallHost     r7, h0
   .line 38
-  004e  RetVoid
+  0053  RetVoid
 .finally r0:obj, r1, r2, r3:obj, r4:obj, r5, r6:obj, r7, r8:obj, r9:obj, r10, r11, r12, r13, r14
 .func 2 DumpInterfaceChecks.TSquare.Area params=1 regs=2
   .local r0 Self

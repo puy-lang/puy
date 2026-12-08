@@ -117,7 +117,7 @@ impl Isolate {
         st.halt_exceptions = Vec::new();
         // An isolate the program started still gives its result to whoever waits for it
         if let Err(e) = self.place_child_result() {
-            return RunOutcome::Fatal(super::VmError { message: e.message });
+            return RunOutcome::Fatal(super::VmError::internal(e.message));
         }
         self.phase = Phase::Ended;
         self.finished = Some(st.clone());

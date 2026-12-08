@@ -1,0 +1,5 @@
+2026-12-04T05:06:08.750Z INFO  written now
+2026-12-04T05:06:07.250Z INFO  kept n=1
+{"schema":"puy.log/1","time":"2026-12-04T05:06:07.250Z","level":"info","logger":"","msg":"kept","task":0,"isolate":0,"n":1}
+2026-12-04T05:06:07.250Z WARN  db: kept too
+{"schema":"puy.log/1","time":"2026-12-04T05:06:07.250Z","level":"warn","logger":"db","msg":"kept too","task":0,"isolate":0}

@@ -70,8 +70,19 @@ impl Isolate {
     pub(super) fn op_lend(&mut self, ra: usize, rb: usize, c: usize) -> Result<(), RefError> {
         // A slot of a record or array in a register, a global variable or a cell
         let root = self.task.regs[rb];
-        if c == 1
-            && !is_handle(root)
+        if c == 1 && is_handle(root) {
+            if let Some((_, value)) = self.heap.lend_obj_fast(
+                root,
+                self.task.regs[ra + 1],
+                1,
+                None,
+                self.fast_loan(ra, root),
+            ) {
+                // `rA` is 0 (the compiler clears it), so nothing is let go
+                self.task.regs[ra] = value;
+                return Ok(());
+            }
+        } else if c == 1
             && let Some(container) = self.fast_ref_read(root)
         {
             let loan = Loan {
@@ -119,6 +130,26 @@ impl Isolate {
     /// ([`Heap::lend_place_fast`]). `false` with nothing changed otherwise.
     fn lend_place_fast(&mut self, ra: usize, rb: usize, c: usize, ty: u32) -> bool {
         let root = self.task.regs[rb];
+        if c == 1 && is_handle(root) {
+            // A flat place in an instance (a record field)
+            let Some(width) = self
+                .heap
+                .type_entry(ty)
+                .and_then(TypeEntry::flat_width)
+                .map(|w| w as usize)
+            else {
+                return false;
+            };
+            let step = self.task.regs[ra + 1];
+            let loan = self.fast_loan(ra, root);
+            return match self.heap.lend_obj_fast(root, step, width, Some(ty), loan) {
+                Some((index, _)) => {
+                    self.task.regs[ra] = make_ref(PLACE_REF, index as u64);
+                    true
+                }
+                None => false,
+            };
+        }
         if (c == 1 || c == 2)
             && !is_handle(root)
             && let Some(container) = self.fast_ref_read(root)
@@ -156,6 +187,26 @@ impl Isolate {
             }
         }
         false
+    }
+
+    /// The loan a fast path of `Lend` / `LendPlace` of a path of one step from `root` records into
+    /// `rA` (the heap fills in its container, lent slots and kind).
+    fn fast_loan(&self, ra: usize, root: Slot) -> Loan {
+        Loan {
+            value: ra,
+            root,
+            path: ra + 1,
+            len: 1,
+            depth: self.task.frames.len(),
+            loc: None,
+            width: 1,
+            place: None,
+            kind: bytecode::SLOT_PLAIN,
+            evacuated: false,
+            boxed: false,
+            containers: 0,
+            ncontainers: 0,
+        }
     }
 
     /// `Lend` (`place` is `None`) or `LendPlace` (`place` is the type of the flat place) by
@@ -430,7 +481,7 @@ impl Isolate {
     /// `raise`, returns the first `ERangeError` (or `EOutOfMemory`) of a location that could not
     /// be found again; otherwise (unwinding) those values are only let go.
     pub(super) fn give_back(&mut self, raise: bool) -> Result<Option<RtError>, BadRef> {
-        if !self.heap.lending_own() || self.give_back_fast() {
+        if !self.heap.lending_own() || self.give_back_fast()? {
             return Ok(None);
         }
         let mut loans = std::mem::take(&mut self.loan_buf);
@@ -489,25 +540,39 @@ impl Isolate {
     }
 
     /// `Unlend` when every loan of the current frame's call is one slot that `Lend` reached in
-    /// one step from a reference slot to a register, a global variable or a cell, and the path
-    /// would lead to the same slot again without a check or copy ([`Heap::give_back_ready`]):
-    /// the values go straight back. `false`, with nothing changed, otherwise.
-    fn give_back_fast(&mut self) -> bool {
+    /// one step from a reference slot to a register, a global variable or a cell, or from an
+    /// instance's handle, and the path would lead to the same slot again without a check or copy
+    /// ([`Heap::give_back_ready`], [`Heap::obj_back_ready`]): the values go straight back.
+    /// `false`, with nothing changed, otherwise.
+    fn give_back_fast(&mut self) -> Result<bool, BadRef> {
         let from = self.heap.loans_from(self.task.frames.len());
         let loans = &self.heap.loans()[from..];
         if loans.is_empty() {
-            return false;
+            return Ok(false);
         }
         for loan in loans {
             let Some((r, i)) = loan.loc else {
-                return false;
+                return Ok(false);
             };
+            if is_handle(loan.root) {
+                // A slot or a flat place of an instance, lent in one step from its handle
+                if loan.boxed
+                    || loan.evacuated
+                    || loan.len != 1
+                    || self.task.regs[loan.path] != i as Slot
+                    || !self
+                        .heap
+                        .obj_back_ready(loan.root, r, i, loan.place.is_none())
+                {
+                    return Ok(false);
+                }
+                continue;
+            }
             if loan.place.is_some() {
                 // A flat place lent from an element of a dynamic array that the path still
                 // leads to
                 if loan.boxed
                     || loan.evacuated
-                    || is_handle(loan.root)
                     || !(loan.len == 1 || loan.len == 2)
                     || self.fast_ref_read(loan.root) != Some(r)
                     || !self.heap.place_back_ready(
@@ -517,23 +582,25 @@ impl Isolate {
                         (loan.len == 2).then(|| self.task.regs[loan.path + 1]),
                     )
                 {
-                    return false;
+                    return Ok(false);
                 }
                 continue;
             }
             if loan.len != 1
-                || is_handle(loan.root)
                 || self.task.regs[loan.path] != i as Slot
                 || self.fast_ref_read(loan.root) != Some(r)
                 || !self.heap.give_back_ready(r, i)
             {
-                return false;
+                return Ok(false);
             }
         }
         let regs = &mut self.task.regs;
-        self.heap
-            .give_back_fast(from, |loan| std::mem::take(&mut regs[loan.value]));
-        true
+        self.heap.give_back_fast(
+            from,
+            |loan| std::mem::take(&mut regs[loan.value]),
+            is_handle,
+        )?;
+        Ok(true)
     }
 
     /// Writes a lent value back to the slot the path leads to again ([`Isolate::find_again`]),

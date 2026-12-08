@@ -1,0 +1,18 @@
+TRUE TRUE TRUE
+TRUE TRUE
+children: 1 0
+<root a="" n="17" ok="true" decimal="1.25" pos="INF" neg="-INF" nan="NaN" empty="" date="1899-12-31T00:00:00" time="1899-12-30T12:00:00" color="Blue" money="123.4567"><pair></pair><short/></root>
+TRUE 17
+TRUE FALSE -125
+18446744073709551615 -922337203685477.5808
+2026-11-01T12:04:05.123
+special: TRUE TRUE
+FALSE 0
+FALSE 0
+FALSE 0
+empty string: []
+value cannot be read as the requested XML type
+cannot set the value of an XML element with element children
+TRUE 13 1
+<pair></pair> 1 TRUE
+FALSE TRUE

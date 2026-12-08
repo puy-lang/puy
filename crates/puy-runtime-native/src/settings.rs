@@ -1,0 +1,993 @@
+//! The runtime settings (requirements §9.8): [`read_settings`] reads them all when the runtime
+//! starts, checks them (a value that cannot be used is the message of F0006) and makes the table
+//! of their names, effective values and sources that the isolates get
+//! (`IsolateConfig::settings`; `docs/design/logging.md` 7.2).
+
+use std::ffi::{OsStr, OsString};
+use std::sync::Arc;
+use std::time::Duration;
+
+use puy_core::log::{LOG_LEVELS_EXPECTED, LogConfig, LogFormat, LogLevels, LogTime};
+use puy_core::vm::StdoutBuffering;
+use puy_host::{RuntimeSettings, SettingSource};
+
+use crate::io_backend::{self, IO_BACKEND_VAR, IoBackendSetting};
+use crate::log::LogOutput;
+use crate::runtime_info::{
+    RUNTIME_INFO_FILE_VAR, RUNTIME_INFO_VAR, RuntimeInfoOutput, RuntimeInfoWhen,
+    runtime_info_when_from,
+};
+
+/// The environment variable of the buffering of standard output (`docs/spec/semantics.md` 6.1).
+pub const STDOUT_BUFFERING_VAR: &str = "PUY_STDOUT_BUFFERING";
+/// The environment variable that fixes the random seed (`docs/spec/equality.md` 7.1).
+pub const RANDOM_SEED_VAR: &str = "PUY_RANDOM_SEED";
+/// The environment variable of the grace period of the end of the program
+/// (`docs/design/process.md` 7.3).
+pub const SHUTDOWN_GRACE_VAR: &str = "PUY_SHUTDOWN_GRACE";
+
+/// The environment variables of the log (`docs/design/logging.md` 5.3).
+pub const LOG_LEVEL_VAR: &str = "PUY_LOG_LEVEL";
+pub const LOG_FORMAT_VAR: &str = "PUY_LOG_FORMAT";
+pub const LOG_OUTPUT_VAR: &str = "PUY_LOG_OUTPUT";
+pub const LOG_TIME_VAR: &str = "PUY_LOG_TIME";
+
+/// The grace period without [`SHUTDOWN_GRACE_VAR`].
+const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+
+/// The name of the setting of the environment variable `var` in the table: without `PUY_`, in
+/// lower case, with `-` for `_` (`PUY_IO_THREADS` is `io-threads`; the form of the keys of
+/// `[runtime]`).
+pub fn setting_name(var: &str) -> String {
+    var.strip_prefix("PUY_")
+        .unwrap_or(var)
+        .to_ascii_lowercase()
+        .replace('_', "-")
+}
+
+/// The value of `--stdout-buffering` or `PUY_STDOUT_BUFFERING`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BufferingSetting {
+    Auto,
+    Line,
+    Full,
+    None,
+}
+
+impl BufferingSetting {
+    /// `auto` / `line` / `full` / `none` (the same for the argument and the variable).
+    pub fn parse(v: &str) -> Option<BufferingSetting> {
+        Some(match v {
+            "auto" => BufferingSetting::Auto,
+            "line" => BufferingSetting::Line,
+            "full" => BufferingSetting::Full,
+            "none" => BufferingSetting::None,
+            _ => return None,
+        })
+    }
+}
+
+/// The name of a mode of buffering, as the setting takes it.
+fn buffering_name(mode: StdoutBuffering) -> &'static str {
+    match mode {
+        StdoutBuffering::Line => "line",
+        StdoutBuffering::Full => "full",
+        StdoutBuffering::None => "none",
+    }
+}
+
+/// The settings of the log the command gives (`--log-level`, `--log-format`, `--log-output`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogArgs {
+    pub level: Option<LogLevels>,
+    pub format: Option<LogFormat>,
+    /// `stderr`, `stdout` or the path of a file.
+    pub output: Option<String>,
+    /// `--format json`: the records are JSON unless `--log-format` or `PUY_LOG_FORMAT` says
+    /// otherwise.
+    pub json_by_default: bool,
+}
+
+/// Whether the command reads the runtime information's settings (`PUY_RUNTIME_INFO`,
+/// `PUY_RUNTIME_INFO_FILE`; `docs/spec/stdlib/Puy.Runtime/README.md` 5.6): only `puy run` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeInfoArg {
+    /// Not read: no rows in the table, and nothing is written.
+    Ignored,
+    /// Read, with the value of `--runtime-info` if given.
+    Read(Option<RuntimeInfoWhen>),
+}
+
+/// What the runtime is started for: the settings that come from the command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsFor {
+    /// A program (`puy run`, `puy serve`).
+    Program {
+        /// `--stdout-buffering`, if given.
+        stdout_buffering: Option<BufferingSetting>,
+        /// `auto` writes line by line even when standard output is not a terminal (`puy serve`).
+        line_by_default: bool,
+        log: LogArgs,
+        /// `puy run` reads the runtime information's settings; `puy serve` does not.
+        runtime_info: RuntimeInfoArg,
+    },
+    /// The tests of `puy test` (`docs/spec/test.md`): standard output is captured whole, and the
+    /// random seed is the run's (`--seed`, else from the random source), so
+    /// `PUY_STDOUT_BUFFERING` and `PUY_RANDOM_SEED` are not read. The records of the log go to
+    /// the standard error of each test, so `PUY_LOG_OUTPUT` is not read either.
+    Tests {
+        /// The seed of the run.
+        seed: i64,
+        /// It was given with `--seed`.
+        from_argument: bool,
+        /// The level and the form of the records (the output is not used).
+        log: LogArgs,
+    },
+}
+
+/// The runtime settings [`read_settings`] read.
+#[derive(Debug)]
+pub struct StartupSettings {
+    /// The table the isolates get.
+    pub table: Arc<RuntimeSettings>,
+    /// The buffering of standard output, `auto` resolved.
+    pub stdout_buffering: StdoutBuffering,
+    /// The random seed fixed (`PUY_RANDOM_SEED`, or the seed of the run of `puy test`).
+    pub random_seed: Option<u64>,
+    pub shutdown_grace: Duration,
+    /// `PUY_REAP_ORPHANS=1` asked for the reaping of orphans (`docs/design/process.md` 5.4).
+    pub reap_orphans: bool,
+    /// The level, the form and the time of the records of the log (`IsolateConfig::log`).
+    pub log: LogConfig,
+    /// Where and when the runtime information is written (`None`: it is not).
+    pub runtime_info: Option<RuntimeInfoOutput>,
+    /// Where the records go (`None`: standard error, as for `puy test`, whose isolates write to
+    /// their test's).
+    log_output: Option<LogOutput>,
+    #[cfg(not(target_family = "wasm"))]
+    io_threads: Option<usize>,
+    #[cfg(not(target_family = "wasm"))]
+    parallel_threads: Option<usize>,
+    io_backend: Option<IoBackendSetting>,
+    #[cfg(not(target_family = "wasm"))]
+    tls: Option<crate::tls::TlsSettings>,
+    /// The directory of `PUY_TZDATA` (`docs/design/apps.md` 4.3).
+    #[cfg(not(target_family = "wasm"))]
+    tzdata: Option<std::path::PathBuf>,
+}
+
+impl StartupSettings {
+    /// Makes the settings of the process (the pools, the I/O backend, the TLS host, the time
+    /// zone data) the ones read. The reaping of orphans is left to the caller, as starting it can fail (F0001).
+    pub fn install(&mut self) {
+        if let Some(output) = self.log_output.take() {
+            crate::log::set_log_output(output);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if let Some(n) = self.io_threads {
+                crate::pool::set_io_threads(n);
+            }
+            if let Some(n) = self.parallel_threads {
+                crate::set_parallel_threads(n);
+            }
+            if let Some(tls) = self.tls.take() {
+                tls.install();
+            }
+            if let Some(dir) = self.tzdata.take() {
+                crate::tzdata::install(dir);
+            }
+        }
+        if let Some(setting) = self.io_backend {
+            io_backend::set_io_backend(setting)
+                .expect("the backend was checked when the setting was read");
+        }
+    }
+}
+
+/// The table being made: each setting is set once, with the source of its value.
+struct Table(RuntimeSettings);
+
+impl Table {
+    /// The row of the environment variable `var`: from the environment when it was set
+    /// (`given`), else the default.
+    fn env(&mut self, var: &str, given: bool, value: impl Into<String>) {
+        let source = if given {
+            SettingSource::Environment
+        } else {
+            SettingSource::Default
+        };
+        self.0.set(&setting_name(var), value, source);
+    }
+}
+
+/// Reads the runtime settings through `var` (the environment variables), with those `run` gives
+/// (requirements §9.8: arguments over environment variables over the defaults), and makes their
+/// table. `stdout_is_terminal` resolves `auto`. A value that cannot be used is the message of
+/// F0006.
+pub fn read_settings(
+    var: impl Fn(&str) -> Option<OsString>,
+    run: &SettingsFor,
+    stdout_is_terminal: bool,
+) -> Result<StartupSettings, String> {
+    let mut table = Table(RuntimeSettings::new());
+    // The threads (`docs/spec/tasks.md` 3, `docs/spec/isolates.md` 17.6)
+    #[cfg(not(target_family = "wasm"))]
+    let (io_threads, parallel_threads) = {
+        let io = var(crate::pool::IO_THREADS_VAR);
+        let io_threads = crate::pool::io_threads_setting(io.as_deref())?;
+        table.env(
+            crate::pool::IO_THREADS_VAR,
+            io.is_some(),
+            io_threads
+                .unwrap_or_else(crate::pool::default_io_threads)
+                .to_string(),
+        );
+        let parallel = var(crate::PARALLEL_THREADS_VAR);
+        let parallel_threads = crate::parallel_threads_setting(parallel.as_deref())?;
+        table.env(
+            crate::PARALLEL_THREADS_VAR,
+            parallel.is_some(),
+            parallel_threads
+                .unwrap_or_else(crate::default_parallel_threads)
+                .to_string(),
+        );
+        (io_threads, parallel_threads)
+    };
+    // The I/O backend (`docs/spec/tasks.md` 3)
+    let backend = var(IO_BACKEND_VAR);
+    let io_backend = io_backend::io_backend_setting(backend.as_deref())?;
+    let selected = io_backend::selected_backend(io_backend.unwrap_or_default())?;
+    table.env(
+        IO_BACKEND_VAR,
+        backend.is_some(),
+        io_backend::backend_name(selected),
+    );
+    // TLS trust and blocklists (`docs/design/net.md` 12.5–12.7)
+    #[cfg(not(target_family = "wasm"))]
+    let tls = {
+        let tls = crate::tls::TlsSettings::from_env(&var)?;
+        table.env(
+            crate::tls::REQUIRE_OS_STORE_VAR,
+            var(crate::tls::REQUIRE_OS_STORE_VAR).is_some(),
+            if tls.requires_os_store() { "1" } else { "0" },
+        );
+        for name in [
+            crate::tls::BLOCKLIST_VAR,
+            crate::tls::TRUST_ADD_VAR,
+            crate::tls::TRUST_EXCLUDE_VAR,
+            crate::tls::TRUST_REPLACE_VAR,
+        ] {
+            let value = var(name);
+            table.env(
+                name,
+                value.is_some(),
+                value.map_or_else(String::new, |v| v.to_string_lossy().into_owned()),
+            );
+        }
+        Some(tls)
+    };
+    // The time zone data (`docs/design/apps.md` 4.3)
+    #[cfg(not(target_family = "wasm"))]
+    let tzdata = {
+        let value = var(crate::tzdata::TZDATA_VAR);
+        let tzdata = crate::tzdata::tzdata_setting(value.as_deref())?;
+        table.env(
+            crate::tzdata::TZDATA_VAR,
+            value.is_some(),
+            value.map_or_else(String::new, |v| v.to_string_lossy().into_owned()),
+        );
+        tzdata
+    };
+    // Orphans (`docs/design/process.md` 5.4)
+    let reap = var(crate::REAP_ORPHANS_VAR);
+    let reap_orphans = crate::reap_orphans_setting(reap.as_deref())? == Some(true);
+    table.env(
+        crate::REAP_ORPHANS_VAR,
+        reap.is_some(),
+        if reap_orphans { "1" } else { "0" },
+    );
+    // Standard output and the random seed: from the command for the tests
+    let (stdout_buffering, random_seed) = match *run {
+        SettingsFor::Program {
+            stdout_buffering,
+            line_by_default,
+            ..
+        } => {
+            let env = var(STDOUT_BUFFERING_VAR);
+            let (setting, source) = match (stdout_buffering, &env) {
+                (Some(b), _) => (b, SettingSource::Argument),
+                (None, Some(v)) => (stdout_buffering_from(v)?, SettingSource::Environment),
+                (None, None) => (BufferingSetting::Auto, SettingSource::Default),
+            };
+            let mode = match setting {
+                BufferingSetting::Auto if line_by_default || stdout_is_terminal => {
+                    StdoutBuffering::Line
+                }
+                BufferingSetting::Auto => StdoutBuffering::Full,
+                BufferingSetting::Line => StdoutBuffering::Line,
+                BufferingSetting::Full => StdoutBuffering::Full,
+                BufferingSetting::None => StdoutBuffering::None,
+            };
+            table.0.set(
+                &setting_name(STDOUT_BUFFERING_VAR),
+                buffering_name(mode),
+                source,
+            );
+            let seed = var(RANDOM_SEED_VAR);
+            let random_seed = random_seed_from(seed.as_deref())?;
+            table.env(
+                RANDOM_SEED_VAR,
+                seed.is_some(),
+                random_seed.map_or_else(String::new, |r| (r as i64).to_string()),
+            );
+            (mode, random_seed)
+        }
+        SettingsFor::Tests {
+            seed,
+            from_argument,
+            ..
+        } => {
+            let mode = StdoutBuffering::Full;
+            table.0.set(
+                &setting_name(STDOUT_BUFFERING_VAR),
+                buffering_name(mode),
+                SettingSource::Default,
+            );
+            let source = if from_argument {
+                SettingSource::Argument
+            } else {
+                SettingSource::Default
+            };
+            table
+                .0
+                .set(&setting_name(RANDOM_SEED_VAR), seed.to_string(), source);
+            (mode, Some(seed as u64))
+        }
+    };
+    // The end of the program (`docs/design/process.md` 7.3)
+    let grace = var(SHUTDOWN_GRACE_VAR);
+    let shutdown_grace = shutdown_grace_from(grace.as_deref())?.unwrap_or(DEFAULT_SHUTDOWN_GRACE);
+    table.env(
+        SHUTDOWN_GRACE_VAR,
+        grace.is_some(),
+        puy_host::grace_millis(shutdown_grace).to_string(),
+    );
+    // The log, last: it opens its file
+    let (log, log_output) = read_log_settings(&var, run, &mut table)?;
+    // The runtime information, after the log: it opens its file too
+    let runtime_info = match *run {
+        SettingsFor::Program {
+            runtime_info: RuntimeInfoArg::Read(argument),
+            ..
+        } => read_runtime_info_settings(&var, argument, &mut table)?,
+        _ => None,
+    };
+    Ok(StartupSettings {
+        table: Arc::new(table.0),
+        stdout_buffering,
+        random_seed,
+        shutdown_grace,
+        reap_orphans,
+        log,
+        runtime_info,
+        log_output,
+        #[cfg(not(target_family = "wasm"))]
+        io_threads,
+        #[cfg(not(target_family = "wasm"))]
+        parallel_threads,
+        io_backend,
+        #[cfg(not(target_family = "wasm"))]
+        tls,
+        #[cfg(not(target_family = "wasm"))]
+        tzdata,
+    })
+}
+
+/// The settings of the log (`docs/design/logging.md` 5.3): the arguments over the environment
+/// variables over the defaults (`info`, `text` or `json` after `--format json`, `stderr`, `utc`),
+/// with their rows in the table. The output is opened here (a file that cannot be opened is
+/// F0006); `None` for the tests, which do not read it.
+fn read_log_settings(
+    var: &impl Fn(&str) -> Option<OsString>,
+    run: &SettingsFor,
+    table: &mut Table,
+) -> Result<(LogConfig, Option<LogOutput>), String> {
+    let (args, program) = match run {
+        SettingsFor::Program { log, .. } => (log, true),
+        SettingsFor::Tests { log, .. } => (log, false),
+    };
+    let level_var = var(LOG_LEVEL_VAR);
+    let (levels, source) = match (&args.level, &level_var) {
+        (Some(l), _) => (l.clone(), SettingSource::Argument),
+        (None, Some(v)) => (
+            text_of(v)
+                .and_then(LogLevels::parse)
+                .ok_or_else(|| invalid(LOG_LEVEL_VAR, LOG_LEVELS_EXPECTED, v))?,
+            SettingSource::Environment,
+        ),
+        (None, None) => (LogLevels::default(), SettingSource::Default),
+    };
+    table
+        .0
+        .set(&setting_name(LOG_LEVEL_VAR), levels.to_string(), source);
+    let format_var = var(LOG_FORMAT_VAR);
+    let (format, source) = match (args.format, &format_var) {
+        (Some(f), _) => (f, SettingSource::Argument),
+        (None, Some(v)) => (
+            text_of(v)
+                .and_then(LogFormat::parse)
+                .ok_or_else(|| invalid(LOG_FORMAT_VAR, "expected `text` or `json`", v))?,
+            SettingSource::Environment,
+        ),
+        (None, None) if args.json_by_default => (LogFormat::Json, SettingSource::Argument),
+        (None, None) => (LogFormat::Text, SettingSource::Default),
+    };
+    table
+        .0
+        .set(&setting_name(LOG_FORMAT_VAR), format.name(), source);
+    let time_var = var(LOG_TIME_VAR);
+    let time = match &time_var {
+        Some(v) => text_of(v)
+            .and_then(LogTime::parse)
+            .ok_or_else(|| invalid(LOG_TIME_VAR, "expected `utc`, `local` or `none`", v))?,
+        None => LogTime::Utc,
+    };
+    table.env(LOG_TIME_VAR, time_var.is_some(), time.name());
+    let output = if program {
+        let output_var = var(LOG_OUTPUT_VAR);
+        let (value, name, source) = match (&args.output, &output_var) {
+            (Some(o), _) => (o.clone(), "--log-output", SettingSource::Argument),
+            (None, Some(v)) => (
+                v.to_string_lossy().into_owned(),
+                LOG_OUTPUT_VAR,
+                SettingSource::Environment,
+            ),
+            (None, None) => ("stderr".to_string(), LOG_OUTPUT_VAR, SettingSource::Default),
+        };
+        let output = LogOutput::open(&value)
+            .map_err(|e| format!("invalid runtime setting `{name}`: {e}"))?;
+        table.0.set(&setting_name(LOG_OUTPUT_VAR), value, source);
+        Some(output)
+    } else {
+        table.0.set(
+            &setting_name(LOG_OUTPUT_VAR),
+            "stderr",
+            SettingSource::Default,
+        );
+        None
+    };
+    let config = LogConfig {
+        levels,
+        format,
+        time,
+    };
+    Ok((config, output))
+}
+
+/// The settings of the runtime information (`docs/spec/stdlib/Puy.Runtime/README.md` 5.6): the
+/// argument over `PUY_RUNTIME_INFO`, and the file of `PUY_RUNTIME_INFO_FILE`, opened to overwrite
+/// only when the information is asked for (a file that cannot be opened is F0006).
+fn read_runtime_info_settings(
+    var: &impl Fn(&str) -> Option<OsString>,
+    argument: Option<RuntimeInfoWhen>,
+    table: &mut Table,
+) -> Result<Option<RuntimeInfoOutput>, String> {
+    let when_var = var(RUNTIME_INFO_VAR);
+    let (when, source) = match (argument, &when_var) {
+        (Some(w), _) => (Some(w), SettingSource::Argument),
+        (None, Some(v)) => (Some(runtime_info_when_from(v)?), SettingSource::Environment),
+        (None, None) => (None, SettingSource::Default),
+    };
+    table.0.set(
+        &setting_name(RUNTIME_INFO_VAR),
+        when.map_or("", RuntimeInfoWhen::name),
+        source,
+    );
+    let file = var(RUNTIME_INFO_FILE_VAR);
+    table.env(
+        RUNTIME_INFO_FILE_VAR,
+        file.is_some(),
+        file.as_deref()
+            .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+    );
+    let Some(when) = when else {
+        return Ok(None);
+    };
+    RuntimeInfoOutput::open(when, file.as_deref())
+        .map(Some)
+        .map_err(|e| format!("invalid runtime setting `{RUNTIME_INFO_FILE_VAR}`: {e}"))
+}
+
+/// The value of an environment variable as text (`None`: not valid Unicode).
+fn text_of(v: &OsStr) -> Option<&str> {
+    v.to_str()
+}
+
+/// The message of F0006 for the value `found` of `var`.
+fn invalid(var: &str, expected: &str, found: &OsStr) -> String {
+    format!(
+        "invalid runtime setting `{var}`: {expected}, found `{}`",
+        found.to_string_lossy()
+    )
+}
+
+/// The buffering from the value of `PUY_STDOUT_BUFFERING`.
+fn stdout_buffering_from(v: &OsStr) -> Result<BufferingSetting, String> {
+    v.to_str().and_then(BufferingSetting::parse).ok_or_else(|| {
+        format!(
+            "invalid runtime setting `{STDOUT_BUFFERING_VAR}`: expected `auto`, `line`, `full` or `none`, found `{}`",
+            v.to_string_lossy()
+        )
+    })
+}
+
+/// The grace period from the value of `PUY_SHUTDOWN_GRACE`: milliseconds from 0 (no waiting) to
+/// `High(Integer)`, as `TSignals.ShutdownGrace` takes; `None` without the variable.
+fn shutdown_grace_from(value: Option<&OsStr>) -> Result<Option<Duration>, String> {
+    let Some(v) = value else {
+        return Ok(None);
+    };
+    match v.to_str().and_then(|t| t.parse::<u32>().ok()) {
+        Some(ms) if i32::try_from(ms).is_ok() => Ok(Some(Duration::from_millis(u64::from(ms)))),
+        _ => Err(format!(
+            "invalid runtime setting `{SHUTDOWN_GRACE_VAR}`: expected milliseconds from 0 to {}, found `{}`",
+            i32::MAX,
+            v.to_string_lossy()
+        )),
+    }
+}
+
+/// The random seed from the value of `PUY_RANDOM_SEED` (`docs/spec/equality.md` 7.1,
+/// `docs/spec/isolates.md` 15.3): a decimal `Int64`, as its 64 bits; `None` without the variable
+/// (taken from the random source).
+fn random_seed_from(value: Option<&OsStr>) -> Result<Option<u64>, String> {
+    let Some(v) = value else {
+        return Ok(None);
+    };
+    match v.to_str().and_then(|t| t.parse::<i64>().ok()) {
+        Some(r) => Ok(Some(r as u64)),
+        None => Err(format!(
+            "invalid runtime setting `{RANDOM_SEED_VAR}`: expected an integer from {} to {}, found `{}`",
+            i64::MIN,
+            i64::MAX,
+            v.to_string_lossy()
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NO_LOG_ARGS: LogArgs = LogArgs {
+        level: None,
+        format: None,
+        output: None,
+        json_by_default: false,
+    };
+
+    const PROGRAM: SettingsFor = SettingsFor::Program {
+        stdout_buffering: None,
+        line_by_default: false,
+        log: NO_LOG_ARGS,
+        runtime_info: RuntimeInfoArg::Read(None),
+    };
+
+    /// Reads the settings from the environment variables `vars` only.
+    fn read(vars: &[(&str, &str)], run: &SettingsFor) -> Result<StartupSettings, String> {
+        read_settings(
+            |name| {
+                vars.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| OsString::from(v))
+            },
+            run,
+            false,
+        )
+    }
+
+    /// The row of `name` as `value (source)`.
+    fn row(settings: &StartupSettings, name: &str) -> String {
+        let row = settings.table.get(name).expect(name);
+        format!("{} ({})", row.value, row.source.name())
+    }
+
+    // The names of the settings are those of their variables in the form of the keys of
+    // `[runtime]`.
+    #[test]
+    fn setting_names_follow_the_variables() {
+        for (var, name) in [
+            ("PUY_STDOUT_BUFFERING", "stdout-buffering"),
+            ("PUY_TLS_REQUIRE_OS_STORE", "tls-require-os-store"),
+            ("PUY_IO_THREADS", "io-threads"),
+        ] {
+            assert_eq!(setting_name(var), name, "{var}");
+        }
+        // The runtime information names the row `TSignals.ShutdownGrace` changes the same way
+        assert_eq!(
+            setting_name(SHUTDOWN_GRACE_VAR),
+            puy_host::SHUTDOWN_GRACE_SETTING
+        );
+    }
+
+    // An argument wins over the environment variable, which wins over the default
+    // (requirements §9.8), and the row says where the value came from.
+    #[test]
+    fn arguments_win_over_the_environment_over_the_defaults() {
+        let argument = SettingsFor::Program {
+            stdout_buffering: Some(BufferingSetting::None),
+            line_by_default: false,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Read(None),
+        };
+        let env = [(STDOUT_BUFFERING_VAR, "line")];
+        for (idx, (vars, run, expected, mode)) in [
+            (
+                &env[..],
+                &argument,
+                "none (argument)",
+                StdoutBuffering::None,
+            ),
+            (
+                &env[..],
+                &PROGRAM,
+                "line (environment)",
+                StdoutBuffering::Line,
+            ),
+            (&[][..], &PROGRAM, "full (default)", StdoutBuffering::Full),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let settings = read(vars, run).unwrap();
+            assert_eq!(row(&settings, "stdout-buffering"), expected, "{idx}");
+            assert_eq!(settings.stdout_buffering, mode, "{idx}");
+        }
+    }
+
+    // The variable is not read when the argument is given, so a value of it that cannot be used
+    // does not stop the start; without the argument it does.
+    #[test]
+    fn an_argument_hides_an_unusable_variable() {
+        let argument = SettingsFor::Program {
+            stdout_buffering: Some(BufferingSetting::Full),
+            line_by_default: false,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Read(None),
+        };
+        let settings = read(&[(STDOUT_BUFFERING_VAR, "fast")], &argument).unwrap();
+        assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
+        let error = read(&[(STDOUT_BUFFERING_VAR, "fast")], &PROGRAM).unwrap_err();
+        assert_eq!(
+            error,
+            "invalid runtime setting `PUY_STDOUT_BUFFERING`: expected `auto`, `line`, `full` or `none`, found `fast`"
+        );
+    }
+
+    // `auto` is written as the mode it resolves to: line by line on a terminal and for
+    // `puy serve`, else in full.
+    #[test]
+    fn auto_is_written_as_the_resolved_mode() {
+        let serve = SettingsFor::Program {
+            stdout_buffering: Some(BufferingSetting::Auto),
+            line_by_default: true,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Read(None),
+        };
+        let settings = read(&[], &serve).unwrap();
+        assert_eq!(row(&settings, "stdout-buffering"), "line (argument)");
+        let terminal = read_settings(|_| None, &PROGRAM, true).unwrap();
+        assert_eq!(row(&terminal, "stdout-buffering"), "line (default)");
+    }
+
+    // Without variables every setting the runtime reads has its default in the table.
+    #[test]
+    fn defaults_fill_the_table() {
+        let settings = read(&[], &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "random-seed"), " (default)");
+        assert_eq!(row(&settings, "shutdown-grace"), "3000 (default)");
+        assert_eq!(row(&settings, "reap-orphans"), "0 (default)");
+        assert_eq!(settings.random_seed, None);
+        assert_eq!(settings.shutdown_grace, Duration::from_secs(3));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            assert_eq!(row(&settings, "tls-require-os-store"), "0 (default)");
+            assert_eq!(row(&settings, "tls-trust-add"), " (default)");
+            assert_eq!(row(&settings, "tzdata"), " (default)");
+            assert_eq!(settings.tzdata, None);
+            let threads = settings.table.get("io-threads").expect("io-threads");
+            assert_eq!(threads.source, SettingSource::Default);
+            assert!(threads.value.parse::<usize>().unwrap() >= 4);
+        }
+        assert!(
+            settings
+                .table
+                .iter()
+                .all(|r| r.source == SettingSource::Default)
+        );
+    }
+
+    // The values the variables give are written as the runtime uses them.
+    #[test]
+    fn variables_give_the_values() {
+        let settings = read(
+            &[
+                (RANDOM_SEED_VAR, "+42"),
+                (SHUTDOWN_GRACE_VAR, "250"),
+                (crate::REAP_ORPHANS_VAR, "0"),
+                (IO_BACKEND_VAR, "auto"),
+            ],
+            &PROGRAM,
+        )
+        .unwrap();
+        assert_eq!(row(&settings, "random-seed"), "42 (environment)");
+        assert_eq!(row(&settings, "shutdown-grace"), "250 (environment)");
+        assert_eq!(row(&settings, "reap-orphans"), "0 (environment)");
+        assert_eq!(
+            settings.table.get("io-backend").map(|r| r.source),
+            Some(SettingSource::Environment)
+        );
+        // `auto` is written as the backend chosen
+        #[cfg(target_os = "linux")]
+        assert_eq!(row(&settings, "io-backend"), "epoll (environment)");
+        assert_eq!(settings.random_seed, Some(42));
+        assert_eq!(settings.shutdown_grace, Duration::from_millis(250));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let settings = read(
+                &[
+                    (crate::pool::IO_THREADS_VAR, "3"),
+                    (crate::PARALLEL_THREADS_VAR, "2"),
+                    (crate::tls::REQUIRE_OS_STORE_VAR, "true"),
+                    (crate::tzdata::TZDATA_VAR, "."),
+                ],
+                &PROGRAM,
+            )
+            .unwrap();
+            assert_eq!(row(&settings, "io-threads"), "3 (environment)");
+            assert_eq!(row(&settings, "parallel-threads"), "2 (environment)");
+            assert_eq!(row(&settings, "tls-require-os-store"), "1 (environment)");
+            // The table has the value as given; the runtime uses it made absolute
+            assert_eq!(row(&settings, "tzdata"), ". (environment)");
+            assert!(settings.tzdata.as_deref().is_some_and(|p| p.is_absolute()));
+        }
+    }
+
+    // `puy test` does not read the buffering and the random seed: its own values are in the
+    // table, the seed from the argument when `--seed` gave it.
+    #[test]
+    fn tests_use_their_own_buffering_and_seed() {
+        let vars = [(STDOUT_BUFFERING_VAR, "fast"), (RANDOM_SEED_VAR, "x")];
+        for (idx, (from_argument, expected)) in [(true, "-5 (argument)"), (false, "-5 (default)")]
+            .into_iter()
+            .enumerate()
+        {
+            let run = SettingsFor::Tests {
+                seed: -5,
+                from_argument,
+                log: NO_LOG_ARGS,
+            };
+            let settings = read(&vars, &run).unwrap();
+            assert_eq!(row(&settings, "random-seed"), expected, "{idx}");
+            assert_eq!(
+                row(&settings, "stdout-buffering"),
+                "full (default)",
+                "{idx}"
+            );
+            assert_eq!(settings.random_seed, Some(-5i64 as u64), "{idx}");
+        }
+    }
+
+    // The settings of the log: the defaults, the variables, and the arguments over them;
+    // `--format json` makes the records JSON unless the variable says otherwise.
+    #[test]
+    fn log_settings_follow_arguments_and_variables() {
+        let settings = read(&[], &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "log-level"), "info (default)");
+        assert_eq!(row(&settings, "log-format"), "text (default)");
+        assert_eq!(row(&settings, "log-output"), "stderr (default)");
+        assert_eq!(row(&settings, "log-time"), "utc (default)");
+        assert_eq!(settings.log, LogConfig::default());
+        let vars = [
+            (LOG_LEVEL_VAR, "warn,server=debug"),
+            (LOG_FORMAT_VAR, "json"),
+            (LOG_OUTPUT_VAR, "stdout"),
+            (LOG_TIME_VAR, "none"),
+        ];
+        let settings = read(&vars, &PROGRAM).unwrap();
+        assert_eq!(
+            row(&settings, "log-level"),
+            "warn,server=debug (environment)"
+        );
+        assert_eq!(row(&settings, "log-format"), "json (environment)");
+        assert_eq!(row(&settings, "log-output"), "stdout (environment)");
+        assert_eq!(row(&settings, "log-time"), "none (environment)");
+        assert_eq!(settings.log.format, LogFormat::Json);
+        assert_eq!(settings.log.time, LogTime::None);
+        let arguments = SettingsFor::Program {
+            stdout_buffering: None,
+            line_by_default: false,
+            runtime_info: RuntimeInfoArg::Read(None),
+            log: LogArgs {
+                level: LogLevels::parse("error"),
+                format: Some(LogFormat::Text),
+                output: Some("stderr".to_string()),
+                json_by_default: true,
+            },
+        };
+        let settings = read(&vars, &arguments).unwrap();
+        assert_eq!(row(&settings, "log-level"), "error (argument)");
+        assert_eq!(row(&settings, "log-format"), "text (argument)");
+        assert_eq!(row(&settings, "log-output"), "stderr (argument)");
+        let json = SettingsFor::Program {
+            stdout_buffering: None,
+            line_by_default: false,
+            runtime_info: RuntimeInfoArg::Read(None),
+            log: LogArgs {
+                json_by_default: true,
+                ..LogArgs::default()
+            },
+        };
+        assert_eq!(
+            row(&read(&[], &json).unwrap(), "log-format"),
+            "json (argument)"
+        );
+        let text = [(LOG_FORMAT_VAR, "text")];
+        assert_eq!(
+            row(&read(&text, &json).unwrap(), "log-format"),
+            "text (environment)"
+        );
+    }
+
+    /// A `PUY_RUNTIME_INFO_FILE` that cannot be opened.
+    const MISSING_INFO_FILE: (&str, &str) = (RUNTIME_INFO_FILE_VAR, "/no/such/dir/info.jsonl");
+
+    // `puy run` has the rows of the runtime information: the argument over the variable, empty
+    // by default; the file is opened only when the information is asked for.
+    #[test]
+    fn runtime_info_rows_and_sources() {
+        let missing = MISSING_INFO_FILE;
+        let settings = read(&[missing], &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "runtime-info"), " (default)");
+        assert_eq!(
+            row(&settings, "runtime-info-file"),
+            "/no/such/dir/info.jsonl (environment)"
+        );
+        assert!(settings.runtime_info.is_none());
+        let env = [(RUNTIME_INFO_VAR, "startup")];
+        let settings = read(&env, &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "runtime-info"), "startup (environment)");
+        assert_eq!(row(&settings, "runtime-info-file"), " (default)");
+        assert!(settings.runtime_info.is_some());
+        let argument = SettingsFor::Program {
+            stdout_buffering: None,
+            line_by_default: false,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Read(Some(RuntimeInfoWhen::Both)),
+        };
+        let bogus = [(RUNTIME_INFO_VAR, "bogus")];
+        let settings = read(&bogus, &argument).unwrap();
+        assert_eq!(row(&settings, "runtime-info"), "both (argument)");
+    }
+
+    // An invalid `PUY_RUNTIME_INFO` and a `PUY_RUNTIME_INFO_FILE` that cannot be opened are the
+    // messages of F0006, naming the variable.
+    #[test]
+    fn runtime_info_invalid_settings() {
+        let missing = MISSING_INFO_FILE;
+        let bogus = [(RUNTIME_INFO_VAR, "bogus")];
+        assert_eq!(
+            read(&bogus, &PROGRAM).unwrap_err(),
+            "invalid runtime setting `PUY_RUNTIME_INFO`: expected `startup`, `exit` or `both`, found `bogus`"
+        );
+        let error = read(&[(RUNTIME_INFO_VAR, "exit"), missing], &PROGRAM).unwrap_err();
+        assert!(
+            error.starts_with(
+                "invalid runtime setting `PUY_RUNTIME_INFO_FILE`: cannot open `/no/such/dir/info.jsonl`: "
+            ),
+            "{error}"
+        );
+    }
+
+    // `puy serve` and `puy test` neither read nor list the settings of the runtime information,
+    // so an invalid value is not F0006 there.
+    #[test]
+    fn runtime_info_not_read_by_serve_or_test() {
+        let missing = MISSING_INFO_FILE;
+        let serve = SettingsFor::Program {
+            stdout_buffering: None,
+            line_by_default: true,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Ignored,
+        };
+        let tests = SettingsFor::Tests {
+            seed: 1,
+            from_argument: false,
+            log: NO_LOG_ARGS,
+        };
+        for (idx, run) in [serve, tests].iter().enumerate() {
+            let settings = read(&[(RUNTIME_INFO_VAR, "bogus"), missing], run).unwrap();
+            assert!(settings.table.get("runtime-info").is_none(), "{idx}");
+            assert!(settings.table.get("runtime-info-file").is_none(), "{idx}");
+            assert!(settings.runtime_info.is_none(), "{idx}");
+        }
+    }
+
+    // `puy test` reads the level, the form and the time, but not the output: the records go to
+    // each test's standard error, and a path in the variable is not opened.
+    #[test]
+    fn tests_do_not_read_the_log_output() {
+        let run = SettingsFor::Tests {
+            seed: 1,
+            from_argument: false,
+            log: NO_LOG_ARGS,
+        };
+        let vars = [
+            (LOG_LEVEL_VAR, "error"),
+            (LOG_OUTPUT_VAR, "/no/such/dir/log.txt"),
+        ];
+        let settings = read(&vars, &run).unwrap();
+        assert_eq!(row(&settings, "log-level"), "error (environment)");
+        assert_eq!(row(&settings, "log-output"), "stderr (default)");
+    }
+
+    // A value that cannot be read is the message of F0006, naming the variable.
+    #[test]
+    fn unusable_values_are_errors() {
+        for (idx, (var, value, message)) in [
+            (
+                RANDOM_SEED_VAR,
+                "9223372036854775808",
+                "invalid runtime setting `PUY_RANDOM_SEED`: expected an integer from -9223372036854775808 to 9223372036854775807, found `9223372036854775808`",
+            ),
+            (
+                RANDOM_SEED_VAR,
+                " 1",
+                "invalid runtime setting `PUY_RANDOM_SEED`: expected an integer from -9223372036854775808 to 9223372036854775807, found ` 1`",
+            ),
+            (
+                SHUTDOWN_GRACE_VAR,
+                "2147483648",
+                "invalid runtime setting `PUY_SHUTDOWN_GRACE`: expected milliseconds from 0 to 2147483647, found `2147483648`",
+            ),
+            (
+                crate::REAP_ORPHANS_VAR,
+                "yes",
+                "invalid runtime setting `PUY_REAP_ORPHANS`: expected `0` or `1`, found `yes`",
+            ),
+            (
+                LOG_LEVEL_VAR,
+                "loud",
+                "invalid runtime setting `PUY_LOG_LEVEL`: expected a level (`trace`, `debug`, `info`, `warn` or `error`) and `name=level` items, separated by `,`, found `loud`",
+            ),
+            (
+                LOG_FORMAT_VAR,
+                "logfmt",
+                "invalid runtime setting `PUY_LOG_FORMAT`: expected `text` or `json`, found `logfmt`",
+            ),
+            (
+                LOG_TIME_VAR,
+                "UTC",
+                "invalid runtime setting `PUY_LOG_TIME`: expected `utc`, `local` or `none`, found `UTC`",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(read(&[(var, value)], &PROGRAM).unwrap_err(), message, "{idx}");
+        }
+        // A file of the log that cannot be opened
+        let missing = std::env::temp_dir()
+            .join(format!("puy-no-such-dir-{}", std::process::id()))
+            .join("log.txt");
+        let missing = missing.to_str().unwrap();
+        let error = read(&[(LOG_OUTPUT_VAR, missing)], &PROGRAM).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "invalid runtime setting `PUY_LOG_OUTPUT`: cannot open `{missing}`: "
+            )),
+            "{error}"
+        );
+    }
+}

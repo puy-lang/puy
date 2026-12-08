@@ -35,7 +35,8 @@ pub struct Part {
     /// The path of its files without the section and the extension (`System.SysUtils/TEncoding`).
     pub name: &'static str,
     /// The names declared at the top level of its files, lowercase: a file that writes one of
-    /// them reads the part.
+    /// them reads the part. A part that declares a helper also lists the type the helper is for
+    /// and the distinct types declared from it (`TDateTime`, `TDate`, `TTime`).
     pub names: &'static [&'static str],
     /// The names of the other parts (of any unit) that its files write, lowercase: reading the
     /// part reads those too.
@@ -51,6 +52,21 @@ pub struct HelperMembers {
     pub part: u32,
     /// Its methods, properties and constants, in the order of their declarations.
     pub members: &'static [&'static str],
+}
+
+/// The parts of `System` a part of the standard library (or a unit's own file) uses: a
+/// member of a built-in helper or a name `System` declares that some of its code asks for. The
+/// compiler reads them with the part, so that the analysis need not run again to read them
+/// (`docs/spec/stdlib/System/README.md` 2). The compiler's analysis makes the table
+/// (`system-uses.txt`; a test of `puy-core` checks it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemUses {
+    /// The unit (`System.JSON`).
+    pub unit: &'static str,
+    /// The part (an index into the unit's `parts`), or [`NO_PART`] for the unit's own file.
+    pub part: u32,
+    /// The parts of `System` (indices into its `parts`).
+    pub system: &'static [u32],
 }
 
 /// A file of a unit.
@@ -119,6 +135,9 @@ pub struct Unavailable {
 
 include!(concat!(env!("OUT_DIR"), "/units.rs"));
 
+mod date_types;
+pub use date_types::DATE_TYPE_NAMES;
+
 /// Standard library units whose interface exports `key` (a lowercase name, ending in `<` for a
 /// reference with type arguments), in unit name order.
 pub fn units_exporting(key: &str) -> &'static [&'static str] {
@@ -174,6 +193,15 @@ pub fn system_type_part(name: &str) -> Option<u32> {
 /// [`SYSTEM_EXPORTS`]) reads.
 pub fn system_part(name: &str) -> Option<u32> {
     system_helper_part(name).or_else(|| system_export_part(name))
+}
+
+/// The parts of `System` the part `part` of `unit` ([`NO_PART`] for its own file) uses
+/// ([`SystemUses`]).
+pub fn system_parts_used(unit: &Unit, part: u32) -> &'static [u32] {
+    SYSTEM_USES
+        .iter()
+        .find(|u| u.part == part && u.unit == unit.name)
+        .map_or(&[], |u| u.system)
 }
 
 /// The unit of that name (compared ignoring ASCII case, as unit names are).

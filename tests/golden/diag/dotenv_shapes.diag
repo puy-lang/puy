@@ -1,0 +1,34 @@
+error[E0798]: .env cannot hold `TWithAddress`
+   --> dotenv_shapes.pas:25:18
+    |
+ 12 |     Address: TAddress;
+    |     ------- declared here
+...
+ 25 |   Env.Deserialize<TWithAddress>;
+    |                  ^^^^^^^^^^^^^^
+    |
+    = note: `Address` is a nested object
+
+error[E0798]: .env cannot hold `TWithMap`
+   --> dotenv_shapes.pas:26:18
+    |
+ 16 |     Values: TDictionary<string, string>;
+    |     ------ declared here
+...
+ 26 |   Env.Deserialize<TWithMap>;
+    |                  ^^^^^^^^^^
+    |
+    = note: `Values` is a map
+
+error[E0798]: .env cannot hold `TWithNullable`
+   --> dotenv_shapes.pas:27:18
+    |
+ 20 |     Count: Nullable<Integer>;
+    |     ----- declared here
+...
+ 27 |   Env.Deserialize<TWithNullable>;
+    |                  ^^^^^^^^^^^^^^^
+    |
+    = note: `Count` can be null
+
+error: aborting due to 3 errors

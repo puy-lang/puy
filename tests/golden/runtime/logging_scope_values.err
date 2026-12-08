@@ -1,0 +1,4 @@
+INFO  changed id=r-2 n=2 id=r-1 n=1 p="{\"X\":1,\"Y\":2}" f=r-1
+INFO  again id=r-1 n=1 p="{\"X\":1,\"Y\":2}" f=r-1
+INFO  in a task after the scope id=r-2 task=1
+INFO  bad keys !BADKEY=42 !BADKEY=k

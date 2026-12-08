@@ -1,0 +1,6 @@
+// Members of TJson in Delphi (REST.Json) that Puy.Json does not provide; using one is E3022
+// (docs/spec/stdlib/Puy.Json/README.md 7, which has the same table). One per line:
+// `<class>.<member>`, `:`, and what to use instead (the note of E3022 is `use … instead`).
+TJson.ObjectToJsonString: `SerializeObject`
+TJson.ObjectToJsonObject: `ToJSONValue<T>`
+TJson.JsonToObject: `DeserializeObject` or `Deserialize<T>`

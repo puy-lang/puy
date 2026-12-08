@@ -24,42 +24,43 @@
   0001  New          r0, ty5
   0002  ObjSetRef    r0, 0, r1
   0003  StoreGlobalRef r0, g0
+  0004  Release      r0
   .line 25
-  0004  LoadGlobal   r16, g0
-  0005  ObjGetRef    r3, r16, 2
-  0006  Release      r4
-  0007  EqStr        r15, r3, r4
-  0008  BoolToStr    r2, r15
-  0009  LoadConst    r5, k1
-  000a  ConcatStr    r2, r2, r5
-  000b  LoadGlobal   r17, g0
-  000c  ExcInfo      r7, r17, 0
-  000d  StrLen       r16, r7
-  000e  IntToStr     r6, r16
-  000f  ConcatStr    r2, r2, r6
-  0010  LoadConst    r8, k2
-  0011  ConcatStr    r2, r2, r8
-  0012  CallHost     r2, h0
-  0013  Release      r3
+  0005  LoadGlobal   r16, g0
+  0006  ObjGetRef    r3, r16, 2
+  0007  Release      r4
+  0008  EqStr        r15, r3, r4
+  0009  BoolToStr    r2, r15
+  000a  LoadConst    r5, k1
+  000b  ConcatStr    r2, r2, r5
+  000c  LoadGlobal   r17, g0
+  000d  ExcInfo      r7, r17, 0
+  000e  StrLen       r16, r7
+  000f  IntToStr     r6, r16
+  0010  ConcatStr    r2, r2, r6
+  0011  LoadConst    r8, k2
+  0012  ConcatStr    r2, r2, r8
+  0013  CallHost     r2, h0
+  0014  Release      r3
   .line 26
-  0014  LoadGlobalRef r9, g0
-  0015  Release      r10
-  0016  JmpIfNeInt   r9, r10, -> 0020
-  0017  LoadConst    r11, k3
-  0018  New          r12, ty7
-  0019  ObjSetRef    r12, 0, r11
-  001a  LoadConst    r13, k4
-  001b  Move         r15, r13
-  001c  Move         r16, r9
-  001d  LoadInt      r17, 1
-  001e  AssertValue  r12, r15
-  001f  Raise        r12
+  0015  LoadGlobalRef r9, g0
+  0016  Release      r10
+  0017  JmpIfNeInt   r9, r10, -> 0021
+  0018  LoadConst    r11, k3
+  0019  New          r12, ty7
+  001a  ObjSetRef    r12, 0, r11
+  001b  LoadConst    r13, k4
+  001c  Move         r15, r13
+  001d  Move         r16, r9
+  001e  LoadInt      r17, 1
+  001f  AssertValue  r12, r15
+  0020  Raise        r12
   .line 27
-  0020  LoadConst    r14, k5
-  0021  Move         r15, r14
-  0022  Call         r15, f1
+  0021  LoadConst    r14, k5
+  0022  Move         r15, r14
+  0023  Call         r15, f1
   .line 28
-  0023  RetVoid
+  0024  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14
 .func 1 DumpExceptions.Fail params=1 regs=9
   .local r0 Why
@@ -68,23 +69,23 @@
   0000  New          r1, ty65
   0001  ObjSetRef    r1, 0, r0
   .line 16
-  0002  ObjGetRef    r2, r1, 0
-  0003  LoadConst    r3, k6
-  0004  ConcatStr    r2, r2, r3
-  0005  ObjSetRef    r1, 0, r2
+  0002  LoadConst    r2, k6
+  0003  ObjGet       r8, r1, 0
+  0004  AppendStr    r8, r8, r2
+  0005  ObjSet       r1, 0, r8
   .line 17
-  0006  ClassName    r4, r1
-  0007  LoadConst    r5, k7
-  0008  ConcatStr    r4, r4, r5
-  0009  ObjGetRef    r6, r1, 0
-  000a  ConcatStr    r4, r4, r6
-  000b  LoadConst    r7, k2
-  000c  ConcatStr    r4, r4, r7
-  000d  CallHost     r4, h0
-  000e  Release      r6
+  0006  ClassName    r3, r1
+  0007  LoadConst    r4, k7
+  0008  ConcatStr    r3, r3, r4
+  0009  ObjGetRef    r5, r1, 0
+  000a  ConcatStr    r3, r3, r5
+  000b  LoadConst    r6, k2
+  000c  ConcatStr    r3, r3, r6
+  000d  CallHost     r3, h0
+  000e  Release      r5
   .line 18
-  000f  AssignRef    r8, r1
-  0010  Raise        r8
+  000f  AssignRef    r7, r1
+  0010  Raise        r7
   .line 19
   0011  RetVoid
-.finally r1, r2, r3, r4, r5, r6, r7, r8
+.finally r1, r2, r3, r4, r5, r6, r7

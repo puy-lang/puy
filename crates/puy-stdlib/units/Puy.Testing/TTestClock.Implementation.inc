@@ -44,3 +44,8 @@ class procedure TTestClock.SetNow(const At: TInstant);
 begin
   TcCheck(ClockControl(TcSetNow, At.ToUnixNanos), 'TTestClock.SetNow');
 end;
+
+class procedure TTestClock.SetLocalZone(const Name: string);
+begin
+  Puy.Testing.Native.SetLocalZone(Name);
+end;

@@ -1,0 +1,24 @@
+# The examples of GFM 0.29-gfm (cmark-gfm 0.29.0.gfm.13) that puy-markdown does not pass, one
+# number per line followed by `#` and the reason. The examples themselves are not copied here
+# (they are CC-BY-SA 4.0; docs/design/apps.md 3.7). An example listed here that passes fails
+# the test, so that the list stays exact.
+#
+# Task list items: the specification disables these two examples (it does not run them). Their
+# HTML writes the checkbox as `<input disabled="" type="checkbox">`; puy-markdown writes
+# `<input type="checkbox" disabled="" />` (and `checked=""` before `disabled=""`), the form of
+# the other void elements of the output (M5-227).
+279 # task list items: the form of the checkbox
+280 # task list items, nested: the form of the checkbox
+#
+# The CommonMark part: this version of the specification writes strong emphasis directly inside
+# strong emphasis as one `<strong>`. CommonMark 0.31.2, which puy-markdown follows, nests them
+# (its examples of the same inputs pass).
+398 # strong emphasis inside strong emphasis
+426 # strong emphasis inside strong emphasis
+434 # strong emphasis inside strong emphasis
+435 # strong emphasis inside strong emphasis
+436 # strong emphasis inside strong emphasis
+473 # strong emphasis inside strong emphasis
+474 # strong emphasis inside strong emphasis
+475 # strong emphasis inside strong emphasis
+477 # strong emphasis inside strong emphasis

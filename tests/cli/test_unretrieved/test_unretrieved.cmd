@@ -1,1 +1,1 @@
-test --seed 1 --show-output
+test --seed 1 --format text --show-output --junit report.xml

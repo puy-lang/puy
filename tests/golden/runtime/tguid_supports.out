@@ -1,0 +1,14 @@
+variable: TRUE
+typed constant: TRUE
+string constant: TRUE
+ancestor: TRUE
+other: FALSE
+empty: FALSE
+  woof
+  as IAnimal: dog
+not implemented: FALSE TRUE
+not a descendant: FALSE TRUE
+same GUID: FALSE TRUE FALSE
+class reference: TRUE FALSE
+nil: FALSE
+nil interface: FALSE TRUE

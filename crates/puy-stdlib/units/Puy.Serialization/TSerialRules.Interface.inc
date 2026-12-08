@@ -14,6 +14,22 @@ type
     // An ISO 8601 duration of days, hours, minutes and seconds (PT0S for 0).
     class function TimeSpanToString(const V: TTimeSpan): string; static;
     class function TryStringToTimeSpan(const S: string; out V: TTimeSpan): Boolean; static;
+    // 8-4-4-4-12 hexadecimal digits in lowercase, without braces; read with or without braces,
+    // in either case.
+    class function GuidToString(const V: TGUID): string; static;
+    class function TryStringToGuid(const S: string; out V: TGUID): Boolean; static;
+    // The exact Currency value of a decimal number: an optional '-', one or more digits, and
+    // optionally '.' with one to four digits. False and zero for any other form (an exponent,
+    // '+', spaces) and outside the range of Currency. Without AllowLeadingZeros the integer part
+    // takes no zero before other digits (the form of a JSON number: '0.5' but not '007.5').
+    // TryStrToCurr of System.SysUtils, with ccLeadingZeros when AllowLeadingZeros.
+    class function TryDecimalToCurrency(const S: string; AllowLeadingZeros: Boolean;
+      out V: Currency): Boolean; static;
     // Whether V equals Default(T) as KeyEquals compares them.
     class function IsDefault<T>(const V: T): Boolean; static;
+    // The type an ordinal type is made from, followed to its end: a subrange's base type, a
+    // distinct type's original (at most 16 steps). The type itself when it has none and when it
+    // is not an ordinal type (a set type included). The attributes of an enumerated type are
+    // read from this type.
+    class function OrdinalRoot(P: PTypeInfo): PTypeInfo; static;
   end;

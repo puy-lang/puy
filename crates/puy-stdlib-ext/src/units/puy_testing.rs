@@ -6,6 +6,9 @@
 //!   `ENotSupportedException`.
 //! - The position written in the snapshot is the call of `AssertSnapshot`: the frame of the
 //!   routine that called it (`CallCtx::frames`).
+//! - `TTestClock.SetLocalZone` puts a [`native::ZonedClock`] in front of the isolate's clock, so
+//!   that the offsets of the local time come from the bundled zone and the time from the clock
+//!   it wraps. A second call replaces the zone of that clock (`Clock::as_any_mut`).
 
 #[puy_ext::pascal_module(unit = "Puy.Testing.Native")]
 pub mod native {
@@ -41,6 +44,71 @@ pub mod native {
             .snapshot(named.then_some(name), actual, file, line)
             .map_err(|e| PasError::host(&e, e.message.clone()))?;
         Ok(failure.unwrap_or_default())
+    }
+
+    /// Makes the isolate's current time zone the zone `name` of the bundled data
+    /// (`TTestClock.SetLocalZone`): `EArgumentException` for a name the data lacks,
+    /// `ENotSupportedException` without a clock.
+    #[pascal_function]
+    pub fn set_local_zone(ctx: &mut CallCtx<'_>, name: &str) -> Result<(), PasError> {
+        let Some(zone) = crate::tz::Zone::named(name) else {
+            return Err(PasError::argument(format!(
+                "TTestClock.SetLocalZone: no time zone is named '{name}'"
+            )));
+        };
+        let host = ctx.host();
+        // A zone set before is replaced, not wrapped again
+        if let Some(zoned) = host
+            .clock
+            .as_mut()
+            .and_then(|c| c.as_any_mut())
+            .and_then(|c| c.downcast_mut::<ZonedClock>())
+        {
+            zoned.name = name.to_string();
+            zoned.zone = zone;
+            return Ok(());
+        }
+        let Some(inner) = host.clock.take() else {
+            let e = host.absent.clock.error("the clock");
+            return Err(PasError::host(&e, e.message.clone()));
+        };
+        host.clock = Some(Box::new(ZonedClock {
+            inner,
+            name: name.to_string(),
+            zone,
+        }));
+        Ok(())
+    }
+
+    /// A clock whose current time zone is a zone of the bundled data; its time is the time of
+    /// the clock it wraps.
+    pub struct ZonedClock {
+        inner: Box<dyn puy_ext::Clock>,
+        name: String,
+        zone: crate::tz::Zone,
+    }
+
+    impl puy_ext::Clock for ZonedClock {
+        fn wall_nanos(&mut self) -> Result<i64, HostError> {
+            self.inner.wall_nanos()
+        }
+
+        fn monotonic_nanos(&mut self) -> Result<u64, HostError> {
+            self.inner.monotonic_nanos()
+        }
+
+        fn local_offset(&mut self, utc_nanos: i64) -> Result<Option<i32>, HostError> {
+            let secs = utc_nanos.div_euclid(1_000_000_000);
+            Ok(Some(self.zone.local_type_at(secs).utc_offset))
+        }
+
+        fn local_zone(&mut self) -> Result<puy_ext::LocalZone, HostError> {
+            Ok(puy_ext::LocalZone::Name(self.name.clone()))
+        }
+
+        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            Some(self)
+        }
     }
 
     /// The name of a snapshot becomes part of a file name (`docs/spec/stdlib/Puy.Testing/README.md`

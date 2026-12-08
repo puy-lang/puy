@@ -3,23 +3,21 @@ type
   // options (DuplicateKeys, MaxDepth) are as the caller made them. A token read ahead (for
   // Peek, and for PeekObjectKey the rest of an object) is kept and returned in order.
   TJsonSerialReader = class(TSerialReader)
-  private type
+  protected type
     TToken = record
       Kind: TJsonToken;
       Text: string;
     end;
   private
     FReader: TJsonTextReader;
-    // The next token, when HasCurrent; the tokens after it read ahead are Pending[First..Last-1]
-    FCurrent: TToken;
+    // The tokens after the current one read ahead are Pending[First..Last-1]
     FHasCurrent: Boolean;
     FPending: TArray<TToken>;
     FFirst: Integer;
     FLast: Integer;
-    function ReadToken: TToken;
-    function Fetch: TToken;
+    procedure Fetch;
     function Ahead(N: Integer): TToken;
-    function Current: TToken;
+    function CurrentKind: TJsonToken;
     procedure Consume;
     procedure InvalidCall(const Reason: string);
     function Found: string;
@@ -27,6 +25,16 @@ type
     function OutOfRange(const Text, TypeName: string): Boolean;
     function Invalid(const Message: string): Boolean;
     function TryReadReal(out V: Double): Boolean;
+  protected
+    // The next token, when HasCurrent (kept as two fields, not a TToken, so that reading one
+    // copies no record)
+    FCurrentKind: TJsonToken;
+    FCurrentText: string;
+    // Reads the next token of the JSON text into CurrentKind and CurrentText
+    // (TJSONValueSerialReader reads those of a tree instead)
+    procedure ReadToken; virtual;
+    // A reader of the tokens ReadToken gives, without a TJsonTextReader
+    constructor CreateTokens(const Options: TSerialOptions);
   public
     constructor Create(const Reader: TJsonTextReader; const Options: TSerialOptions);
     function Peek: TSerialKind; override;

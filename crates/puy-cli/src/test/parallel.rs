@@ -88,7 +88,11 @@ impl Pool {
             .name(format!("puy-test-{id}"))
             .stack_size(runtime::ISOLATE_STACK)
             .spawn(move || pool.work(id, acknowledged, &events))
-            .map_err(|e| Fatal::Vm(format!("cannot start a test worker: {e}")))?;
+            .map_err(|e| {
+                Fatal::Vm(VmError::internal(format!(
+                    "cannot start a test worker: {e}"
+                )))
+            })?;
         Ok(Worker {
             thread,
             advance,
@@ -276,7 +280,7 @@ pub(super) fn run_tests(
                 let (_, id) = deadline.expect("only a timed receive can time out");
                 let events = worker_events
                     .upgrade()
-                    .ok_or_else(|| Fatal::Vm("test workers disconnected".into()))?;
+                    .ok_or_else(|| Fatal::Vm(VmError::internal("test workers disconnected")))?;
                 let worker = workers
                     .remove(&id)
                     .expect("the deadline belongs to a live worker");
@@ -293,7 +297,7 @@ pub(super) fn run_tests(
                 (position, report)
             }
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(Fatal::Vm("test workers disconnected".into()));
+                return Err(Fatal::Vm(VmError::internal("test workers disconnected")));
             }
         };
         remaining -= 1;
@@ -309,7 +313,7 @@ pub(super) fn run_tests(
             worker
                 .thread
                 .join()
-                .map_err(|_| Fatal::Vm("a test worker panicked".into()))?;
+                .map_err(|_| Fatal::Vm(VmError::internal("a test worker panicked")))?;
         }
     }
     Ok(RunEnd {

@@ -50,6 +50,7 @@ bb0:
   .line 55
   New          t0, CastObjectParamTemp.TTag
   StoreGlobalRef t0, g0
+  Release      t0
   .line 56
   LoadZero     t1
   New          t1, CastObjectParamTemp.TCircle

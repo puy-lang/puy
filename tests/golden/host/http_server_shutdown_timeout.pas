@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpServerShutdownTimeout;
 
 // A finite or zero grace cancels a blocked handler, while an unlimited grace waits for it.

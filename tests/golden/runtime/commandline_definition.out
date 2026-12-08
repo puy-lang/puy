@@ -1,0 +1,15 @@
+the short name '-h' of `TShortHelp.Host` is kept for --help
+the short name '-V' of `TShortVersion.Verbose` is kept for --version
+the name '--help' of `TLongHelp.Help` is kept for --help
+the short name '-p' is used by both `TSameShort.Port` and `TSameShort.Path`
+the name '--out' is used by both `TSameLong.Output` and `TSameLong.Out`
+`TListNotLast.Files` takes repeated values but is not the last positional argument
+`TFlagPositional.Force` takes no value and cannot be a positional argument
+`[Short]` of `TShortPositional.FileName` cannot be applied to a positional argument
+`[Count]` of `TCountNotInteger.Verbose` requires an integer type
+the `[ArgName]` of `TEmptyArgName.Name` is empty
+`TBytesMember.Data` has type `TArray<System.Byte>`, which cannot be a command line argument
+`TNestedArray.Grid` has type `TArray<array of System.Integer>`, which cannot be a command line argument
+two subcommands are named 'one': `TOneCmd` and `TOneCommand`
+`Integer` cannot be read from the command line: it is not a record or a class
+Help: the short name '-p' is used by both `TSameShort.Port` and `TSameShort.Path`

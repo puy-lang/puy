@@ -1,0 +1,38 @@
+local 42 TRUE 12.5 1
+hosts: 4
+[a]
+[]
+[b]
+[]
+colors: TRUE TRUE
+ 0 FALSE 0 0
+hosts: 0
+colors: FALSE FALSE
+custom naming: camel
+zero options: declared
+case-insensitive: case folded
+/APP_PORT: expected an integer but found 'x' (and 4 more errors)
+/APP_PORT: expected an integer but found 'x'
+/ENABLED: expected true or false but found 'yes'
+/RATIO: expected a number but found '007'
+/COLOR: 'Purple' is not a value of `TColor`
+/DATABASE_URL: missing required key "DATABASE_URL"
+/VALUES/1: expected an integer but found ''
+/VALUES/1: expected an integer but found ''
+/VALUES/0: a .env value cannot hold a nested array (and 1 more error)
+/VALUES/0: a .env value cannot hold a nested array
+/VALUES/1: a .env value cannot hold a nested array
+(root): expected an object but found a .env file
+(root): expected an object but found a .env file
+collections: a b d 2 hi default
+destroyed collections
+destroyed collections
+/FIXED: expected 2 elements but found 1
+/FIXED: expected 2 elements but found 1
+scalar bounds: -922337203685477.5808 18446744073709551615 -9223372036854775808 0.5
+loaded: 3 fresh
+before apply: []
+without overwrite: old [] fresh
+with overwrite: new [new]
+EFileNotFoundException
+EArgumentException: written []

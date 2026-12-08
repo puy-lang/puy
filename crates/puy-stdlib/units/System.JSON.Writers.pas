@@ -10,7 +10,7 @@ uses
 implementation
 
 uses
-  System.JSON.Internal;
+  System.JSON.Internal, System.JSON.Native;
 
 {$I System.JSON.Writers/TJsonTextWriter.Implementation.inc}
 

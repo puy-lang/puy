@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpClientPool;
 
 // The pool of THTTPClient: requests in a row share one connection; a request with

@@ -44,25 +44,26 @@
   000b  AddRefObj    r3
   000c  StoreGlobal  r3, g0
   000d  ReleaseObj   r8
+  000e  ReleaseObj   r3
   .line 29
-  000e  LoadGlobal   r8, g0
-  000f  AssignObj    r1, r8
+  000f  LoadGlobal   r8, g0
+  0010  AssignObj    r1, r8
   .line 30
-  0010  RefCount     r8, r0
-  0011  IntToStr     r4, r8
-  0012  LoadZero     r10
-  0013  EqInt        r9, r1, r10
-  0014  NotBool      r9, r9
-  0015  BoolToStr    r5, r9
-  0016  ConcatStr    r4, r4, r5
-  0017  LoadZero     r11
-  0018  EqInt        r10, r2, r11
-  0019  NotBool      r10, r10
-  001a  BoolToStr    r6, r10
-  001b  ConcatStr    r4, r4, r6
-  001c  LoadConst    r7, k0
-  001d  ConcatStr    r4, r4, r7
-  001e  CallHost     r4, h0
+  0011  RefCount     r8, r0
+  0012  IntToStr     r4, r8
+  0013  LoadZero     r10
+  0014  EqInt        r9, r1, r10
+  0015  NotBool      r9, r9
+  0016  BoolToStr    r5, r9
+  0017  ConcatStr    r4, r4, r5
+  0018  LoadZero     r11
+  0019  EqInt        r10, r2, r11
+  001a  NotBool      r10, r10
+  001b  BoolToStr    r6, r10
+  001c  ConcatStr    r4, r4, r6
+  001d  LoadConst    r7, k0
+  001e  ConcatStr    r4, r4, r7
+  001f  CallHost     r4, h0
   .line 31
-  001f  RetVoid
+  0020  RetVoid
 .finally r0, r1:obj, r2:obj, r3:obj, r4, r5, r6, r7

@@ -22,6 +22,7 @@ program DumpAttr
   .property Len: Integer read=#0 write=-
     .attr DumpAttr.NameAttribute f0
       const string "len"
+      const Integer 0
 .global g0 TPoint.Count: Integer
 .global g1 G: TPoint
   .attr DumpAttr.MarkAttribute builtin
@@ -42,6 +43,7 @@ program DumpAttr
   .var v0 P: TPoint const param
     .attr DumpAttr.NameAttribute f0
       const string "p"
+      const Integer 0
   .var v1 I: Integer local
     .attr DumpAttr.MarkAttribute builtin
   assign @49 R+

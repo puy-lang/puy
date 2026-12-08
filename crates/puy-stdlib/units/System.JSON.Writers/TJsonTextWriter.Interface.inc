@@ -2,19 +2,21 @@ type
   TJsonFormatting = (None, Indented);
 
   TJsonTextWriter = class(TRefObject)
-  private type
-    TFrame = record
-      IsObject: Boolean;
-      HasItems: Boolean;
-      HasName: Boolean;
-    end;
   private
     FTextWriter: TTextWriter;
     FStream: TStream;
     FBuffer: string;
+    // Writing to FBuffer only (no text writer or stream: ToString gives the text)
+    FDirect: Boolean;
+    // The keys last written, by slot, and their written forms (KeyText)
+    FKeys: TArray<string>;
+    FKeyForms: TArray<string>;
     FBytesWritten: Integer;
-    FFrames: TArray<TFrame>;
+    // The open objects and arrays, one byte each (whether an object, whether it has items), and
+    // whether the innermost object has a name written without its value
+    FFrames: TBytes;
     FDepth: Integer;
+    FHasName: Boolean;
     FRootWritten: Boolean;
     FFormatting: TJsonFormatting;
     FIndentation: Integer;
@@ -23,14 +25,13 @@ type
     procedure Init;
     procedure Drain;
     procedure Append(const Text: string);
-    procedure AppendRange(const Text: string; Index, Count: Integer);
-    procedure AppendQuoted(const Text: string);
+    procedure AppendChunks(const Text: string);
     procedure NewLine(Depth: Integer);
-    procedure BeforeValue;
-    procedure BeforeItem(HasItems: Boolean);
+    function BeforeValue: Boolean;
+    function KeyText(const Name: string; Comma: Boolean): string;
     procedure WriteScalar(const Text: string);
     procedure WriteReal(const Text: string);
-    procedure StartContainer(IsObject: Boolean; const Opening: string);
+    procedure StartContainer(IsObject: Boolean; const Opening, CommaOpening: string);
     procedure EndContainer(IsObject: Boolean; const Closing, MethodName: string);
   public
     constructor Create; overload;

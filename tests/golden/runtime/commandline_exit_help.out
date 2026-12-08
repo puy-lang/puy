@@ -1,0 +1,15 @@
+Serve files over HTTP.
+
+Usage: commandline_exit_help [OPTIONS] [ROOT]
+
+Arguments:
+  [ROOT]  Directory to serve. [default: .]
+
+Options:
+  -p, --port <PORT>          Port to listen on. [default: 8080]
+  -v, --verbose...           More output (repeatable).
+      --header <NAME=VALUE>  Extra header (repeatable).
+      --no-cache
+  -h, --help                 Print help.
+  -V, --version              Print version.
+finally

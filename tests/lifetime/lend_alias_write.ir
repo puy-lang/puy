@@ -36,6 +36,7 @@ bb0:
   .line 27
   Release      t0
   StoreGlobalRef t0, g0
+  Release      t0
   .line 28
   LoadConst    t1, "s"
   LoadGlobal   t2, g0
@@ -116,9 +117,8 @@ bb5:
   .reg t3: string temp
   .reg t4: string temp
   .reg t5: string temp
-  .reg t6: string temp
-  .reg t7: TRec temp
-  .reg t8: string temp
+  .reg t6: TRec temp
+  .reg t7: string temp
 bb0:
   .line 19
   LoadInt      t0, 1
@@ -130,21 +130,19 @@ bb0:
   LoadInt      t2, 5
   StoreRef     v0, t2
   .line 21
-  LoadRefRef   t3, v1
-  LoadConst    t4, "!"
-  LoadRef      t5, v1
-  AppendStr    t5, t3, t4
-  StoreRef     v1, t5
-  Release      t3
+  LoadConst    t3, "!"
+  LoadRef      t4, v1
+  AppendStr    t4, t4, t3
+  StoreRef     v1, t4
   .line 22
-  LoadConst    t6, "g"
-  LoadGlobal   t7, g0
-  Unique       t7, LendAliasWrite.TRec
-  StoreGlobal  t7, g0
-  FieldSetRef  t7, 2, t6
+  LoadConst    t5, "g"
+  LoadGlobal   t6, g0
+  Unique       t6, LendAliasWrite.TRec
+  StoreGlobal  t6, g0
+  FieldSetRef  t6, 2, t5
   .line 23
-  LoadConst    t8, "not reached\n"
-  CallHost     -, h0(t8)
+  LoadConst    t7, "not reached\n"
+  CallHost     -, h0(t7)
   .line 24
   RetVoid
-.finally t3, t4, t6, t8
+.finally t3, t5, t7

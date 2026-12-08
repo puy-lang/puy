@@ -66,6 +66,10 @@ pub(super) struct ExtState {
     /// An internal error inside a call (a bad reference; F0001): the call ends with it. Set
     /// from the argument accessors that only borrow the isolate.
     fatal: RefCell<Option<String>>,
+    /// The text of the fatal error an extension raised (`PasError::Fatal`), on its way to end
+    /// the run as it is rather than as an internal error (`Isolate::vm_error`, which takes it).
+    /// The paths that carry the text there must not change it.
+    pub(super) raised_fatal: Option<String>,
     /// The tasks started with `spawn_call` / `spawn_detached` that have not finished
     /// (`docs/spec/extensions.md` 5.7).
     spawned: HashMap<TaskId, Spawned, NumberHash>,
@@ -167,6 +171,7 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
         exit: None,
         halting: false,
         fatal: RefCell::new(None),
+        raised_fatal: None,
         spawned: HashMap::default(),
     })
 }
@@ -182,22 +187,29 @@ struct ExtCall<'a> {
 }
 
 impl ExtCall<'_> {
-    /// The register of argument `i` if it is of one of the kinds `kinds`.
+    /// The register of argument `i` if it is of one of the kinds `kinds`. Inlined, with the
+    /// failure out of line: it is on the path of every argument (`notes/benchmark-m5e/M5-267.md`).
+    #[inline]
     fn arg(&self, i: usize, kinds: &[u8], what: &str) -> Result<Slot, PasError> {
         match self.entry.params.get(i) {
             Some(k) if kinds.contains(k) => Ok(self.iso.task.regs[self.base + i]),
-            Some(_) => Err(PasError::new(
-                "EInvalidCast",
-                format!(
-                    "argument {i} of `{}` is not {what} (the declaration and the extension disagree)",
-                    self.entry.name
-                ),
-            )),
-            None => Err(PasError::new(
-                "EInvalidCast",
-                format!("`{}` has no argument {i}", self.entry.name),
-            )),
+            _ => Err(self.arg_mismatch(i, what)),
         }
+    }
+
+    /// The failure of [`ExtCall::arg`]: argument `i` is not of the kind `what`, or there is none.
+    #[cold]
+    #[inline(never)]
+    fn arg_mismatch(&self, i: usize, what: &str) -> PasError {
+        let message = if i < self.entry.params.len() {
+            format!(
+                "argument {i} of `{}` is not {what} (the declaration and the extension disagree)",
+                self.entry.name
+            )
+        } else {
+            format!("`{}` has no argument {i}", self.entry.name)
+        };
+        PasError::new("EInvalidCast", message)
     }
 
     /// An internal error: the call ends with it.
@@ -261,9 +273,9 @@ impl puy_ext::Vm for ExtCall<'_> {
             };
         }
         match self.iso.heap.get(v) {
-            Ok(s) => Ok(match s.ext_view() {
-                PasStr::Ascii(a) => Cow::Borrowed(a),
-                PasStr::Utf16(_) => Cow::Owned(s.text()),
+            Ok(s) => Ok(match s.ext_view().as_ascii() {
+                Some(a) => Cow::Borrowed(a),
+                None => Cow::Owned(s.text()),
             }),
             Err(e) => Err(self.fatal(e.message)),
         }
@@ -364,6 +376,16 @@ impl puy_ext::Vm for ExtCall<'_> {
         &mut self.iso.host
     }
 
+    fn object_ref_count(&self, handle: i64) -> u32 {
+        // A freed or invalid handle has no references to share (the extension holds a counted
+        // reference, so this does not happen)
+        self.iso.heap.obj_ref_count(handle).unwrap_or(0)
+    }
+
+    fn wall_clock(&mut self) -> Option<i64> {
+        self.iso.clock.now(&mut self.iso.host).ok()
+    }
+
     fn runtime_warning(&mut self, warning: puy_ext::ExtWarning) {
         if let puy_ext::ExtWarning::TlsVerificationDisabled { server_name } = warning {
             self.iso.warn_tls_verification_disabled(server_name);
@@ -435,6 +457,14 @@ impl puy_ext::Vm for ExtCall<'_> {
     fn set_shutdown_grace(&mut self, grace: std::time::Duration) {
         self.iso.set_shutdown_grace(grace);
     }
+
+    fn runtime_info(&mut self) -> puy_host::RuntimeInfo {
+        self.iso.runtime_info()
+    }
+
+    fn runtime_info_json(&mut self) -> String {
+        super::runtime_info_json(&self.iso.runtime_info())
+    }
 }
 
 /// A short text of a value an extension gave, for the message of a value that does not fit its
@@ -495,8 +525,17 @@ impl Isolate {
     /// arguments from register `ra` (absolute position). `pc` is the instruction, `next` the one
     /// after it; the frame goes on at `next` when the call is done (now, or when the task waited
     /// for it).
-    pub(super) fn call_ext(&mut self, index: usize, ra: u32, pc: u32, next: u32) -> Step {
-        let module = Arc::clone(&self.module);
+    /// `module` is the isolate's module (`self.module`), which the caller already holds: taking
+    /// another count of it here cost a share of each call (`notes/benchmark-m5e/M5-267.md`).
+    #[inline(never)]
+    pub(super) fn call_ext(
+        &mut self,
+        module: &Module,
+        index: usize,
+        ra: u32,
+        pc: u32,
+        next: u32,
+    ) -> Step {
         let entry = &module.exts[index];
         let (body, ..) = self.ext.fns[index];
         // While the function runs, the frame is at its return address, as a caller's frame is
@@ -519,7 +558,7 @@ impl Isolate {
             }
         });
         self.set_top_pc(pc);
-        let step = self.ext_returned(result, index, ra, next);
+        let step = self.ext_returned(module, result, index, ra, next);
         if self.ext.depth == 1 {
             // The call may have started a task. Restore the current scheduler hint at the
             // outermost callback level, where there is no enclosing inline extension call.
@@ -527,7 +566,9 @@ impl Isolate {
         }
         self.sched.call_wait = outer;
         // The references Rust let go of, the values it gave back included
-        if let Err(e) = self.drain_ext_queue() {
+        if !self.ext.queue.is_empty()
+            && let Err(e) = self.drain_ext_queue()
+        {
             return Step::Fatal(e.message);
         }
         step
@@ -543,6 +584,7 @@ impl Isolate {
     /// of a suspendable function).
     fn ext_returned(
         &mut self,
+        module: &Module,
         result: Result<Result<Value, puy_ext::ExtFuture>, PasError>,
         index: usize,
         ra: u32,
@@ -555,16 +597,15 @@ impl Isolate {
             // A callback ran `Halt`: it goes on from this call, whatever the function returned
             return Step::Halt(None);
         }
-        let unit = self.module.exts[index].unit;
         match result {
-            Err(e) => self.ext_failure(e, Some(unit)),
-            Ok(Ok(v)) => self.ext_done(v, index, ra, next),
+            Err(e) => self.ext_failure(e, Some(index)),
+            Ok(Ok(v)) => self.ext_done(module, v, index, ra, next),
             Ok(Err(mut fut)) => {
                 let waker = self.task.cold.waker.clone();
                 let mut cx = Context::from_waker(&waker);
                 match self.host_call(|_| fut.as_mut().poll(&mut cx)) {
-                    Poll::Ready(Ok(v)) => self.ext_done(v, index, ra, next),
-                    Poll::Ready(Err(e)) => self.ext_failure(e, Some(unit)),
+                    Poll::Ready(Ok(v)) => self.ext_done(module, v, index, ra, next),
+                    Poll::Ready(Err(e)) => self.ext_failure(e, Some(index)),
                     Poll::Pending if self.ext.depth > 0 => {
                         Step::Error(rt(exc::INVALID_OPERATION, WAIT_IN_CALLBACK))
                     }
@@ -572,7 +613,6 @@ impl Isolate {
                         let mut wait = std::mem::take(&mut self.sched.call_wait);
                         let (_, mode, watch) = self.ext.fns[index];
                         wait.unwatched = !watch;
-                        let module = Arc::clone(&self.module);
                         self.set_pending(
                             fut,
                             Deliver::Ext {
@@ -596,8 +636,8 @@ impl Isolate {
 
     /// An extension function `index` gave back `v`: it goes to register `ra` and the frame goes
     /// on at `next`.
-    fn ext_done(&mut self, v: Value, index: usize, ra: u32, next: u32) -> Step {
-        match self.deliver_ext(v, index, ra) {
+    fn ext_done(&mut self, module: &Module, v: Value, index: usize, ra: u32, next: u32) -> Step {
+        match self.deliver_ext(&module.exts[index], v, ra) {
             Ok(()) => {
                 self.set_top_pc(next);
                 Step::Continue
@@ -607,15 +647,24 @@ impl Isolate {
         }
     }
 
-    /// Writes the result `v` of the extension function `index` to register `ra`, as `Ret` writes
-    /// a result: the register's old value is the borrowed first argument, which is not let go
-    /// of (`docs/spec/extensions.md` 5.1).
-    pub(super) fn deliver_ext(&mut self, v: Value, index: usize, ra: u32) -> Result<(), ValueFail> {
-        let module = Arc::clone(&self.module);
-        let e = &module.exts[index];
+    /// Writes the result `v` of the extension function of the entry `e` to register `ra`, as
+    /// `Ret` writes a result: the register's old value is the borrowed first argument, which is
+    /// not let go of (`docs/spec/extensions.md` 5.1).
+    pub(super) fn deliver_ext(&mut self, e: &ExtEntry, v: Value, ra: u32) -> Result<(), ValueFail> {
         if e.ret == ext_kind::NONE {
             return Ok(());
         }
+        // An ordinal in its type's range, the most common result, without the general conversion
+        // (whose size made it a large share of a call; `notes/benchmark-m5e/M5-267.md`)
+        let v = match v {
+            Value::Int(i)
+                if e.ret == ext_kind::INT && (e.ret_range.0..=e.ret_range.1).contains(&i) =>
+            {
+                self.task.regs[ra as usize] = i;
+                return Ok(());
+            }
+            v => v,
+        };
         let slot = match e.ret_shape() {
             Some(shape) => self.ext_shape_slot(v, shape, &e.name)?,
             None => self.ext_value_slot(v, e.ret, e.ret_type, e.ret_range, &e.name)?,
@@ -666,7 +715,8 @@ impl Isolate {
             }
             (ext_kind::STRING, Value::PasString(s)) => {
                 let p = match s.into_parts() {
-                    Ok(ascii) => PStr::from_text(&ascii),
+                    // A `PasString` keeps its one-byte form only for text below U+0080
+                    Ok(ascii) => PStr::from_ascii_string(ascii),
                     Err(units) => PStr::from_units(&units),
                 }
                 .map_err(|_| oom())?;
@@ -818,14 +868,20 @@ impl Isolate {
         match (s.kind, v) {
             (ext_kind::RECORD, Value::Record(fields)) => {
                 Self::ext_field_count(&fields, s, name)?;
-                let b = match self.heap.alloc_default(s.ty) {
-                    Ok(Ok(b)) => b,
+                // The fields are written in the slots before they become a block, without
+                // looking up the block for each field (`notes/benchmark-m5e/M5-286.md`)
+                let mut slots = match self.heap.default_slots(s.ty) {
+                    Ok(Ok(slots)) => slots,
                     Ok(Err(_)) => return Err(oom()),
                     Err(e) => return Err(ValueFail::Fatal(e.message)),
                 };
-                let r = self.ext_fill_fields(b, 0, fields, s, name);
-                self.release_on_failure(b, r)?;
-                Ok(b)
+                let r = self.ext_fill_fields(&mut slots, fields, s, name);
+                self.release_on_failure(s.ty, &slots, r)?;
+                match self.heap.alloc_filled(s.ty, slots) {
+                    Ok(Ok(b)) => Ok(b),
+                    Ok(Err(_)) => Err(oom()),
+                    Err(e) => Err(ValueFail::Fatal(e.message)),
+                }
             }
             (ext_kind::ARRAY, Value::Nil) => Ok(0),
             (ext_kind::ARRAY, Value::Array(items)) => {
@@ -835,9 +891,43 @@ impl Isolate {
                 let b = self.heap.alloc_dyn(s.ty, items.len()).map_err(|_| oom())?;
                 let item = &s.items[0];
                 let w = item.width(&self.module.types);
+                let flat = item.flat_slots(&self.module.types).is_some();
+                let mut elem = [0; bytecode::MAX_FLAT_WIDTH as usize];
+                let elem = &mut elem[..w];
                 for (i, v) in items.into_iter().enumerate() {
-                    let r = self.ext_fill(b, i * w, v, item, name);
-                    self.release_on_failure(b, r)?;
+                    let r = if flat {
+                        // A record laid out flat: its fields are written in `elem` first
+                        elem.fill(0);
+                        let r = self.ext_fill(elem, v, item, name);
+                        self.release_on_failure(s.ty, elem, r).and_then(|()| {
+                            let slots = self
+                                .heap
+                                .any_slots_mut(b)
+                                .map_err(|e| ValueFail::Fatal(e.message))?;
+                            slots[i * w..(i + 1) * w].copy_from_slice(elem);
+                            Ok(())
+                        })
+                    } else {
+                        let slot = match Self::ext_scalar(item, &v) {
+                            Some(slot) => Ok(slot),
+                            None => self.ext_shape_slot(v, item, name),
+                        };
+                        slot.and_then(|slot| {
+                            // The block is new: the element is in it, and holds 0
+                            let p = self
+                                .heap
+                                .any_slot_mut(b, i)
+                                .map_err(|e| ValueFail::Fatal(e.message))?;
+                            *p = slot;
+                            Ok(())
+                        })
+                    };
+                    if r.is_err()
+                        && let Err(e) = self.heap.release(b)
+                    {
+                        return Err(ValueFail::Fatal(e.message));
+                    }
+                    r?;
                 }
                 Ok(b)
             }
@@ -855,11 +945,16 @@ impl Isolate {
         }
     }
 
-    /// `r`, the result of filling the new block `b`: on a failure, lets go of `b` with what was
-    /// written in it.
-    fn release_on_failure(&mut self, b: Slot, r: Result<(), ValueFail>) -> Result<(), ValueFail> {
+    /// `r`, the result of filling `slots`, the first slots of a value of type `ty` (of an
+    /// element, for an array type): on a failure, lets go of what was written in them.
+    fn release_on_failure(
+        &mut self,
+        ty: u32,
+        slots: &[Slot],
+        r: Result<(), ValueFail>,
+    ) -> Result<(), ValueFail> {
         if r.is_err()
-            && let Err(e) = self.heap.release(b)
+            && let Err(e) = self.heap.release_slots(ty, slots)
         {
             return Err(ValueFail::Fatal(e.message));
         }
@@ -878,61 +973,78 @@ impl Isolate {
         )))
     }
 
-    /// Writes the fields of a record of shape `s` from slot `at` of the new block `b`.
+    /// Writes the fields of a record of shape `s` in `out` (its slots, at their default value).
     fn ext_fill_fields(
         &mut self,
-        b: Slot,
-        at: usize,
+        out: &mut [Slot],
         fields: Vec<Value>,
         s: &ExtShape,
         name: &str,
     ) -> Result<(), ValueFail> {
-        let mut k = at;
+        let mut k = 0;
         for (f, item) in fields.into_iter().zip(&s.items) {
-            // A field with no value (the value of a `Nullable<T>` without one): the block is new,
-            // and holds the field's default value
-            if !matches!(f, Value::Nothing) {
-                self.ext_fill(b, k, f, item, name)?;
+            let w = item.width(&self.module.types);
+            let place = out.get_mut(k..k + w).ok_or_else(|| {
+                ValueFail::Fatal(format!(
+                    "the fields of the record extension function `{name}` gave do not fit its type"
+                ))
+            })?;
+            match f {
+                // A field with no value (the value of a `Nullable<T>` without one) keeps its
+                // default value
+                Value::Nothing => {}
+                f => match Self::ext_scalar(item, &f) {
+                    Some(slot) => place[0] = slot,
+                    None => self.ext_fill(place, f, item, name)?,
+                },
             }
-            k += item.width(&self.module.types);
+            k += w;
         }
         Ok(())
     }
 
-    /// Writes the value `v` of shape `s` at slot `at` of the new block `b`: the fields of a
-    /// record laid out flat, or one slot holding a value of its own.
+    /// The slot of `v` when it is an ordinal in the range of the shape `s` or a real of a
+    /// `Double` shape: the most common fields and elements, without the general conversion
+    /// ([`Isolate::ext_shape_slot`]).
+    #[inline(always)]
+    fn ext_scalar(s: &ExtShape, v: &Value) -> Option<Slot> {
+        match (s.kind, v) {
+            (ext_kind::INT, Value::Int(i)) if (s.range.0..=s.range.1).contains(i) => Some(*i),
+            (ext_kind::DOUBLE, Value::Float(f)) => Some(f64_slot(*f)),
+            _ => None,
+        }
+    }
+
+    /// Writes the value `v` of shape `s` in `out` (its slots, at their default value): the
+    /// fields of a record laid out flat, or one slot holding a value of its own.
     fn ext_fill(
         &mut self,
-        b: Slot,
-        at: usize,
+        out: &mut [Slot],
         v: Value,
         s: &ExtShape,
         name: &str,
     ) -> Result<(), ValueFail> {
-        if s.flat_slots(&self.module.types).is_some() {
-            let Value::Record(fields) = v else {
-                return Err(ValueFail::Fatal(format!(
-                    "extension function `{name}` gave {} for a record",
-                    value_text(&v)
-                )));
-            };
-            Self::ext_field_count(&fields, s, name)?;
-            return self.ext_fill_fields(b, at, fields, s, name);
-        }
-        let slot = self.ext_shape_slot(v, s, name)?;
-        // The block is new: the slot is in it, and holds 0
-        let p = self
-            .heap
-            .any_slot_mut(b, at)
-            .map_err(|e| ValueFail::Fatal(e.message))?;
-        *p = slot;
+        let slot = match (s.kind, v) {
+            (ext_kind::RECORD, v) if s.flat_slots(&self.module.types).is_some() => {
+                let Value::Record(fields) = v else {
+                    return Err(ValueFail::Fatal(format!(
+                        "extension function `{name}` gave {} for a record",
+                        value_text(&v)
+                    )));
+                };
+                Self::ext_field_count(&fields, s, name)?;
+                return self.ext_fill_fields(out, fields, s, name);
+            }
+            (_, v) => self.ext_shape_slot(v, s, name)?,
+        };
+        out[0] = slot;
         Ok(())
     }
 
-    /// The failure `e` of an extension function of the extension unit `unit` (`None`: a host
-    /// call) as the step that raises it (`docs/spec/extensions.md` 5.3).
-    pub(super) fn ext_failure(&mut self, e: PasError, unit: Option<u32>) -> Step {
-        match self.pas_error(e, unit) {
+    /// The failure `e` of the extension function `ext` (an index of the module's extension
+    /// section; `None`: a host call) as the step that raises it (`docs/spec/extensions.md` 5.3).
+    pub(super) fn ext_failure(&mut self, e: PasError, ext: Option<usize>) -> Step {
+        match self.pas_error(e, ext) {
             Ok(Ok(rt)) => Step::Error(rt),
             Ok(Err(x)) => Step::Throw(x),
             Err(None) => Step::Halt(None),
@@ -940,13 +1052,15 @@ impl Isolate {
         }
     }
 
-    /// The exception of a failure: a runtime error to raise (`Ok(Ok)`), an exception object to
-    /// raise again with its reference (`Ok(Err)`), `Halt` (`Err(None)`), or an internal error.
+    /// The exception of a failure of the extension function `ext` (`None`: a host call): a
+    /// runtime error to raise (`Ok(Ok)`), an exception object to raise again with its reference
+    /// (`Ok(Err)`), `Halt` (`Err(None)`), or a fatal error.
     pub(super) fn pas_error(
         &mut self,
         e: PasError,
-        unit: Option<u32>,
+        ext: Option<usize>,
     ) -> Result<Result<RtError, Slot>, Option<String>> {
+        let unit = ext.map(|i| self.module.exts[i].unit);
         match e {
             PasError::Raise {
                 class,
@@ -1000,6 +1114,19 @@ impl Isolate {
                 Ok(Err(x))
             }
             PasError::Halt => Err(None),
+            PasError::Fatal { message } => {
+                // The function's name after the message, as the unit declares it (5.3)
+                let text = match ext {
+                    Some(i) => {
+                        let f = &self.module.exts[i];
+                        let unit = &self.module.ext_units[f.unit as usize].name;
+                        format!("{message} (in `{unit}.{}`)", f.name)
+                    }
+                    None => message,
+                };
+                self.ext.raised_fatal = Some(text.clone());
+                Err(Some(text))
+            }
         }
     }
 

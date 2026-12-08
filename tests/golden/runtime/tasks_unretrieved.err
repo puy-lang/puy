@@ -1,15 +1,15 @@
-warning[W0030]: exception in task 1 was never retrieved: EConvertError: 'x' is not a valid integer
+WARN  puy.runtime: exception in task 1 was never retrieved: EConvertError: 'x' is not a valid integer code=W0030 name=unretrieved-task-exception task=1
   at TasksUnretrieved.Parse (tasks_unretrieved.pas:13)
   at TasksUnretrieved.Start.<anon1> (tasks_unretrieved.pas:18)
   task started at:
   at TasksUnretrieved.Start (tasks_unretrieved.pas:18)
   at TasksUnretrieved.<main> (tasks_unretrieved.pas:31)
-warning[W0030]: exception in task 5 was never retrieved: EInvalidOperation: discarded
+WARN  puy.runtime: exception in task 5 was never retrieved: EInvalidOperation: discarded code=W0030 name=unretrieved-task-exception task=5
   at TasksUnretrieved.Discard.<anon1> (tasks_unretrieved.pas:26)
   task started at:
   at TasksUnretrieved.Discard (tasks_unretrieved.pas:26)
   at TasksUnretrieved.<main> (tasks_unretrieved.pas:56)
-warning[W0030]: exception in task 7 was never retrieved: EInvalidOperation: left
+WARN  puy.runtime: exception in task 7 was never retrieved: EInvalidOperation: left code=W0030 name=unretrieved-task-exception task=7
   at TasksUnretrieved.<main>.<anon4> (tasks_unretrieved.pas:60)
   task started at:
   at TasksUnretrieved.<main> (tasks_unretrieved.pas:60)

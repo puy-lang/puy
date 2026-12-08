@@ -1,0 +1,57 @@
+AES-256-GCM
+  empty: cb04fb711f010000cb04fb7129cdabd975e8d48f2c864e9cf2fbf4b5
+  text with data: cb04fb711f010000cb04fb716d1f42dccbff1ccc0ab70c7d12eda140f8c5690a99
+  0: length 28, round trip TRUE, with data TRUE
+  1: length 29, round trip TRUE, with data TRUE
+  15: length 43, round trip TRUE, with data TRUE
+  16: length 44, round trip TRUE, with data TRUE
+  17: length 45, round trip TRUE, with data TRUE
+  100: length 128, round trip TRUE, with data TRUE
+  empty data is no data: 1
+  decrypted: attack at dawn
+  byte 0 changed: EAuthenticationError: the data could not be authenticated
+  byte 11 changed: EAuthenticationError: the data could not be authenticated
+  byte 12 changed: EAuthenticationError: the data could not be authenticated
+  byte 25 changed: EAuthenticationError: the data could not be authenticated
+  byte 41 changed: EAuthenticationError: the data could not be authenticated
+  other key: EAuthenticationError: the data could not be authenticated
+  other data: EAuthenticationError: the data could not be authenticated
+  no data: EAuthenticationError: the data could not be authenticated
+  truncated: EAuthenticationError: the data could not be authenticated
+  appended: EAuthenticationError: the data could not be authenticated
+  27 bytes: EAuthenticationError: the data could not be authenticated
+  empty: EAuthenticationError: the data could not be authenticated
+  generated key: 32
+ChaCha20-Poly1305
+  empty: cb04fb711f010000cb04fb71312fb20f504526e2e5be938f640db716
+  text with data: cb04fb711f010000cb04fb710eb48d79e7586958ec1110f6bdca18c0374048b30b
+  0: length 28, round trip TRUE, with data TRUE
+  1: length 29, round trip TRUE, with data TRUE
+  15: length 43, round trip TRUE, with data TRUE
+  16: length 44, round trip TRUE, with data TRUE
+  17: length 45, round trip TRUE, with data TRUE
+  100: length 128, round trip TRUE, with data TRUE
+  empty data is no data: 1
+  decrypted: attack at dawn
+  byte 0 changed: EAuthenticationError: the data could not be authenticated
+  byte 11 changed: EAuthenticationError: the data could not be authenticated
+  byte 12 changed: EAuthenticationError: the data could not be authenticated
+  byte 25 changed: EAuthenticationError: the data could not be authenticated
+  byte 41 changed: EAuthenticationError: the data could not be authenticated
+  other key: EAuthenticationError: the data could not be authenticated
+  other data: EAuthenticationError: the data could not be authenticated
+  no data: EAuthenticationError: the data could not be authenticated
+  truncated: EAuthenticationError: the data could not be authenticated
+  appended: EAuthenticationError: the data could not be authenticated
+  27 bytes: EAuthenticationError: the data could not be authenticated
+  empty: EAuthenticationError: the data could not be authenticated
+  generated key: 32
+other algorithm
+  ChaCha20-Poly1305 on AES-256-GCM: EAuthenticationError: the data could not be authenticated
+EAuthenticationError is an ECryptoError: TRUE
+keys
+  0: EArgumentException: Key must be 32 bytes, found 0
+  16: EArgumentException: Key must be 32 bytes, found 16
+  31: EArgumentException: Key must be 32 bytes, found 31
+  33: EArgumentException: Key must be 32 bytes, found 33
+  64: EArgumentException: Key must be 32 bytes, found 64

@@ -1,0 +1,8 @@
+Ed25519 signs: TRUE
+RSA PKCS#1 v1.5 signs: TRUE
+ECDSA verifies: TRUE
+PSS verifies: TRUE
+generate Ed25519: ENotSupportedException: the source of random numbers is not permitted by the host
+generate ECDSA: ENotSupportedException: the source of random numbers is not permitted by the host
+read an ECDSA private key: ENotSupportedException: the source of random numbers is not permitted by the host
+sign with PSS: ENotSupportedException: the source of random numbers is not permitted by the host

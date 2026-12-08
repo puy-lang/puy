@@ -4,11 +4,13 @@ ok    Tasks_test.ReadsTheFailure (Nms)
 
 ---- Tasks_test.LeavesAFailure ----
 stderr:
-warning[W0030]: exception in task 1 was never retrieved: EInvalidOperation: lost
-  at Tasks_test.LeavesAFailure.<anon1> (src/Tasks_test.pas:15)
+before the warning
+WARN  puy.runtime: exception in task 1 was never retrieved: EInvalidOperation: lost code=W0030 name=unretrieved-task-exception task=1
+  at Tasks_test.LeavesAFailure.<anon1> (src/Tasks_test.pas:16)
   task started at:
-  at Tasks_test.LeavesAFailure (src/Tasks_test.pas:15)
+  at Tasks_test.LeavesAFailure (src/Tasks_test.pas:16)
   at Tasks_test.<test:LeavesAFailure> (src/Tasks_test.pas:13)
+after the warning
 
 ---- Tasks_test.ReadsTheFailure ----
 

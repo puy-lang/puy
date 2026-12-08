@@ -1,0 +1,14 @@
+item captured
+destroy captured
+captured cleared
+destroy var param
+var param cleared
+var param returned
+destroy out param
+out param cleared
+out param returned
+destroy global
+global cleared
+destroy copy
+copy cleared
+end

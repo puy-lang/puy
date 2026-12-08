@@ -73,7 +73,7 @@
 .finally r1, r2, r3
 .func 6 Main.<main> params=0 regs=15
   .try 0004..0007 finally 0007..0009 r2
-  .try 0010..0013 finally 0013..0015 r6
+  .try 0011..0014 finally 0014..0016 r6
   .line 12
   0000  LoadConst    r1, k6
   0001  Move         r13, r1
@@ -87,30 +87,32 @@
   0009  EndFinally   r2, 0
   000a  MoveRef      r0, r11
   000b  StoreGlobalRef r0, g2
+  000c  Release      r0
   .line 13
-  000c  LoadConst    r5, k7
-  000d  Move         r13, r5
-  000e  LoadZero     r11
-  000f  New          r11, ty64
-  0010  Move         r12, r11
-  0011  CallMethod   r12, f4
-  0012  LoadZero     r6
-  0013  JmpIfNeIntI  r6, 1, -> 0015
-  0014  DestroyFailed r11
-  0015  EndFinally   r6, 0
-  0016  MoveRef      r4, r11
-  0017  StoreGlobalRef r4, g0
+  000d  LoadConst    r5, k7
+  000e  Move         r13, r5
+  000f  LoadZero     r11
+  0010  New          r11, ty64
+  0011  Move         r12, r11
+  0012  CallMethod   r12, f4
+  0013  LoadZero     r6
+  0014  JmpIfNeIntI  r6, 1, -> 0016
+  0015  DestroyFailed r11
+  0016  EndFinally   r6, 0
+  0017  MoveRef      r4, r11
+  0018  StoreGlobalRef r4, g0
+  0019  Release      r4
   .line 14
-  0018  LoadInt      r11, 1
-  0019  StoreGlobal  r11, g1
+  001a  LoadInt      r11, 1
+  001b  StoreGlobal  r11, g1
   .line 15
-  001a  LoadConst    r8, k8
-  001b  LoadGlobal   r11, g1
-  001c  IntToStr     r9, r11
-  001d  ConcatStr    r8, r8, r9
-  001e  LoadConst    r10, k5
-  001f  ConcatStr    r8, r8, r10
-  0020  CallHost     r8, h0
+  001c  LoadConst    r8, k8
+  001d  LoadGlobal   r11, g1
+  001e  IntToStr     r9, r11
+  001f  ConcatStr    r8, r8, r9
+  0020  LoadConst    r10, k5
+  0021  ConcatStr    r8, r8, r10
+  0022  CallHost     r8, h0
   .line 16
-  0021  RetVoid
+  0023  RetVoid
 .finally r0, r1, r3, r4, r5, r7, r8, r9, r10

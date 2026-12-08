@@ -1,0 +1,18 @@
+schema: 1
+version: TRUE
+build: TRUE
+target: TRUE
+settings: 0
+tls: FALSE "" 0 0 "" 0
+process: 1 TRUE
+isolate: 0 1 0 TRUE -1
+logging: info text ""
+settings: 1
+  shutdown-grace = 250 (4)
+settings: 0
+child: 1 2 1
+tasks: 2
+TRUE
+TRUE
+TRUE
+TRUE

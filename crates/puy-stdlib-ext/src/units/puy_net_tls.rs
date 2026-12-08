@@ -300,7 +300,7 @@ pub mod native {
     #[cfg(all(test, not(feature = "tls")))]
     #[test]
     fn reports_tls_unavailable_without_feature() {
-        // Wasm and Windows ARM64 bind the same routines, but cannot open a TLS session.
+        // Wasm binds the same routines, but cannot open a TLS session.
         let error = Session {}.outgoing().unwrap_err();
         assert!(matches!(error, PasError::Raise { class, message, .. }
             if class == "ENotSupportedException" && message == "TLS is not available on this platform"));

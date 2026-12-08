@@ -1,0 +1,67 @@
+error[E0797]: invalid serialization attribute: `[SerialSubtypes]` cannot be applied to a field
+   --> serial_codegen_attributes.pas:13:6
+    |
+ 13 |     [SerialSubtypes(TBase)] F: Integer;
+    |      ^^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[SerialAsOrdinal]` requires an enumeration or set type
+   --> serial_codegen_attributes.pas:14:6
+    |
+ 14 |     [SerialAsOrdinal] S: string;
+    |      ^^^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: the name must not be empty
+   --> serial_codegen_attributes.pas:16:6
+    |
+ 16 |     [SerialName('')] G: Integer;
+    |      ^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `TOther` is not a descendant of `TShape`
+   --> serial_codegen_attributes.pas:23:4
+    |
+ 23 |   [SerialSubtypes(TChild, TOther)]
+    |    ^^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `TTwiceChild` is listed twice
+   --> serial_codegen_attributes.pas:32:4
+    |
+ 32 |   [SerialSubtypes(TTwiceChild, TTwiceChild)]
+    |    ^^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: two subtypes of `TSameName` use the type name "TSameName"
+   --> serial_codegen_attributes.pas:43:3
+    |
+ 43 |   TSameName = class
+    |   ^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[SerialTypeKey]` requires `[SerialSubtypes]`
+   --> serial_codegen_attributes.pas:53:4
+    |
+ 53 |   [SerialTypeKey('k')]
+    |    ^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[Required]` cannot be applied to a read-only property
+   --> serial_codegen_attributes.pas:58:6
+    |
+ 58 |     [Required] property X: Integer read FX;
+    |      ^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[SerialSubtypes]` cannot be applied to a record type
+   --> serial_codegen_attributes.pas:61:4
+    |
+ 61 |   [SerialSubtypes(TChild)]
+    |    ^^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[DenyUnknownKeys]` cannot be applied to a field
+   --> serial_codegen_attributes.pas:63:6
+    |
+ 63 |     [DenyUnknownKeys] A: Integer;
+    |      ^^^^^^^^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[SerialIgnore]` cannot be applied to a routine
+   --> serial_codegen_attributes.pas:66:2
+    |
+ 66 | [SerialIgnore]
+    |  ^^^^^^^^^^^^
+
+error: aborting due to 11 errors

@@ -1,0 +1,9 @@
+F a
+F<T> b
+F<T1, T2> c
+3
+0
+[]
+P
+P<T>
+plain generic

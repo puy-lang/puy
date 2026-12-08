@@ -1,0 +1,7 @@
+app.db: ENotSupportedException: the file system is not permitted by the host (ekNoPermission)
+:memory:: in memory
+file::memory:: in memory
+file:x.db?mode=rwc&mode=memory: in memory
+file:x.db?MODE=MEMORY: ENotSupportedException: the file system is not permitted by the host (ekNoPermission)
+file:x.db?mode=memory&mode=rwc: ENotSupportedException: the file system is not permitted by the host (ekNoPermission)
+file:x.db#?mode=memory: ENotSupportedException: the file system is not permitted by the host (ekNoPermission)

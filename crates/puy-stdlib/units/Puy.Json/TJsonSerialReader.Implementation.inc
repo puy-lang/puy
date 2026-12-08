@@ -6,6 +6,11 @@ begin
   FReader := Reader;
 end;
 
+constructor TJsonSerialReader.CreateTokens(const Options: TSerialOptions);
+begin
+  inherited Create(Options);
+end;
+
 // The error that stops the reading for an error of the JSON text: sekSyntax (sekDepth for the
 // depth) at the place of the error; the message keeps the reason and the line and column, not
 // the path.
@@ -22,24 +27,28 @@ begin
   Result := TSerialError.Create(E.Path, Kind, Text);
 end;
 
-function TJsonSerialReader.ReadToken: TToken;
+procedure TJsonSerialReader.ReadToken;
 begin
-  Result := Default(TToken);
   try
     FReader.Read;
   except
     on E: EJSONParseException do
       Exception.RaiseOuterException(ESerializationError.Create(ErrorsAnd(JsonParseError(E))));
   end;
-  Result.Kind := FReader.TokenType;
-  Result.Text := FReader.Text;
+  FCurrentKind := FReader.TokenType;
+  FCurrentText := FReader.Text;
 end;
 
-function TJsonSerialReader.Fetch: TToken;
+// Reads the next token into FCurrentKind and FCurrentText.
+procedure TJsonSerialReader.Fetch;
 begin
   if FFirst = FLast then
-    Exit(ReadToken);
-  Result := FPending[FFirst];
+  begin
+    ReadToken;
+    Exit;
+  end;
+  FCurrentKind := FPending[FFirst].Kind;
+  FCurrentText := FPending[FFirst].Text;
   FPending[FFirst] := Default(TToken);
   Inc(FFirst);
   if FFirst = FLast then
@@ -52,25 +61,31 @@ end;
 // The N-th token after the current one (N >= 1).
 function TJsonSerialReader.Ahead(N: Integer): TToken;
 begin
-  Current;
+  var Kind := CurrentKind;
+  var Text := FCurrentText;
   while FLast - FFirst < N do
   begin
     if FLast = Length(FPending) then
       SetLength(FPending, FLast * 2 + 8);
-    FPending[FLast] := ReadToken;
+    ReadToken;
+    FPending[FLast].Kind := FCurrentKind;
+    FPending[FLast].Text := FCurrentText;
     Inc(FLast);
   end;
+  FCurrentKind := Kind;
+  FCurrentText := Text;
   Result := FPending[FFirst + N - 1];
 end;
 
-function TJsonSerialReader.Current: TToken;
+// The kind of the next token, read into FCurrent when it is not yet.
+function TJsonSerialReader.CurrentKind: TJsonToken;
 begin
   if not FHasCurrent then
   begin
-    FCurrent := Fetch;
+    Fetch;
     FHasCurrent := True;
   end;
-  Result := FCurrent;
+  Result := FCurrentKind;
 end;
 
 procedure TJsonSerialReader.Consume;
@@ -87,7 +102,7 @@ end;
 // The kind of the next value as the errors name it.
 function TJsonSerialReader.Found: string;
 begin
-  case Current.Kind of
+  case CurrentKind of
     TJsonToken.StartObject: Result := 'an object';
     TJsonToken.StartArray: Result := 'an array';
     TJsonToken.&String: Result := 'a string';
@@ -129,7 +144,7 @@ end;
 
 function TJsonSerialReader.Peek: TSerialKind;
 begin
-  case Current.Kind of
+  case CurrentKind of
     TJsonToken.StartObject: Result := TSerialKind.skObject;
     TJsonToken.StartArray: Result := TSerialKind.skArray;
     TJsonToken.&String: Result := TSerialKind.skString;
@@ -146,7 +161,7 @@ end;
 
 function TJsonSerialReader.BeginObject: Boolean;
 begin
-  if Current.Kind <> TJsonToken.StartObject then
+  if CurrentKind <> TJsonToken.StartObject then
     Exit(Mismatch('an object'));
   Consume;
   Entered(True);
@@ -158,10 +173,10 @@ begin
   Name := '';
   if not InObject then
     InvalidCall('a key is read only in an object');
-  case Current.Kind of
+  case CurrentKind of
     TJsonToken.PropertyName:
       begin
-        Name := FCurrent.Text;
+        Name := FCurrentText;
         Consume;
         Named(Name);
         Result := True;
@@ -182,7 +197,7 @@ end;
 
 function TJsonSerialReader.BeginArray: Boolean;
 begin
-  if Current.Kind <> TJsonToken.StartArray then
+  if CurrentKind <> TJsonToken.StartArray then
     Exit(Mismatch('an array'));
   Consume;
   Entered(False);
@@ -193,7 +208,7 @@ function TJsonSerialReader.NextElement: Boolean;
 begin
   if not InArray then
     InvalidCall('an element is read only in an array');
-  case Current.Kind of
+  case CurrentKind of
     TJsonToken.EndArray:
       begin
         Consume;
@@ -215,7 +230,7 @@ end;
 
 function TJsonSerialReader.TryReadNull: Boolean;
 begin
-  Result := Current.Kind = TJsonToken.Null;
+  Result := CurrentKind = TJsonToken.Null;
   if Result then
     Consume;
 end;
@@ -223,9 +238,9 @@ end;
 function TJsonSerialReader.ReadBoolean(out V: Boolean): Boolean;
 begin
   V := False;
-  if Current.Kind <> TJsonToken.Boolean then
+  if CurrentKind <> TJsonToken.Boolean then
     Exit(Mismatch('a boolean'));
-  V := FCurrent.Text = 'true';
+  V := FCurrentText = 'true';
   Consume;
   Result := True;
 end;
@@ -233,8 +248,17 @@ end;
 function TJsonSerialReader.ReadInt64(out V: Int64): Boolean;
 begin
   V := 0;
-  var Text := Current.Text;
-  case FCurrent.Kind of
+  CurrentKind;
+  var Text := FCurrentText;
+  // The text of an Integer token has the form of a JSON integer; one of at most 18 characters
+  // fits in Int64
+  if (FCurrentKind = TJsonToken.Integer) and (Length(Text) <= 18) then
+  begin
+    V := StrToInt64(Text);
+    Consume;
+    Exit(True);
+  end;
+  case FCurrentKind of
     TJsonToken.Integer: ;
     TJsonToken.Float:
       begin
@@ -268,8 +292,15 @@ end;
 function TJsonSerialReader.ReadUInt64(out V: UInt64): Boolean;
 begin
   V := 0;
-  var Text := Current.Text;
-  case FCurrent.Kind of
+  CurrentKind;
+  var Text := FCurrentText;
+  if (FCurrentKind = TJsonToken.Integer) and (Length(Text) <= 18) and (Text[1] <> '-') then
+  begin
+    V := UInt64(StrToInt64(Text));
+    Consume;
+    Exit(True);
+  end;
+  case FCurrentKind of
     TJsonToken.Integer: ;
     TJsonToken.Float:
       begin
@@ -299,8 +330,9 @@ end;
 function TJsonSerialReader.TryReadReal(out V: Double): Boolean;
 begin
   V := 0;
-  var Text := Current.Text;
-  case FCurrent.Kind of
+  CurrentKind;
+  var Text := FCurrentText;
+  case FCurrentKind of
     TJsonToken.Integer, TJsonToken.Float:
       begin
         V := StrToFloat(Text);
@@ -340,7 +372,7 @@ begin
     Exit(False);
   var S: Single := D;
   if IsInfinite(S) and not IsInfinite(D) then
-    Exit(OutOfRange(FCurrent.Text, 'Single'));
+    Exit(OutOfRange(FCurrentText, 'Single'));
   V := S;
   Consume;
   Result := True;
@@ -438,11 +470,11 @@ end;
 function TJsonSerialReader.ReadCurrency(out V: Currency): Boolean;
 begin
   V := 0;
-  if not (Current.Kind in [TJsonToken.Integer, TJsonToken.Float]) then
+  if not (CurrentKind in [TJsonToken.Integer, TJsonToken.Float]) then
     Exit(Mismatch('a number'));
-  if not JsonTryCurrency(FCurrent.Text, V) then
+  if not JsonTryCurrency(FCurrentText, V) then
   begin
-    AddError(TSerialErrorKind.sekOutOfRange, Path, ShownValue(FCurrent.Text) +
+    AddError(TSerialErrorKind.sekOutOfRange, Path, ShownValue(FCurrentText) +
       ' cannot be represented as `Currency`');
     Skip;
     Exit(False);
@@ -454,9 +486,9 @@ end;
 function TJsonSerialReader.ReadString(out V: string): Boolean;
 begin
   V := '';
-  if Current.Kind <> TJsonToken.&String then
+  if CurrentKind <> TJsonToken.&String then
     Exit(Mismatch('a string'));
-  V := FCurrent.Text;
+  V := FCurrentText;
   Consume;
   Result := True;
 end;
@@ -464,11 +496,11 @@ end;
 function TJsonSerialReader.ReadBytes(out V: TBytes): Boolean;
 begin
   V := nil;
-  if Current.Kind <> TJsonToken.&String then
+  if CurrentKind <> TJsonToken.&String then
     Exit(Mismatch('a string'));
   var Message := '';
   try
-    V := TNetEncoding.Base64.DecodeStringToBytes(FCurrent.Text);
+    V := TNetEncoding.Base64.DecodeStringToBytes(FCurrentText);
   except
     on E: EEncodingError do
       Message := 'invalid Base64: ' + E.Message;
@@ -485,12 +517,12 @@ end;
 function TJsonSerialReader.ReadDateTime(out V: TDateTime): Boolean;
 begin
   V := 0;
-  if Current.Kind <> TJsonToken.&String then
+  if CurrentKind <> TJsonToken.&String then
     Exit(Mismatch('a string'));
-  if not TSerialRules.TryStringToDateTime(FCurrent.Text, V) then
+  if not TSerialRules.TryStringToDateTime(FCurrentText, V) then
   begin
     V := 0;
-    Exit(Invalid('''' + ShownValue(FCurrent.Text) + ''' is not a valid date and time'));
+    Exit(Invalid('''' + ShownValue(FCurrentText) + ''' is not a valid date and time'));
   end;
   Consume;
   Result := True;
@@ -499,12 +531,12 @@ end;
 function TJsonSerialReader.ReadInstant(out V: TInstant): Boolean;
 begin
   V := Default(TInstant);
-  if Current.Kind <> TJsonToken.&String then
+  if CurrentKind <> TJsonToken.&String then
     Exit(Mismatch('a string'));
-  if not TInstant.TryParse(FCurrent.Text, V) then
+  if not TInstant.TryParse(FCurrentText, V) then
   begin
     V := Default(TInstant);
-    Exit(Invalid('''' + ShownValue(FCurrent.Text) + ''' is not a valid RFC 3339 date and time'));
+    Exit(Invalid('''' + ShownValue(FCurrentText) + ''' is not a valid RFC 3339 date and time'));
   end;
   Consume;
   Result := True;
@@ -513,9 +545,9 @@ end;
 function TJsonSerialReader.ReadNumberText(out Text: string): Boolean;
 begin
   Text := '';
-  if not (Current.Kind in [TJsonToken.Integer, TJsonToken.Float]) then
+  if not (CurrentKind in [TJsonToken.Integer, TJsonToken.Float]) then
     Exit(Mismatch('a number'));
-  Text := FCurrent.Text;
+  Text := FCurrentText;
   Consume;
   Result := True;
 end;
@@ -523,7 +555,7 @@ end;
 function TJsonSerialReader.PeekObjectKey(const Key: string; out Value: string): Boolean;
 begin
   Value := '';
-  if Current.Kind <> TJsonToken.StartObject then
+  if CurrentKind <> TJsonToken.StartObject then
     Exit(False);
   Result := False;
   var Depth := 1;
@@ -556,16 +588,19 @@ end;
 
 procedure TJsonSerialReader.Skip;
 begin
-  case Current.Kind of
+  case CurrentKind of
     TJsonToken.StartObject, TJsonToken.StartArray:
       begin
         Consume;
         var Depth := 1;
         while Depth > 0 do
-          case Fetch.Kind of
+        begin
+          Fetch;
+          case FCurrentKind of
             TJsonToken.StartObject, TJsonToken.StartArray: Inc(Depth);
             TJsonToken.EndObject, TJsonToken.EndArray: Dec(Depth);
           end;
+        end;
       end;
     TJsonToken.PropertyName, TJsonToken.EndObject, TJsonToken.EndArray, TJsonToken.None:
       InvalidCall('there is no value to skip here');
@@ -576,10 +611,14 @@ end;
 
 procedure TJsonSerialReader.Finish;
 begin
-  if (FHasCurrent and (FCurrent.Kind <> TJsonToken.None)) or (FFirst <> FLast) then
+  if (FHasCurrent and (FCurrentKind <> TJsonToken.None)) or (FFirst <> FLast) then
     InvalidCall('the value is not read to its end');
-  if not FHasCurrent and (Fetch.Kind <> TJsonToken.None) then
-    InvalidCall('the value is not read to its end');
+  if not FHasCurrent then
+  begin
+    Fetch;
+    if FCurrentKind <> TJsonToken.None then
+      InvalidCall('the value is not read to its end');
+  end;
   inherited Finish;
 end;
 

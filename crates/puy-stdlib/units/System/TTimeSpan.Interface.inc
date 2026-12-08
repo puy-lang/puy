@@ -43,6 +43,9 @@ type
     class function FromTicks(const Value: Int64): TTimeSpan; static;
     class function Parse(const S: string): TTimeSpan; static;
     class function TryParse(const S: string; out Value: TTimeSpan): Boolean; static;
+    // EndDateTime - StartDateTime as a span: the difference of the two values rounded to the
+    // millisecond (ERangeError outside the years 1 to 9999). TDateTime.Subtract is the same.
+    class function Between(const StartDateTime, EndDateTime: TDateTime): TTimeSpan; static;
 
     function Add(const TS: TTimeSpan): TTimeSpan;
     function Subtract(const TS: TTimeSpan): TTimeSpan;
@@ -54,6 +57,11 @@ type
 
     class operator Add(const A, B: TTimeSpan): TTimeSpan;
     class operator Subtract(const A, B: TTimeSpan): TTimeSpan;
+    // A TDateTime moved by a span rounded to the millisecond, as AddMilliseconds moves it
+    // (ERangeError outside the years 1 to 9999)
+    class operator Add(const A: TDateTime; const B: TTimeSpan): TDateTime;
+    class operator Add(const A: TTimeSpan; const B: TDateTime): TDateTime;
+    class operator Subtract(const A: TDateTime; const B: TTimeSpan): TDateTime;
     class operator Negative(const A: TTimeSpan): TTimeSpan;
     class operator Positive(const A: TTimeSpan): TTimeSpan;
     class operator Equal(const A, B: TTimeSpan): Boolean;

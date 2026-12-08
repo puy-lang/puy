@@ -1,0 +1,24 @@
+count: 10
+Name=[last]
+HASH=[a#b]
+HASH_START=[#x]
+COMMENT=[]
+EMPTY=[]
+export=[1]
+SINGLE=[a\\n\nb]
+DOUBLE=[a\n\r\t"\\$\nb]
+BARE=[a"b\rc\0]
+NAME=[upper]
+TRUE FALSE
+TRUE []
+FALSE [] []
+empty: 0 0
+1:2 expected a key at line 1, column 2
+1:8 expected a key at line 1, column 8
+1:5 expected '=' after the key at line 1, column 5
+1:4 expected '=' after the key at line 1, column 4
+2:3 unterminated quoted value at line 2, column 3
+2:4 unexpected character after a closing quote at line 2, column 4
+1:5 unknown escape sequence at line 1, column 5
+1:5 unknown escape sequence at line 1, column 5
+1:5 unknown escape sequence at line 1, column 5

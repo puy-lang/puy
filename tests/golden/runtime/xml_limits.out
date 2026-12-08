@@ -1,0 +1,20 @@
+defaults: accepted
+count: EXmlParseError: XML entity expansion count limit exceeded @1:53
+predefined and numeric: accepted
+size: EXmlParseError: XML entity expansion size limit exceeded @1:41
+exact size: accepted
+eight entities: accepted
+nine entities: EXmlParseError: XML entity nesting limit exceeded @1:189
+external identifier only: accepted
+external entity: EXmlParseError: external XML entity "external" is forbidden @1:67
+parameter entity: EXmlParseError: XML parameter entity references are forbidden @1:34
+depth: EXmlParseError: XML element nesting limit exceeded @1:1538
+attributes: EXmlParseError: XML attribute count limit exceeded @1:10
+name length: EXmlParseError: XML name length limit exceeded @1:4
+attribute twice: EXmlParseError: duplicate XML attribute "x" @1:11
+expanded attribute twice: EXmlParseError: duplicate XML attribute "q:x" @1:53
+undeclared prefix: EXmlParseError: undeclared XML namespace prefix "p" @1:7
+end tag: EXmlParseError: mismatched XML end tag "b", expected "a" @2:6
+character: EXmlParseError: invalid XML character @1:4
+encoding: EXmlParseError: unsupported XML encoding "ISO-8859-1" @1:42
+UTF-8: invalid UTF-8 byte sequence @1:4

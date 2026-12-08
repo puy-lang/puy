@@ -7,8 +7,8 @@ use super::tvalue::Elem;
 use super::*;
 use crate::bytecode::rtti::{
     PROP_READABLE, PROP_WRITABLE, RTTI_REF_COUNTED, RttiExt, RttiTarget, TABLE_FIELDS,
-    TABLE_METHODS, TABLE_PROPS, TARGET_FIELD, TARGET_FUNC, TARGET_VIRTUAL, TK_CLASS, TK_CLASSREF,
-    TK_INTERFACE, TK_RECORD,
+    TABLE_METHODS, TABLE_PROPS, TARGET_FIELD, TARGET_FUNC, TARGET_VIRTUAL, TK_ARRAY, TK_CLASS,
+    TK_CLASSREF, TK_DYNARRAY, TK_INTERFACE, TK_LSTRING, TK_RECORD, TK_SET, TK_USTRING,
 };
 
 /// The slot of a `TValue` holding a managed value (`FRef`; `docs/spec/rtti.md` 3.1).
@@ -402,6 +402,7 @@ const METHOD_STATIC: u8 = 1;
 /// The tables `RttiBridge` reads (`I142`).
 const BRIDGE_PROPS: i64 = TABLE_PROPS as i64;
 const BRIDGE_METHODS: i64 = TABLE_METHODS as i64;
+const BRIDGE_DEFAULTS: i64 = 3;
 
 impl Isolate {
     /// The method value `TRttiMethod.Invoke` calls the method `index` through, for the instance,
@@ -595,6 +596,12 @@ impl Isolate {
                 let p = s.props.get(i).ok_or_else(bad)?;
                 if which != 0 { p.write } else { p.read }.bridge
             }
+            // The default value function of the type information number `index`
+            // (`docs/spec/rtti.md` 7.6); 0 when the type has none
+            BRIDGE_DEFAULTS => match self.rtti_entry(index) {
+                Some(e) => e.default_func,
+                None => bytecode::NONE_INDEX,
+            },
             _ => return Err(bad()),
         };
         Ok(if bridge == bytecode::NONE_INDEX {
@@ -672,5 +679,318 @@ impl Isolate {
                 .type_entry(t)
                 .is_some_and(|e| e.name == TVALUE_NAME)
         })
+    }
+}
+
+/// The modes of `ValueMake` (`I146`; `docs/spec/bytecode.md` 2.24): the values made, then the
+/// questions answered.
+const MAKE_DEFAULT: i64 = 0;
+const MAKE_RETYPE: i64 = 1;
+const MAKE_ARRAY: i64 = 2;
+const MAKE_SET_INCLUDE: i64 = 3;
+const MAKE_NULLABLE: i64 = 4;
+const TEST_SET_HAS: i64 = 5;
+const TEST_WEAK_FIELD: i64 = 6;
+const TEST_DEFAULT: i64 = 7;
+const TEST_ABSTRACT: i64 = 8;
+const TEST_FLAGS: i64 = 9;
+
+impl Isolate {
+    /// `ValueMake` (`I146`): the values `System.Rtti` cannot make by itself, for the typed
+    /// conversion through RTTI (`docs/spec/rtti.md` 7.6, `docs/spec/stdlib/Puy.Serialization/
+    /// README.md` 9): `rB` the mode, `r(B+1)` a type information number, `r(B+2)` an integer,
+    /// `r(B+3)` a `TValue` block (read without counting). The modes making a value write it into
+    /// the unique empty `TValue` block in `rA`; the others put 0 or 1 into `rA`.
+    pub(super) fn value_make(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
+        let regs = &self.task.regs;
+        let (mode, info, arg, v) = (regs[rb], regs[rb + 1], regs[rb + 2], regs[rb + 3]);
+        let answer = match mode {
+            TEST_SET_HAS => Some(self.value_set_has(v, arg)?),
+            TEST_WEAK_FIELD => Some(self.rtti_weak_field(arg)?),
+            TEST_DEFAULT => Some(self.value_is_default(v)?),
+            TEST_FLAGS => Some(
+                self.make_entry(info)
+                    .is_ok_and(|e| i64::from(e.flags) & arg != 0),
+            ),
+            TEST_ABSTRACT => {
+                let index = self.make_type_index(info)?;
+                Some(
+                    self.heap
+                        .type_entry(index)
+                        .is_some_and(|t| t.flags & bytecode::CLASS_ABSTRACT != 0),
+                )
+            }
+            _ => None,
+        };
+        if let Some(b) = answer {
+            self.task.regs[ra] = Slot::from(b);
+            return Ok(());
+        }
+        let e = match mode {
+            MAKE_DEFAULT => {
+                if info != 0 && self.rtti_entry(info).is_none() {
+                    return Err(RefError::Fatal(format!("bad type information {info}")));
+                }
+                Elem {
+                    ty: info,
+                    bits: 0,
+                    r: 0,
+                }
+            }
+            MAKE_RETYPE => self.value_retype(v, info)?,
+            MAKE_ARRAY => self.value_new_array(info, arg)?,
+            MAKE_SET_INCLUDE => self.value_set_include(v, arg)?,
+            MAKE_NULLABLE => self.value_nullable(info, v)?,
+            m => return Err(RefError::Fatal(format!("bad `ValueMake` mode {m}"))),
+        };
+        // The block now owns the reference `e.r` holds
+        let block = self.task.regs[ra];
+        let written = (|| -> Result<(), RefError> {
+            self.heap.any_replace(block, 0, e.ty)?;
+            self.heap.any_replace(block, 1, e.bits)?;
+            self.heap.any_replace(block, VALUE_REF, e.r)?;
+            Ok(())
+        })();
+        if written.is_err() {
+            self.heap.release(e.r)?;
+        }
+        written
+    }
+
+    /// The type information number `n`'s entry, or `Fatal`.
+    fn make_entry(&self, n: i64) -> Result<&crate::bytecode::rtti::RttiTypeEntry, RefError> {
+        self.rtti_entry(n)
+            .ok_or_else(|| RefError::Fatal(format!("bad type information {n}")))
+    }
+
+    /// The type section index of the type information number `n` (`Fatal` without one: the
+    /// types `ValueMake` makes values of are put in the type section, `docs/spec/rtti.md` 7.6).
+    fn make_type_index(&self, n: i64) -> Result<u32, RefError> {
+        let index = self.make_entry(n)?.type_index;
+        if index == bytecode::NONE_INDEX {
+            return Err(RefError::Fatal(format!(
+                "the type `{}` is not in the type section",
+                self.rtti_full_name(n)
+            )));
+        }
+        Ok(index)
+    }
+
+    /// `MAKE_RETYPE`: the value of the `TValue` `v` as one of the type `info`, which must hold it
+    /// the same way (the same kind, the same floating point type, the same element type):
+    /// `TDateTime` from `Double`, a distinct type from its original (`EInvalidCast` otherwise).
+    fn value_retype(&mut self, v: Slot, info: i64) -> Result<Elem, RefError> {
+        let p = self.value_parts(v)?;
+        let to = self.make_entry(info)?;
+        let same = match (self.rtti_entry(p.ty), to) {
+            (Some(from), to) => {
+                from.kind == to.kind
+                    && match (&from.ext, &to.ext) {
+                        (RttiExt::Float(a), RttiExt::Float(b)) => a == b,
+                        (RttiExt::DynArray { elem: a }, RttiExt::DynArray { elem: b }) => a == b,
+                        (RttiExt::Ordinal { shape: a, .. }, RttiExt::Ordinal { shape: b, .. }) => {
+                            a == b
+                        }
+                        (RttiExt::None, RttiExt::None) => true,
+                        _ => false,
+                    }
+            }
+            (None, _) => false,
+        };
+        if !same {
+            let name = self.rtti_short_name(info);
+            return Err(self.value_cast_error(p.ty, &name));
+        }
+        self.heap.add_ref(p.r)?;
+        Ok(Elem {
+            ty: info,
+            bits: p.bits,
+            r: p.r,
+        })
+    }
+
+    /// `MAKE_ARRAY`: a new dynamic array of the type `info` with `n` default elements.
+    fn value_new_array(&mut self, info: i64, n: i64) -> Result<Elem, RefError> {
+        if !matches!(self.make_entry(info)?.ext, RttiExt::DynArray { .. }) {
+            return Err(RefError::Fatal(format!(
+                "`{}` is not a dynamic array",
+                self.rtti_full_name(info)
+            )));
+        }
+        let index = self.make_type_index(info)?;
+        let n = usize::try_from(n)
+            .map_err(|_| RefError::Rt(rt(exc::RANGE_ERROR, format!("invalid length {n}"))))?;
+        let r = self.heap.alloc_dyn(index, n)?;
+        Ok(Elem {
+            ty: info,
+            bits: 0,
+            r,
+        })
+    }
+
+    /// The base and number of bits of the set type of the `TValue` parts `p`.
+    fn value_set_shape(&self, p: &Parts) -> Result<u32, RefError> {
+        match self.rtti_entry(p.ty).map(|e| &e.ext) {
+            Some(RttiExt::Set { bits, .. }) => Ok(*bits),
+            _ => Err(self.value_cast_error(p.ty, "set")),
+        }
+    }
+
+    /// `TEST_SET_HAS`: whether the ordinal `ord` is an element of the set the `TValue` `v` holds.
+    fn value_set_has(&self, v: Slot, ord: i64) -> Result<bool, RefError> {
+        let p = self.value_parts(v)?;
+        let bits = self.value_set_shape(&p)?;
+        if bits <= 64 {
+            return Ok((0..64).contains(&ord) && (p.bits as u64) >> ord & 1 != 0);
+        }
+        Ok(set_word_bit(self.heap.set_slots(p.r)?, ord))
+    }
+
+    /// `MAKE_SET_INCLUDE`: the set the `TValue` `v` holds with the ordinal `ord` added (a big
+    /// set is copied first; the `TValue` given keeps its value).
+    fn value_set_include(&mut self, v: Slot, ord: i64) -> Result<Elem, RefError> {
+        let p = self.value_parts(v)?;
+        let bits = self.value_set_shape(&p)?;
+        if !(0..i64::from(bits)).contains(&ord) {
+            return Err(RefError::Rt(rt(
+                exc::RANGE_ERROR,
+                format!(
+                    "value {ord} is out of range for `{}`",
+                    self.rtti_short_name(p.ty)
+                ),
+            )));
+        }
+        if bits <= 64 {
+            return Ok(Elem {
+                ty: p.ty,
+                bits: p.bits | 1 << ord,
+                r: 0,
+            });
+        }
+        let index = self.make_type_index(p.ty)?;
+        let block = if p.r == 0 {
+            self.heap.alloc_default(index)??
+        } else {
+            // A copy: counted once more, so that `Unique` copies it whoever else holds it
+            self.heap.add_ref(p.r)?;
+            match self.heap.unique(p.r, index)? {
+                Ok(b) => b,
+                Err(OutOfMemory) => {
+                    self.heap.release(p.r)?;
+                    return Err(OutOfMemory.into());
+                }
+            }
+        };
+        let words = self.heap.set_slots_mut(block)?;
+        if let Some(w) = words.get_mut((ord / 64) as usize) {
+            *w |= 1 << (ord % 64);
+        }
+        Ok(Elem {
+            ty: p.ty,
+            bits: 0,
+            r: block,
+        })
+    }
+
+    /// `MAKE_NULLABLE`: a `Nullable<T>` of the record type `info` holding the value of the
+    /// `TValue` `v` (whose type is `T`): `FHasValue` (its first slot) true, `FValue` (from its
+    /// second slot) the value (`docs/spec/stdlib/System/Nullable.md`).
+    fn value_nullable(&mut self, info: i64, v: Slot) -> Result<Elem, RefError> {
+        let index = self.make_type_index(info)?;
+        let x = self.value_parts(v)?;
+        let block = self.heap.alloc_default(index)??;
+        let written = (|| -> Result<(), RefError> {
+            self.heap.any_replace(block, 0, 1)?;
+            if let Some(ty) = self.flat_elem_type(x.ty) {
+                return self.agg_store(block, 1, ty, x.r, None);
+            }
+            let kind = self.heap.slot_kind(index, 1);
+            let value = x.bits | x.r;
+            self.heap.add_ref_kind(value, kind)?;
+            let old = self.heap.any_replace(block, 1, value)?;
+            Ok(self.heap.release_kind(old, kind)?)
+        })();
+        if let Err(e) = written {
+            self.heap.release(block)?;
+            return Err(e);
+        }
+        Ok(Elem {
+            ty: info,
+            bits: 0,
+            r: block,
+        })
+    }
+
+    /// `TEST_WEAK_FIELD`: whether the field `index` of the field table is a `[weak]` field.
+    fn rtti_weak_field(&mut self, index: i64) -> Result<bool, RefError> {
+        let place = self.rtti_place(i64::from(TABLE_FIELDS), index, false)?;
+        let owner = self.make_type_index(place.owner)?;
+        let kind = self.heap.slot_kind(owner, place.pos);
+        Ok(place.width == 1 && self.is_weak_slot(kind, place.ty))
+    }
+
+    /// `TEST_DEFAULT`: whether the `TValue` `v` holds the default value of its type
+    /// (`docs/spec/stdlib/Puy.Serialization/README.md` 4.5, 9): a float equal to 0 (`-0.0`
+    /// too), any other value held in `FBits` 0; a string, dynamic array or big set without
+    /// elements; a record or static array whose slots are all 0 or blocks of this kind.
+    fn value_is_default(&self, v: Slot) -> Result<bool, RefError> {
+        let p = self.value_parts(v)?;
+        let Some(e) = self.rtti_entry(p.ty) else {
+            return Ok(true);
+        };
+        if let RttiExt::Float(ft) = e.ext {
+            return Ok(match ft {
+                crate::bytecode::rtti::FT_SINGLE => slot_f32(p.bits) == 0.0,
+                crate::bytecode::rtti::FT_CURR => p.bits == 0,
+                _ => slot_f64(p.bits) == 0.0,
+            });
+        }
+        if p.bits != 0 {
+            return Ok(false);
+        }
+        if !matches!(
+            e.kind,
+            TK_RECORD | TK_ARRAY | TK_DYNARRAY | TK_USTRING | TK_LSTRING | TK_SET
+        ) {
+            // An instance, an interface, a method reference: `nil`
+            return Ok(p.r == 0);
+        }
+        let mut work = vec![p.r];
+        while let Some(r) = work.pop() {
+            if r == 0 {
+                continue;
+            }
+            if let Some(n) = self.heap.str_len_fast(r) {
+                if n != 0 {
+                    return Ok(false);
+                }
+                continue;
+            }
+            let Ok((ty, slots)) = self.heap.any_slots(r) else {
+                // A dynamic array of bytes; any other block (a `UTF8String`, a method reference)
+                // is not the default value
+                match self.heap.len(r) {
+                    Ok(0) => continue,
+                    _ => return Ok(false),
+                }
+            };
+            let kind = self.heap.type_entry(ty).map(|t| t.kind);
+            if kind == Some(bytecode::TYPE_DYNARRAY) {
+                if !slots.is_empty() {
+                    return Ok(false);
+                }
+                continue;
+            }
+            for (i, s) in slots.iter().enumerate() {
+                if *s == 0 {
+                    continue;
+                }
+                if self.heap.slot_kind(ty, i) != bytecode::SLOT_REF {
+                    return Ok(false);
+                }
+                work.push(*s);
+            }
+        }
+        Ok(true)
     }
 }

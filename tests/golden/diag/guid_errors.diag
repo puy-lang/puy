@@ -1,0 +1,55 @@
+error[E0750]: invalid GUID `{6F9619FF-8B86-D011-B42D-00C04FC964F}`
+   --> guid_errors.pas:24:16
+    |
+ 24 |   Bad: TGUID = '{6F9619FF-8B86-D011-B42D-00C04FC964F}';
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0750]: interface `INoGuid` has no GUID
+   --> guid_errors.pas:35:8
+    |
+ 35 |   G := INoGuid;
+    |        ^^^^^^^
+    |
+    = note: write a GUID in the declaration: `interface ['{…}']`
+
+error[E0750]: invalid GUID `not a guid`
+   --> guid_errors.pas:36:8
+    |
+ 36 |   G := 'not a guid';
+    |        ^^^^^^^^^^^^
+
+error[E0702]: type mismatch: expected `TGUID`, found `string`
+   --> guid_errors.pas:37:8
+    |
+ 37 |   G := S;
+    |        ^
+    |
+    = note: use `StringToGUID` to convert a string that is not a constant
+
+error[E0702]: type mismatch: expected `Integer`, found `TGUID`
+   --> guid_errors.pas:38:8
+    |
+ 38 |   I := IFoo;
+    |        ^^^^
+
+error[E0702]: type mismatch: expected an interface, found `Integer` (argument 3, parameter `Intf`)
+   --> guid_errors.pas:39:23
+    |
+ 39 |   B := Supports(O, G, I);
+    |                       ^
+
+error[E0702]: type mismatch: expected `TGUID`, found `string` (argument 2, parameter `IID`)
+   --> guid_errors.pas:40:20
+    |
+ 40 |   B := Supports(O, S);
+    |                    ^
+    |
+    = note: use `StringToGUID` to convert a string that is not a constant
+
+error[E0750]: invalid GUID `6F9619FF-8B86-D011-B42D-00C04FC964FF`
+   --> guid_errors.pas:41:20
+    |
+ 41 |   B := Supports(O, '6F9619FF-8B86-D011-B42D-00C04FC964FF');
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 8 errors

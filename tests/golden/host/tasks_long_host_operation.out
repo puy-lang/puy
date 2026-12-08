@@ -1,9 +1,9 @@
 start
-warning[W0029]: host operation `TestExt.WaitPolls` has been running for 10 s: data/big.bin
+WARN  puy.runtime: host operation `TestExt.WaitPolls` has been running for 10 s: data/big.bin code=W0029 name=long-host-operation operation=TestExt.WaitPolls target=data/big.bin elapsed_ms=10000
   at TasksLongHostOperation.Load (tasks_long_host_operation.pas:14)
   at TasksLongHostOperation.<main> (tasks_long_host_operation.pas:19)
 got 42
-warning[W0029]: host operation `TestExt.WaitPolls` has been running for 10 s
+WARN  puy.runtime: host operation `TestExt.WaitPolls` has been running for 10 s code=W0029 name=long-host-operation operation=TestExt.WaitPolls target=null elapsed_ms=10000 task=1
   at TasksLongHostOperation.<main>.<anon1> (tasks_long_host_operation.pas:24)
 task got 42
 done

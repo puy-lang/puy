@@ -1,0 +1,40 @@
+TryParse '919108f7-52d1-4320-9bac-f847db4148a8': 919108f7-52d1-4320-9bac-f847db4148a8
+  Parse: 919108f7-52d1-4320-9bac-f847db4148a8
+TryParse '919108F7-52D1-4320-9BAC-F847DB4148A8': 919108f7-52d1-4320-9bac-f847db4148a8
+  Parse: 919108f7-52d1-4320-9bac-f847db4148a8
+TryParse '{919108f7-52D1-4320-9bac-F847DB4148A8}': 919108f7-52d1-4320-9bac-f847db4148a8
+  Parse: 919108f7-52d1-4320-9bac-f847db4148a8
+TryParse '': False, Nil=TRUE
+  Parse: EConvertError: '' is not a valid UUID
+TryParse 'urn:uuid:919108f7-52d1-4320-9bac-f847db4148a8': False, Nil=TRUE
+  Parse: EConvertError: 'urn:uuid:919108f7-52d1-4320-9bac-f847db4148a8' is not a valid UUID
+TryParse '919108f752d143209bacf847db4148a8': False, Nil=TRUE
+  Parse: EConvertError: '919108f752d143209bacf847db4148a8' is not a valid UUID
+TryParse ' 919108f7-52d1-4320-9bac-f847db4148a8': False, Nil=TRUE
+  Parse: EConvertError: ' 919108f7-52d1-4320-9bac-f847db4148a8' is not a valid UUID
+TryParse '919108f7-52d1-4320-9bac-f847db4148a8 ': False, Nil=TRUE
+  Parse: EConvertError: '919108f7-52d1-4320-9bac-f847db4148a8 ' is not a valid UUID
+TryParse '919108f7-52d1-4320-9bac_f847db4148a8': False, Nil=TRUE
+  Parse: EConvertError: '919108f7-52d1-4320-9bac_f847db4148a8' is not a valid UUID
+TryParse '919108f7-52d1-4320-9bac-f847db4148ag': False, Nil=TRUE
+  Parse: EConvertError: '919108f7-52d1-4320-9bac-f847db4148ag' is not a valid UUID
+TryParse '{919108f7-52d1-4320-9bac-f847db4148a8': False, Nil=TRUE
+  Parse: EConvertError: '{919108f7-52d1-4320-9bac-f847db4148a8' is not a valid UUID
+TryParse '(919108f7-52d1-4320-9bac-f847db4148a8)': False, Nil=TRUE
+  Parse: EConvertError: '(919108f7-52d1-4320-9bac-f847db4148a8)' is not a valid UUID
+v4: 919108f7-52d1-4320-9bac-f847db4148a8 version 4 TGUID {919108F7-52D1-4320-9BAC-F847DB4148A8}
+v7: 017f22e2-79b0-7cc3-98c4-dc0c0c07398f version 7 time 2022-02-22T19:22:22Z
+ToBytes: 017F22E279B07CC398C4DC0C0C07398F
+ToByteArray: E2227F01B079C37C98C4DC0C0C07398F
+FromBytes: 017f22e2-79b0-7cc3-98c4-dc0c0c07398f equal TRUE
+FromBytes 0: EArgumentException: a UUID takes 16 bytes, found 0
+FromBytes 15: EArgumentException: a UUID takes 16 bytes, found 15
+FromBytes 17: EArgumentException: a UUID takes 16 bytes, found 17
+Nil: 00000000-0000-0000-0000-000000000000 version 0 Empty TRUE
+Max: ffffffff-ffff-ffff-ffff-ffffffffffff version 15
+Max bytes: FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+Parse Max: TRUE
+Timestamp 919108f7-52d1-4320-9bac-f847db4148a8: EArgumentException: the UUID is of version 4, not 7
+Timestamp 00000000-0000-0000-0000-000000000000: EArgumentException: the UUID is of version 0, not 7
+Timestamp ffffffff-ffff-ffff-ffff-ffffffffffff: EArgumentException: the UUID is of version 15, not 7
+Timestamp past TInstant: ERangeError: TInstant value out of range (1677-09-21 to 2262-04-11)

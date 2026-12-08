@@ -1,0 +1,25 @@
+error[E0724]: a value of type `nil` cannot be converted to `Integer`
+   --> nil_typecast_diag.pas:15:11
+    |
+ 15 |   WriteLn(Integer(nil));
+    |           ^^^^^^^^^^^^
+
+error[E0724]: a value of type `nil` cannot be converted to `string`
+   --> nil_typecast_diag.pas:16:11
+    |
+ 16 |   WriteLn(string(nil));
+    |           ^^^^^^^^^^^
+
+error[E0724]: a value of type `nil` cannot be converted to `TRec`
+   --> nil_typecast_diag.pas:17:8
+    |
+ 17 |   R := TRec(nil);
+    |        ^^^^^^^^^
+
+error[E0724]: a value of type `nil` cannot be converted to `TColor`
+   --> nil_typecast_diag.pas:18:15
+    |
+ 18 |   WriteLn(Ord(TColor(nil)));
+    |               ^^^^^^^^^^^
+
+error: aborting due to 4 errors

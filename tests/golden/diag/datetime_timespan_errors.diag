@@ -1,0 +1,36 @@
+error[E0735]: no operator `-` matches operands of type `TTimeSpan` and `TDateTime`
+   --> datetime_timespan_errors.pas:12:13
+    |
+ 12 |   WriteLn(S - D);
+    |             ^
+   ::: <stdlib>/System/TTimeSpan.Interface.inc:59:20
+ 59 |     class operator Subtract(const A, B: TTimeSpan): TTimeSpan;
+    |                    -------- candidate
+...
+ 64 |     class operator Subtract(const A: TDateTime; const B: TTimeSpan): TDateTime;
+    |                    -------- candidate
+
+error[E0735]: no operator `-` matches operands of type `TTimeSpan` and `Double`
+   --> datetime_timespan_errors.pas:13:13
+    |
+ 13 |   WriteLn(S - 1.5);
+    |             ^
+   ::: <stdlib>/System/TTimeSpan.Interface.inc:59:20
+ 59 |     class operator Subtract(const A, B: TTimeSpan): TTimeSpan;
+    |                    -------- candidate
+...
+ 64 |     class operator Subtract(const A: TDateTime; const B: TTimeSpan): TDateTime;
+    |                    -------- candidate
+
+error[E0735]: no operator `+` matches operands of type `TInstant` and `TDateTime`
+   --> datetime_timespan_errors.pas:14:14
+    |
+ 14 |   D := I + S + D;
+    |              ^
+   ::: <stdlib>/System/TInstant.Interface.inc:40:20
+ 40 |     class operator Add(const A: TInstant; const B: TTimeSpan): TInstant;
+    |                    --- candidate
+ 41 |     class operator Add(const A: TTimeSpan; const B: TInstant): TInstant;
+    |                    --- candidate
+
+error: aborting due to 3 errors

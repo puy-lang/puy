@@ -1,68 +1,42 @@
 type
+  // The reader keeps the reading API; the scanning, the grammar, the duplicate keys and the
+  // places of the tokens are in TJsonScanner (System.JSON.Native), which hands the tokens over
+  // in batches (docs/design/serialization.md 8.4).
   TJsonTextReader = class(TRefObject)
-  private type
-    TPosition = record
-      Line: Integer;
-      Column: Integer;
-      Offset: Int64;
-    end;
-    TPhase = (FirstItem, PropertyValue, AfterValue);
-    TFrame = record
-      IsObject: Boolean;
-      Phase: TPhase;
-      Segment: string;
-      PropertySegment: string;
-      NextIndex: Int64;
-      Keys: TObject; // Owns the key set defined by the implementation dependency.
-    end;
   private
+    FScanner: TJsonScanner;
     FSource: string;
     FTextReader: TTextReader;
     FStream: TStream;
     FOptions: TJSONParseOptions;
+    FChars: TArray<Char>;
     FBytes: TBytes;
-    FByteIndex: Integer;
-    FByteCount: Integer;
-    FBytesRead: Int64;
-    FPendingLow: Integer;
-    FSourceIndex: Integer;
-    FPosition: TPosition;
-    FAfterCR: Boolean;
-    FStarted: Boolean;
-    FPeeked: Boolean;
-    FNext: Integer;
-    FFrames: TArray<TFrame>;
-    FCount: Integer;
-    FRootStarted: Boolean;
+    FBytesFed: Int64;
+    // The current batch: the kinds of its tokens, the texts of those that have one, the index
+    // of the current token and of its text, and how the batch ended
+    FKinds: TBytes;
+    FTexts: TArray<string>;
+    FKindCount: Integer;
+    FIndex: Integer;
+    FTextIndex: Integer;
+    FStatus: Byte;
     FDone: Boolean;
-    FErrorSegment: string;
+    FOpen: Integer;
+    // The current token: its kind (a TJsonToken ordinal, or JsonKindTrue), depth and the index
+    // of its text in FTexts
+    FKind: Byte;
     FTokenType: TJsonToken;
-    FTokenPosition: TPosition;
     FTokenDepth: Integer;
-    FTokenSegment: string;
-    FText: string;
+    FTextOf: Integer;
     procedure Init(const Options: TJSONParseOptions);
     procedure InitTextReader(const TextReader: TTextReader; const Options: TJSONParseOptions);
     procedure InitStream(const Stream: TStream; const Options: TJSONParseOptions);
-    function ReadByte: Integer;
-    function ReadUtf8: Integer;
-    function ReadUnit: Integer;
-    function Peek: Integer;
-    procedure Consume;
-    function SkipSpace: Integer;
-    function BuildPath(Depth: Integer; const Segment: string): string;
-    procedure Fail(const Reason: string);
-    procedure FailAt(const Reason: string; const Position: TPosition);
-    procedure SetToken(Kind: TJsonToken; const Position: TPosition);
-    procedure Push(IsObject: Boolean);
-    procedure Pop;
-    procedure ReadInContainer;
-    procedure ReadProperty;
-    procedure ReadValue;
-    function ReadString: string;
-    function ReadEscape(const EscapePosition: TPosition): Integer;
-    procedure ReadNumber;
-    procedure ReadLiteral;
+    procedure Feed;
+    function Fill: Boolean;
+    procedure RaiseError;
+    procedure Take(Index: Integer);
+    function NextBatch: Boolean;
+    function GetText: string;
     function GetValue: TValue;
     function GetPath: string;
     function GetLine: Integer;
@@ -75,12 +49,11 @@ type
     constructor Create(const S: string; const Options: TJSONParseOptions); overload;
     constructor Create(const Stream: TStream); overload;
     constructor Create(const Stream: TStream; const Options: TJSONParseOptions); overload;
-    destructor Destroy; override;
     function Read: Boolean;
     procedure Skip;
     property TokenType: TJsonToken read FTokenType;
     property Value: TValue read GetValue;
-    property Text: string read FText;
+    property Text: string read GetText;
     property Depth: Integer read FTokenDepth;
     property Path: string read GetPath;
     property Line: Integer read GetLine;

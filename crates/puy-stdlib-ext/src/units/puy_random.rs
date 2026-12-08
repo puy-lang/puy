@@ -10,18 +10,11 @@ pub mod native {
 
     /// A seed from 8 bytes of the host's source of random numbers, little-endian. Without a
     /// source, `ENotSupportedException` with the reason of its absence (`ekUnsupported` or
-    /// `ekNoPermission`); a failure of the source is the exception of its host error
-    /// (`docs/spec/bytecode.md` chapter 4: mostly `EInOutError`).
+    /// `ekNoPermission`); a failure of the source is a fatal error (F0001; requirements §8.9).
     #[pascal_function]
     pub fn os_seed(ctx: &mut CallCtx<'_>) -> Result<i64, PasError> {
-        let host = ctx.host();
-        let absent = host.absent.random;
-        let random = host
-            .random
-            .as_deref_mut()
-            .ok_or_else(|| absent.error("the source of random numbers"))?;
         let mut buf = [0; 8];
-        random.fill(&mut buf)?;
+        ctx.random_fill(&mut buf)?;
         Ok(i64::from_le_bytes(buf))
     }
 }

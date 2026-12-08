@@ -1,0 +1,40 @@
+Asia/Tokyo 2026-12-01 12:00:00.000: 2026-12-01T03:00:00Z 2026-12-01T03:00:00Z
+  2026-12-01T03:00:00Z
+America/New_York 2026-03-08 01:59:59.999: 2026-03-08T06:59:59.999Z 2026-03-08T06:59:59.999Z
+  2026-03-08T06:59:59.999Z
+America/New_York 2026-03-08 02:00:00.000: 2026-03-08T07:00:00Z 2026-03-08T07:00:00Z
+  ELocalTimeError < Exception: the local time 2026-03-08 02:00:00 does not happen in America/New_York (the clocks go forward from 2026-03-08 02:00:00 to 2026-03-08 03:00:00)
+America/New_York 2026-03-08 02:30:00.000: 2026-03-08T07:30:00Z 2026-03-08T07:30:00Z
+  ELocalTimeError < Exception: the local time 2026-03-08 02:30:00 does not happen in America/New_York (the clocks go forward from 2026-03-08 02:00:00 to 2026-03-08 03:00:00)
+America/New_York 2026-03-08 03:00:00.000: 2026-03-08T07:00:00Z 2026-03-08T07:00:00Z
+  2026-03-08T07:00:00Z
+America/New_York 2026-11-01 00:59:59.999: 2026-11-01T04:59:59.999Z 2026-11-01T04:59:59.999Z
+  2026-11-01T04:59:59.999Z
+America/New_York 2026-11-01 01:00:00.000: 2026-11-01T05:00:00Z 2026-11-01T06:00:00Z
+  ELocalTimeError < Exception: the local time 2026-11-01 01:00:00 happens twice in America/New_York (the clocks go back from 2026-11-01 02:00:00 to 2026-11-01 01:00:00)
+America/New_York 2026-11-01 01:30:00.250: 2026-11-01T05:30:00.250Z 2026-11-01T06:30:00.250Z
+  ELocalTimeError < Exception: the local time 2026-11-01 01:30:00.250 happens twice in America/New_York (the clocks go back from 2026-11-01 02:00:00 to 2026-11-01 01:00:00)
+America/New_York 2026-11-01 02:00:00.000: 2026-11-01T07:00:00Z 2026-11-01T07:00:00Z
+  2026-11-01T07:00:00Z
+Europe/London 2026-03-29 01:30:00.000: 2026-03-29T01:30:00Z 2026-03-29T01:30:00Z
+  ELocalTimeError < Exception: the local time 2026-03-29 01:30:00 does not happen in Europe/London (the clocks go forward from 2026-03-29 01:00:00 to 2026-03-29 02:00:00)
+Europe/London 2026-10-25 01:30:00.000: 2026-10-25T00:30:00Z 2026-10-25T01:30:00Z
+  ELocalTimeError < Exception: the local time 2026-10-25 01:30:00 happens twice in Europe/London (the clocks go back from 2026-10-25 02:00:00 to 2026-10-25 01:00:00)
+Europe/Dublin 2026-03-29 01:30:00.000: 2026-03-29T01:30:00Z 2026-03-29T01:30:00Z
+  ELocalTimeError < Exception: the local time 2026-03-29 01:30:00 does not happen in Europe/Dublin (the clocks go forward from 2026-03-29 01:00:00 to 2026-03-29 02:00:00)
+Europe/Dublin 2026-10-25 01:30:00.000: 2026-10-25T00:30:00Z 2026-10-25T01:30:00Z
+  ELocalTimeError < Exception: the local time 2026-10-25 01:30:00 happens twice in Europe/Dublin (the clocks go back from 2026-10-25 02:00:00 to 2026-10-25 01:00:00)
+Australia/Lord_Howe 2026-10-04 02:15:00.000: 2026-10-03T15:45:00Z 2026-10-03T15:45:00Z
+  ELocalTimeError < Exception: the local time 2026-10-04 02:15:00 does not happen in Australia/Lord_Howe (the clocks go forward from 2026-10-04 02:00:00 to 2026-10-04 02:30:00)
+Australia/Lord_Howe 2026-10-04 02:30:00.000: 2026-10-03T15:30:00Z 2026-10-03T15:30:00Z
+  2026-10-03T15:30:00Z
+Australia/Lord_Howe 2026-04-05 01:45:00.000: 2026-04-04T14:45:00Z 2026-04-04T15:15:00Z
+  ELocalTimeError < Exception: the local time 2026-04-05 01:45:00 happens twice in Australia/Lord_Howe (the clocks go back from 2026-04-05 02:00:00 to 2026-04-05 01:30:00)
+Pacific/Apia 2011-12-30 12:00:00.000: 2011-12-30T22:00:00Z 2011-12-30T22:00:00Z
+  ELocalTimeError < Exception: the local time 2011-12-30 12:00:00 does not happen in Pacific/Apia (the clocks go forward from 2011-12-30 00:00:00 to 2011-12-31 00:00:00)
+2262-04-11T23:47:16.854Z
+ERangeError: TInstant value out of range (1677-09-21 to 2262-04-11)
+ERangeError: TInstant value out of range (1677-09-21 to 2262-04-11)
+1677-09-21T00:12:43.146Z
+ERangeError: TInstant value out of range (1677-09-21 to 2262-04-11)
+ERangeError: TInstant value out of range (1677-09-21 to 2262-04-11)

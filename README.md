@@ -31,10 +31,16 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 > testing framework (`puy test`), lightweight tasks with channels and deadlines, isolates
 > for using several cores, and (natively) TCP / UDP / Unix domain sockets, I/O
 > multiplexing, TLS, child processes and signals, a process supervisor, an HTTP/1.1 client
-> and a simple HTTP server (`puy serve`) (see [`examples/`](#example)).
-> JSON and other data formats, `puy build`, package dependencies, the formatter, networking
-> on WASI and running in the browser are not implemented yet; using a feature that is not
-> implemented reports a "not supported yet" error (E3200).
+> and a simple HTTP server (`puy serve`).
+> This release adds data formats and features for applications: JSON (streaming, a DOM and
+> typed conversion), XML, TOML, CSV and `.env` files, Base64 and other encodings, hashes,
+> zlib, cryptography and UUIDs, structured logging, command-line argument parsing, a
+> database API with SQLite (natively), Markdown, time zones, runtime information, and
+> translations of applications (`resourcestring` with gettext PO files and `puy i18n`)
+> (see [`examples/`](#example)).
+> `puy build`, package dependencies, the formatter, networking on WASI and running in the
+> browser are not implemented yet; using a feature that is not implemented reports a
+> "not supported yet" error (E3200).
 
 ## Compatibility
 
@@ -125,6 +131,14 @@ More samples are in [`examples/`](examples/):
 | `sockets.pas` | A line-based TCP key-value server with a task per connection and concurrent clients, UDP datagrams, waiting on several sockets with `TPoll` |
 | `http_service.pas` | A small HTTP service with `THttpServer` (routing on method and path, query parameters, bodies, cookies, redirects, status codes) called by `THTTPClient`, and a graceful `Shutdown` |
 | `processes.pas` | Child processes of Puy itself (`GetExecutablePath`): output and exit status, standard input, `ECommandFailed`, a pipe between two children, stopping a child, and a `TSupervisor` restarting a failing child |
+| `order_import.pas` | A CSV order export read into records with `Puy.Csv`, totals published as JSON with `TJson`, and read back with the `System.JSON` DOM |
+| `app_settings.pas` | Settings from TOML with `Puy.Toml`, overrides from a `.env` file with `Puy.DotEnv`, and `ESerializationError` with the paths of mistyped values |
+| `feed_digest.pas` | An XML feed read with `Xml.XMLDoc` and `TXmlConvert`, sorted newest first, and a digest built with the `System.JSON` DOM |
+| `release_manifest.pas` | Release files compressed with `System.ZLib`, packed into a Base64 manifest and checked with SHA-256 digests from `System.Hash` |
+| `api_tokens.pas` | Password hashes, HMAC-signed tokens and an AEAD-encrypted secret with `Puy.Crypto`, and token IDs from `Puy.Uuid` |
+| `task_store.pas` | A task tracker in an in-memory SQLite database with `Puy.Data`: placeholders, transactions, rows read into records, a structured log with `Puy.Logging` and runtime figures from `Puy.Runtime` |
+| `greetings_i18n.pas` | `resourcestring` and `TrN` translated through Japanese and English PO catalogs, with the language picked from an `Accept-Language` header |
+| `meeting_planner.pas` | A command-line tool with `Puy.CommandLine` that shows a weekly meeting in each attendee's time zone with `Puy.Time` and renders the agenda with `Puy.Markdown` |
 | `test_report/` | A package with a paired test unit, parameterized tests, exception checks and a committed output snapshot |
 
 Run the report and its tests from `examples/test_report/`:
@@ -159,6 +173,7 @@ The `puy` command:
 | `puy fix <file>` | Apply the safe fixes suggested by diagnostics |
 | `puy test [paths...]` | Run the tests of the package, or of the test files given (`--filter`, `--junit`, `--update` and more) |
 | `puy serve [directory]` | Serve a directory over HTTP or HTTPS for development (`127.0.0.1:8000` by default; `--port`, `--bind`, `--no-listing`, `--tls-cert` / `--tls-key`) |
+| `puy i18n extract\|update\|init\|check` | Extract, merge, create and check the translations of an application (gettext PO files under `locales/` by default) |
 | `puy explain <code>` | Explain an error code (explanations are not included in this release yet) |
 | `puy -e '<statements>'` | Run statements given on the command line |
 
@@ -175,9 +190,9 @@ cargo build -p puy --target wasm32-wasip2
 cargo build -p puy-core -p puy-runtime-web --target wasm32-unknown-unknown
 ```
 
-On WASI, sockets, TLS and child processes are not available yet (sockets are planned), and
-the native build for Windows on ARM64 has no TLS for now. `TCapabilities` in `Puy.Platform`
-tells a program what the host provides.
+On WASI, sockets, TLS, child processes and SQLite are not available yet (sockets and
+SQLite are planned). `TCapabilities` in `Puy.Platform` tells a program what the host
+provides.
 
 ## Testing
 
@@ -206,6 +221,9 @@ crates/
   puy-stdlib/          Pascal sources of the standard library units (embedded; no I/O)
   puy-stdlib-ext/      The Rust parts of the standard library, written as extensions (no I/O)
   puy-tls-roots/       Metadata of the bundled TLS trust store (root fingerprints, blocklist)
+  puy-po/              gettext PO parser shared by translations and `puy i18n` (no I/O)
+  puy-markdown/        CommonMark parser and HTML renderer (no I/O; builds for WASM)
+  puy-toml/            TOML 1.0 parser shared by Puy.Toml and the puy command (no I/O)
   puy-testsuite/       Test runner for the cases under tests/ (not published)
 tests/                 Differential, lifetime, golden, CLI and fuzzing test cases
 examples/              Sample programs
@@ -218,4 +236,5 @@ release. Issues and pull requests are not accepted for now.
 
 ## License
 
-[MIT License](LICENSE)
+[MIT License](LICENSE). Third-party data in the source is listed in [NOTICE](NOTICE),
+and [LEGAL.md](LEGAL.md) summarizes how the project handles licensing and trademarks.

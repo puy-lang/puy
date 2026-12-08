@@ -1,0 +1,52 @@
+--- default
+<table>
+<thead>
+<tr>
+<th align="left">left</th>
+<th align="center">center</th>
+<th align="right">right</th>
+<th>none</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">a</td>
+<td align="center">b</td>
+<td align="right">c</td>
+<td></td>
+</tr>
+<tr>
+<td align="left">1</td>
+<td align="center">2</td>
+<td align="right">3</td>
+<td>4</td>
+</tr>
+</tbody>
+</table>
+<p><del>gone</del> <del>one</del> ~~~three~~~</p>
+<ul>
+<li><input type="checkbox" disabled="" /> todo</li>
+<li><input type="checkbox" checked="" disabled="" /> done</li>
+</ul>
+<p><a href="http://www.example.com">www.example.com</a> <a href="https://example.com/a?b">https://example.com/a?b</a>. <a href="mailto:user@example.com">user@example.com</a></p>
+<p>line one
+line two</p>
+--- gfm off
+<p>| left | center | right | none |
+|:-----|:------:|------:|------|
+| a | b | c |
+| 1 | 2 | 3 | 4 | 5 |</p>
+<p>~~gone~~ ~one~ ~~~three~~~</p>
+<ul>
+<li>[ ] todo</li>
+<li>[x] done</li>
+</ul>
+<p>www.example.com https://example.com/a?b. user@example.com</p>
+<p>line one
+line two</p>
+--- hard breaks
+<p>line one<br />
+line two<br />
+line three</p>
+--- zeroed options
+<p>~~x~~ www.example.com</p>

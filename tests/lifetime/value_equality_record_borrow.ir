@@ -63,6 +63,7 @@ bb0:
   .line 39
   New          t6, ValueEqualityRecordBorrow.TTag
   StoreGlobalRef t6, g2
+  Release      t6
   .line 40
   LoadGlobal   t7, g0
   LoadGlobalRef t8, g2

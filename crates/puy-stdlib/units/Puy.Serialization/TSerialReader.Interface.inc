@@ -5,19 +5,28 @@ type
   // format calls the protected methods as it enters and leaves objects and arrays.
   TSerialReader = class abstract(TRefObject)
   private type
+    // An object or array being read and the place of its current value in it: the element
+    // Index (none before the first) or the key Name (none before the first). The text of a path
+    // is built from the frames only when it is read.
     TFrame = record
       IsObject: Boolean;
-      Path: string;
       Index: Int64;
+      HasName: Boolean;
+      Name: string;
     end;
   private
     FOptions: TSerialOptions;
-    FPath: string;
+    // The key of the top-level value (Named outside any object)
+    FHasRootName: Boolean;
+    FRootName: string;
     FFrames: TArray<TFrame>;
     FDepth: Integer;
     FErrors: TArray<TSerialError>;
     FErrorCount: Integer;
     function GetErrors: TArray<TSerialError>;
+    // The place of the value that frames 0 to Count - 1 lead to
+    function PathOf(Count: Integer): string;
+    function GetPath: string;
   protected
     // Record an object or array just entered, the key of the next value, the next element of
     // the array, and the object or array just left.
@@ -36,6 +45,11 @@ type
     // when Text is not in that form or the magnitude does not fit in UInt64.
     class function TryParseInteger(const Text: string; out Negative: Boolean;
       out Magnitude: UInt64): Boolean; static;
+    // Whether Text has the form of a JSON number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+    class function IsNumberText(const Text: string): Boolean; static;
+    // The exact Currency value of a JSON number with no exponent and at most four fractional
+    // digits; False and zero when Text is malformed or the value does not fit.
+    class function TryParseCurrency(const Text: string; out V: Currency): Boolean; static;
     // S as a message shows a value: its first 100 code points, followed by an ellipsis when it
     // is longer
     class function ShownValue(const S: string): string; static;
@@ -72,6 +86,6 @@ type
     function ChildPath(Index: Int64): string; overload;
     property Options: TSerialOptions read FOptions;
     // The place of the next value as a JSON Pointer ('' for the top-level value)
-    property Path: string read FPath;
+    property Path: string read GetPath;
     property ErrorCount: Integer read FErrorCount;
   end;

@@ -23,7 +23,7 @@ use puy_testsuite::loopback::Loopback;
 use puy_testsuite::pipes::TestPipes;
 use puy_testsuite::{Case, CaseConfig, parse_config};
 
-#[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+#[cfg(not(target_family = "wasm"))]
 mod tls;
 
 /// What a case writes or reads: shared with the isolates it starts.
@@ -203,7 +203,7 @@ fn test_net(
     }
     if cfg.native_net {
         let native = puy_runtime_native::host_net(reactor, inline.clone())?;
-        #[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+        #[cfg(not(target_family = "wasm"))]
         if cfg.tls {
             return Some(Box::new(tls::NetWithTestTrust::new(native)));
         }
@@ -318,19 +318,23 @@ fn test_process(
 }
 
 /// The isolates a case starts (`docs/spec/isolates.md` 12.8), with the case's console,
-/// environment, random source, process control and network. Examples also get a real clock.
-/// They run on their own threads natively, or in turns on the thread of the case on wasm32 (16).
+/// environment, random source, process control and network, and the stopped clock of the case
+/// when it has one (they share its time, and tell `waits` how they wait, so that the runner moves
+/// it only when all of them wait). They run on their own threads natively, or in turns on the
+/// thread of the case on wasm32 (16).
 fn isolates(
     cfg: &CaseConfig,
     console: &CaptureConsole,
-    real_clock: bool,
+    time: Option<&Arc<puy_testsuite::FixedTime>>,
+    waits: &Arc<IsolateBoard>,
 ) -> Option<Arc<dyn puy_host::IsolateHost>> {
+    let time = time.cloned();
     let console = (!cfg.no_console).then(|| console.clone());
     let env = !cfg.no_env;
     let random = cfg.random;
     let absent = host_absences(cfg);
     let cfg = cfg.clone();
-    Some(puy_runtime_native::isolate_host(Box::new(move |reactor| {
+    let make_host = Box::new(move |reactor: Option<&Rc<puy_runtime_native::Reactor>>| {
         let loopback = Rc::default();
         let inline = InlineHint::default();
         HostSet {
@@ -338,11 +342,7 @@ fn isolates(
                 .clone()
                 .map(|c| Box::new(c) as Box<dyn puy_host::Console>),
             env: env.then(|| Box::new(FixedEnv(test_env(&cfg))) as Box<dyn puy_host::Env>),
-            clock: if real_clock {
-                puy_runtime_native::host_set(None).clock
-            } else {
-                None
-            },
+            clock: time.as_ref().map(|time| fixed_clock(&cfg, time)),
             random: random.map(|seed| {
                 Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>
             }),
@@ -357,7 +357,115 @@ fn isolates(
             },
             ..HostSet::empty()
         }
-    })))
+    });
+    Some(puy_runtime_native::isolate_host_watched(
+        make_host,
+        Arc::clone(waits) as Arc<dyn puy_runtime_native::IsolateWaits>,
+    ))
+}
+
+/// The stopped clock of a case on `time` (`clock=` and the settings that go with it).
+fn fixed_clock(cfg: &CaseConfig, time: &Arc<puy_testsuite::FixedTime>) -> Box<dyn puy_host::Clock> {
+    Box::new(puy_testsuite::FixedClock {
+        time: Arc::clone(time),
+        zone_name: cfg.tz.clone().or_else(|| cfg.tz_posix.clone()),
+        zone_is_posix: cfg.tz_posix.is_some(),
+        zone: match &cfg.tz_posix {
+            Some(rule) => puy_stdlib_ext::tz::Zone::from_posix(rule).ok(),
+            None => cfg.tz.as_deref().and_then(puy_stdlib_ext::tz::Zone::named),
+        },
+        offset: cfg.tz_offset,
+        changes: cfg.tz_changes.clone(),
+        mono_step: cfg.mono_step,
+    })
+}
+
+/// The instant the stopped clock of a case starts at when it does not say (`clock=`):
+/// 2026-01-01T00:00:00Z. Examples, `tls` and `test-child` cases get a clock without settings.
+const DEFAULT_CLOCK: i64 = 1_767_225_600_000_000_000;
+
+/// The examples' fixed source of random numbers, equivalent to `random=12345`.
+/// The runner's host has no source unless a case specifies `random=`. This default lets
+/// examples such as `THttpServer.Create` seed a `TRandom` from the host during runner tests.
+/// The fixed source belongs only to the runner. Example programs leave seeding to the OS
+/// when run with `puy run`, as user programs should. A test that needs fixed random numbers
+/// specifies `random=` in its case. The runner does not compare example output, so the
+/// value is arbitrary (`docs/design/testing.md` 3.11).
+const DEFAULT_RANDOM: i64 = 12345;
+
+/// How long after the last I/O of an isolate a wait on I/O or work outside the isolates (a
+/// socket, a pipe, a child process, a job on another thread) keeps the stopped clock from
+/// moving. After it the wait no longer does, so that a case sees the timeout of I/O that does
+/// not end (a peer that sends nothing) after it, not never (`docs/design/testing.md` 3.2).
+const IO_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How the isolates a case started wait ([`puy_runtime_native::IsolateWaits`]): the runner moves
+/// the stopped clock only when all of them wait, to the earliest of their timers, and not while
+/// one of them waits for I/O.
+#[derive(Default)]
+struct IsolateBoard(Mutex<std::collections::HashMap<u64, IsolateWait>>);
+
+#[derive(Clone, Copy)]
+enum IsolateWait {
+    Running,
+    Waiting {
+        next_timer: Option<u64>,
+        /// When it last did I/O, while it waits for I/O
+        io: Option<std::time::Instant>,
+    },
+}
+
+/// What the isolates a case started wait for, when none of them runs.
+struct BoardWaits {
+    next_timer: Option<u64>,
+    /// When an isolate that waits for I/O last did I/O (the latest of them)
+    io: Option<std::time::Instant>,
+}
+
+impl IsolateBoard {
+    fn table(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<u64, IsolateWait>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `None` while one of the isolates runs (or is about to look at its timers).
+    fn waits(&self) -> Option<BoardWaits> {
+        let mut all = BoardWaits {
+            next_timer: None,
+            io: None,
+        };
+        for wait in self.table().values() {
+            match *wait {
+                IsolateWait::Running => return None,
+                IsolateWait::Waiting { next_timer, io } => {
+                    all.next_timer = earliest(all.next_timer, next_timer);
+                    all.io = all.io.max(io);
+                }
+            }
+        }
+        Some(all)
+    }
+}
+
+fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        _ => a.or(b),
+    }
+}
+
+impl puy_runtime_native::IsolateWaits for IsolateBoard {
+    fn running(&self, number: u64) {
+        self.table().insert(number, IsolateWait::Running);
+    }
+
+    fn waiting(&self, number: u64, next_timer: Option<u64>, io: Option<std::time::Instant>) {
+        self.table()
+            .insert(number, IsolateWait::Waiting { next_timer, io });
+    }
+
+    fn ended(&self, number: u64) {
+        self.table().remove(&number);
+    }
 }
 
 fn host_absences(cfg: &CaseConfig) -> puy_host::AbsentSet {
@@ -413,7 +521,7 @@ fn test_env(cfg: &CaseConfig) -> Vec<(String, String)> {
 fn test_extensions(cfg: &CaseConfig) -> puy_core::ext::ExtensionSet {
     if cfg.test_ext {
         let extensions = puy_testsuite::ext::extensions();
-        #[cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))]
+        #[cfg(not(target_family = "wasm"))]
         if cfg.tls {
             return extensions.with(tls::server_ext::extension());
         }
@@ -484,6 +592,13 @@ fn run_case_inner(case: &Case) -> Result<(), String> {
     };
     let out = compile(&path, src.to_vec(), &mut provider, &opts);
     if case.group == "examples" {
+        // The runner normally has no random source without `random=`. Supply one here so
+        // examples that seed a TRandom from their host (such as THttpServer.Create) can run.
+        // Both the example and its child isolates get it through the case configuration.
+        // This assignment is solely for the test host. Example and user programs run with
+        // the OS source under `puy run`; a regular test that needs fixed numbers says `random=`.
+        // The runner does not compare example output, so the seed is arbitrary.
+        cfg.random = Some(DEFAULT_RANDOM);
         return run_example(case, &cfg, &out, &path);
     }
     let has_errors = out.diagnostics.iter().any(|d| d.is_error());
@@ -758,30 +873,21 @@ fn execute(
         stdin,
     };
     let mem = puy_testsuite::memfs::MemHost::new();
-    let time = cfg
+    // Examples carry no settings but may sleep and wait with deadlines; `tls` and `test-child`
+    // cases wait on real I/O. They get a stopped clock that does not move while I/O is
+    // outstanding (`docs/design/testing.md` 3.2, 3.11).
+    let is_example = case.group == "examples";
+    let clock = cfg
         .clock
-        .map(|nanos| puy_testsuite::FixedTime::new(nanos, cfg.mono));
+        .or((cfg.tls || cfg.test_child || is_example).then_some(DEFAULT_CLOCK));
+    let time = clock.map(|nanos| puy_testsuite::FixedTime::new(nanos, cfg.mono));
+    let board = Arc::new(IsolateBoard::default());
     let reactor = puy_runtime_native::Reactor::new().expect("native reactor");
     let loopback = Rc::default();
     let inline = InlineHint::default();
-    let is_example = case.group == "examples";
     let host = HostSet {
         fs: cfg.test_fs.then(|| mem.fs()),
-        // Native I/O can finish before a deadline, so child tests without a fixed clock
-        // must wait on real time just as the TLS tests do. Examples carry no settings but may
-        // sleep and wait with deadlines, as under `puy run` (`docs/design/testing.md` 3.11).
-        clock: if cfg.tls || (cfg.test_child && time.is_none()) || is_example {
-            puy_runtime_native::host_set(None).clock
-        } else {
-            time.as_ref().map(|time| {
-                Box::new(puy_testsuite::FixedClock {
-                    time: Rc::clone(time),
-                    offset: cfg.tz_offset,
-                    changes: cfg.tz_changes.clone(),
-                    mono_step: cfg.mono_step,
-                }) as Box<dyn puy_host::Clock>
-            })
-        },
+        clock: time.as_ref().map(|time| fixed_clock(cfg, time)),
         random: cfg
             .random
             .map(|seed| Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>),
@@ -803,7 +909,7 @@ fn execute(
         } else {
             Some(Box::new(FixedEnv(test_env(cfg))))
         },
-        isolates: isolates(cfg, &console, is_example),
+        isolates: isolates(cfg, &console, time.as_ref(), &board),
         ..HostSet::empty()
     };
     let config = IsolateConfig {
@@ -821,11 +927,30 @@ fn execute(
         long_host_operation: std::time::Duration::from_millis(
             cfg.long_host_operation_ms.unwrap_or(0),
         ),
-        runtime_warnings_json: false,
+        // The cases do not show the time of the records (docs/design/logging.md 6.1) unless
+        // they ask for it (`log-time=utc`)
+        log: puy_core::log::LogConfig {
+            time: cfg
+                .log_time
+                .as_deref()
+                .map(|v| puy_core::log::LogTime::parse(v).expect("checked by parse_config"))
+                .unwrap_or(puy_core::log::LogTime::None),
+            levels: cfg
+                .log_level
+                .as_deref()
+                .map(|v| puy_core::log::LogLevels::parse(v).expect("checked by parse_config"))
+                .unwrap_or_default(),
+            format: cfg
+                .log_format
+                .as_deref()
+                .map(|v| puy_core::log::LogFormat::parse(v).expect("checked by parse_config"))
+                .unwrap_or_default(),
+        },
         warn_tls_verification_disabled: true,
         shutdown_grace: std::time::Duration::from_secs(3),
         parallel_tests: false,
         random_seed: Some(0),
+        settings: Default::default(),
     };
     let mut iso = Isolate::new(module, host, config).expect("isolate");
     #[cfg(not(target_arch = "wasm32"))]
@@ -839,17 +964,27 @@ fn execute(
         match iso.run(10_000) {
             RunOutcome::Finished(st) => break st,
             RunOutcome::BudgetExhausted => continue,
-            // A timer on the real clock: the fixed clock moves on to it instead of waiting, once
-            // no other isolate runs (`docs/spec/isolates.md` 13.6)
+            // A timer on the stopped clock: it moves on to the earliest timer of the isolates
+            // instead of waiting, once none of them runs (`docs/spec/isolates.md` 13.6) and none
+            // waits for I/O it did less than `IO_WAIT_LIMIT` ago (`docs/design/testing.md` 3.2)
             RunOutcome::Waiting => {
-                if let (Some(at), Some(time)) = (iso.next_timer(), &time)
+                if let Some(time) = &time
                     && !iso.isolates_running()
+                    && let Some(others) = board.waits()
+                    && let Some(at) = earliest(iso.next_timer(), others.next_timer)
+                    && at > time.mono()
                 {
-                    time.reach(at);
-                    continue;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let io = others.io.max(waiter.last_io_while_waiting());
+                    #[cfg(target_arch = "wasm32")]
+                    let io = others.io;
+                    if io.is_none_or(|since| since.elapsed() >= IO_WAIT_LIMIT) {
+                        time.reach(at);
+                        continue;
+                    }
                 }
-                // An isolate the case started wakes the wait for its result (a short limit
-                // keeps a case that waits on nothing from hanging)
+                // An isolate the case started, or I/O, wakes the wait for its result (a short
+                // limit keeps a case that waits on nothing from hanging)
                 #[cfg(not(target_arch = "wasm32"))]
                 waiter
                     .wait(

@@ -17,7 +17,6 @@
   .reg t9: string temp
   .reg t10: string temp
   .reg t11: string temp
-  .reg t12: string temp
 bb0:
   .line 10
   Release      t0
@@ -39,15 +38,14 @@ bb2:
   LoadInt      t5, 2
   StrCopy      t2, t3, t4, t5
   StoreGlobalRef t2, g2
+  Release      t2
   .line 14
-  LoadGlobalRef t7, g1
-  LoadGlobalRef t8, g2
-  LoadConst    t9, "/"
-  ConcatStr    t8, t8, t9
-  LoadGlobal   t10, g1
-  AppendStr    t10, t7, t8
-  StoreGlobal  t10, g1
-  Release      t7
+  LoadGlobalRef t7, g2
+  LoadConst    t8, "/"
+  ConcatStr    t7, t7, t8
+  LoadGlobal   t9, g1
+  AppendStr    t9, t9, t7
+  StoreGlobal  t9, g1
   .line 11
   Jmp          bb3
 bb3:
@@ -63,11 +61,11 @@ bb5:
   Jmp          bb6
 bb6:
   .line 16
-  LoadGlobalRef t11, g1
-  LoadConst    t12, "\n"
-  ConcatStr    t11, t11, t12
-  CallHost     -, h0(t11)
-  Release      t11
+  LoadGlobalRef t10, g1
+  LoadConst    t11, "\n"
+  ConcatStr    t10, t10, t11
+  CallHost     -, h0(t10)
+  Release      t10
   .line 17
   RetVoid
-.finally t0, t2, t6, t7, t8, t9, t11, t12
+.finally t0, t2, t6, t7, t8, t10, t11

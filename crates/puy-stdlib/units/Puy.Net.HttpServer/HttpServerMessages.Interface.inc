@@ -8,12 +8,13 @@ type
     FRemote: TIPEndPoint;
     FLocal: TIPEndPoint;
     FIsTls: Boolean;
+    FId: string;
     function GetMethod: string;
     function GetTarget: string;
     function GetVersion: THttpVersion;
     function GetHeaders: THttpHeaders;
     constructor Create(const Head: THttpRequestHead; const Path, Query: string;
-      const Body: TStream; const Remote, Local: TIPEndPoint; IsTls: Boolean);
+      const Body: TStream; const Remote, Local: TIPEndPoint; IsTls: Boolean; const Id: string);
   public
     function QueryParam(const Name: string): string;
     function ContentAsString(const Encoding: TEncoding = nil): string;
@@ -28,6 +29,7 @@ type
     property RemoteEndPoint: TIPEndPoint read FRemote;
     property LocalEndPoint: TIPEndPoint read FLocal;
     property IsTls: Boolean read FIsTls;
+    property Id: string read FId;
   end;
 
   THttpServerResponse = class(TRefObject)

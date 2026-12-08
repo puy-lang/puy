@@ -1,0 +1,10 @@
+captured 2
+  2 [] one n=1
+  3 [db] two sql=select 1
+time: 2026-12-04T05:06:07.000000008Z
+after Clear 0 0
+captured 2
+  2 [] to both
+  4 [] to all three
+warn only saw 1
+done

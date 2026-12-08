@@ -1,0 +1,34 @@
+America/New_York 2026-01-15 12:00:00.000 type 0 offset -18000 -18000 utc 2026-01-15 17:00:00.000 GMT-05 EST/EST
+America/New_York 2026-07-01 12:00:00.000 type 1 offset -14400 -14400 utc 2026-07-01 16:00:00.000 GMT-04 EDT/EDT
+America/New_York 2026-03-08 01:59:59.999 type 0 offset -18000 -18000 utc 2026-03-08 06:59:59.999 GMT-05 EST/EST
+America/New_York 2026-03-08 02:30:00.000 type 3 ELocalTimeInvalid: the local time 2026-03-08 02:30:00.000 does not happen in the time zone (the clocks go forward over it)
+America/New_York 2026-03-08 03:00:00.000 type 1 offset -14400 -14400 utc 2026-03-08 07:00:00.000 GMT-04 EDT/EDT
+America/New_York 2026-11-01 00:59:59.999 type 1 offset -14400 -14400 utc 2026-11-01 04:59:59.999 GMT-04 EDT/EDT
+America/New_York 2026-11-01 01:30:00.000 type 2 offset -18000 -14400 utc 2026-11-01 06:30:00.000 GMT-05 EST/EDT
+America/New_York 2026-11-01 02:00:00.000 type 0 offset -18000 -18000 utc 2026-11-01 07:00:00.000 GMT-05 EST/EST
+America/New_York 2026-03-08 06:59:59.999Z -> 2026-03-08 01:59:59.999
+America/New_York 2026-03-08 07:00:00.000Z -> 2026-03-08 03:00:00.000
+America/New_York 2026-11-01 05:30:00.000Z -> 2026-11-01 01:30:00.000
+America/New_York 2026-11-01 06:30:00.000Z -> 2026-11-01 01:30:00.000
+America/New_York 1950-07-01 12:00:00.000Z -> 1950-07-01 08:00:00.000
+America/New_York 2100-07-01 12:00:00.000Z -> 2100-07-01 08:00:00.000
+TRUE TRUE TRUE
+Australia/Lord_Howe 2026-01-15 12:00:00.000 type 1 offset 39600 39600 utc 2026-01-15 01:00:00.000 GMT+11 +11/+11
+Australia/Lord_Howe 2026-07-01 12:00:00.000 type 0 offset 37800 37800 utc 2026-07-01 01:30:00.000 GMT+10:30 +1030/+1030
+Australia/Lord_Howe 2026-04-05 01:45:00.000 type 2 offset 37800 39600 utc 2026-04-04 15:15:00.000 GMT+10:30 +1030/+11
+Australia/Lord_Howe 2026-10-04 02:15:00.000 type 3 ELocalTimeInvalid: the local time 2026-10-04 02:15:00.000 does not happen in the time zone (the clocks go forward over it)
+Europe/Dublin 2026-01-15 12:00:00.000 type 1 offset 0 0 utc 2026-01-15 12:00:00.000 GMT GMT/GMT
+Europe/Dublin 2026-07-01 12:00:00.000 type 0 offset 3600 3600 utc 2026-07-01 11:00:00.000 GMT+01 IST/IST
+Asia/Kolkata 2026-01-15 12:00:00.000 type 0 offset 19800 19800 utc 2026-01-15 06:30:00.000 GMT+05:30 IST/IST
+UTC 2026-01-15 12:00:00.000 type 0 offset 0 0 utc 2026-01-15 12:00:00.000 GMT UTC/UTC
+TRUE America/New_York FALSE
+Japan 32400
+TRUE Asia/Tokyo
+FALSE TRUE
+FALSE FALSE
+ETimeZoneNotFound: no time zone is named 'asia/tokyo'; did you mean 'Asia/Tokyo'?
+ETimeZoneNotFound: no time zone is named 'Mars/Olympus_Mons'
+TRUE TRUE TRUE
+2025-12-31 18:00:00.000
+2026-01-02 05:00:00.000
+2026-01-01 06:30:00.000

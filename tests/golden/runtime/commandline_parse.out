@@ -1,0 +1,22 @@
+input=none rest=[] count=0 big=0 ratio=0 price=0.0000 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=in.txt rest=[x,y] count=5 big=18446744073709551615 ratio=0.25 price=12.5000 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=7 big=0 ratio=-1.5 price=0.0000 letter=90 level=1 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=-3 big=0 ratio=0 price=0.0000 letter=45 level=2 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=0.0000 letter=0 level=0 tags=[one,two,three] all=TRUE brief=TRUE verbose=6 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=0.0000 letter=0 level=0 tags=[] all=FALSE brief=TRUE verbose=0 out=/tmp depth=4
+input=-x rest=[--count] count=0 big=0 ratio=0 price=0.0000 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=- rest=[] count=-1 big=0 ratio=0 price=0.0000 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=100000000000000.0001 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=-922337203685476.9999 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=7.5000 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=922337203685477.5807 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=-922337203685477.5808 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+input=none rest=[] count=0 big=0 ratio=0 price=0.0000 letter=0 level=0 tags=[] all=FALSE brief=FALSE verbose=0 out= depth=0
+  at=2026-12-02T10:30:00
+  when=2026-12-01T16:02:03Z
+  span=P1DT2H
+  limit=0
+log_level=debug
+name=[] size=3
+name=[given] size=10
+name=[start] size=9

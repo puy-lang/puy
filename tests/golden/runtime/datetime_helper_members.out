@@ -1,0 +1,30 @@
+2026-12-02T13:04:05.006
+2026 12 2 13 4 5 6
+4 4 336 366 1
+2026-12-02T00:00:00 1899-12-30T13:04:05.006
+2026-12-02T00:00:00 0001-01-01T00:00:00
+1899-12-29T06:00:00 1899-12-29T00:00:00 1899-12-30T06:00:00 6
+1899-12-29T06:00:00 0001-01-01T00:00:00.001
+2027-12-02T13:04:05.006 0001-12-02T13:04:05.006
+2025-02-28T00:00:00 2026-02-28T00:00:00 2025-11-02T13:04:05.006
+2027-01-01T13:04:05.006 2026-12-01T13:04:05.006
+2026-12-03T00:04:05.006 2026-12-02T11:59:05.006 2026-12-03T13:04:05.006 2026-12-02T13:04:06
+TRUE TRUE
+2026-12-02T00:00:00 | 2026-12-02T00:00:00
+1899-12-30T01:02:03 1899-12-30T01:02:03.001
+2026-12-02 13:04 Wednesday
+TRUE 2026-12-02T13:04:00
+TRUE 2026-12-02T13:04:05.500
+FALSE FALSE FALSE 1899-12-30T00:00:00
+2026-03-07T14:05:09.045 2026-03-07T00:00:00
+2026-03-07T00:00:00 2026 1899-12-30T14:05:09 14 2026-03-07T14:05:09
+Create 2026-02-30: EConvertError: '2026-2-30' is not a valid date
+Create 24:00: EConvertError: '24:0:0.0' is not a valid time
+Parse: EConvertError: '2026-02-01X10:00' is not a valid date and time
+ToString of 10000-01-01: ERangeError: TDateTime value 2958466 is out of range (the years 1 to 9999)
+Year of -700000: ERangeError: TDateTime value -700000 is out of range (the years 1 to 9999)
+AddDays past 9999: ERangeError: the resulting date is out of range (the years 1 to 9999)
+AddMilliseconds before 1: ERangeError: the resulting date is out of range (the years 1 to 9999)
+AddHours too many: ERangeError: the resulting date is out of range (the years 1 to 9999)
+AddYears past 9999: ERangeError: IncMonth goes out of the years 1 to 9999
+AddMonths before 1: ERangeError: IncMonth goes out of the years 1 to 9999

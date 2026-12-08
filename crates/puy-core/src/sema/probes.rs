@@ -330,8 +330,13 @@ fn for_each_operand(kind: &mut ExprKind, f: &mut dyn FnMut(&mut Expr)) {
         ExprKind::Unary { operand, .. }
         | ExprKind::Convert { operand, .. }
         | ExprKind::ClassCheck { operand, .. }
-        | ExprKind::Supports { operand, .. }
         | ExprKind::Probe { operand, .. } => f(operand),
+        ExprKind::Supports { operand, guid, .. } => {
+            f(operand);
+            if let Some(g) = guid {
+                f(g);
+            }
+        }
         ExprKind::StrIndex { base, index } | ExprKind::Elem { base, index } => {
             f(base);
             f(index);

@@ -1,0 +1,23 @@
+EInvalidOperation FALSE
+local done
+destroy local
+EInvalidOperation FALSE
+global done
+destroy global
+EInvalidOperation FALSE
+field done
+destroy field
+EInvalidOperation FALSE
+element done
+destroy element
+EInvalidOperation FALSE
+record field done
+destroy record field
+EInvalidOperation FALSE
+destroy var param
+var param done FALSE
+EInvalidOperation FALSE
+captured done
+destroy captured
+plain FALSE
+end

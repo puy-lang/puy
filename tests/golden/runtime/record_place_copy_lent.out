@@ -1,0 +1,7 @@
+from: a value containing a location passed to a var parameter of a call in progress cannot be copied
+old
+into: array element 1 is passed to a var parameter of a call in progress
+one
+field: a value containing a location passed to a var parameter of a call in progress cannot be copied
+old
+zero

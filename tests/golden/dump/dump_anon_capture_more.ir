@@ -18,6 +18,7 @@ bb0:
   .line 44
   New          t0, DumpAnonCaptureMore.TBox
   StoreGlobalRef t0, g0
+  Release      t0
   .line 45
   LoadGlobal   t1, g0
   LoadConst    t2, "box"
@@ -28,6 +29,7 @@ bb0:
   CallMethod   t4, f1(t4)
   MoveRef      t3, t4
   StoreGlobalRef t3, g1
+  Release      t3
   .line 47
   LoadGlobalRef t6, g1
   CallClosure  -, t6()
@@ -37,6 +39,7 @@ bb0:
   Call         t9, f3(t9)
   MoveRef      t8, t9
   StoreGlobalRef t8, g1
+  Release      t8
   .line 49
   RetVoid
 .finally t0, t2, t3, t5, t6, t8, t10
@@ -120,6 +123,7 @@ bb0:
   AddRefObj    t3
   StoreRef     v2, t3
   ReleaseObj   t4
+  ReleaseObj   t3
   .line 33
   LoadZero     t5
   StoreRef     v3, t5

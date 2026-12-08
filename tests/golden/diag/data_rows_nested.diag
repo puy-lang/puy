@@ -1,0 +1,23 @@
+error[E0798]: this format cannot hold `TUser`
+   --> data_rows_nested.pas:25:14
+    |
+ 14 |     Address: TAddress;
+    |     ------- declared here
+...
+ 25 |   Db.QueryAll<TUser>('select name from users');
+    |              ^^^^^^^
+    |
+    = note: `Address` is a nested object
+
+error[E0798]: this format cannot hold `TTagged`
+   --> data_rows_nested.pas:26:14
+    |
+ 19 |     Tags: TArray<string>;
+    |     ---- declared here
+...
+ 26 |   Db.QueryOne<TTagged>('select name from users');
+    |              ^^^^^^^^^
+    |
+    = note: `Tags` is an array
+
+error: aborting due to 2 errors

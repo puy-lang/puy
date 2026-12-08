@@ -1,0 +1,7 @@
+{"schema":"puy.log/1","level":"info","logger":"","msg":"records","task":0,"isolate":0,"point":{"X":1,"Y":2},"shape":{"kind":"square","Corner":{"X":1,"Y":2}},"guid":"00000000-0000-0000-0000-000000000000"}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"instances","task":0,"isolate":0,"user":{"Id":7,"Tags":["a b","c"]},"nobody":null}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"arrays","task":0,"isolate":0,"points":[{"X":1,"Y":2},{"X":1,"Y":2}],"users":[{"Id":7,"Tags":["a b","c"]},null],"ints":[1,2]}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"groups","task":0,"isolate":0,"http":{"peer":{"X":1,"Y":2}}}
+{"schema":"puy.log/1","level":"warn","logger":"","msg":"cannot write","task":0,"isolate":0,"node":"TNode (maximum nesting depth of 512 exceeded)","job":"TJob (type `TProc` cannot be serialized)","faulty":"TFaulty (EConvertError: not ready)","after":1}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"exceptions","task":0,"isolate":0,"errors":[{"class":"EConvertError","message":"bad id","stack":[],"omitted":0,"properties":{"Value":""},"suppressed":[],"inner":null}]}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"json handler","task":0,"isolate":0,"point":{"X":1,"Y":2}}

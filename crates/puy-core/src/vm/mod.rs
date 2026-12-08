@@ -16,10 +16,12 @@ mod input;
 mod isolate;
 mod lend;
 mod local;
+mod logging;
 mod pool;
 pub mod report;
 mod resstr;
 mod rtti;
+mod runtime_info;
 mod sort;
 mod strconv;
 mod task;
@@ -47,6 +49,7 @@ pub use report::{
     ExceptionReport, IsolateReport, PropValue, ShutdownReport, StackFrame, TaskReport, leaks_json,
     render_leaks,
 };
+pub use runtime_info::runtime_info_json;
 pub use task::WakeQueue;
 use task::{FRAME_COUNTED_SELF, Frame, PROGRAM_TASK, Scheduler, TASK_FN, Task, TaskState};
 
@@ -237,9 +240,11 @@ pub struct IsolateConfig {
     /// How long a call of the host may wait, on the host's monotonic clock, before the warning
     /// of a long operation (W0029; `docs/spec/tasks.md` 5.5). Zero: never.
     pub long_host_operation: std::time::Duration,
-    /// Runtime warnings as one line of JSON each (`puy.runtime-warning/1`) instead of text
-    /// (`docs/spec/tasks.md` chapter 10).
-    pub runtime_warnings_json: bool,
+    /// The settings of the log the isolate writes its records with: the runtime warnings
+    /// (`docs/spec/tasks.md` chapter 10), at the level `Warn` of the logger `puy.runtime`. Where
+    /// they go is the host's (`HostSet::log`). The isolates the program starts take their
+    /// parent's.
+    pub log: crate::log::LogConfig,
     /// Emit W0033 when a TLS stream disables certificate verification.
     pub warn_tls_verification_disabled: bool,
     /// How long, on the host's monotonic clock, the tasks canceled when the program ends have to
@@ -252,6 +257,10 @@ pub struct IsolateConfig {
     /// seed of the test in `puy test`. `None`: taken from the host's source of random numbers
     /// when it is first needed. The isolates the program starts get theirs from their parent's.
     pub random_seed: Option<u64>,
+    /// The runtime settings the runtime read when it started, with their effective values and
+    /// sources (requirements §9.8; `docs/design/logging.md` 7.2). The isolates the program starts
+    /// share their parent's.
+    pub settings: std::sync::Arc<puy_host::RuntimeSettings>,
 }
 
 impl Default for IsolateConfig {
@@ -265,11 +274,12 @@ impl Default for IsolateConfig {
             leak_check: false,
             extensions: crate::ext::ExtensionSet::new(),
             long_host_operation: std::time::Duration::from_secs(10),
-            runtime_warnings_json: false,
+            log: crate::log::LogConfig::default(),
             warn_tls_verification_disabled: true,
             shutdown_grace: std::time::Duration::from_secs(3),
             parallel_tests: false,
             random_seed: None,
+            settings: std::sync::Arc::default(),
         }
     }
 }
@@ -328,10 +338,33 @@ impl std::fmt::Display for IsolateError {
     }
 }
 
-/// A fatal error of the implementation (variants of F0001).
+/// A fatal error (variants of F0001): one of the implementation, or one an extension raised
+/// (`PasError::Fatal`; `docs/spec/extensions.md` 5.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmError {
     pub message: String,
+    /// An error of the implementation, shown after `internal error: `. `false`: an extension's
+    /// fatal error, whose `message` (with the function's name after it) is shown as it is.
+    pub internal: bool,
+}
+
+impl VmError {
+    /// An error of the implementation.
+    pub fn internal(message: impl Into<String>) -> VmError {
+        VmError {
+            message: message.into(),
+            internal: true,
+        }
+    }
+
+    /// The text F0001 shows (`docs/spec/diagnostics.md` 4.9).
+    pub fn text(&self) -> String {
+        if self.internal {
+            format!("internal error: {}", self.message)
+        } else {
+            self.message.clone()
+        }
+    }
 }
 
 /// How execution ended.
@@ -502,6 +535,8 @@ pub struct Isolate {
     const_cache: Vec<CachedConst>,
     /// The texts `ResStr` reads in the current language (`resstr.rs`).
     res_strs: resstr::ResStrs,
+    /// The fields of the scope of each task (`logging.rs`).
+    log_scopes: logging::LogScopes,
     /// The shared short strings, each made on first use and holding one reference like the
     /// constant cache (0 until made; [`Isolate::small_str`]).
     small_strs: Vec<Slot>,
@@ -791,7 +826,9 @@ impl Isolate {
             HashSeed::Fixed(s) => s,
             HashSeed::FromHost => match host.random.as_mut() {
                 None => return Err(IsolateError::NoRandom),
-                Some(r) => r.hash_seed().map_err(|e| IsolateError::Random(e.message))?,
+                Some(r) => r
+                    .hash_seed()
+                    .map_err(|e| IsolateError::Random(puy_host::random_failure(&e)))?,
             },
         };
         let mut host_table = Vec::new();
@@ -809,7 +846,7 @@ impl Isolate {
         let mut sched = Box::new(Scheduler::new());
         sched.long_host_operation = config.long_host_operation;
         sched.grace = config.shutdown_grace;
-        sched.warnings_json = config.runtime_warnings_json;
+        sched.log = config.log.clone();
         sched.warn_tls_verification_disabled = config.warn_tls_verification_disabled;
         sched.select_rng = hash::mix64(seed ^ SELECT_SEED_SALT);
         sched.inline = host.inline.clone();
@@ -831,6 +868,7 @@ impl Isolate {
             args: Vec::new(),
             const_cache,
             res_strs: resstr::ResStrs::default(),
+            log_scopes: logging::LogScopes::default(),
             small_strs: vec![0; SMALL_STRS],
             loan_buf: Vec::new(),
             loan_container_buf: Vec::new(),
@@ -1020,9 +1058,7 @@ impl Isolate {
             return RunOutcome::Finished(st.clone());
         }
         if matches!(self.phase, Phase::NotStarted) {
-            return RunOutcome::Fatal(VmError {
-                message: "run before start_main".into(),
-            });
+            return RunOutcome::Fatal(VmError::internal("run before start_main"));
         }
         // Another isolate's cancellation, `Halt` or end (`isolate.rs`)
         if let Some(o) = self.outside_checks() {
@@ -1063,7 +1099,7 @@ impl Isolate {
                 Step::Finished(kind) => {
                     // `Halt` leaves frames behind; their managed registers are released first
                     if let Err(e) = self.release_frames() {
-                        return RunOutcome::Fatal(VmError { message: e.message });
+                        return RunOutcome::Fatal(VmError::internal(e.message));
                     }
                     if let Some(o) = self.frames_done(kind) {
                         return o;
@@ -1107,15 +1143,15 @@ impl Isolate {
                 }
                 Step::Fatal(m) => {
                     self.flush_stdout().ok();
-                    return RunOutcome::Fatal(VmError { message: m });
+                    return RunOutcome::Fatal(self.vm_error(m));
                 }
                 Step::Done(o) => return *o,
                 // Only a callback's loop meets its boundary frame (`ext.rs`)
                 Step::Boundary => {
                     self.flush_stdout().ok();
-                    return RunOutcome::Fatal(VmError {
-                        message: "a callback's boundary frame outside its call".into(),
-                    });
+                    return RunOutcome::Fatal(VmError::internal(
+                        "a callback's boundary frame outside its call",
+                    ));
                 }
             }
         }
@@ -1219,6 +1255,23 @@ impl Isolate {
     /// `<init>` (`None`; the unit's global variables are released when it ends), and releases the
     /// global variables of a unit without one. After the first unit, completes the stage.
     fn advance_finishing(&mut self) -> Option<RunOutcome> {
+        // First, the scopes of the log left to tasks that did not end (`logging.rs`), while the
+        // global variables a destruction they start may use are still there
+        match self.release_log_scopes() {
+            Ok(()) if self.heap.job_open() => {
+                // The stage is under way, as below; it goes on when the job ends
+                self.phase = Phase::Fini(self.fini_next.saturating_sub(1));
+                self.heap.stamp_job(
+                    heap::JobOrigin::Globals {
+                        unit: self.fini_next.saturating_sub(1) as u32,
+                    },
+                    self.task.frames.len() as u32,
+                );
+                return None;
+            }
+            Ok(()) => {}
+            Err(e) => return Some(self.fatal(e)),
+        }
         while let Some(unit) = self.fini_next.checked_sub(1) {
             if unit < self.inited
                 && let Some(fini) = self.module.units[unit].fini
@@ -1303,7 +1356,7 @@ impl Isolate {
             if let (true, Some(r)) = (is_managed_const(c), self.const_cache[k].take())
                 && let Err(e) = self.heap.release(r)
             {
-                return RunOutcome::Fatal(VmError { message: e.message });
+                return RunOutcome::Fatal(VmError::internal(e.message));
             }
         }
         // `advance_finishing` let go of the references Rust held, running what they started
@@ -1311,8 +1364,12 @@ impl Isolate {
         // The table of short strings holds one reference of each it made, as the cache does
         for r in std::mem::take(&mut self.small_strs) {
             if let Err(e) = self.heap.release(r) {
-                return RunOutcome::Fatal(VmError { message: e.message });
+                return RunOutcome::Fatal(VmError::internal(e.message));
             }
+        }
+        // The tables of the translated resource strings hold one reference of each of theirs
+        if let Err(e) = self.release_res_strs() {
+            return RunOutcome::Fatal(VmError::internal(e.message));
         }
         let leaks = if self.config.leak_check || self.leak_report_requested {
             leak_counts(self.live_type_usage())
@@ -1321,7 +1378,7 @@ impl Isolate {
         };
         let stdout_error = self.flush_stdout().err();
         if let Err(e) = self.place_child_result() {
-            return RunOutcome::Fatal(VmError { message: e.message });
+            return RunOutcome::Fatal(VmError::internal(e.message));
         }
         self.phase = Phase::Ended;
         let mut st = ExitStatus {
@@ -1360,7 +1417,18 @@ impl Isolate {
 
     fn fatal(&mut self, e: BadRef) -> RunOutcome {
         self.flush_stdout().ok();
-        RunOutcome::Fatal(VmError { message: e.message })
+        RunOutcome::Fatal(self.vm_error(e.message))
+    }
+
+    /// The fatal error the run ends with: an extension's (`PasError::Fatal`) if it is the one
+    /// that came here, else one of the implementation. Every path from `pas_error` to here
+    /// (`Step::Fatal`, `PollError::Fatal`, a callback's `ext.fatal`) carries the text unchanged,
+    /// which is how the two are told apart: a path that changed it would end the run as an
+    /// internal error (tests `extension_fatal_*` of `puy-testsuite/tests/ext.rs`). A different
+    /// text is an internal error that came after, and is not hidden.
+    fn vm_error(&mut self, message: String) -> VmError {
+        let internal = self.ext.raised_fatal.take().is_none_or(|t| t != message);
+        VmError { message, internal }
     }
 
     /// The exception object of a runtime error. When the object cannot be made within the usage
@@ -2449,15 +2517,17 @@ impl Isolate {
                     () => {{
                         // `bx!()` is not the type word of `RefFieldSet` / `RefFieldSetRef`
                         // (`docs/spec/bytecode.md` 1.2): their arms go to step instead. `AggLoad`,
-                        // `AggStore` and `LendPlace` come here, but `exec_op` does not run them, so
-                        // they go to step too (an arm of their own here slowed the loop down by
-                        // moving its code; `docs/notes/benchmark-m4c.md`, M4-63, M4-64)
+                        // `AggStore`, `AggCopy` and `LendPlace` come here, but `exec_op` does not
+                        // run them, so they go to step too (an arm of their own here slowed the
+                        // loop down by moving its code; `docs/notes/benchmark-m4c.md`, M4-63,
+                        // M4-64)
                         debug_assert!(
                             !bytecode::has_type_word(u16::from(opc))
                                 || matches!(
                                     opc,
                                     op::word::AGG_LOAD
                                         | op::word::AGG_STORE
+                                        | op::word::AGG_COPY
                                         | op::word::LEND_PLACE
                                         | op::word::FROZEN_ROOT
                                         | op::word::FROZEN_AGG
@@ -2741,6 +2811,30 @@ impl Isolate {
                     // (`docs/spec/objects.md` 14.5), and so are the calls of a callable value that
                     // needs a `Self` (14.9)
                     op::word::CALL => call!(bx!(), a!()),
+                    // An extension function, called from here rather than through step (the
+                    // hand-off cost a fifth of a call of a small one; `notes/benchmark-m5e/M5-267.md`).
+                    // `call_ext` keeps the frame's `pc` as step would; a call that let go of an
+                    // instance's last reference, or left a job, goes on through the outer loop
+                    op::word::CALL_EXT => {
+                        match self.call_ext(
+                            &module,
+                            bx!(),
+                            (base + a!()) as u32,
+                            pc as u32,
+                            next as u32,
+                        ) {
+                            Step::Continue if !self.heap.has_jobs() => {
+                                regs = reg_window(&mut self.task.regs, base);
+                            }
+                            Step::Continue => {
+                                if self.heap.job_open() {
+                                    self.stamp_instr(pc as u32);
+                                }
+                                break;
+                            }
+                            other => return other,
+                        }
+                    }
                     op::word::CALL_METHOD | op::word::CALL_VIRTUAL | op::word::CALL_INTF => {
                         match fast_method_callee(&self.heap, &module, opc, regs[a!()], bx!()) {
                             Some(f)
@@ -3085,7 +3179,11 @@ impl Isolate {
     #[inline(never)]
     fn slow_at(&mut self, pc: usize, budget: &mut u32) -> Option<Step> {
         self.task.frames.last_mut().unwrap().pc = pc as u32;
-        match self.step(budget) {
+        let step = match self.typed_place_op(pc) {
+            Some(s) => s,
+            None => self.step(budget),
+        };
+        match step {
             Step::Continue => {
                 if self.heap.job_open() {
                     // The instruction let go of an instance's last reference
@@ -3098,6 +3196,57 @@ impl Isolate {
             }
             other => Some(other),
         }
+    }
+
+    /// `AggLoad`, `AggStore`, `AggCopy`, `LendPlace`, `RefFieldSet` and `RefFieldSetRef` without
+    /// `Wide` at `pc` of the top frame, which `run_loop` leaves to step for their type word (the
+    /// forms of `RefFieldSet` its own arm does not finish): run here from their two words, without
+    /// the rest of step's decoding (an arm of their own in `run_loop` slowed the loop down; `docs/
+    /// notes/benchmark-m4c.md`, M4-63, M4-64). `None` for any other instruction, which step runs.
+    #[inline(never)]
+    fn typed_place_op(&mut self, pc: usize) -> Option<Step> {
+        let frame = *self.task.frames.last()?;
+        if frame.func >= TASK_FN {
+            return None;
+        }
+        let code = &self.module.funcs[frame.func as usize].code;
+        let (opc, a, b, c) = bytecode::decode(*code.get(pc)?);
+        if !matches!(
+            opc,
+            op::word::AGG_LOAD
+                | op::word::AGG_STORE
+                | op::word::AGG_COPY
+                | op::word::LEND_PLACE
+                | op::word::REF_FIELD_SET
+                | op::word::REF_FIELD_SET_REF
+        ) {
+            return None;
+        }
+        // The verifier keeps the type word after the instruction's word (1.2)
+        let ty = *code.get(pc + 1)?;
+        let base = frame.base as usize;
+        let (ra, rb) = (base + a as usize, base + b as usize);
+        let done = match opc {
+            op::word::AGG_LOAD => self.op_agg_load(ra, rb, ty),
+            op::word::AGG_STORE => self.op_agg_store(ra, rb, ty),
+            op::word::AGG_COPY => self.op_agg_copy(ra, rb, ty),
+            op::word::LEND_PLACE => self.op_lend_place(ra, rb, c as usize, ty),
+            // `B` is the slot number and `C` the register of the value
+            _ => self.op_ref_field_set(
+                ra,
+                i64::from(b),
+                base + c as usize,
+                ty,
+                opc == op::word::REF_FIELD_SET_REF,
+            ),
+        };
+        Some(match done {
+            Ok(()) => {
+                self.task.frames.last_mut().unwrap().pc = (pc + 2) as u32;
+                Step::Continue
+            }
+            Err(e) => e.into_step(),
+        })
     }
 
     /// `run_loop`'s failure of the instruction at `pc`: writes back `pc` (the exception is raised
@@ -3187,7 +3336,7 @@ impl Isolate {
             }
             op::word::RES_STR => {
                 // The original text is a constant made on first use, as for `LoadConst`
-                if let Some(k) = self.res_str_original(bx as usize) {
+                if let Some(k) = try_op!(self.res_str_original(bx as usize)) {
                     match self.load_const(k) {
                         Ok(_) => {}
                         Err(PollError::Rt(e)) => return Step::Error(e),
@@ -3544,7 +3693,7 @@ impl Isolate {
             }
             op::word::CALL_EXT => {
                 // The same: `pc` advances when the call is done (`docs/spec/extensions.md` 5.1)
-                return self.call_ext(bx as usize, ra as u32, pc as u32, next as u32);
+                return self.call_ext(&module, bx as usize, ra as u32, pc as u32, next as u32);
             }
             op::word::RET | op::word::RET_VOID => {
                 let value = (opc == op::word::RET).then_some(ra);
@@ -4039,6 +4188,7 @@ impl Isolate {
             op::word::FROZEN_ROOT => try_op!(self.op_frozen_root(ra, rb, bx)),
             op::word::FROZEN_AGG => try_op!(self.op_frozen_agg(ra, rb, bx)),
             op::word::AGG_STORE => try_op!(self.op_agg_store(ra, rb, bx)),
+            op::word::AGG_COPY => try_op!(self.op_agg_copy(ra, rb, bx)),
             op::word::LEND_PLACE => try_op!(self.op_lend_place(ra, rb, c as usize, bx)),
             op::word::UNIQUE_VAL => match self
                 .check_copy_shared(self.task.regs[ra])
@@ -4507,6 +4657,35 @@ impl Isolate {
         }
     }
 
+    /// The 16 bytes, in written order, of the `TGUID` value `v` (`SupportsGuid`): 0 is all
+    /// zeros, a block holds `D1`, `D2`, `D3` and the 8 bytes of `D4` in its 11 slots. The code
+    /// generator only passes a `TGUID`; any other block is `Fatal`.
+    fn guid_value(&self, v: Slot) -> Result<[u8; 16], Step> {
+        let mut g = [0u8; 16];
+        if v == 0 {
+            return Ok(g);
+        }
+        let bad = || Step::Fatal(format!("bad TGUID value {v}"));
+        let slot = |i: i64| match self.heap.slot(v, i) {
+            Ok(Some(x)) => Ok(x),
+            _ => Err(bad()),
+        };
+        let fields = [(slot(0)?, 4usize), (slot(1)?, 2), (slot(2)?, 2)];
+        let mut at = 0;
+        for (value, width) in fields {
+            let bytes = value.to_be_bytes();
+            g[at..at + width].copy_from_slice(&bytes[8 - width..]);
+            at += width;
+        }
+        for (i, b) in g[8..].iter_mut().enumerate() {
+            *b = u8::try_from(slot(3 + i as i64)?).map_err(|_| bad())?;
+        }
+        if self.heap.slot(v, 11).ok().flatten().is_some() {
+            return Err(bad());
+        }
+        Ok(g)
+    }
+
     /// The type information number of a fully qualified name in ASCII lowercase, 0 if none
     /// (`RttiFindType`; the table is made on first use).
     fn rtti_find(&mut self, lower: &str) -> u32 {
@@ -4749,6 +4928,37 @@ impl Isolate {
                         Err(step) => return step,
                     };
                     yes = self.heap.class_implements(class, ty);
+                }
+                self.task.regs[ra] = Slot::from(yes);
+            }
+            op::intr::SUPPORTS_GUID => {
+                // `Supports(X, G[, V])` / `Supports(C, G)` (`docs/spec/objects.md` 7.6, 14.7):
+                // `rB` an uncounted copy of the handle (or a class reference when `r(B+1)` is
+                // not 0), `r(B+2)` the `TGUID`, `r(B+3)` the interface the one found must be or
+                // descend from. `nil` is `False`
+                let ty = match self.intf_operand(self.task.regs[rb + 3]) {
+                    Ok(t) => t,
+                    Err(step) => return step,
+                };
+                let guid = match self.guid_value(self.task.regs[rb + 2]) {
+                    Ok(g) => g,
+                    Err(step) => return step,
+                };
+                let r = self.task.regs[rb];
+                let mut yes = false;
+                if r != 0 {
+                    let class = if self.task.regs[rb + 1] != 0 {
+                        match self.class_of_ref(r) {
+                            Ok(c) => c,
+                            Err(step) => return step,
+                        }
+                    } else {
+                        match self.heap.obj_class(r) {
+                            Ok(c) => c,
+                            Err(e) => return RefError::from(e).into_step(),
+                        }
+                    };
+                    yes = self.heap.class_implements_guid(class, &guid, ty);
                 }
                 self.task.regs[ra] = Slot::from(yes);
             }
@@ -5095,14 +5305,22 @@ impl Isolate {
                     }
                 }
             }
-            op::intr::F64_TO_STR
-            | op::intr::F32_TO_STR
-            | op::intr::CURR_TO_STR
-            | op::intr::DISPLAY_FLOAT => {
+            op::intr::F64_TO_STR | op::intr::F32_TO_STR => {
+                // Built on the stack and made into a one-byte string directly
+                let v = regs[rb];
+                let text = if id == op::intr::F64_TO_STR {
+                    numfmt::f64_text(slot_f64(v))
+                } else {
+                    numfmt::f32_text(slot_f32(v))
+                };
+                match self.alloc_string(try_oom!(PStr::ascii(text.as_bytes()))) {
+                    Ok(x) => try_ref!(self.put(ra, x)),
+                    Err(e) => return Step::Error(e),
+                }
+            }
+            op::intr::CURR_TO_STR | op::intr::DISPLAY_FLOAT => {
                 let v = regs[rb];
                 let text = match id {
-                    op::intr::F64_TO_STR => numfmt::f64_to_str(slot_f64(v)),
-                    op::intr::F32_TO_STR => numfmt::f32_to_str(slot_f32(v)),
                     op::intr::DISPLAY_FLOAT => display::real_text(slot_f64(v), false),
                     _ => numfmt::curr_to_str(v),
                 };
@@ -5143,7 +5361,11 @@ impl Isolate {
             }
             op::intr::STR_TO_F64 => {
                 let s = get_str!(self.heap, regs[rb]);
-                match numfmt::parse_f64(&try_oom!(s.units())) {
+                let v = match s.ext_view() {
+                    puy_ext::PasStr::Ascii(a) => numfmt::parse_f64_bytes(a),
+                    puy_ext::PasStr::Utf16(u) => numfmt::parse_f64(u),
+                };
+                match v {
                     Some(v) => regs[ra] = f64_slot(v),
                     None => {
                         let text = try_oom!(s.to_utf8());
@@ -5327,6 +5549,7 @@ impl Isolate {
                 self.task.regs[ra] = try_op!(self.value_of_object(h, fallback));
             }
             op::intr::VALUE_ARRAY => try_op!(self.value_array(ra, rb)),
+            op::intr::VALUE_MAKE => try_op!(self.value_make(ra, rb)),
             // `docs/spec/bytecode.md` 2.24: the type information section
             op::intr::RTTI_TYPE_FIELD => {
                 regs[ra] = self
@@ -5539,6 +5762,26 @@ impl Isolate {
                 }
             }
             op::intr::POOL_AWAIT => return self.op_pool_await(ra, rb, pc as u32, next as u32),
+            // The log (`logging.rs`)
+            op::intr::LOG_THRESHOLD
+            | op::intr::LOG_WRITE
+            | op::intr::LOG_SCOPE
+            | op::intr::LOG_EMIT => {
+                let step = self.op_logging(id, ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
+            // The translations (`resstr.rs`)
+            op::intr::TR_REGISTER
+            | op::intr::TR_INFO
+            | op::intr::TR_SELECT
+            | op::intr::TR_PLURAL => {
+                let step = self.op_translations(id, ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
             // The channels between isolates (`channel.rs`)
             op::intr::CHANNEL_OP => try_op!(self.op_channel_op(ra, rb)),
             op::intr::CHANNEL_SEND => try_op!(self.op_channel_send(ra, rb)),
@@ -5971,9 +6214,8 @@ impl Isolate {
         let w = self.heap.width_of(self.heap.agg_type(arr)?);
         let (from, to, count) = (from as usize * w, to as usize * w, count as usize * w);
         let (lo, hi) = (from.min(to), from.max(to) + count);
-        for i in lo..hi {
-            self.heap.check_slot(arr, i as i64)?;
-        }
+        // Slots, as `check_slots` takes them: the first lent slot of the span is refused
+        self.heap.check_slots(arr, lo as i64, hi as i64)?;
         self.heap.rotate_slots(arr, lo, hi, count, from < to)?;
         Ok(())
     }
@@ -6619,6 +6861,30 @@ mod tests {
         )
     }
 
+    // Replacing and reselecting a language leaves only the current catalog's resolved table.
+    #[test]
+    fn reselecting_a_replaced_translation_releases_old_tables() {
+        let (out, status) = run_between(
+            "unit U; interface implementation end.",
+            r#"program T;
+uses U, Puy.Translations;
+resourcestring SHello = 'Hello';
+const Greetings: array[1..4] of string = ('Bonjour', 'Salut', 'Coucou', 'Bonsoir');
+begin
+  for var I := 1 to 4 do
+  begin
+    TTranslations.LoadText('fr', 'msgctxt "T.SHello"'#10'msgid "Hello"'#10'msgstr "' + Greetings[I] + '"'#10);
+    TTranslations.DefaultLanguage := 'fr';
+    WriteLn(SHello);
+  end;
+end."#,
+            |iso| assert_eq!(iso.res_strs.table_count(), 1),
+        );
+        assert_eq!(out, "Bonjour\nSalut\nCoucou\nBonsoir\n");
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert!(status.leaks.is_empty(), "{status:?}");
+    }
+
     // `zero_slots` writes each length with stores of fixed positions: every slot of every length
     // across the boundaries of those forms (3, 4, 8, 9) ends up zero, as a frame's registers must
     #[test]
@@ -6765,18 +7031,17 @@ WriteLn(TCapabilities.ParallelThreads);
         assert_eq!(out(src), "1@1 4@1 9@1 16@1 25@1\n6@0 7@0\n11 21 31 1\n");
     }
 
-    // A compare-and-branch with a negative immediate runs alike in its short and `Wide` forms
-    // (codegen.rs `wide_compare_with_negative_immediate`; M3-58)
+    // A compare-and-branch with a negative immediate runs alike in its short form, the inverted
+    // form over a `Jmp` and the `Wide` form (codegen.rs `far_compare_skips_over_jmp`,
+    // `wide_compare_with_negative_immediate`; M3-58, M5-287)
     #[test]
-    fn compare_with_negative_immediate_runs_in_both_forms() {
-        for (n, v) in [(1, 1), (150, 1), (1, -9), (150, -9)] {
-            let mut src = format!("var N := {v};\nvar S := 0;\nif N > -5 then begin\n");
-            for _ in 0..n {
-                src.push_str("  S := S + 1;\n");
+    fn compare_with_negative_immediate_runs_in_all_forms() {
+        for (n, pad) in [(1, 0), (150, 0), (1, 300), (150, 300)] {
+            for v in [1, -4, -5, -9] {
+                let src = crate::codegen::tests::long_if_negative(n, pad, v);
+                let expected = if v > -5 { n } else { 0 };
+                assert_eq!(out(&src), format!("{expected}\n"), "{n} {pad} {v}");
             }
-            src.push_str("end;\nWriteLn(S);\n");
-            let expected = if v > -5 { n } else { 0 };
-            assert_eq!(out(&src), format!("{expected}\n"), "{n} {v}");
         }
     }
 
@@ -7318,6 +7583,76 @@ end.
             (
                 "EAliasError",
                 "array element 3 is passed to a var parameter of a call in progress"
+            )
+        );
+    }
+
+    // With several lent elements inside the moved span, the first of them is reported, whichever
+    // was lent first (bytecode.md 2.22); nothing moves.
+    #[test]
+    fn array_move_range_reports_first_lent_element() {
+        let src = "program T;
+uses TestStd;
+var
+  A: TArray<Integer>;
+procedure P(var X, Y: Integer);
+begin
+  try
+    MoveRange<Integer>(A, 0, 4, 2);
+  except
+    WriteLn(A[0], A[1], A[3], A[5], X, Y);
+  end;
+  MoveRange<Integer>(A, 5, 0, 1);
+end;
+begin
+  A := [1, 2, 3, 4, 5, 6];
+  P(A[4], A[2]);
+end.
+";
+        let (class, msg, stdout) = error_std(src);
+        assert_eq!(stdout, "124653\n");
+        assert_eq!(
+            (class.as_str(), msg.as_str()),
+            (
+                "EAliasError",
+                "array element 2 is passed to a var parameter of a call in progress"
+            )
+        );
+    }
+
+    // A lent field of a flat record element in the middle of the moved span is reported as that
+    // element (its slots are the element's index times the width; bytecode.md 2.22).
+    #[test]
+    fn array_move_range_reports_lent_record_field() {
+        let src = "program T;
+uses TestStd;
+type
+  TPair = record
+    A, B: Integer;
+  end;
+var
+  A: TArray<TPair>;
+  I: Integer;
+procedure P(var X: Integer);
+begin
+  MoveRange<TPair>(A, 1, 0, 1);
+  WriteLn(A[0].A, A[1].A);
+  MoveRange<TPair>(A, 3, 0, 1);
+end;
+begin
+  SetLength(A, 4);
+  for I := 0 to 3 do
+    A[I].A := I;
+  P(A[2].B);
+end.
+";
+        let (class, msg, stdout) = error_std(src);
+        assert_eq!(stdout, "10\n");
+        assert_eq!(
+            (class.as_str(), msg.as_str()),
+            (
+                "EAliasError",
+                "array element 2 is passed to a var parameter of a call in progress"
             )
         );
     }
@@ -10294,6 +10629,184 @@ end.";
         }
     }
 
+    // A record block freed while its fields only drop counts is the block the next `Unique` of
+    // 0 of its size takes back, emptied (`Heap::spare`); under leak checking it is not.
+    #[test]
+    fn freed_record_block_is_taken_back_emptied() {
+        let src = "program T;\ntype TRec = record S: string; N: Integer; end;\nvar G: TRec;\n\
+                   begin G.N := 1; end.";
+        for (leak_check, reused) in [(false, true), (true, false)] {
+            let outcome = finish_with(src, leak_check, |iso| {
+                let s = iso.heap.alloc_test_str("x");
+                let r = iso.heap.unique(0, 64).unwrap().unwrap();
+                iso.heap.add_ref(s).unwrap();
+                *iso.heap.slot_mut(r, 0).unwrap() = s;
+                *iso.heap.slot_mut(r, 1).unwrap() = 7;
+                iso.heap.release(r).unwrap();
+                assert_eq!(
+                    iso.heap.ref_count(s).unwrap(),
+                    1,
+                    "leak_check = {leak_check}"
+                );
+                let again = iso.heap.unique(0, 64).unwrap().unwrap();
+                assert_eq!(again == r, reused, "leak_check = {leak_check}");
+                assert_eq!(
+                    iso.heap.agg_slots_fast(again).unwrap(),
+                    [0, 0],
+                    "leak_check = {leak_check}"
+                );
+                iso.heap.release(again).unwrap();
+                iso.heap.release(s).unwrap();
+            });
+            assert!(
+                matches!(outcome, RunOutcome::Finished(_)),
+                "leak_check = {leak_check}: {outcome:?}"
+            );
+        }
+    }
+
+    // Two fields of a freed record holding the only two references to one string free it: the
+    // second one to let go of it drops its last reference (no spare block is taken then).
+    #[test]
+    fn record_fields_sharing_their_value_free_it() {
+        let src = "program T;\ntype TRec = record A, B: string; end;\nvar G: TRec;\n\
+                   begin G.A := 'x'; end.";
+        let outcome = finish_with(src, false, |iso| {
+            let s = iso.heap.alloc_test_str("x");
+            let r = iso.heap.unique(0, 64).unwrap().unwrap();
+            iso.heap.add_ref(s).unwrap();
+            *iso.heap.slot_mut(r, 0).unwrap() = s;
+            *iso.heap.slot_mut(r, 1).unwrap() = s;
+            iso.heap.release(r).unwrap();
+            assert_eq!(
+                iso.heap.ref_count(s).unwrap_err().message,
+                format!("read of a freed heap block {s}")
+            );
+        });
+        assert!(matches!(outcome, RunOutcome::Finished(_)), "{outcome:?}");
+    }
+
+    // A record returned into a variable in a loop, whose old value is freed into the spare block
+    // the callee's `Result` takes back, keeps the values of its fields and of the values it shared
+    // (a string held elsewhere, a copy of the record), and frees a field it held alone.
+    #[test]
+    fn record_returned_in_a_loop_keeps_its_fields() {
+        let src = r#"program T;
+uses System.SysUtils;
+type
+  TRec = record
+    Name: string;
+    Tags: TArray<Integer>;
+    N: Integer;
+  end;
+
+function Make(const AName: string; AN: Integer): TRec;
+begin
+  Result := Default(TRec);
+  Result.Name := AName;
+  SetLength(Result.Tags, AN mod 3);
+  Result.N := AN;
+end;
+
+procedure Run;
+var
+  R, Keep: TRec;
+  I: Integer;
+  Str: string;
+begin
+  Str := 'ab';
+  Str := Str + 'c';
+  Keep := Default(TRec);
+  for I := 1 to 5 do
+  begin
+    if Odd(I) then
+      R := Make(Str, I)
+    else
+      R := Make(Str + IntToStr(I), I);
+    if I = 2 then
+      Keep := R;
+    WriteLn(R.Name, ' ', Length(R.Tags), ' ', R.N);
+  end;
+  WriteLn(Keep.Name, ' ', Length(Keep.Tags), ' ', Keep.N, ' ', Str);
+end;
+
+begin
+  Run;
+end.
+"#;
+        assert_eq!(
+            out(src),
+            "abc 1 1\nabc2 2 2\nabc 0 3\nabc4 1 4\nabc 2 5\nabc2 2 2 abc\n"
+        );
+    }
+
+    // A record with an interface field returned into a variable in a loop: an instance another
+    // reference keeps survives the old record (freed into the spare block), and one the old
+    // record held alone is destroyed at the assignment, as before.
+    #[test]
+    fn record_returned_in_a_loop_lets_go_of_its_instances() {
+        let src = r#"program T;
+type
+  TNamed = class(TInterfacedObject, IInterface)
+    Name: string;
+    constructor Create(const AName: string);
+    destructor Destroy; override;
+  end;
+  TRec = record
+    Item: IInterface;
+    N: Integer;
+  end;
+
+constructor TNamed.Create(const AName: string);
+begin
+  Name := AName;
+end;
+
+destructor TNamed.Destroy;
+begin
+  WriteLn('destroy ', Name);
+  inherited;
+end;
+
+function Make(const AItem: IInterface; AN: Integer): TRec;
+begin
+  Result := Default(TRec);
+  Result.Item := AItem;
+  Result.N := AN;
+end;
+
+procedure Run;
+var
+  R: TRec;
+  Kept, Own: IInterface;
+  I: Integer;
+begin
+  Kept := TNamed.Create('kept');
+  for I := 1 to 3 do
+  begin
+    if I = 2 then
+    begin
+      Own := TNamed.Create('own');
+      R := Make(Own, I);
+      Own := nil;
+    end
+    else
+      R := Make(Kept, I);
+    WriteLn('step ', R.N);
+  end;
+  WriteLn('end');
+end;
+
+begin
+  Run;
+end.
+"#;
+        assert_eq!(
+            out(src),
+            "step 1\nstep 2\ndestroy own\nstep 3\nend\ndestroy kept\n"
+        );
+    }
+
     /// A console that waits on the first poll of each input chunk.
     struct SlowConsole {
         chunks: VecDeque<Vec<u8>>,
@@ -10930,6 +11443,120 @@ end.";
                    var T: string;
                    begin P(T); end.";
         let ratio = reserved_ratio(src, 2000, |m| format!("{}\n", 5 * m));
+        assert!(ratio < 6.0, "{ratio}");
+    }
+
+    // Appending to a field of a class instance is amortized O(1): a field named bare in a method,
+    // through `Self` and through a variable, of a class managed by hand and of a reference counted
+    // one, and places inside such a field (types.md 9.1)
+    #[test]
+    fn class_field_append_is_amortized_constant() {
+        let places = [
+            ("TBox", "F", "B.Run"),
+            ("TBox", "Self.F", "B.Run"),
+            ("TBox", "B.F", ""),
+            ("TBox", "B.R.S", ""),
+            ("TBox", "B.A[1]", ""),
+            ("TBox", "B.Inner.F", ""),
+            ("TCounted", "F", "B.Run"),
+            ("TCounted", "B.F", ""),
+        ];
+        for (idx, (class, place, run)) in places.iter().enumerate() {
+            let body = if run.is_empty() {
+                format!("for I := 1 to {{N}} do {place} := {place} + 'ab' + Id('c');")
+            } else {
+                format!("{run};")
+            };
+            let src = format!(
+                "program T;
+                 type
+                   TRec = record N: Integer; S: string; end;
+                   TBox = class
+                     F: string; R: TRec; A: array of string; Inner: TBox;
+                     procedure Run;
+                   end;
+                   TCounted = class(TRefObject)
+                     F: string;
+                     procedure Run;
+                   end;
+                 function Id(const S: string): string; begin Result := S; end;
+                 procedure TBox.Run;
+                 var I: Integer;
+                 begin
+                   for I := 1 to {{N}} do {inside} := {inside} + 'ab' + Id('c');
+                 end;
+                 procedure TCounted.Run;
+                 var I: Integer;
+                 begin
+                   for I := 1 to {{N}} do F := F + 'ab' + Id('c');
+                 end;
+                 var B: {class}; I: Integer;
+                 begin
+                   B := {class}.Create;
+                   {setup}
+                   {body}
+                   WriteLn(Length({shown}));
+                   {teardown}
+                 end.",
+                teardown = if *class == "TBox" {
+                    "B.Inner.Free; B.Free;"
+                } else {
+                    ""
+                },
+                setup = if *class == "TBox" {
+                    "SetLength(B.A, 2); B.Inner := TBox.Create;"
+                } else {
+                    ""
+                },
+                shown = if run.is_empty() { *place } else { "B.F" },
+                inside = if run.is_empty() { "F" } else { *place },
+            );
+            let ratio = reserved_ratio(&src, 2000, |m| format!("{}\n", 3 * m));
+            assert!(ratio < 6.0, "{idx} {class} {place}: {ratio}");
+        }
+    }
+
+    // `TJson.Serialize<T>` to a string is linear in the number of records: its text writer
+    // appends to a field of its instance (types.md 9.1; M5-185 measured it quadratic)
+    #[test]
+    fn json_serialize_to_string_is_linear() {
+        let src = "program T;
+                   uses Puy.Json;
+                   type TItem = record Id: Integer; Name: string; end;
+                   var A: TArray<TItem>; I: Integer; S: string;
+                   begin
+                     SetLength(A, {N});
+                     for I := 0 to High(A) do
+                     begin
+                       A[I].Id := 7;
+                       A[I].Name := 'n';
+                     end;
+                     S := TJson.Serialize<TArray<TItem>>(A);
+                     WriteLn(Copy(S, 1, 20), ' ', Length(S));
+                   end.";
+        let ratio = reserved_ratio(src, 500, |m| {
+            format!("[{{\"Id\":7,\"Name\":\"n\"}} {}\n", 20 * m + 1)
+        });
+        assert!(ratio < 6.0, "{ratio}");
+    }
+
+    // Appending to a UTF8String field of an instance is amortized O(1) too (types.md 9.1)
+    #[test]
+    fn class_field_utf8_append_is_amortized_constant() {
+        let src = "program T;
+                   type TBox = class U: UTF8String; end;
+                   var B: TBox; I: Integer;
+                   begin
+                     B := TBox.Create;
+                     for I := 1 to {N} do
+                     begin
+                       B.U := B.U + 'é';
+                       B.U := B.U + UTF8String('x');
+                     end;
+                     WriteLn(Length(B.U));
+                     B.Free;
+                   end.";
+        let ratio = reserved_ratio(src, 2000, |m| format!("{}\n", 3 * m));
         assert!(ratio < 6.0, "{ratio}");
     }
 

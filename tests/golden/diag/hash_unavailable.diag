@@ -1,0 +1,23 @@
+error[E3022]: `System.Hash.TSHA2Version.SHA224` is not supported in Puy
+  --> hash_unavailable.pas:8:55
+   |
+ 8 |   WriteLn(THashSHA2.GetHashString('abc', TSHA2Version.SHA224));
+   |                                                       ^^^^^^
+   |
+   = note: use `TSHA2Version.SHA256` instead
+
+error[E3022]: `System.Hash.TSHA2Version.SHA512_224` is not supported in Puy
+  --> hash_unavailable.pas:9:42
+   |
+ 9 |   var H := THashSHA2.Create(TSHA2Version.SHA512_224);
+   |                                          ^^^^^^^^^^
+   |
+   = note: use `TSHA2Version.SHA512_256` instead
+
+error[E0700]: `TSHA2Version` has no member `SHA3`
+   --> hash_unavailable.pas:12:28
+    |
+ 12 |   WriteLn(Ord(TSHA2Version.SHA3));
+    |                            ^^^^
+
+error: aborting due to 3 errors

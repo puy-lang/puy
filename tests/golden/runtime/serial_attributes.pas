@@ -7,10 +7,11 @@ uses Puy.Serialization;
 type
   TShape = class
   end;
-  TCircle = class(TShape)
-  end;
-  TSquare = class(TShape)
-  end;
+  TCircle = class;
+  TSquare = class;
+
+  [SerialAsOrdinal]
+  TLevel = (Small, Big);
 
   [SerialNaming(TSerialNaming.snCamelCase)]
   [DenyUnknownKeys]
@@ -21,17 +22,18 @@ type
     UserName: string;
     [Required] Id: Int64;
     [SerialIgnore] Cache: string;
-    [SerialOmitDefault] [SerialAsOrdinal] Kind: Integer;
+    [SerialOmitDefault] [SerialAsOrdinal] Kind: TLevel;
   end;
 
   [SerialSubtypes(TCircle, TSquare)]
   [SerialTypeKey('kind')]
   [SerialTypeName('shape')]
-  TBase = class
+  TBase = class(TShape)
   end;
-
-  [SerialAsOrdinal]
-  TLevel = (Small, Big);
+  TCircle = class(TBase)
+  end;
+  TSquare = class(TBase)
+  end;
 
 begin
   WriteLn(SerialNameAttribute.Create('a').Name, ' ', JsonNameAttribute.Create('b').Name, ' ',

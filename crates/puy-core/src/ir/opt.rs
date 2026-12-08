@@ -40,6 +40,9 @@
 //!     compare-and-branch.
 //! 15. [`flow`]: `Move t, x` into an operand that must be in its place (`HashLookupInt`'s row of
 //!     registers, a call's argument): `x` is computed in `t`'s register.
+//! 16. [`uniques`]: a `Unique v` of a variable already made unique earlier in the block, with only
+//!     writes and reads of its fields and instructions that cannot share its block in between
+//!     (`Result.A := …; Result.B := …`), goes.
 
 mod checks;
 mod flow;
@@ -83,20 +86,33 @@ pub fn optimize(
             (plain || v.kind == VarKind::SelfParam && !types.managed(v.ty)) && !v.shared
         })
         .collect();
-    for b in &f.blocks {
-        for i in &b.insts {
-            if let (op::MAKE_REF, InstKind::Plain(ops)) = (i.op, &i.kind)
-                && let Some(Operand::Reg(Reg::Var(v))) = ops.get(1)
-            {
-                stable[*v as usize] = false;
-            }
-        }
+    let made_refs = made_refs(&f);
+    for (v, made_ref) in made_refs.iter().enumerate() {
+        stable[v] &= !made_ref;
     }
+    // A variable whose register holds its own value, which only the instructions naming it
+    // reach (rule 16)
+    let owned: Vec<bool> = f
+        .vars
+        .iter()
+        .zip(&made_refs)
+        .map(|(v, &made_ref)| {
+            matches!(
+                v.kind,
+                VarKind::Local
+                    | VarKind::Result
+                    | VarKind::Hidden
+                    | VarKind::Param(ParamMode::Value)
+            ) && !v.shared
+                && !made_ref
+        })
+        .collect();
     let mut ctx = Ctx {
         types,
         globals,
         phys,
         vars,
+        owned,
         stable,
         temps: f
             .temps
@@ -119,6 +135,7 @@ pub fn optimize(
     };
     for b in &mut f.blocks {
         stored_globals(&ctx, &mut b.insts);
+        uniques(&ctx, &mut b.insts);
     }
     let counts = temp_counts(&f);
     for (bi, b) in f.blocks.iter_mut().enumerate() {
@@ -157,6 +174,10 @@ struct Ctx<'a> {
     /// Per named variable: whether its register holds its value (not a reference slot nor a cell)
     /// of a type that is not managed.
     vars: Vec<bool>,
+    /// Per named variable: whether its register holds its own value (of any type), which only
+    /// the instructions naming it reach: no reference to it is made and no other routine reaches
+    /// it.
+    owned: Vec<bool>,
     /// Per named variable: whether it is a plain variable (`vars`) that only the instructions
     /// naming it write, so that its value stays across a call ([`Ctx::stable`]).
     stable: Vec<bool>,
@@ -577,6 +598,98 @@ fn for_loops(f: &mut Function) {
         };
         f.blocks[y].insts.clear();
         f.blocks[y].term = Term::Jmp(y as u32 + 1);
+    }
+}
+
+/// Per named variable: whether a reference to it is made (`MakeRef`, for a `var` argument).
+fn made_refs(f: &Function) -> Vec<bool> {
+    let mut made = vec![false; f.vars.len()];
+    for b in &f.blocks {
+        for i in &b.insts {
+            if let (op::MAKE_REF, InstKind::Plain(ops)) = (i.op, &i.kind)
+                && let Some(Operand::Reg(Reg::Var(v))) = ops.get(1)
+            {
+                made[*v as usize] = true;
+            }
+        }
+    }
+    made
+}
+
+/// Rule 16: `Unique v, ty` … `Unique v, ty` → the second goes, when `v` is [`Ctx::owned`] and
+/// every instruction in between is one of
+/// - a write of a field of `v` (`FieldSet v, k, x`, `FieldSetRef v, k, x`; `x` is not `v`, and
+///   being of a field's type, cannot hold `v`'s block either) or a read of one (`FieldGet x, v,
+///   k`, `FieldGetRef x, v, k`; `x` is not `v`);
+/// - a pure instruction ([`pure`]) or a `FieldSet` (of a value that is not managed) that does
+///   not name `v`;
+/// - `FieldGet`, `FieldGetRef`, `LoadConst`, `LoadGlobalRef` or `Release` that does not name
+///   `v`: each counts or lets go of a value held elsewhere (a field, a constant, a global),
+///   never adding a reference to `v`'s block, which only `v` holds.
+///
+/// A `FieldSetRef` of another record counts its value, which may be a copy of `v` made without
+/// counting before the first `Unique`, so it ends the run for every variable but its own.
+///
+/// After the first `Unique`, `v` holds a block whose only reference it is (`docs/design/
+/// lifetime.md` 3.6); none of these makes it shared or puts another value in `v`, so the second
+/// would leave it as it is. Any other instruction (a call, a copy of `v`, a count of any value)
+/// ends the run. The VM still refuses a write to a shared block, so a mistake here would stop the
+/// program rather than change a shared value.
+fn uniques(ctx: &Ctx, insts: &mut Vec<Inst>) {
+    // The variables made unique so far in the run, with the type operand of their `Unique`
+    let mut made: Vec<(Reg, Operand)> = Vec::new();
+    let mut drop = vec![false; insts.len()];
+    for (i, inst) in insts.iter().enumerate() {
+        let InstKind::Plain(ops) = &inst.kind else {
+            made.clear();
+            continue;
+        };
+        if inst.op == op::UNIQUE
+            && let [Operand::Reg(v @ Reg::Var(n)), ty] = &ops[..]
+            && ctx.owned[*n as usize]
+        {
+            if made.iter().any(|(r, t)| r == v && t == ty) {
+                drop[i] = true;
+            } else {
+                made.retain(|(r, _)| r != v);
+                made.push((*v, ty.clone()));
+            }
+            continue;
+        }
+        // Whether the instruction leaves `r` holding the only reference to its block
+        let keeps = |r: Reg| {
+            let r = Operand::Reg(r);
+            match (inst.op, &ops[..]) {
+                // A write of a field of `r`, of a value that is not `r`
+                (op::FIELD_SET | op::FIELD_SET_REF, [a, rest @ ..]) if *a == r => {
+                    !rest.contains(&r)
+                }
+                // A counted value put in another record
+                (op::FIELD_SET_REF, _) => false,
+                // A read of a field of `r` into another register
+                (op::FIELD_GET | op::FIELD_GET_REF, [d, a, rest @ ..]) if *a == r => {
+                    *d != r && !rest.contains(&r)
+                }
+                (
+                    op::FIELD_SET
+                    | op::FIELD_GET
+                    | op::FIELD_GET_REF
+                    | op::LOAD_CONST
+                    | op::LOAD_GLOBAL_REF
+                    | op::RELEASE,
+                    _,
+                ) => !ops.contains(&r),
+                _ => pure(inst).is_some() && !ops.contains(&r),
+            }
+        };
+        made.retain(|(r, _)| keeps(*r));
+    }
+    if drop.contains(&true) {
+        let mut k = 0;
+        insts.retain(|_| {
+            k += 1;
+            !drop[k - 1]
+        });
     }
 }
 

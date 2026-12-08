@@ -60,12 +60,13 @@
   0027  AddRefObj    r6
   0028  StoreGlobal  r6, g1
   0029  ReleaseObj   r7
+  002a  ReleaseObj   r6
   .line 31
-  002a  LoadGlobal   r7, g1
-  002b  Destroy      r7
+  002b  LoadGlobal   r7, g1
+  002c  Destroy      r7
   .line 32
-  002c  LoadGlobal   r7, g0
-  002d  Free         r7
+  002d  LoadGlobal   r7, g0
+  002e  Free         r7
   .line 33
-  002e  RetVoid
+  002f  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6:obj

@@ -26,6 +26,10 @@ impl<'a, 's> Sema<'a, 's> {
 
     pub(super) fn lower_stmt(&mut self, st: &ast::Stmt) -> Option<Stmt> {
         let span = ast::trimmed_range(st.syntax());
+        if self.dry_run == 0 {
+            // The scopes may change between statements (`Sema::lower_trial`)
+            self.trial_exprs.clear();
+        }
         let kind = match st {
             ast::Stmt::Compound(b) => StmtKind::Block(self.lower_block_stmts(b)),
             ast::Stmt::Assign(a) => self.lower_assign(a, span)?,

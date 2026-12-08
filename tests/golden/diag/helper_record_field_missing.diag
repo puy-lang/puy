@@ -1,0 +1,7 @@
+error[E0700]: `TPoint` has no field `Nope`
+   --> helper_record_field_missing.pas:29:15
+    |
+ 29 |   WriteLn(H.P.Nope(3));
+    |               ^^^^
+
+error: aborting due to 1 error

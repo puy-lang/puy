@@ -1,0 +1,31 @@
+1.0 UTF-8 yes 3
+a urn:default TRUE
+xmlns xmlns [http://www.w3.org/2000/xmlns/] urn:default
+xmlns:p p [http://www.w3.org/2000/xmlns/] urn:p
+p:id id [urn:p] 3
+id id [] 4
+ntText #text [before]
+ntCData #cdata-section [<inside>]
+ntComment #comment [note]
+ntElement p:b []
+ntText #text [after]
+TRUE TRUE
+namespace reset: []
+reused prefix: p:other p:leaf
+shadowed prefix: ns1:new
+missing: TRUE
+XML node "missing" was not found
+XML node index out of range
+<?setup test?> <!--end-->
+0 0 TRUE
+FALSE TRUE
+an XML node cannot contain itself
+XML node belongs to another document
+<root ns1:id="42" ns2:other="x" xmlns="urn:root" xmlns:ns1="urn:id" xmlns:ns2="urn:other">
+  <first/>
+  <last>value</last>
+  <nested/>
+</root>
+TRUE value
+still root
+alive TRUE TRUE

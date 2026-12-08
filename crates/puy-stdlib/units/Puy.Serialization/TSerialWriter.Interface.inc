@@ -5,16 +5,20 @@ type
   // limit of the depth; a format calls the protected methods around its own writing.
   TSerialWriter = class abstract(TRefObject)
   private type
+    // An object or array being written and the place of its next value in it: the element
+    // Count of an array, the key Name just written in an object (none after its value). The text
+    // of the path is built from the frames only when Path is read.
     TFrame = record
       IsObject: Boolean;
-      Path: string;
       Count: Int64;
+      HasName: Boolean;
+      Name: string;
     end;
   private
     FOptions: TSerialOptions;
-    FPath: string;
     FFrames: TArray<TFrame>;
     FDepth: Integer;
+    function GetPath: string;
   protected
     // Raises ESerializationError (sekDepth) when one more object or array would go past
     // Options.MaxDepth; call before writing the opening of one.
@@ -54,5 +58,5 @@ type
     function Format: TSerialFormat; virtual; abstract;
     property Options: TSerialOptions read FOptions;
     // The place of the next value as a JSON Pointer ('' for the top-level value)
-    property Path: string read FPath;
+    property Path: string read GetPath;
   end;

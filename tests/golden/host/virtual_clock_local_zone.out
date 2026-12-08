@@ -1,0 +1,9 @@
+host: 2026-11-20 13:34:56
+Asia/Tokyo: 2026-11-20 21:34:56
+America/New_York: 2026-11-20 07:34:56
+July: 2026-07-15 08:00:00
+EArgumentException: TTestClock.SetLocalZone: no time zone is named 'america/new_york'
+EArgumentException: TTestClock.SetLocalZone: no time zone is named ''
+still: 2026-07-15 08:00:00
+Europe/Paris: set
+Europe/Paris: 2026-07-15 14:00:00

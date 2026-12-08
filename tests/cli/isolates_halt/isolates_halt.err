@@ -1,3 +1,3 @@
-warning[W0031]: isolate 1 was still running when the program ended
+WARN  puy.runtime: isolate 1 was still running when the program ended code=W0031 name=isolate-still-running isolate_name=null isolate=1
   isolate started at:
   at IsolatesHalt.<main> (isolates_halt.pas:16)

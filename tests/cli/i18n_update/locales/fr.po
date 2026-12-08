@@ -1,0 +1,2 @@
+msgid ""
+msgstr "Language: fr\nPlural-Forms: nplurals=2; plural=(n > 1);\n"

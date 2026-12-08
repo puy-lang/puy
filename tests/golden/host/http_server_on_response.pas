@@ -1,4 +1,4 @@
-// puy-test: clock=1795178096000000000
+// puy-test: clock=1795178096000000000, random=12345
 program HttpServerOnResponse;
 
 // OnResponse: called once per request given to the handler, after the answer, with the status

@@ -1,0 +1,28 @@
+pipelined (1): GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" POST /p [Host=1;Content-Length=1;] "abc" POST /c [Host=1;Transfer-Encoding=7;] "abcde" GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" end
+pipelined (2): GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" POST /p [Host=1;Content-Length=1;] "abc" POST /c [Host=1;Transfer-Encoding=7;] "abcde" GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" end
+pipelined (7): GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" POST /p [Host=1;Content-Length=1;] "abc" POST /c [Host=1;Transfer-Encoding=7;] "abcde" GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" end
+pipelined (1000): GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" POST /p [Host=1;Content-Length=1;] "abc" POST /c [Host=1;Transfer-Encoding=7;] "abcde" GET /articles?page=2 [Host=15;User-Agent=31;Accept=19;Accept-Language=11;Cookie=8;] "" end
+larger than the buffer (4096): GET /big [Host=1;X-Big-1=8000;X-Big-2=8000;X-Big-3=8000;Content-Length=1;] "tail" POST /p [Host=1;Content-Length=1;] "abc" end
+larger than the buffer (50000): GET /big [Host=1;X-Big-1=8000;X-Big-2=8000;X-Big-3=8000;Content-Length=1;] "tail" POST /p [Host=1;Content-Length=1;] "abc" end
+complete: abc
+bad request line: EHttpProtocolError 400 the HTTP request line is malformed
+bad header line: EHttpProtocolError 400 the HTTP header line is malformed
+bare CR: EHttpProtocolError 400 the HTTP message has a line that does not end with CRLF
+bare LF: EHttpProtocolError 400 the HTTP message has a line that does not end with CRLF
+unsupported version: EHttpProtocolError 505 HTTP version `HTTP/2.0` is not supported
+header line too long: EHttpProtocolError 431 an HTTP header line is longer than 10 bytes
+header line at the limit: EStreamError the reader asked for more
+head too large: EHttpProtocolError 431 the HTTP message head is larger than 30 bytes
+too many headers: EHttpProtocolError 431 the HTTP message has more than 1 headers
+bad chunk size: EHttpProtocolError 400 the HTTP chunk size `g` is not valid
+chunk ending: EHttpProtocolError 400 an HTTP chunk does not end with CRLF
+trailer line: EHttpProtocolError 400 the HTTP message has an obsolete line folding
+empty (1): end
+one empty line (1): EHttpProtocolError the connection closed in the middle of the HTTP message head
+head (1): EHttpProtocolError the connection closed in the middle of the HTTP message head
+CR (1): EHttpProtocolError the connection closed in the middle of the HTTP message head
+chunk data (1): POST /c [Host=1;Transfer-Encoding=7; EHttpProtocolError an HTTP chunk does not end with CRLF
+chunk CR (1): POST /c [Host=1;Transfer-Encoding=7; EHttpProtocolError an HTTP chunk does not end with CRLF
+chunk line (1): POST /c [Host=1;Transfer-Encoding=7; EHttpProtocolError the message body ended before the last chunk
+trailers (1): POST /c [Host=1;Transfer-Encoding=7; EHttpProtocolError the message body ended before the last chunk
+response (1): 404 Not Found 1 "no"

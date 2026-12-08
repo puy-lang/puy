@@ -1,4 +1,4 @@
-// puy-test: native-only, tls, test-ext, test-net=native
+// puy-test: native-only, tls, test-ext, test-net=native, random=12345
 // ListenTls checks the TLS settings before it opens the listener: ALPN may hold only http/1.1,
 // and the certificate and key must be usable. A handshake that does not finish within
 // ReadHeaderTimeout closes the connection without an answer, the head after the handshake has a

@@ -1,7 +1,7 @@
 //! Bounded DEFLATE operations for the Pascal streams in System.ZLib.
 
 #[path = "../system_zlib/mod.rs"]
-mod codec;
+pub(crate) mod codec;
 
 #[puy_ext::pascal_module(unit = "System.ZLib.Native")]
 pub mod native {

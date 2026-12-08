@@ -1,0 +1,9 @@
+INFO  before the handler
+INFO  inside the handler of=plain
+INFO  inside the handler of=fields req=r-1
+INFO  inside the handler of="in a task" req=r-1 task=1
+INFO  in the isolate isolate=1
+INFO  after the handler
+INFO  through the handler of the settings k=v
+INFO  text k="v w"
+{"schema":"puy.log/1","level":"warn","logger":"j","msg":"json","task":0,"isolate":0,"k":1}

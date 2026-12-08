@@ -12,8 +12,12 @@ arguments:
   string -> 'it's'
   UTF8String -> 'ü'
   enumeration -> 'Green'
+  ordinal enumeration -> 1
   Ord -> 1
-  TDateTime -> 46327.50283707176
+  TDateTime -> '2026-11-01 12:04:05.123'
+  TDate -> '2026-11-01 00:00:00'
+  TTime -> '1899-12-30 12:04:05'
+  Double of a TDateTime -> 46327
   FromDateTime -> '2026-11-01 12:04:05.123'
   FromDateTime 0 ms -> '2026-11-01 00:00:00'
   TInstant -> '2025-11-01T03:04:05.123Z'
@@ -21,6 +25,19 @@ arguments:
   nil -> NULL
   TDbValue.Null -> NULL
   EDbError: a value of type `TPoint` cannot be given to a database
+  nullable integer -> 7
+  named nullable integer -> 7
+  empty nullable integer -> NULL
+  named empty nullable integer -> NULL
+  nullable string -> 'x'
+  nullable ordinal enumeration -> 1
+  empty nullable record -> NULL
+  EDbError: a value of type `TPoint` cannot be given to a database
+  nested nullable integer -> 5
+  empty outer nullable -> NULL
+  empty inner nullable -> NULL
+  EDbError: the UInt64 value 18446744073709551615 does not fit in a database integer
+  named ordinal subrange -> 0
   EDbError: the date and time -700000 is outside the years 1 to 9999
 reading:
 NULL:
@@ -86,6 +103,15 @@ NULL:
   EDbError: cannot read the text '1.23456' as `Currency`
   EDbError: cannot read the text '1.23456' as `TDateTime`
   EDbError: cannot read the text '1.23456' as `TInstant`
+'007.5':
+  EDbError: cannot read the text '007.5' as `Int64`
+  EDbError: cannot read the text '007.5' as `Double`
+  string 007.5
+  TBytes x'3030372e35'
+  EDbError: cannot read the text '007.5' as `Boolean`
+  Currency 7.5
+  EDbError: cannot read the text '007.5' as `TDateTime`
+  EDbError: cannot read the text '007.5' as `TInstant`
 '2026-11-01 12:04:05.123':
   EDbError: cannot read the text '2026-11-01 12:04:05.123' as `Int64`
   EDbError: cannot read the text '2026-11-01 12:04:05.123' as `Double`

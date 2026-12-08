@@ -1,0 +1,10 @@
+generated: TRUE
+untrusted header ignored: TRUE
+next request has a fresh ID: TRUE
+first valid header: AxZ-9_.:b
+one byte: Z
+128 bytes accepted: TRUE
+129 bytes rejected: TRUE
+space rejected: TRUE
+non-ASCII rejected: TRUE
+empty first header rejected: TRUE

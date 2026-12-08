@@ -24,6 +24,18 @@ EArgumentException: an HTTP header name must not be empty
 EArgumentException: `X Y` is not a valid HTTP header name
 EArgumentException: `X:Foo` is not a valid HTTP header name
 EArgumentException: `é` is not a valid HTTP header name
+Contains: EArgumentException: an HTTP header name must not be empty
+Value: EArgumentException: an HTTP header name must not be empty
+Values: EArgumentException: an HTTP header name must not be empty
+Contains: EArgumentException: `X Y` is not a valid HTTP header name
+Value: EArgumentException: `X Y` is not a valid HTTP header name
+Values: EArgumentException: `X Y` is not a valid HTTP header name
+Contains: EArgumentException: `X:Foo` is not a valid HTTP header name
+Value: EArgumentException: `X:Foo` is not a valid HTTP header name
+Values: EArgumentException: `X:Foo` is not a valid HTTP header name
+Contains: EArgumentException: `é` is not a valid HTTP header name
+Value: EArgumentException: `é` is not a valid HTTP header name
+Values: EArgumentException: `é` is not a valid HTTP header name
 EArgumentException: the value of the HTTP header `X-Foo` contains CR, LF or NUL
 EArgumentException: the value of the HTTP header `X-Foo` contains CR, LF or NUL
 EArgumentException: the value of the HTTP header `X-Foo` contains CR, LF or NUL

@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpServerRun;
 
 // Run accepts on every listener, serves each connection in its own task and keeps a

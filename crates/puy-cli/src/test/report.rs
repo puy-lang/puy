@@ -114,8 +114,20 @@ fn json_test(w: &mut JsonWriter, r: &TestReport, summary: &RunSummary) {
     if r.outcome != Outcome::Skip {
         json_exit(w, r);
     }
+    let stderr = if let Some(json) = &r.stderr.json {
+        if !json.warnings.is_empty() {
+            w.field_array("warnings");
+            for warning in &json.warnings {
+                w.raw(warning);
+            }
+            w.end_array().end_field();
+        }
+        &json.stderr
+    } else {
+        &r.stderr.full
+    };
     w.field_string("stdout", &String::from_utf8_lossy(&r.stdout));
-    w.field_string("stderr", &String::from_utf8_lossy(&r.stderr));
+    w.field_string("stderr", &String::from_utf8_lossy(stderr));
     if r.outcome.failed() {
         w.field_string("repro", &repro_command(summary, &r.name));
     }
@@ -247,7 +259,7 @@ fn junit_test(xml: &mut String, r: &TestReport, unit: &str) {
             .unwrap();
         }
     }
-    for (tag, bytes) in [("system-out", &r.stdout), ("system-err", &r.stderr)] {
+    for (tag, bytes) in [("system-out", &r.stdout), ("system-err", &r.stderr.full)] {
         if !bytes.is_empty() {
             let body = xml_escape(&String::from_utf8_lossy(bytes), false);
             writeln!(xml, "      <{tag}>{body}</{tag}>").unwrap();

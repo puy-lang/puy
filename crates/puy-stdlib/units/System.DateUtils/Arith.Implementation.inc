@@ -1,44 +1,40 @@
 // Adding to a date and time, and the distance between two.
 
+// The additions are TDateTime's helper's (System.SysUtils), so that both give the same values
+
 function IncYear(const AValue: TDateTime; const ANumberOfYears: Integer): TDateTime;
 begin
-  // More than 9999 years is out of the range anyway; IncMonth then says so
-  var Years := ANumberOfYears;
-  if Years > 10000 then
-    Years := 10000
-  else if Years < -10000 then
-    Years := -10000;
-  Result := IncMonth(AValue, Years * MonthsPerYear);
+  Result := AValue.AddYears(ANumberOfYears);
 end;
 
 function IncWeek(const AValue: TDateTime; const ANumberOfWeeks: Integer): TDateTime;
 begin
-  Result := DuAddMillis(DuToMillis(AValue), ANumberOfWeeks, DuMillisPerWeek);
+  Result := AValue.AddMilliseconds(Int64(ANumberOfWeeks) * DuMillisPerWeek);
 end;
 
 function IncDay(const AValue: TDateTime; const ANumberOfDays: Integer): TDateTime;
 begin
-  Result := DuAddMillis(DuToMillis(AValue), ANumberOfDays, MSecsPerDay);
+  Result := AValue.AddDays(ANumberOfDays);
 end;
 
 function IncHour(const AValue: TDateTime; const ANumberOfHours: Int64): TDateTime;
 begin
-  Result := DuAddMillis(DuToMillis(AValue), ANumberOfHours, DuMillisPerHour);
+  Result := AValue.AddHours(ANumberOfHours);
 end;
 
 function IncMinute(const AValue: TDateTime; const ANumberOfMinutes: Int64): TDateTime;
 begin
-  Result := DuAddMillis(DuToMillis(AValue), ANumberOfMinutes, DuMillisPerMinute);
+  Result := AValue.AddMinutes(ANumberOfMinutes);
 end;
 
 function IncSecond(const AValue: TDateTime; const ANumberOfSeconds: Int64): TDateTime;
 begin
-  Result := DuAddMillis(DuToMillis(AValue), ANumberOfSeconds, MSecsPerSec);
+  Result := AValue.AddSeconds(ANumberOfSeconds);
 end;
 
 function IncMilliSecond(const AValue: TDateTime; const ANumberOfMilliSeconds: Int64): TDateTime;
 begin
-  Result := DuAddMillis(DuToMillis(AValue), ANumberOfMilliSeconds, 1);
+  Result := AValue.AddMilliseconds(ANumberOfMilliSeconds);
 end;
 
 // The milliseconds between two values (never negative).
@@ -56,9 +52,7 @@ begin
     First := AThen;
     Last := ANow;
   end;
-  var F := DuParts(First);
-  var L := DuParts(Last);
-  Result := (L.Year * MonthsPerYear + L.Month) - (F.Year * MonthsPerYear + F.Month);
+  Result := (Last.Year * MonthsPerYear + Last.Month) - (First.Year * MonthsPerYear + First.Month);
   // The months of the calendar are whole unless the day and time of the last are before the
   // ones the first moves to
   if (Result > 0) and (DuToMillis(IncMonth(First, Result)) > DuToMillis(Last)) then

@@ -5,6 +5,7 @@
 //! (`docs/design/host-interface.md` 3.6). Argument parsing and the loop are shared.
 
 mod args;
+mod i18n;
 mod metadata;
 mod output;
 mod test;
@@ -17,7 +18,7 @@ use args::{Command, Format, Options};
 use puy_core::bytecode::Module;
 use puy_core::diagnostics::{self, Code, Diagnostic, Severity, Stage};
 use puy_core::driver::{CompileOptions, compile};
-use puy_core::vm::{ExitKind, HashSeed, IsolateConfig, StdoutBuffering};
+use puy_core::vm::{ExitKind, HashSeed, IsolateConfig};
 
 #[cfg(not(target_os = "wasi"))]
 use puy_runtime_native as runtime;
@@ -100,56 +101,74 @@ enum Source {
     Eval(String),
 }
 
-/// Reads the native thread counts from `PUY_IO_THREADS` and `PUY_PARALLEL_THREADS`.
-#[cfg(not(target_os = "wasi"))]
-fn thread_settings(opts: &Options) -> bool {
-    match runtime::io_threads_setting(std::env::var_os(runtime::IO_THREADS_VAR).as_deref()) {
-        Ok(Some(n)) => runtime::set_io_threads(n),
-        Ok(None) => {}
-        Err(message) => {
-            output::emit_fatal("F0006", &message, opts);
-            return false;
-        }
-    }
-    // The isolates that run at once (`docs/spec/isolates.md` 17.6)
-    match runtime::parallel_threads_setting(
-        std::env::var_os(runtime::PARALLEL_THREADS_VAR).as_deref(),
-    ) {
-        Ok(Some(n)) => runtime::set_parallel_threads(n),
-        Ok(None) => {}
-        Err(message) => {
-            output::emit_fatal("F0006", &message, opts);
-            return false;
-        }
-    }
-    true
-}
-
-/// An invalid setting is reported as F0006 and prevents the runtime from starting.
-fn runtime_settings(opts: &Options) -> bool {
-    #[cfg(not(target_os = "wasi"))]
-    if !thread_settings(opts) {
-        return false;
-    }
-    let backend = std::env::var_os(runtime::IO_BACKEND_VAR);
-    let backend = match runtime::io_backend_setting(backend.as_deref()) {
-        Ok(Some(setting)) => runtime::set_io_backend(setting),
-        Ok(None) => Ok(()),
-        Err(message) => Err(message),
+/// Reads the runtime settings of `command` (all of them in one place, with their table:
+/// `runtime::read_settings`) and makes them the process's. `None` for the commands that run no
+/// program. An invalid setting is reported as F0006 and prevents the runtime from starting
+/// (`Err` with the exit code).
+fn runtime_settings(
+    command: &Command,
+    opts: &Options,
+) -> Result<Option<runtime::StartupSettings>, u8> {
+    let log = runtime::LogArgs {
+        level: opts.log_level.clone(),
+        format: opts.log_format,
+        output: opts.log_output.clone(),
+        json_by_default: opts.format == Format::Json,
     };
-    // TLS trust and blocklists (`docs/design/net.md` 12.5–12.7)
-    let settings = backend
-        .and_then(|()| runtime::configure_tls(|name| std::env::var_os(name)))
-        .and_then(|()| {
-            runtime::reap_orphans_setting(std::env::var_os(runtime::REAP_ORPHANS_VAR).as_deref())
-        });
-    match settings {
-        Ok(reap_orphans) => start_reaping_orphans(reap_orphans == Some(true), opts),
+    let program = |line_by_default, runtime_info| runtime::SettingsFor::Program {
+        stdout_buffering: opts.stdout_buffering,
+        line_by_default,
+        log: log.clone(),
+        runtime_info,
+    };
+    let run = match command {
+        // Only `puy run` writes the runtime information, and not on WASI
+        // (`docs/spec/stdlib/Puy.Runtime/README.md` 5.6)
+        Command::Run { .. } if cfg!(target_os = "wasi") => {
+            program(false, runtime::RuntimeInfoArg::Ignored)
+        }
+        Command::Run { .. } => program(false, runtime::RuntimeInfoArg::Read(opts.runtime_info)),
+        // A server's log is seen line by line (`docs/spec/serve.md` 3)
+        Command::Serve(_) => program(true, runtime::RuntimeInfoArg::Ignored),
+        Command::Test(args) => {
+            let (seed, from_argument) = match args.seed {
+                Some(seed) => (seed, true),
+                None => match test::run_seed() {
+                    Ok(seed) => (seed, false),
+                    Err(e) => {
+                        output::emit_fatal("F0001", &e, opts);
+                        return Err(101);
+                    }
+                },
+            };
+            runtime::SettingsFor::Tests {
+                seed,
+                from_argument,
+                // The log's format is independent of the test report's format.
+                log: runtime::LogArgs {
+                    json_by_default: false,
+                    ..log
+                },
+            }
+        }
+        _ => return Ok(None),
+    };
+    let mut settings = match runtime::read_settings(
+        |name| std::env::var_os(name),
+        &run,
+        runtime::stdout_is_terminal(),
+    ) {
+        Ok(settings) => settings,
         Err(message) => {
             output::emit_fatal("F0006", &message, opts);
-            false
+            return Err(101);
         }
+    };
+    settings.install();
+    if !start_reaping_orphans(settings.reap_orphans, opts) {
+        return Err(101);
     }
+    Ok(Some(settings))
 }
 
 /// Turns on the reaping of orphans that `PUY_REAP_ORPHANS=1` asked for
@@ -176,13 +195,10 @@ fn start_reaping_orphans(_on: bool, _opts: &Options) -> bool {
 
 fn dispatch(parsed: args::Parsed) -> u8 {
     let opts = parsed.options;
-    if matches!(
-        parsed.command,
-        Command::Run { .. } | Command::Test(_) | Command::Serve(_)
-    ) && !runtime_settings(&opts)
-    {
-        return 101;
-    }
+    let settings = match runtime_settings(&parsed.command, &opts) {
+        Ok(settings) => settings,
+        Err(code) => return code,
+    };
     match parsed.command {
         Command::Help => {
             print!("{}", args::USAGE);
@@ -195,12 +211,13 @@ fn dispatch(parsed: args::Parsed) -> u8 {
         Command::Run {
             source,
             args: prog_args,
-        } => run(source, prog_args, &opts),
+        } => run(source, prog_args, &opts, settings.expect("read for `run`")),
         Command::Check { source, dump } => check(source, dump, &opts),
         Command::Fix { file } => fix(&file, &opts),
         Command::Explain { code } => explain(&code),
-        Command::Test(args) => test::test(&args, &opts),
-        Command::Serve(args) => serve(&args, &opts),
+        Command::Test(args) => test::test(&args, &opts, settings.expect("read for `test`")),
+        Command::Serve(args) => serve(&args, &opts, settings.expect("read for `serve`")),
+        Command::I18n(args) => i18n::run(&args, &opts),
         Command::Unavailable(name) => {
             eprintln!("puy: `{name}` is not available in this release");
             2
@@ -307,7 +324,12 @@ fn compile_options_for_package(
     }
 }
 
-fn run(source: Source, prog_args: Vec<String>, opts: &Options) -> u8 {
+fn run(
+    source: Source,
+    prog_args: Vec<String>,
+    opts: &Options,
+    settings: runtime::StartupSettings,
+) -> u8 {
     let (path, bytes, script_name) = match read_source(&source, opts, false) {
         Ok(x) => x,
         Err(code) => return code,
@@ -335,7 +357,7 @@ fn run(source: Source, prog_args: Vec<String>, opts: &Options) -> u8 {
         _ => String::new(),
     }];
     argv.extend(prog_args);
-    execute(&bytes, argv, opts, false)
+    execute(&bytes, argv, opts, settings)
 }
 
 /// The program of `puy serve` (`docs/spec/serve.md`), compiled at each run.
@@ -345,7 +367,7 @@ const SERVE_PROGRAM: &str = include_str!("serve.pas");
 /// WASI has no sockets (`docs/spec/serve.md` 1): a command the target cannot run is a usage
 /// error (`docs/spec/diagnostics.md` 10.1).
 #[cfg(target_os = "wasi")]
-fn serve(_args: &args::ServeArgs, _opts: &Options) -> u8 {
+fn serve(_args: &args::ServeArgs, _opts: &Options, _settings: runtime::StartupSettings) -> u8 {
     eprintln!("error: `serve` is not available on this target");
     2
 }
@@ -353,7 +375,7 @@ fn serve(_args: &args::ServeArgs, _opts: &Options) -> u8 {
 /// `puy serve`: runs the embedded program with the checked arguments (`docs/spec/serve.md` 2).
 /// The program does not read `puy.toml` or inline metadata.
 #[cfg(not(target_os = "wasi"))]
-fn serve(args: &args::ServeArgs, opts: &Options) -> u8 {
+fn serve(args: &args::ServeArgs, opts: &Options, settings: runtime::StartupSettings) -> u8 {
     let co = CompileOptions {
         build: puy_core::directives::BuildConfig {
             release: false,
@@ -405,14 +427,34 @@ fn serve(args: &args::ServeArgs, opts: &Options) -> u8 {
         argv.push(cert.clone());
         argv.push(key.clone());
     }
-    execute(&bytes, argv, opts, true)
+    execute(&bytes, argv, opts, settings)
 }
 
 /// Runs a compiled module with the program arguments `argv` (`ParamStr(0)` first) and reports
-/// its end (`docs/spec/diagnostics.md` 10.3). `line_by_default`: standard output is written
-/// line by line unless `--stdout-buffering` or `PUY_STDOUT_BUFFERING` says otherwise (a server's
-/// log, `puy serve`).
-fn execute(bytes: &[u8], argv: Vec<String>, opts: &Options, line_by_default: bool) -> u8 {
+/// its end (`docs/spec/diagnostics.md` 10.3), with the runtime settings read at the start.
+fn execute(
+    bytes: &[u8],
+    argv: Vec<String>,
+    opts: &Options,
+    mut settings: runtime::StartupSettings,
+) -> u8 {
+    let mut info = settings.runtime_info.take();
+    let code = execute_with(bytes, argv, opts, settings, info.as_mut());
+    // The runtime information of the end comes after every report of the end
+    if let Some(info) = &mut info {
+        info.write_exit();
+    }
+    code
+}
+
+/// [`execute`], with where the runtime information goes.
+fn execute_with(
+    bytes: &[u8],
+    argv: Vec<String>,
+    opts: &Options,
+    settings: runtime::StartupSettings,
+    mut info: Option<&mut runtime::RuntimeInfoOutput>,
+) -> u8 {
     let module = match Module::decode(bytes, puy_core::VERSION) {
         Ok(m) => Arc::new(m),
         Err(e) => {
@@ -420,63 +462,15 @@ fn execute(bytes: &[u8], argv: Vec<String>, opts: &Options, line_by_default: boo
             return 101;
         }
     };
-    // Runtime settings: command arguments, else env var `PUY_STDOUT_BUFFERING` (errors are F0006;
-    // `diagnostics.md` 10.1)
-    let buffering = match opts.stdout_buffering {
-        Some(b) => b,
-        None => match std::env::var_os("PUY_STDOUT_BUFFERING") {
-            None => args::Buffering::Auto,
-            Some(v) => match v.to_str().and_then(args::Buffering::parse) {
-                Some(b) => b,
-                None => {
-                    output::emit_fatal(
-                        "F0006",
-                        &format!(
-                            "invalid runtime setting `PUY_STDOUT_BUFFERING`: expected `auto`, `line`, `full` or `none`, found `{}`",
-                            v.to_string_lossy()
-                        ),
-                        opts,
-                    );
-                    return 101;
-                }
-            },
-        },
-    };
-    let buffering = match buffering {
-        args::Buffering::Auto => {
-            if line_by_default || runtime::stdout_is_terminal() {
-                StdoutBuffering::Line
-            } else {
-                StdoutBuffering::Full
-            }
-        }
-        args::Buffering::Line => StdoutBuffering::Line,
-        args::Buffering::Full => StdoutBuffering::Full,
-        args::Buffering::None => StdoutBuffering::None,
-    };
-    let random_seed = match random_seed_from(std::env::var_os("PUY_RANDOM_SEED").as_deref()) {
-        Ok(seed) => seed,
-        Err(message) => {
-            output::emit_fatal("F0006", &message, opts);
-            return 101;
-        }
-    };
-    let shutdown_grace = match shutdown_grace_from(std::env::var_os(SHUTDOWN_GRACE_VAR).as_deref())
-    {
-        Ok(grace) => grace.unwrap_or(IsolateConfig::default().shutdown_grace),
-        Err(message) => {
-            output::emit_fatal("F0006", &message, opts);
-            return 101;
-        }
-    };
     let config = IsolateConfig {
-        shutdown_grace,
-        stdout_buffering: buffering,
-        hash_seed: hash_seed_of(random_seed),
-        random_seed,
+        shutdown_grace: settings.shutdown_grace,
+        stdout_buffering: settings.stdout_buffering,
+        hash_seed: hash_seed_of(settings.random_seed),
+        random_seed: settings.random_seed,
+        settings: settings.table,
         extensions: runtime::extensions(),
-        // The warnings the VM gives while it runs follow `--format` (`docs/spec/tasks.md` 10)
-        runtime_warnings_json: opts.format == Format::Json,
+        // The runtime warnings are records of the log (`docs/spec/tasks.md` 10)
+        log: settings.log,
         ..Default::default()
     };
     let reactor = match runtime::Reactor::new() {
@@ -491,7 +485,15 @@ fn execute(bytes: &[u8], argv: Vec<String>, opts: &Options, line_by_default: boo
         }
     };
     let host = runtime::host_set(Some(&reactor));
-    match runtime::run_module(module, host, reactor, config, argv, install_shutdown) {
+    match runtime::run_module(
+        module,
+        host,
+        reactor,
+        config,
+        argv,
+        install_shutdown,
+        info.as_deref_mut(),
+    ) {
         Ok(runtime::RunResult::Exit { program, last }) => {
             // Order of `docs/spec/units.md` 5.4: the program's uncaught exception, the exceptions
             // dropped during `Halt`, those of `<fini>`, the leak report, then the flush failure.
@@ -523,12 +525,16 @@ fn execute(bytes: &[u8], argv: Vec<String>, opts: &Options, line_by_default: boo
                 .or(program.signal)
                 .or_else(runtime::shutdown_signal)
             {
+                // The process ends here: the runtime information of the end first
+                if let Some(info) = info {
+                    info.write_exit();
+                }
                 runtime::exit_by_signal(signal);
             }
             last.exit_code()
         }
         Ok(runtime::RunResult::Fatal(e)) => {
-            output::emit_fatal("F0001", &format!("internal error: {}", e.message), opts);
+            output::emit_fatal("F0001", &e.text(), opts);
             101
         }
         Err(e) => {
@@ -560,56 +566,12 @@ fn install_shutdown(iso: &puy_core::vm::Isolate) {
 #[cfg(target_os = "wasi")]
 fn install_shutdown(_iso: &puy_core::vm::Isolate) {}
 
-/// The environment variable of the grace period of the end of the program
-/// (`docs/design/process.md` 7.3).
-const SHUTDOWN_GRACE_VAR: &str = "PUY_SHUTDOWN_GRACE";
-
-/// The grace period from the value of `PUY_SHUTDOWN_GRACE`: milliseconds from 0 (no waiting) to
-/// `High(Integer)`, as `TSignals.ShutdownGrace` takes; `None` without the variable. A value that
-/// cannot be read is F0006.
-fn shutdown_grace_from(
-    value: Option<&std::ffi::OsStr>,
-) -> Result<Option<std::time::Duration>, String> {
-    let Some(v) = value else {
-        return Ok(None);
-    };
-    match v.to_str().and_then(|t| t.parse::<u32>().ok()) {
-        Some(ms) if i32::try_from(ms).is_ok() => {
-            Ok(Some(std::time::Duration::from_millis(u64::from(ms))))
-        }
-        _ => Err(format!(
-            "invalid runtime setting `{SHUTDOWN_GRACE_VAR}`: expected milliseconds from 0 to {}, found `{}`",
-            i32::MAX,
-            v.to_string_lossy()
-        )),
-    }
-}
-
 /// The hash seed of the random seed `PUY_RANDOM_SEED` fixed (`docs/spec/equality.md` 7.1), or
 /// the random source's.
 fn hash_seed_of(random_seed: Option<u64>) -> HashSeed {
     match random_seed {
         Some(r) => HashSeed::Fixed(puy_core::vm::hash::seed_from_fixed_random_seed(r)),
         None => HashSeed::FromHost,
-    }
-}
-
-/// The random seed from the value of the env var `PUY_RANDOM_SEED` (`docs/spec/equality.md` 7.1,
-/// `docs/spec/isolates.md` 15.3): a decimal `Int64` `r`, as its 64 bits, which also fixes the
-/// hash seed to `mix64(r xor $5BD1E9955BD1E995)`; without the variable, `None` (both are taken
-/// from the random source). A value that cannot be read is F0006.
-fn random_seed_from(value: Option<&std::ffi::OsStr>) -> Result<Option<u64>, String> {
-    let Some(v) = value else {
-        return Ok(None);
-    };
-    match v.to_str().and_then(|t| t.parse::<i64>().ok()) {
-        Some(r) => Ok(Some(r as u64)),
-        None => Err(format!(
-            "invalid runtime setting `PUY_RANDOM_SEED`: expected an integer from {} to {}, found `{}`",
-            i64::MIN,
-            i64::MAX,
-            v.to_string_lossy()
-        )),
     }
 }
 
@@ -733,42 +695,19 @@ fn explain(code: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
 
-    // `PUY_RANDOM_SEED` fixes the hash seed to `mix64(r xor $5BD1E9955BD1E995)` (values worked out
-    // from the definition in `docs/spec/equality.md` 7.1 and 7.2), and its absence leaves the seed
-    // to the random source.
+    // A fixed random seed `r` fixes the hash seed to `mix64(r xor $5BD1E9955BD1E995)` (values
+    // worked out from the definition in `docs/spec/equality.md` 7.1 and 7.2), and its absence
+    // leaves the seed to the random source.
     #[test]
-    fn random_seed_env_fixes_the_hash_seed() {
-        assert_eq!(
-            random_seed_from(None).map(hash_seed_of),
-            Ok(HashSeed::FromHost)
-        );
-        for (value, seed) in [
-            ("42", 0x4337_81C3_62D3_0A38),
-            ("0", 0x0982_60B4_E4EF_00EC),
-            ("-1", 0x75F8_F85D_5A26_6ABE),
+    fn random_seed_fixes_the_hash_seed() {
+        assert_eq!(hash_seed_of(None), HashSeed::FromHost);
+        for (r, seed) in [
+            (42i64, 0x4337_81C3_62D3_0A38),
+            (0, 0x0982_60B4_E4EF_00EC),
+            (-1, 0x75F8_F85D_5A26_6ABE),
         ] {
-            assert_eq!(
-                random_seed_from(Some(OsStr::new(value))).map(hash_seed_of),
-                Ok(HashSeed::Fixed(seed)),
-                "{value}"
-            );
-        }
-    }
-
-    // A value that is not a decimal `Int64` is a runtime setting error (F0006).
-    #[test]
-    fn unreadable_random_seed_is_an_error() {
-        for value in ["", "abc", "1.5", "9223372036854775808", " 1"] {
-            let err = random_seed_from(Some(OsStr::new(value))).unwrap_err();
-            assert_eq!(
-                err,
-                format!(
-                    "invalid runtime setting `PUY_RANDOM_SEED`: expected an integer from -9223372036854775808 to 9223372036854775807, found `{value}`"
-                ),
-                "{value}"
-            );
+            assert_eq!(hash_seed_of(Some(r as u64)), HashSeed::Fixed(seed), "{r}");
         }
     }
 }

@@ -440,3 +440,141 @@ fn parses_seeded_mutations_without_panicking() {
         }
     }
 }
+
+// Obsolete entries (`#~`) are kept apart from the messages with their comments and previous
+// texts, never looked up, and written back after the messages.
+#[test]
+fn keeps_obsolete_entries_apart() {
+    let input = concat!(
+        "msgid \"live\"\n",
+        "msgstr \"vivant\"\n",
+        "\n",
+        "# Kept for later\n",
+        "#, fuzzy\n",
+        "#~| msgid \"older\"\n",
+        "#~ msgctxt \"Unit.SOld\"\n",
+        "#~ msgid \"old\"\n",
+        "#~ msgstr \"vieux\"\n",
+        "#~ msgid \"gone\"\n",
+        "#~ msgid_plural \"gones\"\n",
+        "#~ msgstr[0] \"parti\"\n",
+        "#~ msgstr[1] \"partis\"\n",
+    );
+    let catalog = catalog(input);
+    assert_eq!(catalog.entries().len(), 1);
+    let obsolete = catalog.obsolete();
+    assert_eq!(obsolete.len(), 2);
+    assert_eq!(obsolete[0].context.as_deref(), Some("Unit.SOld"));
+    assert_eq!(obsolete[0].line, 7);
+    assert!(obsolete[0].is_fuzzy());
+    assert_eq!(
+        obsolete[0].comments,
+        [
+            Comment::Translator("Kept for later".into()),
+            Comment::Flags(vec!["fuzzy".into()]),
+            Comment::Previous("msgid \"older\"".into()),
+        ]
+    );
+    assert_eq!(obsolete[1].msgid_plural.as_deref(), Some("gones"));
+    assert_eq!(catalog.lookup(Some("Unit.SOld"), "old"), None);
+    let written = catalog.to_po();
+    assert_eq!(
+        written,
+        concat!(
+            "msgid \"live\"\n",
+            "msgstr \"vivant\"\n",
+            "\n",
+            "# Kept for later\n",
+            "#, fuzzy\n",
+            "#~| msgid \"older\"\n",
+            "#~ msgctxt \"Unit.SOld\"\n",
+            "#~ msgid \"old\"\n",
+            "#~ msgstr \"vieux\"\n",
+            "\n",
+            "#~ msgid \"gone\"\n",
+            "#~ msgid_plural \"gones\"\n",
+            "#~ msgstr[0] \"parti\"\n",
+            "#~ msgstr[1] \"partis\"\n",
+        )
+    );
+    assert_eq!(Catalog::parse(&written).unwrap(), catalog);
+}
+
+// An obsolete block that is not valid PO is dropped up to the next line that is not obsolete,
+// without failing the catalog, and the obsolete entries after it are still read.
+#[test]
+fn drops_invalid_obsolete_blocks() {
+    let input = concat!(
+        "#~ msgid \"broken\"\n",
+        "#~ msgstr \"x\" junk\n",
+        "#~ msgid \"also dropped\"\n",
+        "#~ msgstr \"y\"\n",
+        "\n",
+        "#~ msgid \"kept\"\n",
+        "#~ msgstr \"z\"\n",
+        "#~ msgid \"no translation\"\n",
+    );
+    let catalog = catalog(input);
+    let ids: Vec<&str> = catalog
+        .obsolete()
+        .iter()
+        .map(|e| e.msgid.as_str())
+        .collect();
+    assert_eq!(ids, ["kept"]);
+}
+
+// A catalog built from entries is checked as parsed from its text, so a duplicate key fails.
+#[test]
+fn builds_catalog_from_entries() {
+    let entry = |msgid: &str, text: &str| {
+        Entry::new(
+            None,
+            msgid.into(),
+            None,
+            vec![Some(text.into())],
+            Vec::new(),
+        )
+    };
+    let built = Catalog::from_entries(vec![entry("a", "b")], vec![entry("c", "d")]).unwrap();
+    assert_eq!(built.lookup(None, "a"), Some("b"));
+    assert_eq!(built.obsolete()[0].msgid, "c");
+    let error = Catalog::from_entries(vec![entry("a", "b"), entry("a", "c")], Vec::new())
+        .expect_err("duplicate keys are refused");
+    assert_eq!(error.kind, PoErrorKind::DuplicateKey);
+    assert!(
+        Entry::new(
+            None,
+            "x".into(),
+            None,
+            vec![None],
+            vec![Comment::Flags(vec!["fuzzy".into()])]
+        )
+        .is_fuzzy()
+    );
+}
+
+// `quote` escapes what a PO string escapes and nothing else.
+#[test]
+fn quotes_strings_with_escapes() {
+    assert_eq!(quote("a\"b\\c\nd\te\rf é"), "\"a\\\"b\\\\c\\nd\\te\\rf é\"");
+}
+
+// A previous message (`#~|`) right after an obsolete entry, with no empty line between them,
+// starts the next obsolete entry.
+#[test]
+fn obsolete_previous_message_starts_the_next_entry() {
+    let catalog = catalog(concat!(
+        "#~ msgid \"one\"\n",
+        "#~ msgstr \"un\"\n",
+        "#~| msgid \"too\"\n",
+        "#~ msgid \"two\"\n",
+        "#~ msgstr \"deux\"\n",
+    ));
+    let obsolete = catalog.obsolete();
+    assert_eq!(obsolete.len(), 2);
+    assert!(obsolete[0].comments.is_empty());
+    assert_eq!(
+        obsolete[1].comments,
+        [Comment::Previous("msgid \"too\"".into())]
+    );
+}

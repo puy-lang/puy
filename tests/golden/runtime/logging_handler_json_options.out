@@ -1,0 +1,3 @@
+{"time":"2026-12-04T05:06:07.250Z","severity":"INFO","logger":"","message":"ready","task":0,"isolate":0}
+{"schema":"puy.log/1","time":"2026-12-04T05:06:07.250Z","level":"info","logger":"","msg":"ready","task":0,"isolate":0}
+{"time":"2026-12-04T05:06:07.250Z","severity":"WARNING","logger":"","message":"retry","task":0,"isolate":0,"fields.message":"details","user":"alice","msg":"free","schema":"custom"}

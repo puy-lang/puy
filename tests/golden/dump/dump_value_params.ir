@@ -5,7 +5,7 @@
   g2 D: TArray<Integer>
 .func f0 System.SysUtils.<fini> params=0
 bb0:
-  .line 64
+  .line 76
   RetVoid
 .finally
 .func f1 DumpValueParams.<main> params=0
@@ -275,39 +275,33 @@ bb4:
   .reg v1 O: TObject param
   .reg v2 Result: string result
   .reg t0: string temp
-  .reg t1: string temp
 bb0:
   .line 31
   AddRef       v0
   AddRefObj    v1
   .line 33
-  AssignRef    t0, v0
-  LoadConst    t1, "!"
-  AppendStr    v0, t0, t1
-  Release      t0
+  LoadConst    t0, "!"
+  AppendStr    v0, v0, t0
   .line 34
   ReleaseObj   v1
   .line 35
   AssignRef    v2, v0
   .line 36
   Ret          v2
-.finally v0, v1:obj, v2, t0, t1
+.finally v0, v1:obj, v2, t0
 .func f4 DumpValueParams.Append params=1
   .reg v0 S: string var param
   .reg t0: string temp
   .reg t1: string temp
-  .reg t2: string temp
 bb0:
   .line 40
-  LoadRefRef   t0, v0
-  LoadConst    t1, "?"
-  LoadRef      t2, v0
-  AppendStr    t2, t0, t1
-  StoreRef     v0, t2
-  Release      t0
+  LoadConst    t0, "?"
+  LoadRef      t1, v0
+  AppendStr    t1, t1, t0
+  StoreRef     v0, t1
   .line 41
   RetVoid
-.finally t0, t1
+.finally t0
 .func f5 DumpValueParams.PassedOn params=1
   .reg v0 S: string param
   .reg v1 Result: string result
@@ -358,7 +352,6 @@ bb0:
   .reg v3 -: array of string hidden
   .reg v4 -: Integer hidden
   .reg t0: Int64 temp
-  .reg t1: string temp
 bb0:
   .line 60
   AddRef       v0
@@ -376,9 +369,7 @@ bb2:
   .line 63
   DynGetRef    v0, v3, v4
   .line 64
-  AssignRef    t1, v2
-  AppendStr    v2, t1, v0
-  Release      t1
+  AppendStr    v2, v2, v0
   .line 63
   Jmp          bb3
 bb3:
@@ -388,7 +379,7 @@ bb3:
 bb4:
   .line 65
   Ret          v2
-.finally v0, v2, v3, t1
+.finally v0, v2, v3
 .func f9 DumpValueParams.Nested params=1
   .reg v0 S: string param
   .reg v1 Result: string result

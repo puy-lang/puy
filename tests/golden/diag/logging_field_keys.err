@@ -1,0 +1,6 @@
+INFO  ok a=1 u=2 f=3 g.x=4
+INFO  number a=1 !BADKEY=42 b=2
+WARN  dangling a=1 !BADKEY=b
+ERROR nil !BADKEY=null !BADKEY=1
+INFO  bound !BADKEY=3.5 !BADKEY=x
+INFO  group g.!BADKEY=true g.x=y

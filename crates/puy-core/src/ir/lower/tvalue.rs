@@ -23,6 +23,16 @@ const ARRAY_ELEM_TYPE: i64 = 4;
 const ARRAY_SET: i64 = 5;
 const ARRAY_SET_VALUE: i64 = 6;
 
+/// Where [`FuncLower::wrap_fields`] writes the slots of a new `TValue`.
+#[derive(Clone, Copy)]
+pub(super) enum WrapAt {
+    /// The `TValue` block in the register (made by `Unique`).
+    Block(Reg),
+    /// The `TValue` laid out flat at the cursor (`docs/spec/bytecode.md` 1.5; an element of a
+    /// new array).
+    Cursor(Reg),
+}
+
 impl FuncLower<'_, '_> {
     /// The `TValue` built-ins into `dst`.
     pub(super) fn value_builtin(&mut self, func: Builtin, args: &[Expr], ty: Ty, dst: Reg) {
@@ -152,18 +162,32 @@ impl FuncLower<'_, '_> {
     /// `FType` is the type information number of `T` (of the instance's class for an instance),
     /// and whose `FBits` or `FRef` holds `X` by the representation of its type.
     fn value_wrap(&mut self, args: &[Expr], tvalue: Ty, dst: Reg) {
-        let x_ty = args[0].ty;
-        if self.program.types.is_tvalue(x_ty) {
+        if self.program.types.is_tvalue(args[0].ty) {
             // Not nested (3.3)
             self.expr(&args[0], dst);
             return;
         }
-        let types = &self.program.types;
-        let kind = types.slot_kind(x_ty);
-        let class = matches!(x_ty, Ty::Class(_));
         let x = self.expr_any(&args[0]);
+        let ft = self.wrap_type(args, x);
+        let t = self.alloc(tvalue);
+        self.clear_value(tvalue, t);
+        self.op_table(op::UNIQUE, t, Operand::Type(tvalue));
+        self.wrap_fields(args[0].ty, x, ft, WrapAt::Block(t));
+        self.move_value(tvalue, dst, t);
+    }
+
+    /// Whether `e` is a `ValueWrap` that makes a new `TValue` (of a value not a `TValue`): its
+    /// slots can be written where the `TValue` is to be ([`FuncLower::wrap_fields`]).
+    pub(super) fn is_new_wrap(&self, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Builtin { func: Builtin::ValueWrap, args }
+            if !self.program.types.is_tvalue(args[0].ty))
+    }
+
+    /// The type information number of the `TValue` of `ValueWrap(X, TypeInfo(T))` (`args`, `X`
+    /// already in `x`): of `T`, or of the instance's class for an instance (3.3).
+    pub(super) fn wrap_type(&mut self, args: &[Expr], x: Reg) -> Reg {
         let ft = self.alloc_borrow(Ty::Integer);
-        if class {
+        if matches!(args[0].ty, Ty::Class(_)) {
             // The class of the instance (`nil`: the type's own; `ValueOfObject`)
             let regs = [
                 self.alloc_arg(Some(Ty::Int64)),
@@ -175,12 +199,17 @@ impl FuncLower<'_, '_> {
         } else {
             self.expr(&args[1], ft);
         }
-        let t = self.alloc(tvalue);
-        self.clear_value(tvalue, t);
-        self.op_table(op::UNIQUE, t, Operand::Type(tvalue));
-        self.set_slot(t, &At::Field(FIELD_TYPE), ft, Ty::Integer, false);
+        ft
+    }
+
+    /// Writes the slots of a new `TValue` into the empty `TValue` at `at`: `FType` from `ft`
+    /// ([`FuncLower::wrap_type`]), then `FBits` or `FRef` from `x` by the representation of its
+    /// type `x_ty` (3.1, 3.3).
+    pub(super) fn wrap_fields(&mut self, x_ty: Ty, x: Reg, ft: Reg, at: WrapAt) {
+        let kind = self.program.types.slot_kind(x_ty);
+        self.wrap_set(at, FIELD_TYPE, ft, Ty::Integer, false);
         match kind {
-            bytecode::SLOT_REF => self.set_slot(t, &At::Field(FIELD_REF), x, Ty::ValueRef, true),
+            bytecode::SLOT_REF => self.wrap_set(at, FIELD_REF, x, Ty::ValueRef, true),
             bytecode::SLOT_OBJ => {
                 // `TObject` and the interfaces look at the instance (`AssignObj`'s test;
                 // `docs/spec/objects.md` 4.2): with `c` 1 for an instance of a reference counted
@@ -192,14 +221,21 @@ impl FuncLower<'_, '_> {
                 let part = self.alloc_borrow(Ty::Int64);
                 self.op_imm(op::ADD_INT_I, mask, c, -1);
                 self.op3(op::AND_INT, part, x, mask);
-                self.set_slot(t, &At::Field(FIELD_BITS), part, Ty::Int64, false);
+                self.wrap_set(at, FIELD_BITS, part, Ty::Int64, false);
                 self.op2(op::NEG_INT, mask, c);
                 self.op3(op::AND_INT, part, x, mask);
-                self.set_slot(t, &At::Field(FIELD_REF), part, Ty::ValueRef, true);
+                self.wrap_set(at, FIELD_REF, part, Ty::ValueRef, true);
             }
-            _ => self.set_slot(t, &At::Field(FIELD_BITS), x, Ty::Int64, false),
+            _ => self.wrap_set(at, FIELD_BITS, x, Ty::Int64, false),
         }
-        self.move_value(tvalue, dst, t);
+    }
+
+    /// Writes `src` to the slot `field` of the `TValue` at `at`.
+    fn wrap_set(&mut self, at: WrapAt, field: u32, src: Reg, ty: Ty, counted: bool) {
+        match at {
+            WrapAt::Block(t) => self.set_slot(t, &At::Field(field), src, ty, counted),
+            WrapAt::Cursor(cur) => self.cursor_set(cur, field, src, ty, counted),
+        }
     }
 
     /// `ValueCast(T, V)` (`docs/spec/rtti.md` 3.5): the value of the `TValue` `V` as a `T`, by

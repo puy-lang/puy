@@ -1,0 +1,6 @@
+{"schema":"puy.log/1","level":"info","logger":"","msg":"values","task":0,"isolate":0,"int":1,"big":18446744073709551615,"real":2.5,"nan":"NaN","inf":"Infinity","bool":false,"enum":"Blue","nil":null,"ints":[1,2],"text":"a \"b\""}
+{"schema":"puy.log/1","level":"warn","logger":"server","msg":"fixed keys","task":0,"isolate":0,"fields.msg":"m","fields.level":"l","fields.task":"t","x":1}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"groups","task":0,"isolate":0,"http":{"method":"GET","peer":{"port":80}}}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"times","task":0,"isolate":0,"date":"2026-11-01T00:00:00","instant":"2026-11-01T03:04:05.123Z"}
+{"schema":"puy.log/1","level":"info","logger":"","msg":"twice","task":0,"isolate":0,"k":1,"k":2}
+{"schema":"puy.log/1","level":"error","logger":"","msg":"failed","task":0,"isolate":0,"error":{"class":"EConvertError","message":"bad id","stack":[{"function":"LoggingJson.Fail","file":"logging_json.pas","line":17},{"function":"LoggingJson.<main>","file":"logging_json.pas","line":35}],"omitted":0,"properties":{"Value":""},"suppressed":[],"inner":null}}

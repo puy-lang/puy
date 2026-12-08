@@ -23,6 +23,8 @@ type
     class function FromCurrency(V: Currency): TDbValue; static;
     class function FromDateTime(V: TDateTime): TDbValue; static;
     class function FromInstant(const V: TInstant): TDbValue; static;
+    // The text of TSerialRules.GuidToString (lowercase, without braces).
+    class function FromGUID(const V: TGUID): TDbValue; static;
     // An element of an `array of const` or a value of TDbArgs (3.2).
     class function FromValue(const V: TValue): TDbValue; static;
 
@@ -35,6 +37,7 @@ type
     function AsCurrency: Currency;
     function AsDateTime: TDateTime;
     function AsInstant: TInstant;
+    function AsGUID: TGUID;
     // NULL, the number, the text in quotes, or the bytes as x'0a1b'.
     function ToString: string;
 

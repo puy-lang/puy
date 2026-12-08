@@ -1,4 +1,4 @@
-// puy-test: clock=1795178096000000000
+// puy-test: clock=1795178096000000000, random=12345
 program HttpServerResponses;
 
 // The kinds of THttpServerResponse and how the server frames them: the length of a body that

@@ -1,0 +1,26 @@
+cut values: TRUE
+cut value: 5 tokens, stream TRUE, text reader TRUE, last: end 2:6:4113
+many tokens: 15005 tokens, stream TRUE, text reader TRUE, last: end 1:34900:34899
+1000: true 5 /a~0~1/99/k/1/x @2191
+2000: true 5 /a~0~1/199/k/1/x @4491
+3000: true 5 /a~0~1/299/k/1/x @6791
+4000: true 5 /a~0~1/399/k/1/x @9091
+5000: true 5 /a~0~1/499/k/1/x @11391
+6000: true 5 /a~0~1/599/k/1/x @13691
+7000: true 5 /a~0~1/699/k/1/x @15991
+8000: true 5 /a~0~1/799/k/1/x @18291
+9000: true 5 /a~0~1/899/k/1/x @20591
+10000: true 5 /a~0~1/999/k/1/x @22891
+11000: true 5 /a~0~1/1099/k/1/x @25291
+12000: true 5 /a~0~1/1199/k/1/x @27691
+13000: true 5 /a~0~1/1299/k/1/x @30091
+14000: true 5 /a~0~1/1399/k/1/x @32491
+14997: 1499 4 /a~0~1/1499/k/0 @34881
+15000: true 5 /a~0~1/1499/k/1/x @34891
+error past a batch: 15003 tokens, stream TRUE, text reader TRUE, last: trailing comma is not allowed at line 1, column 34898 (path /a~0~1) @34897
+duplicate past a batch: 15004 tokens, stream TRUE, text reader TRUE, last: duplicate key "a~/" at line 1, column 34900 @34899
+bad character: 2 tokens, stream TRUE, text reader TRUE, last: expected ',' or ']' at line 1, column 5004 @5003
+invalid UTF-8: 2  0 1:1:0 
+invalid UTF-8 byte sequence at line 1, column 2502 (path /0) @2501
+limit: 2  0 1:1:0 
+input exceeds the maximum of 4500 bytes at line 1, column 2252 (path /0) @2251

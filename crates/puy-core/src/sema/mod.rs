@@ -11,6 +11,7 @@ pub mod erase;
 mod expr;
 mod flow;
 mod generics;
+mod guids;
 mod helpers;
 mod hints;
 pub mod hir;
@@ -29,6 +30,7 @@ mod probes;
 mod procs;
 mod properties;
 mod reals;
+mod serial;
 mod sets;
 mod statics;
 mod stdio;
@@ -163,6 +165,8 @@ pub struct ModuleState {
     explicit_consts: std::collections::HashSet<Span>,
     /// The `resourcestring`s: their declarations and full names (`docs/spec/semantics.md` 3.6).
     res_strings: std::collections::HashMap<Span, String>,
+    /// The texts to translate (`hir::Program::texts`).
+    texts: Vec<hir::TranslatableText>,
     /// The type parameter of `KeyEquals` / `KeyHash` for inference, shared by the units.
     key_param: Option<types::TypeId>,
     /// The built-in helpers (lowercase names) whose members the part of `System` written in
@@ -172,6 +176,9 @@ pub struct ModuleState {
     /// not have, while the files of `System` that declare it were not given: the driver analyzes
     /// again with them.
     wanted_helpers: Vec<String>,
+    /// Every name of the part of `System` written in Pascal the files asked for, read or not,
+    /// with where: kept only when [`ModuleState::record_system_asks`] was called.
+    system_asks: Option<Vec<SystemAsk>>,
     /// The method bodies of the standard library's types put off until a body uses them
     /// (`deferred.rs`).
     deferred: deferred::DeferredBodies,
@@ -216,6 +223,26 @@ impl ModuleState {
         self.system_helpers = helpers;
     }
 
+    /// Keeps every name of the part of `System` written in Pascal the files ask for (a member
+    /// of a built-in helper, a name it exports), whether its part was given or not, with where
+    /// ([`ModuleState::system_asks`]). The driver makes the table of the parts of `System` each
+    /// part of the standard library uses from them (`docs/spec/stdlib/System/README.md` 2).
+    pub fn record_system_asks(&mut self) {
+        self.system_asks = Some(Vec::new());
+    }
+
+    /// The names asked for since [`ModuleState::record_system_asks`] (empty if it was not
+    /// called).
+    pub fn system_asks(&self) -> &[SystemAsk] {
+        self.system_asks.as_deref().unwrap_or_default()
+    }
+
+    /// Analyzes every method body of the standard library put off, used or not
+    /// ([`analyze_deferred`]): with [`ModuleState::record_system_asks`], what all of them ask for.
+    pub fn analyze_all_put_off(&mut self) {
+        self.deferred.all = true;
+    }
+
     /// The helper or exported names (lowercase) whose parts of `System` were requested but
     /// have not been loaded. The driver analyzes all the files again with those parts.
     pub fn wanted_system_helpers(&self) -> impl Iterator<Item = &str> {
@@ -224,6 +251,18 @@ impl ModuleState {
             .filter(|h| !self.system_helpers.contains(h))
             .map(String::as_str)
     }
+}
+
+/// A name of the part of `System` written in Pascal a file asked for
+/// ([`ModuleState::record_system_asks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemAsk {
+    /// The built-in helper whose member, or the exported name, asked for (lowercase).
+    pub name: String,
+    /// The file that asked.
+    pub file: FileId,
+    /// The name of the routine whose body asked; `None` for the file's declarations.
+    pub at: Option<TextRange>,
 }
 
 /// Runs semantic analysis of one file (a unit, a program or a script) and adds it to `state`.
@@ -248,6 +287,19 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
     {
         let program_unit = state.parts.len().saturating_sub(1) as u32;
         state.instances.unit_files = state.parts.iter().map(|u| u.file).collect();
+        // The declarations and attributes the generated conversions use (`serial.rs`)
+        let serial_units: Vec<bool> = state
+            .parts
+            .iter()
+            .map(|u| u.name.eq_ignore_ascii_case("Puy.Serialization"))
+            .collect();
+        state.instances.serial = serial::find_names(&state.types, &state.routines, |u| {
+            serial_units.get(u as usize).copied().unwrap_or(false)
+        });
+        state.instances.serial_hooks = serial::find_hooks(&state.types, &state.routines, |u| {
+            serial_units.get(u as usize).copied().unwrap_or(false)
+        });
+        state.instances.serial_attrs = serial::serial_attrs(&state.attrs);
         let mut i = instances::Inst {
             types: &mut state.types,
             routines: &mut state.routines,
@@ -278,7 +330,19 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
             roots.extend(u.fini.iter());
         }
         roots.extend(state.main.iter());
-        i.instantiate_bodies(&roots);
+        i.instantiate_bodies(&roots, state.deferred.reach.as_ref());
+        // The calls of the generated conversions (`docs/spec/stdlib/Puy.Serialization/README.md`
+        // 7.2)
+        let mut serial_roots: Vec<(&mut Routine, u32, FileId)> = Vec::new();
+        for (k, u) in state.parts.iter_mut().enumerate() {
+            let file = u.file;
+            for r in u.init.iter_mut().chain(u.fini.iter_mut()) {
+                serial_roots.push((r, k as u32, file));
+            }
+        }
+        serial_roots.extend(state.main.iter_mut().map(|r| (r, program_unit, main_file)));
+        i.check_serial_calls(serial_roots);
+        i.check_subtype_names();
         // The bridges and attribute functions of `System.Rtti` (`docs/spec/rtti.md` 7.3, 7.4)
         let wants = i.inst.rtti_wants;
         rtti_roots = i.generate_rtti(wants, &state.attrs);
@@ -720,9 +784,11 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
         rtti_funcs: invoke::RttiFuncs {
             bridges: state.instances.method_bridges,
             attrs: state.instances.attr_funcs,
+            defaults: state.instances.default_funcs,
         },
         origins,
         tests,
+        texts: state.texts,
     }
 }
 
@@ -1508,6 +1574,8 @@ struct RoutineCtx {
     self_kind: types::SelfKind,
     has_errors: bool,
     has_syntax_errors: bool,
+    /// Tells the contexts apart in the keys of [`Sema::trial_exprs`].
+    number: u32,
     /// Name (lowercase; for detecting recursive calls).
     lower: String,
     display_name: String,
@@ -1596,6 +1664,12 @@ struct Sema<'a, 's> {
     last_place_result: Option<expr::PlaceResult>,
     /// Inside a trial type check for a fix (diagnostics are discarded; no fixes are built).
     dry_run: u32,
+    /// The calls, members and elements analyzed inside trials ([`Sema::dry_run`]), with the
+    /// diagnostics each reported ([`Sema::lower_trial`]). Emptied at each statement of a routine
+    /// body, and outside one when the outermost trial ends.
+    trial_exprs: std::collections::HashMap<TrialKey, (Expr, Vec<Diagnostic>)>,
+    /// The number of the next routine context ([`RoutineCtx::number`]).
+    next_ctx: u32,
     /// Records and static arrays (`docs/spec/types.md` 1.2).
     types: TypeTable,
     /// Declared types for the `hir` dump.
@@ -1673,6 +1747,8 @@ struct Sema<'a, 's> {
     system_helpers: Vec<String>,
     /// See [`ModuleState::wanted_system_helpers`].
     wanted_helpers: Vec<String>,
+    /// See [`ModuleState::record_system_asks`].
+    system_asks: Option<Vec<SystemAsk>>,
     /// Analyzing an element of an `array of const` argument: a routine name without a call is
     /// E0777 (`docs/spec/rtti.md` 4.1).
     const_elem: bool,
@@ -1713,11 +1789,31 @@ struct Sema<'a, 's> {
     /// The `resourcestring`s of this file and those before it: their declarations and full names
     /// (`Unit.SName`). A use reads the text at run time (`docs/spec/semantics.md` 3.6).
     res_strings: std::collections::HashMap<Span, String>,
+    /// The texts to translate of this file and those before it (`hir::Program::texts`).
+    texts: Vec<hir::TranslatableText>,
     /// The type parameter of `KeyEquals` / `KeyHash` for inference, made the first time a unit
     /// of the compilation needs it (`docs/spec/equality.md` chapter 4).
     key_param: Option<types::TypeId>,
     /// The method bodies this file put off (`deferred.rs`).
     deferred: Vec<deferred::Deferred>,
+}
+
+/// What the analysis of an expression in a trial depends on ([`Sema::lower_trial`]): the
+/// expression, the routine context and the flags that change how it is analyzed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct TrialKey {
+    range: TextRange,
+    kind: SyntaxKind,
+    ctx: Option<u32>,
+    outer: usize,
+    allow_type_as_value: bool,
+    const_elem: bool,
+    in_interface_part: bool,
+    /// The type parameters, generic declarations and classes in scope (how many). The scopes are
+    /// keyed by their depth only: their contents do not change within a statement, and
+    /// `lower_stmt` empties the table at each one. Code that changes a scope in the middle of a
+    /// statement must empty [`Sema::trial_exprs`] too.
+    scopes: (usize, usize, usize),
 }
 
 /// Result of name resolution.
@@ -1878,6 +1974,7 @@ impl<'a, 's> Sema<'a, 's> {
                 values: defs,
                 low: 0,
                 high: values.len() as i128 - 1,
+                unit: None,
             },
             span: TextRange::default(),
         }))
@@ -2057,11 +2154,50 @@ impl<'a, 's> Sema<'a, 's> {
         self.dry_run += 1;
         let r = f(self);
         self.dry_run -= 1;
+        if self.dry_run == 0 && self.cur.is_none() {
+            // Outside a routine body; in one, each statement empties it (`lower_stmt`)
+            self.trial_exprs.clear();
+        }
         self.sink.truncate(n);
         if let (Some(h), Some(c)) = (had_errors, self.cur.as_mut()) {
             c.has_errors = h;
         }
         r
+    }
+
+    /// [`Sema::lower_expr_raw`] of a call, a member or an element inside a trial
+    /// ([`Sema::dry_run`]): analyzed once in each context, and its diagnostics reported again
+    /// when it is asked for again. What a trial's analysis leaves behind (the routines
+    /// [`Sema::routine_at`] declares, the instantiated types) is the same when the expression is
+    /// analyzed again, so within a statement the same expression gives the same result. Without
+    /// this, each call of a chain (`A.F(1).F(2).F(3)`) analyzed its receiver several times, and
+    /// the time grew exponentially with the length of the chain.
+    pub(super) fn lower_trial(&mut self, e: &ast::Expr) -> Expr {
+        let key = TrialKey {
+            range: ast::trimmed_range(e.syntax()),
+            kind: e.syntax().kind(),
+            ctx: self.cur.as_ref().map(|c| c.number),
+            outer: self.outer.len(),
+            allow_type_as_value: self.allow_type_as_value,
+            const_elem: self.const_elem,
+            in_interface_part: self.in_interface_part,
+            scopes: (
+                self.routine_type_params.len(),
+                self.param_scopes.len(),
+                self.class_scopes.len(),
+            ),
+        };
+        if let Some((x, diags)) = self.trial_exprs.get(&key).cloned() {
+            for d in diags {
+                self.push(d);
+            }
+            return x;
+        }
+        let n = self.sink.len();
+        let x = self.lower_expr_raw_uncached(e);
+        let diags = self.sink.iter().skip(n).cloned().collect();
+        self.trial_exprs.insert(key, (x.clone(), diags));
+        x
     }
 
     /// The routine declared at `site`, with its number. In a routine body, it is a new one the
@@ -2156,7 +2292,9 @@ impl<'a, 's> Sema<'a, 's> {
         state.typed_consts = std::mem::take(&mut self.typed_consts);
         state.explicit_consts = std::mem::take(&mut self.explicit_consts);
         state.res_strings = std::mem::take(&mut self.res_strings);
+        state.texts = std::mem::take(&mut self.texts);
         state.key_param = self.key_param;
+        state.system_asks = self.system_asks.take();
         for h in std::mem::take(&mut self.wanted_helpers) {
             if !state.wanted_helpers.contains(&h) {
                 state.wanted_helpers.push(h);
@@ -2797,8 +2935,8 @@ impl<'a, 's> Sema<'a, 's> {
                             pair: false,
                         }),
                         None => match builtins::moved_delphi_unit(&lower) {
-                            Some(to) => {
-                                self.unit_moved(&item, &text, to, &mut named, range);
+                            Some((to, note)) => {
+                                self.unit_moved(&item, &text, to, note, &mut named, range);
                                 // Its names are the error type, as those of a unit that could
                                 // not be read, so that the fix is not followed by E0700
                                 self.used_units.push(UsedUnit {
@@ -2820,8 +2958,8 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
-    /// E3023 for a Delphi unit of the HTTP client that Puy does not have, with the fix that
-    /// names the units `to` instead (`docs/spec/diagnostics.md` 4.7). The fix leaves out the
+    /// E3023 for a Delphi unit that Puy does not have, with the note `note` saying where its
+    /// contents are and the fix that names the units `to` instead (`docs/spec/diagnostics.md` 4.7). The fix leaves out the
     /// units in `named` (those of this `uses` and those an earlier fix names) and those of the
     /// earlier `uses` (with the units their E3023 items are to become), and removes the item if
     /// none is left.
@@ -2830,6 +2968,7 @@ impl<'a, 's> Sema<'a, 's> {
         item: &ast::UsesItem,
         text: &str,
         to: &[&str],
+        note: &str,
         named: &mut Vec<String>,
         range: TextRange,
     ) {
@@ -2842,7 +2981,7 @@ impl<'a, 's> Sema<'a, 's> {
                 let earlier = self.used_units.iter().any(|u| {
                     u.lower == lower
                         || builtins::moved_delphi_unit(&u.lower)
-                            .is_some_and(|m| m.iter().any(|n| n.eq_ignore_ascii_case(t)))
+                            .is_some_and(|(m, _)| m.iter().any(|n| n.eq_ignore_ascii_case(t)))
                 });
                 !named.contains(&lower) && !earlier
             })
@@ -2874,9 +3013,7 @@ impl<'a, 's> Sema<'a, 's> {
             format!("unit `{text}` is not supported in Puy"),
             range,
         );
-        d.notes.push(
-            "the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`".into(),
-        );
+        d.notes.push(note.into());
         if let Some(fix) = fix {
             d.fixes.push(fix);
         }
@@ -3055,8 +3192,28 @@ impl<'a, 's> Sema<'a, 's> {
     /// `helper` are known: the files that declare them were given to the analysis. When they were
     /// not, a member the built-ins do not have asks the driver for them
     /// ([`ModuleState::wanted_system_helpers`]) and is reported as missing in the meantime.
-    pub(super) fn system_part_known(&mut self, helper: &str) -> bool {
+    /// `at` is where the name is written (`None` when the analysis asks without one, as for
+    /// `array of const` in a body), recorded for [`ModuleState::record_system_asks`].
+    pub(super) fn system_part_known(&mut self, helper: &str, at: Option<TextRange>) -> bool {
         let lower = helper.to_ascii_lowercase();
+        if self.system_asks.is_some() {
+            // Where: the name, or else the routine whose body asks
+            let (file, at) = match (at, self.cur.as_ref().and_then(|c| c.routine)) {
+                (Some(at), _) => (self.input.file, Some(at)),
+                (None, Some(r)) => {
+                    let r = &self.routines[r.0 as usize];
+                    (r.file, Some(r.name_span))
+                }
+                (None, None) => (self.input.file, None),
+            };
+            if let Some(asks) = &mut self.system_asks {
+                asks.push(SystemAsk {
+                    name: lower.clone(),
+                    file,
+                    at,
+                });
+            }
+        }
         if self.system_helpers.contains(&lower) {
             return true;
         }
@@ -3069,12 +3226,17 @@ impl<'a, 's> Sema<'a, 's> {
     /// An export of the part of `System` written in Pascal (`docs/spec/stdlib/System/README.md`
     /// 1). Every file sees it after its own names and the names of its units. If its part has not
     /// been loaded, the driver is asked for it and the reference is resolved on the next pass.
-    fn system_pas_name(&mut self, lower: &str) -> Option<Resolved> {
+    /// The built-in distinct types of dates (`TDateTime`, `TDate`, `TTime`) are found at the same
+    /// place, though the compiler declares them (`docs/spec/types.md` 8.4).
+    fn system_pas_name(&mut self, lower: &str, at: Option<TextRange>) -> Option<Resolved> {
+        if let Some(ty) = self.types.date_type(lower) {
+            return Some(Resolved::Type(ty));
+        }
         if self.is_system_source() {
             return None;
         }
         puy_stdlib::system_export_part(lower)?;
-        if !self.system_part_known(lower) {
+        if !self.system_part_known(lower, at) {
             return Some(Resolved::Error);
         }
         let system = self
@@ -3091,12 +3253,12 @@ impl<'a, 's> Sema<'a, 's> {
     /// The unit of the part of `System` written in Pascal (index into `units`) when it declares
     /// `lower` and the part declaring it has been read; if it has not, the driver is asked for it
     /// (as by [`Self::system_pas_name`]) and `None` is returned until the next pass.
-    pub(super) fn system_pas_unit(&mut self, lower: &str) -> Option<usize> {
+    pub(super) fn system_pas_unit(&mut self, lower: &str, at: Option<TextRange>) -> Option<usize> {
         if self.is_system_source() {
             return None;
         }
         puy_stdlib::system_export_part(lower)?;
-        if !self.system_part_known(lower) {
+        if !self.system_part_known(lower, at) {
             return None;
         }
         self.units
@@ -3105,9 +3267,12 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     /// A Pascal export of `System` used in a type position.
-    fn system_pas_type(&mut self, lower: &str) -> Option<Ty> {
+    fn system_pas_type(&mut self, lower: &str, at: Option<TextRange>) -> Option<Ty> {
+        if let Some(ty) = self.types.date_type(lower) {
+            return Some(ty);
+        }
         puy_stdlib::system_type_part(lower)?;
-        match self.system_pas_name(lower)? {
+        match self.system_pas_name(lower, at)? {
             Resolved::Type(ty) => Some(ty),
             Resolved::Error => Some(Ty::Error),
             _ => None,
@@ -3117,11 +3282,11 @@ impl<'a, 's> Sema<'a, 's> {
     /// `System.TValue` (`docs/spec/rtti.md` chapter 3), the type the part of `System` written in
     /// Pascal declares: asked for like a name written in the file (the error type until the
     /// analysis runs again with it), and in `System` itself found by its name.
-    pub(super) fn tvalue_type(&mut self) -> Ty {
+    pub(super) fn tvalue_type(&mut self, at: Option<TextRange>) -> Ty {
         if self.is_system_source() {
             return self.types.tvalue().unwrap_or(Ty::Error);
         }
-        self.system_pas_type("tvalue").unwrap_or(Ty::Error)
+        self.system_pas_type("tvalue", at).unwrap_or(Ty::Error)
     }
 
     /// Whether this is a unit name (`System`, `System.SysUtils`, or an alias).
@@ -3189,6 +3354,9 @@ impl<'a, 's> Sema<'a, 's> {
                 // Read at run time under its full name (`docs/spec/semantics.md` 3.6)
                 let at = self.span(range);
                 let full = format!("{}.{name}", self.program_name);
+                if let Some(Const::Str(text)) = &value {
+                    self.note_text(Some(full.clone()), text, None, range);
+                }
                 self.res_strings.insert(at, full);
             }
             self.global_scope.push((
@@ -3200,6 +3368,31 @@ impl<'a, 's> Sema<'a, 's> {
                 },
             ));
         }
+    }
+
+    /// Records a text to translate written at `range` (`hir::Program::texts`), outside the
+    /// standard library and the trial checks. `text` is in UTF-16 code units.
+    pub(super) fn note_text(
+        &mut self,
+        context: Option<String>,
+        text: &[u16],
+        plural: Option<&[u16]>,
+        range: TextRange,
+    ) {
+        if self.input.stdlib || self.dry_run > 0 {
+            return;
+        }
+        let span = self.span(range);
+        if self.texts.iter().any(|t| t.span == span) {
+            return;
+        }
+        self.texts.push(hir::TranslatableText {
+            context,
+            msgid: String::from_utf16_lossy(text),
+            plural: plural.map(String::from_utf16_lossy),
+            span,
+            unit: self.program_name.clone(),
+        });
     }
 
     /// Records the declaration of a constant written with a type (`docs/spec/generics.md` 5.2).
@@ -3566,7 +3759,8 @@ impl<'a, 's> Sema<'a, 's> {
                 .find(|t| t.kind() == SyntaxKind::SEMICOLON)
                 .map(|t| t.text_range().end())
         };
-        let id = match self.forward_to_complete(&lower, &params, has_forward, has_overload) {
+        let arity = generics::own_type_param_count(&qname);
+        let id = match self.forward_to_complete(&lower, &params, arity, has_forward, has_overload) {
             Some(id) => {
                 // The heading of the body is not a use (`docs/spec/attributes.md` 6.2)
                 self.drop_hint_uses(uses_mark);
@@ -3600,6 +3794,7 @@ impl<'a, 's> Sema<'a, 's> {
                 if self.check_routine_redeclared(
                     &lower,
                     name_range,
+                    &header,
                     &params,
                     has_overload,
                     overload_fix_at,
@@ -4163,6 +4358,8 @@ impl<'a, 's> Sema<'a, 's> {
         is_main: bool,
         syntax_errors: bool,
     ) {
+        let number = self.next_ctx;
+        self.next_ctx += 1;
         self.cur = Some(RoutineCtx {
             vars: Vec::new(),
             scopes: vec![Vec::new()],
@@ -4178,6 +4375,7 @@ impl<'a, 's> Sema<'a, 's> {
             self_kind: types::SelfKind::Instance,
             has_errors: false,
             has_syntax_errors: syntax_errors,
+            number,
             lower: name.to_ascii_lowercase(),
             qual_name: name.clone(),
             display_name: name,
@@ -5006,7 +5204,7 @@ impl<'a, 's> Sema<'a, 's> {
         {
             return Resolved::Unit(UnitRef::SysUtils);
         }
-        if let Some(name) = self.system_pas_name(&lower) {
+        if let Some(name) = self.system_pas_name(&lower, Some(range)) {
             return name;
         }
         match self.system_name(&lower) {
@@ -5824,7 +6022,7 @@ impl<'a, 's> Sema<'a, 's> {
                     Resolved::Error
                 }
                 None => {
-                    if let Some(name) = self.system_pas_name(&lower) {
+                    if let Some(name) = self.system_pas_name(&lower, Some(range)) {
                         return name;
                     }
                     if self.unavailable_in_unit("System", name, range) {
@@ -6289,13 +6487,12 @@ impl<'a, 's> Sema<'a, 's> {
                     return Some((r, field_name, field_range));
                 }
                 if !matches!(base, ast::Expr::NameRef(_) | ast::Expr::Field(_))
-                    || (matches!(base, ast::Expr::Field(_))
-                        && !base_ty.is_error()
-                        && !matches!(base_ty, Ty::Record(_)))
+                    || (matches!(base, ast::Expr::Field(_)) && !base_ty.is_error())
                 {
                     // `.` on a value that is not a name (literal, parentheses, call), or on a
-                    // member of a value that is not a class or a record (`X.Name.StartsWith(…)`
-                    // with a field `Name` of a record `X`): its type's helpers
+                    // member of a value (`X.Name.StartsWith(…)` with a field `Name` of a record
+                    // `X`, `H.P.Times(3)` with a record field `P` whose type has a helper): its
+                    // type's helpers. A record here is a value (a type takes the branch above)
                     // (`docs/spec/objects.md` 10.4)
                     let whole = ast::trimmed_range(f.syntax());
                     let (b, declared) = self.lower_value_declared(&base);
@@ -6386,12 +6583,15 @@ impl<'a, 's> Sema<'a, 's> {
                                 span: Some(self.type_decl_span(ty, span)),
                             },
                             None => {
-                                let t = self.tn(ty);
-                                self.error(
-                                    Code::E(700),
-                                    format!("`{t}` has no member `{field_name}`"),
-                                    field_range,
-                                );
+                                let id = ty.type_id().expect("an enumeration has a type id");
+                                if !self.unavailable_member(id, &field_name, field_range) {
+                                    let t = self.tn(ty);
+                                    self.error(
+                                        Code::E(700),
+                                        format!("`{t}` has no member `{field_name}`"),
+                                        field_range,
+                                    );
+                                }
                                 Resolved::Error
                             }
                         };

@@ -1,0 +1,12 @@
+error[E0798]: TOML cannot hold `TWithJson`
+   --> toml_shapes.pas:12:20
+    |
+  8 |     Extra: TJSONValue;
+    |     ----- declared here
+...
+ 12 |   TToml.Deserialize<TWithJson>('');
+    |                    ^^^^^^^^^^^
+    |
+    = note: `Extra` is a JSON value
+
+error: aborting due to 1 error

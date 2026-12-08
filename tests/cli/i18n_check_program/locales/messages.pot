@@ -1,0 +1,6 @@
+msgid ""
+msgstr ""
+
+msgctxt "Hi.SOld"
+msgid "Old"
+msgstr ""

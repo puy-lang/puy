@@ -276,14 +276,14 @@ impl Isolate {
         deliver: Deliver,
         resume_pc: u32,
     ) -> Result<(), PollError> {
-        let unit = match deliver {
-            Deliver::Ext { index, .. } => Some(self.module.exts[index as usize].unit),
+        let ext = match deliver {
+            Deliver::Ext { index, .. } => Some(index as usize),
             _ => None,
         };
         let value = match result {
             Ok(v) => v,
             Err(e) => {
-                return Err(match self.pas_error(e, unit) {
+                return Err(match self.pas_error(e, ext) {
                     Ok(Ok(rt)) => PollError::Rt(rt),
                     Ok(Err(x)) => PollError::Throw(x),
                     Err(None) => PollError::Halt,
@@ -306,7 +306,8 @@ impl Isolate {
                 self.input.receive(&bytes)?;
             }
             Deliver::Ext { reg, index } => {
-                match self.deliver_ext(value, index as usize, reg) {
+                let module = std::sync::Arc::clone(&self.module);
+                match self.deliver_ext(&module.exts[index as usize], value, reg) {
                     Ok(()) => {}
                     Err(super::ext::ValueFail::Rt(e)) => return Err(PollError::Rt(e)),
                     Err(super::ext::ValueFail::Fatal(m)) => {

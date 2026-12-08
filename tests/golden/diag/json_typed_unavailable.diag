@@ -1,0 +1,17 @@
+error[E3022]: `Puy.Json.TJson.ObjectToJsonString` is not supported in Puy
+  --> json_typed_unavailable.pas:8:17
+   |
+ 8 |   WriteLn(TJson.ObjectToJsonString(nil));
+   |                 ^^^^^^^^^^^^^^^^^^
+   |
+   = note: use `SerializeObject` instead
+
+error[E3022]: `Puy.Json.TJson.JsonToObject` is not supported in Puy
+  --> json_typed_unavailable.pas:9:9
+   |
+ 9 |   TJson.JsonToObject('{}');
+   |         ^^^^^^^^^^^^
+   |
+   = note: use `DeserializeObject` or `Deserialize<T>` instead
+
+error: aborting due to 2 errors

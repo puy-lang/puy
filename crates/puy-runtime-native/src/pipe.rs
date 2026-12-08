@@ -1,7 +1,7 @@
 //! Anonymous pipes, named pipes and FIFOs over the isolate's I/O reactor
 //! (`docs/design/net.md` 7).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::rc::Rc;
 use std::task::{Poll, ready};
@@ -158,6 +158,25 @@ impl NamedPipeListener for UnixPipeListener {
     }
 }
 
+/// The two ends of a pipe that only this isolate holds (`TPipe.Create`). On Unix the writer
+/// learns when the reader closes: a child being started by another task or isolate holds a
+/// copy of every descriptor until it has exec'd (the kernel resumes the parent before the
+/// close-on-exec descriptors are closed), so the OS would accept the write.
+#[cfg(unix)]
+fn open(reactor: &Rc<Reactor>) -> io::Result<PipeEnds> {
+    let (writer, reader) = pipe::new()?;
+    let closed = Rc::new(Cell::new(false));
+    let reader = Endpoint::new(reactor.register(reader, Interest::READABLE)?);
+    let writer = Endpoint::new(reactor.register(writer, Interest::WRITABLE)?);
+    Ok((
+        Box::new(PipeReader(reader, Some(Rc::clone(&closed)))),
+        Box::new(PipeWriter(writer, Some(closed))),
+    ))
+}
+
+/// The two ends of a pipe that only this isolate holds (`TPipe.Create`). Windows children
+/// inherit only the handles handed to them, so the OS knows when the reader is closed.
+#[cfg(windows)]
 fn open(reactor: &Rc<Reactor>) -> io::Result<PipeEnds> {
     let (reader, writer) = raw_pair()?;
     Ok((
@@ -166,13 +185,7 @@ fn open(reactor: &Rc<Reactor>) -> io::Result<PipeEnds> {
     ))
 }
 
-/// The two ends of an anonymous pipe, nonblocking (overlapped on Windows) and not registered.
-#[cfg(unix)]
-fn raw_pair() -> io::Result<(RawEnd, RawEnd)> {
-    let (writer, reader) = pipe::new()?;
-    Ok((RawEnd::Read(reader), RawEnd::Write(writer)))
-}
-
+/// The two ends of an anonymous pipe, overlapped and not registered.
 #[cfg(windows)]
 fn raw_pair() -> io::Result<(RawEnd, RawEnd)> {
     let (reader, writer) = windows::pipe_handles(false, false)?;
@@ -181,12 +194,12 @@ fn raw_pair() -> io::Result<(RawEnd, RawEnd)> {
 
 fn register_reader(reactor: &Rc<Reactor>, reader: Receiver) -> io::Result<Box<dyn ByteStream>> {
     let reader = Endpoint::new(reactor.register(reader, Interest::READABLE)?);
-    Ok(Box::new(PipeReader(reader)))
+    Ok(Box::new(PipeReader(reader, None)))
 }
 
 fn register_writer(reactor: &Rc<Reactor>, writer: Sender) -> io::Result<Box<dyn ByteStream>> {
     let writer = Endpoint::new(reactor.register(writer, Interest::WRITABLE)?);
-    Ok(Box::new(PipeWriter(writer)))
+    Ok(Box::new(PipeWriter(writer, None)))
 }
 
 /// A pipe end that is not registered with a reactor yet.
@@ -388,8 +401,28 @@ pub(crate) fn child_pipe(input: bool) -> io::Result<(ChildPipe, std::os::fd::Own
 #[cfg(windows)]
 pub(crate) use windows::child_pipe;
 
-struct PipeReader(Endpoint<Receiver>);
-struct PipeWriter(Endpoint<Sender>);
+/// A read end, with the flag it sets on closing when the writer is in the same isolate.
+struct PipeReader(Endpoint<Receiver>, Option<ReaderClosed>);
+/// A write end, with the flag of its reader when the reader is in the same isolate.
+struct PipeWriter(
+    Endpoint<Sender>,
+    // Windows pairs have no flag: the OS knows when the reader is closed.
+    #[cfg_attr(windows, allow(dead_code))] Option<ReaderClosed>,
+);
+
+/// Set once the read end of a `TPipe.Create` pair has closed its descriptor. A reader
+/// whose handle was taken or is pinned does not set it: someone else may still read.
+type ReaderClosed = Rc<Cell<bool>>;
+
+impl Drop for PipeReader {
+    fn drop(&mut self) {
+        if let Some(closed) = &self.1
+            && self.0.closes_on_drop()
+        {
+            closed.set(true);
+        }
+    }
+}
 
 impl ByteStream for PipeReader {
     fn poll_source(&self) -> Option<Rc<dyn PollSource>> {
@@ -439,6 +472,12 @@ impl ByteStream for PipeWriter {
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
+        // Only Unix pairs have the flag; as the OS does, an empty write succeeds without a reader.
+        #[cfg(unix)]
+        if !bytes.is_empty() && self.1.as_ref().is_some_and(|closed| closed.get()) {
+            let err = io::Error::from_raw_os_error(libc::EPIPE);
+            return puy_host::ready(Err(HostError::from_io(&err)));
+        }
         write_all(&self.0, bytes)
     }
 }
@@ -510,6 +549,87 @@ mod tests {
             assert_ne!(flags & libc::O_NONBLOCK, 0, "{idx}");
             assert!(end.take_os_handle().is_err(), "{idx}");
         }
+    }
+
+    /// Polls a write that the pipe's empty buffer takes at once.
+    fn write_now(writer: &mut Box<dyn ByteStream>, bytes: &[u8]) -> Result<(), HostError> {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match writer.write(bytes).as_mut().poll(&mut cx) {
+            Poll::Ready(result) => result,
+            Poll::Pending => panic!("the write waits"),
+        }
+    }
+
+    #[test]
+    fn write_after_closing_the_reader_is_a_broken_pipe_while_children_start() {
+        // A child between fork and exec holds a copy of the read end, so the OS would accept
+        // the write; the writer knows that its reader in the same isolate has closed. The
+        // children dawdle before exec to widen the window.
+        use std::os::unix::process::CommandExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const CHILDREN: usize = 20;
+        let started = std::sync::Arc::new(AtomicUsize::new(0));
+        let spawner = std::thread::spawn({
+            let started = std::sync::Arc::clone(&started);
+            move || {
+                for _ in 0..CHILDREN {
+                    let mut command = std::process::Command::new("true");
+                    // SAFETY: usleep is async-signal-safe.
+                    unsafe {
+                        command.pre_exec(|| {
+                            libc::usleep(1000);
+                            Ok(())
+                        });
+                    }
+                    let mut child = command.spawn().unwrap();
+                    started.fetch_add(1, Ordering::Relaxed);
+                    child.wait().unwrap();
+                }
+            }
+        });
+        let reactor = Reactor::new().unwrap();
+        let mut written = 0;
+        while started.load(Ordering::Relaxed) < CHILDREN {
+            let (reader, mut writer) = open(&reactor).unwrap();
+            drop(reader);
+            match write_now(&mut writer, b"x") {
+                Ok(()) => written += 1,
+                Err(err) => {
+                    assert_eq!(err.kind, puy_host::HostErrorKind::BrokenPipe);
+                    assert_eq!(err.os_code, Some(libc::EPIPE));
+                }
+            }
+        }
+        spawner.join().unwrap();
+        assert_eq!(written, 0);
+    }
+
+    #[test]
+    fn empty_write_after_closing_the_reader_succeeds() {
+        // As the OS does for a pipe without a reader, writing nothing succeeds.
+        let reactor = Reactor::new().unwrap();
+        let (reader, mut writer) = open(&reactor).unwrap();
+        drop(reader);
+        assert_eq!(write_now(&mut writer, b""), Ok(()));
+        let err = write_now(&mut writer, b"x").unwrap_err();
+        assert_eq!(err.kind, puy_host::HostErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn write_after_handing_the_reader_over_reaches_it() {
+        // A reader whose handle was taken is not closed: its new owner reads what is written.
+        let reactor = Reactor::new().unwrap();
+        let (mut reader, mut writer) = open(&reactor).unwrap();
+        let OwnedOsHandle::Fd(fd) = reader.take_os_handle().unwrap();
+        drop(reader);
+        write_now(&mut writer, b"x").unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            io::Read::read(&mut std::fs::File::from(fd), &mut byte).unwrap(),
+            1
+        );
+        assert_eq!(&byte, b"x");
     }
 
     #[test]

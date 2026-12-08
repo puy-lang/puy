@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpClientBodies;
 
 // Reading the body of a response: OpenStream reads it from the connection piece by piece,

@@ -1,0 +1,29 @@
+INFO  kept k=1
+WARN  puy.runtime: log handler `TFailing` failed: EConvertError: handle failed code=W0035 name=log-handler-failed handler=TFailing
+  at LoggingHandlerFailed.Fail (logging_handler_failed.pas:27)
+  at LoggingHandlerFailed.TFailing.Handle (logging_handler_failed.pas:36)
+  at Puy.Logging.Dispatch (<stdlib>/Puy.Logging/TLogHandler.Implementation.inc:98)
+  at Puy.Logging.TLogger.Write (<stdlib>/Puy.Logging/TLogger.Implementation.inc:94)
+  at Puy.Logging.TLogger.Info#2 (<stdlib>/Puy.Logging/TLogger.Implementation.inc:135)
+  at LoggingHandlerFailed.<main> (logging_handler_failed.pas:41)
+WARN  enabled: kept too
+WARN  puy.runtime: log handler `TFailing` failed: EInvalidOperation: enabled failed code=W0035 name=log-handler-failed handler=TFailing
+  at LoggingHandlerFailed.TFailing.Enabled (logging_handler_failed.pas:21)
+  at Puy.Logging.Dispatch (<stdlib>/Puy.Logging/TLogHandler.Implementation.inc:97)
+  at Puy.Logging.TLogger.Write (<stdlib>/Puy.Logging/TLogger.Implementation.inc:94)
+  at Puy.Logging.TLogger.WriteMsg (<stdlib>/Puy.Logging/TLogger.Implementation.inc:99)
+  at Puy.Logging.TLogger.Warn (<stdlib>/Puy.Logging/TLogger.Implementation.inc:141)
+  at LoggingHandlerFailed.<main> (logging_handler_failed.pas:42)
+ERROR in a task task=1
+WARN  puy.runtime: log handler `TFailing` failed: EConvertError: handle failed code=W0035 name=log-handler-failed handler=TFailing task=1
+  at LoggingHandlerFailed.Fail (logging_handler_failed.pas:27)
+  at LoggingHandlerFailed.TFailing.Handle (logging_handler_failed.pas:36)
+  at Puy.Logging.Dispatch (<stdlib>/Puy.Logging/TLogHandler.Implementation.inc:98)
+  at Puy.Logging.TLogger.Write (<stdlib>/Puy.Logging/TLogger.Implementation.inc:94)
+  at Puy.Logging.TLogger.WriteMsg (<stdlib>/Puy.Logging/TLogger.Implementation.inc:99)
+  at Puy.Logging.TLogger.Error (<stdlib>/Puy.Logging/TLogger.Implementation.inc:153)
+  at LoggingHandlerFailed.<main>.<anon1> (logging_handler_failed.pas:46)
+  at Puy.Tasks.TFutureTask<Integer>.Execute (<stdlib>/Puy.Tasks.pas:463)
+  at Puy.Tasks.TTaskCore.Run (<stdlib>/Puy.Tasks.pas:334)
+  at Puy.Tasks.TTaskCore.Start.<anon1> (<stdlib>/Puy.Tasks.pas:364)
+INFO  after

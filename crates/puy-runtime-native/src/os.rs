@@ -23,7 +23,6 @@ fn process_home_dir() -> String {
     }
 }
 
-#[cfg(any(unix, windows))]
 fn process_env(name: &str) -> Option<String> {
     std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
 }
@@ -86,6 +85,129 @@ impl Os for StdOs {
             build,
         })
     }
+
+    fn preferred_languages(&mut self) -> Result<Vec<String>, HostError> {
+        Ok(distinct_language_tags(preferred_languages()))
+    }
+}
+
+fn distinct_language_tags(mut tags: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tags.retain(|tag| !tag.is_empty() && seen.insert(tag.to_ascii_lowercase()));
+    tags
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn preferred_languages() -> Vec<String> {
+    languages_from_env(process_env)
+}
+
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+fn languages_from_env(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    for name in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+        let Some(value) = var(name).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        return value
+            .split(|ch| name == "LANGUAGE" && ch == ':')
+            .map(|locale| locale.split(['.', '@']).next().unwrap_or_default())
+            .filter(|locale| !matches!(*locale, "" | "C" | "POSIX"))
+            .map(|locale| locale.replace('_', "-"))
+            .collect();
+    }
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+fn preferred_languages() -> Vec<String> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct CFRange {
+        location: isize,
+        length: isize,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFLocaleCopyPreferredLanguages() -> *const c_void;
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
+        fn CFStringGetLength(string: *const c_void) -> isize;
+        fn CFStringGetCharacters(string: *const c_void, range: CFRange, buffer: *mut u16);
+        fn CFRelease(object: *const c_void);
+    }
+
+    // SAFETY: The call takes no arguments and returns an owned array or null.
+    let array = unsafe { CFLocaleCopyPreferredLanguages() };
+    if array.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: array is a live CFArray owned by this function.
+    let count = unsafe { CFArrayGetCount(array) };
+    let mut tags = Vec::new();
+    for index in 0..count {
+        // SAFETY: The index is in bounds and the array holds live CFStrings.
+        let (string, length) = unsafe {
+            let string = CFArrayGetValueAtIndex(array, index);
+            (string, CFStringGetLength(string))
+        };
+        let mut buffer = vec![0; length as usize];
+        // SAFETY: The range covers the CFString and buffer has room for its UTF-16 units.
+        unsafe {
+            CFStringGetCharacters(
+                string,
+                CFRange {
+                    location: 0,
+                    length,
+                },
+                buffer.as_mut_ptr(),
+            );
+        }
+        tags.push(String::from_utf16_lossy(&buffer));
+    }
+    // SAFETY: The array was returned with ownership and is released once after copying its strings.
+    unsafe { CFRelease(array) };
+    tags
+}
+
+#[cfg(windows)]
+fn preferred_languages() -> Vec<String> {
+    use std::ptr;
+
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+
+    let mut count = 0;
+    let mut len = 0;
+    // SAFETY: A null buffer and zero length ask for the size in UTF-16 units. Both outputs
+    // are writable.
+    let status = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, ptr::null_mut(), &mut len)
+    };
+    if status == 0 || len == 0 {
+        return Vec::new();
+    }
+    let mut buffer = vec![0; len as usize];
+    // SAFETY: The buffer is writable for len UTF-16 units, and both outputs are writable.
+    let status = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut len)
+    };
+    if status == 0 {
+        return Vec::new();
+    }
+    buffer
+        .get(..len as usize)
+        .map(split_multi_sz)
+        .unwrap_or_default()
+}
+
+#[cfg(any(windows, test))]
+fn split_multi_sz(buffer: &[u16]) -> Vec<String> {
+    buffer
+        .split(|&unit| unit == 0)
+        .take_while(|tag| !tag.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
 }
 
 /// The running executable as `std::env::current_exe` reports it, or with `resolve_links` its
@@ -484,6 +606,88 @@ mod version {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only the first nonempty variable supplies tags. LANGUAGE alone is a list.
+    #[test]
+    fn locale_variables_are_read_in_preference_order() {
+        for (env, expected) in [
+            (
+                &[("LANGUAGE", "ja_JP.UTF-8:en::fr"), ("LANG", "de_DE")][..],
+                &["ja-JP", "en", "fr"][..],
+            ),
+            (&[("LC_ALL", "en_US"), ("LANG", "ja_JP")], &["en-US"]),
+            (&[("LC_MESSAGES", "fr_FR"), ("LANG", "ja_JP")], &["fr-FR"]),
+            (&[("LANGUAGE", ""), ("LANG", "ja_JP")], &["ja-JP"]),
+            (&[("LANG", "en:fr")], &["en:fr"]),
+            (&[], &[]),
+        ] {
+            let tags = languages_from_env(|name| {
+                env.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            });
+            assert_eq!(tags, expected, "{env:?}");
+        }
+    }
+
+    // C and POSIX produce no tag, even when the selected variable takes precedence.
+    #[test]
+    fn neutral_locales_do_not_supply_tags() {
+        for (env, expected) in [
+            (&[("LC_ALL", "C"), ("LANG", "ja_JP")][..], &[][..]),
+            (&[("LANG", "POSIX")], &[]),
+            (&[("LANG", "C.UTF-8")], &[]),
+            (&[("LANGUAGE", "C:POSIX"), ("LANG", "ja_JP")], &[]),
+            (&[("LANGUAGE", "C:ja")], &["ja"]),
+            (&[("LANG", "C"), ("LANGUAGE", "ja")], &["ja"]),
+        ] {
+            let tags = languages_from_env(|name| {
+                env.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            });
+            assert_eq!(tags, expected, "{env:?}");
+        }
+    }
+
+    // Locale encodings and modifiers are removed while the region is retained.
+    #[test]
+    fn locale_suffixes_are_removed() {
+        let tags = languages_from_env(|name| {
+            (name == "LANGUAGE").then(|| "sr_RS@latin:en_US.ISO8859-1@euro".to_owned())
+        });
+        assert_eq!(tags, ["sr-RS", "en-US"]);
+    }
+
+    // Empty tags disappear and the first spelling survives an ASCII case-insensitive match.
+    #[test]
+    fn distinct_tags_keep_the_first_spelling() {
+        let tags = ["", "ja-JP", "ja-jp", "en", ""].map(str::to_owned);
+        assert_eq!(distinct_language_tags(tags.to_vec()), ["ja-JP", "en"]);
+    }
+
+    // Windows lists end at the first empty element or at the buffer boundary.
+    #[test]
+    fn windows_language_list_uses_nul_separators() {
+        for (text, expected) in [
+            ("en-US\0ja-JP\0\0", &["en-US", "ja-JP"][..]),
+            ("\0\0", &[]),
+            ("en-US\0ja-JP", &["en-US", "ja-JP"]),
+            ("en-US\0\0ja-JP", &["en-US"]),
+        ] {
+            let buffer: Vec<u16> = text.encode_utf16().collect();
+            assert_eq!(split_multi_sz(&buffer), expected, "{text:?}");
+        }
+    }
+
+    // The platform's host returns language tags without relying on its configured languages.
+    #[test]
+    fn system_languages_have_tag_shape() {
+        let tags = StdOs.preferred_languages().unwrap();
+        for tag in tags {
+            assert!(!tag.is_empty() && !tag.contains('_'), "{tag:?}");
+        }
+    }
 
     // The reported POSIX user ID comes from the process, even without a passwd entry.
     #[cfg(target_os = "linux")]

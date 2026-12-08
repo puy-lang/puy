@@ -245,7 +245,7 @@ impl Sema<'_, '_> {
             Some(c) => self.class_ref_value(c, ast::trimmed_range(v.syntax())),
             None => self.lower_expr(&v),
         });
-        let intf = args[1].value().and_then(|v| self.intf_name_arg(&v));
+        let iid = args[1].value().and_then(|v| self.intf_name_arg(&v));
         let target = match args.get(2).map(|a| a.value()) {
             Some(Some(v)) => match self.ref_place(&v, (3, "Intf"), true, None) {
                 Some((p, found)) => Some((p, found, ast::trimmed_range(v.syntax()))),
@@ -254,7 +254,7 @@ impl Sema<'_, '_> {
             Some(None) => return err_expr(span),
             None => None,
         };
-        let (Some(x), Some(intf)) = (x, intf) else {
+        let (Some(x), Some(iid)) = (x, iid) else {
             return err_expr(span);
         };
         if x.ty.is_error() {
@@ -288,14 +288,35 @@ impl Sema<'_, '_> {
             );
             return err_expr(span);
         }
-        if !class_ref
-            && self
-                .check_holds_statically(x.ty, Ty::Intf(intf), span)
-                .is_none()
-        {
-            return err_expr(span);
-        }
+        let (intf, guid) = match iid {
+            IidArg::Intf(intf) => {
+                if !class_ref
+                    && self
+                        .check_holds_statically(x.ty, Ty::Intf(intf), span)
+                        .is_none()
+                {
+                    return err_expr(span);
+                }
+                (intf, None)
+            }
+            // With a `TGUID`, the interface found must be `V`'s or a descendant of it
+            IidArg::Guid(g) => match &target {
+                Some((_, Ty::Intf(j), _)) => (*j, Some(Box::new(g))),
+                Some((_, found, r)) => {
+                    if !found.is_error() {
+                        let msg = format!(
+                            "type mismatch: expected an interface, found `{}` (argument 3, parameter `Intf`)",
+                            self.tn(*found)
+                        );
+                        self.error(Code::E(702), msg, *r);
+                    }
+                    return err_expr(span);
+                }
+                None => (super::types::IINTERFACE, Some(Box::new(g))),
+            },
+        };
         let target = match target {
+            Some((p, _, _)) if guid.is_some() => Some(Box::new(p)),
             Some((p, found, r)) => {
                 let fits = match found {
                     Ty::Intf(j) => self.types.is_descendant(intf, j),
@@ -312,7 +333,7 @@ impl Sema<'_, '_> {
                     );
                     return err_expr(span);
                 }
-                Some(p)
+                Some(Box::new(p))
             }
             None => None,
         };
@@ -322,6 +343,7 @@ impl Sema<'_, '_> {
                 intf,
                 target,
                 class_ref,
+                guid,
             },
             ty: Ty::Boolean,
             value: None,
@@ -329,9 +351,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The interface named by the second argument of `Supports` (`docs/spec/objects.md` 7.6).
-    /// Anything else is E0750.
-    fn intf_name_arg(&mut self, r: &ast::Expr) -> Option<TypeId> {
+    /// The second argument of `Supports` (`docs/spec/objects.md` 7.6): the name of an interface,
+    /// or a `TGUID` value (a string constant is converted to one). Anything else is E0750.
+    fn intf_name_arg(&mut self, r: &ast::Expr) -> Option<IidArg> {
         let range = ast::trimmed_range(r.syntax());
         let is_type = matches!(r, ast::Expr::NameRef(_) | ast::Expr::Field(_))
             && matches!(
@@ -340,29 +362,40 @@ impl Sema<'_, '_> {
             );
         if is_type {
             match self.resolve_name_expr(r) {
-                Some((Resolved::Type(Ty::Intf(id)), ..)) => return Some(id),
+                Some((Resolved::Type(Ty::Intf(id)), ..)) => return Some(IidArg::Intf(id)),
                 Some((Resolved::Type(Ty::Error), ..)) | None => return None,
                 Some(_) => {}
             }
         } else {
-            let ty = self.lower_expr(r).ty;
-            if ty.is_error() {
+            let e = self.lower_expr(r);
+            if e.ty.is_error() {
                 return None;
             }
-            if ty == Ty::String {
-                // Querying with a GUID (`docs/spec/objects.md` 7.1)
-                self.error(
-                    Code::E(3200),
-                    "querying with a GUID is not supported yet (planned for M5)",
-                    range,
-                );
-                return None;
+            if self.types.is_tguid(e.ty) {
+                return Some(IidArg::Guid(e));
+            }
+            if matches!(e.ty, Ty::String | Ty::Char) {
+                // Querying with a GUID written as a string (`docs/spec/stdlib/System/TGUID.md` 4)
+                let t = self.tguid_type(Some(range));
+                if t.is_error() {
+                    return None;
+                }
+                let g = self.coerce(e, t, false, Some((2, "IID")));
+                return (!g.ty.is_error()).then_some(IidArg::Guid(g));
             }
         }
         let text = self.src(range);
         self.error(Code::E(750), format!("`{text}` is not an interface"), range);
         None
     }
+}
+
+/// The second argument of `Supports` (`docs/spec/objects.md` 7.6).
+enum IidArg {
+    /// The name of an interface.
+    Intf(TypeId),
+    /// A `TGUID` value.
+    Guid(Expr),
 }
 
 /// The types an `array of const` takes (`docs/spec/semantics.md` 5.3).

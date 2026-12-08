@@ -214,6 +214,8 @@ pub struct TlsTrustInfo {
     pub blocklist_files: Vec<String>,
     /// The process-wide trust settings.
     pub trust: Arc<TlsTrustSettings>,
+    /// SHA-256 fingerprints of the certificates `trust` adds, in its order.
+    pub added_fingerprints: Vec<[u8; 32]>,
 }
 
 /// A TLS server's peer certificates and the context in which to check them.

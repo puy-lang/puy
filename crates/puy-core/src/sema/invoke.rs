@@ -40,6 +40,35 @@ pub(super) struct RttiWants {
     pub props: bool,
     /// `RttiAttrFunc`: the attributes' instances.
     pub attrs: bool,
+    /// `ValueTest`: the typed conversion through RTTI compares values with the default value of
+    /// their type (`docs/spec/rtti.md` 7.6).
+    pub defaults: bool,
+    /// `RttiMemberField`, `RttiAttrFunc`: the members of the types are returned (1.3).
+    pub members: bool,
+    /// `RttiFindType`, `RttiTypeCount`: types are found by name (1.3).
+    pub names: bool,
+}
+
+impl RttiWants {
+    /// Notes what the built-in `func` asks for. The one mapping from the built-ins to these flags:
+    /// the analysis's (`tvalue.rs`) and the work list's of the bodies put off (`deferred.rs`).
+    /// `ir::rtti::Demand::note` reads the same from the intrinsics these built-ins lower to; a
+    /// built-in that asks for more there must ask for it here too, as the work list analyzes the
+    /// bodies of the classes it reaches through the type information (`docs/spec/units.md` 6.1).
+    pub fn note(&mut self, func: Builtin) {
+        match func {
+            Builtin::RttiMethodRef => self.invoke = true,
+            Builtin::RttiPropRef => self.props = true,
+            Builtin::RttiAttrFunc => {
+                self.attrs = true;
+                self.members = true;
+            }
+            Builtin::ValueTest => self.defaults = true,
+            Builtin::RttiMemberField => self.members = true,
+            Builtin::RttiFindType | Builtin::RttiTypeCount => self.names = true,
+            _ => {}
+        }
+    }
 }
 
 /// Whether the type information lists the method `m` of the record, class or interface `id`
@@ -275,6 +304,46 @@ impl Inst<'_> {
                 }
             }
         }
+        if wants.defaults {
+            // Only the types of the members (fields and properties of the records and classes):
+            // `[SerialOmitDefault]` compares a member's value, never a top-level one
+            let mut member_types: Vec<Ty> = Vec::new();
+            for d in &self.types.defs {
+                match &d.kind {
+                    TypeKind::Record {
+                        fields, properties, ..
+                    } => {
+                        member_types.extend(fields.iter().map(|f| f.ty));
+                        member_types.extend(properties.iter().map(|p| p.ty));
+                    }
+                    TypeKind::Class {
+                        fields, properties, ..
+                    } => {
+                        member_types.extend(fields.iter().map(|f| f.ty));
+                        member_types.extend(properties.iter().map(|p| p.ty));
+                    }
+                    _ => {}
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            for ty in member_types {
+                let ty = self.types.root(ty);
+                let id = match ty {
+                    Ty::Record(id) | Ty::Array(id) => id,
+                    _ => continue,
+                };
+                if !seen.insert(ty)
+                    || self.types.is_generic(id)
+                    || self.types.has_param(ty)
+                    || self.types.contains_tvalue(ty)
+                {
+                    continue;
+                }
+                let r = self.default_func(ty, tvalue);
+                self.inst.default_funcs.insert(ty, r);
+                roots.push(r);
+            }
+        }
         if wants.attrs {
             for (n, a) in attrs.iter().enumerate() {
                 if let Some(r) = self.attr_func(n, a) {
@@ -474,11 +543,16 @@ impl Inst<'_> {
                 })
                 .collect()
         };
+        // A record method's `Self` after the call, written back when `Args` has one more element
+        // than the method has parameters (the typed conversion through RTTI writes a record's
+        // property this way; `docs/spec/rtti.md` 7.3)
+        let mut self_var = None;
         match shape {
             Shape::Call { record, ret, .. } => {
                 let mut args = Vec::new();
                 if let Some(r) = record {
                     let v = vars.len() as u32;
+                    self_var = Some((v, Ty::Record(r)));
                     let mut var = g.decl("Self", Ty::Record(r), VarKind::Local);
                     var.written = true;
                     vars.push(var);
@@ -595,6 +669,36 @@ impl Inst<'_> {
                 });
             }
         }
+        if let Some((v, ty)) = self_var {
+            let n = params.len();
+            let more = g.binary(
+                g.length(g.var(ARGS, args)),
+                BinOp::Gt,
+                g.constant(super::types::Const::Int(n as i128), Ty::Int64),
+                Calc::Int(Ty::Int64),
+                Ty::Boolean,
+            );
+            let write = Stmt {
+                kind: StmtKind::Assign {
+                    target: Place::Elem {
+                        base: Box::new(Place::Var(VarId(ARGS), g.span)),
+                        index: Box::new(
+                            g.constant(super::types::Const::Int(n as i128), Ty::Integer),
+                        ),
+                        ty: tvalue,
+                        span: g.span,
+                    },
+                    value: wrap(g.var(v, ty), ty),
+                    check: Checks {
+                        overflow: false,
+                        range: false,
+                    },
+                    is_init: false,
+                },
+                span: g.span,
+            };
+            body.push(g.if_then(more, write));
+        }
         let unit = self.unit_of(owner);
         let hir = g.routine(name.to_string(), vars, 3, tvalue, body, unit);
         let params = ["Target", "Instance", "Args"]
@@ -610,6 +714,51 @@ impl Inst<'_> {
             })
             .collect();
         self.add_generated(name.to_string(), hir, params, tvalue, unit)
+    }
+
+    /// The function telling whether a `TValue` of the type `ty` holds its default value
+    /// (`docs/spec/rtti.md` 7.6): `Result := KeyEquals(ValueCast(T, V), Default(T))`, the key
+    /// equality of the code the compiler generates for `[SerialOmitDefault]`.
+    fn default_func(&mut self, ty: Ty, tvalue: Ty) -> RoutineId {
+        let g = Gen {
+            span: TextRange::default(),
+        };
+        let mut v = g.decl("V", tvalue, VarKind::Param(ParamMode::Const));
+        v.written = false;
+        let vars = vec![v, g.decl("Result", Ty::Boolean, VarKind::Result)];
+        let info = g.expr(ExprKind::TypeInfo(ty), Ty::TypeInfo);
+        let value = g.expr(
+            ExprKind::Builtin {
+                func: Builtin::ValueCast,
+                args: vec![info, g.var(0, tvalue)],
+            },
+            ty,
+        );
+        let default = g.expr(
+            ExprKind::Builtin {
+                func: Builtin::Default,
+                args: Vec::new(),
+            },
+            ty,
+        );
+        let body = vec![g.assign(1, g.key(KeyOp::Equals, vec![value, default]))];
+        let name = format!("<default:{}>", self.types.full_name(ty));
+        let unit = match ty {
+            Ty::Record(id) => self.unit_of(id),
+            _ => self.unit,
+        };
+        let hir = g.routine(name.clone(), vars, 1, Ty::Boolean, body, unit);
+        let params = vec![ParamInfo {
+            name: "V".into(),
+            ty: tvalue,
+            mode: ParamMode::Const,
+            span: TextRange::default(),
+            default: None,
+            attrs: None,
+        }];
+        let r = self.add_generated(name, hir, params, Ty::Boolean, unit);
+        self.fill_keys(r);
+        r
     }
 
     /// The function making the instance of the attribute `a` (`docs/spec/rtti.md` 7.4):
@@ -668,4 +817,7 @@ pub struct RttiFuncs {
     pub bridges: HashMap<(TypeId, u32), RoutineId>,
     /// The function of each attribute of `Program::attrs`, by its index.
     pub attrs: HashMap<usize, RoutineId>,
+    /// The function telling whether a `TValue` holds the default value of a record or static
+    /// array type (`docs/spec/rtti.md` 7.6), by the type.
+    pub defaults: HashMap<Ty, RoutineId>,
 }

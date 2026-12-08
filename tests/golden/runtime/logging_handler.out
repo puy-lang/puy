@@ -1,0 +1,5 @@
+handled 2 [] plain task=0 isolate=0 time=2026-12-04T01:02:03.456789Z fields:
+handled 3 [svc] fields task=0 isolate=0 time=2026-12-04T01:02:03.456789Z fields: n=1 g=<group> ver=2 req=r-1
+handled 4 [] in a task task=1 isolate=0 time=2026-12-04T01:02:03.456789Z fields: req=r-1
+handler set: TShow
+no handler: TLogSettingsHandler

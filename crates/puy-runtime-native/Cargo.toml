@@ -15,10 +15,7 @@ getrandom.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mio.workspace = true
-puy-stdlib-ext = { workspace = true, features = ["sqlite"] }
-
-[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dependencies]
-puy-stdlib-ext = { workspace = true, features = ["tls"] }
+puy-stdlib-ext = { workspace = true, features = ["sqlite", "tls"] }
 rustls.workspace = true
 rustls-webpki.workspace = true
 rustls-pki-types.workspace = true
@@ -27,10 +24,10 @@ rustls-native-certs.workspace = true
 webpki-roots.workspace = true
 puy-tls-roots = { workspace = true, features = ["fingerprints", "pem"] }
 
-[target.'cfg(any(all(windows, not(target_arch = "aarch64")), target_os = "macos"))'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 rustls-platform-verifier.workspace = true
 
-[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
 
 [target.'cfg(unix)'.dependencies]

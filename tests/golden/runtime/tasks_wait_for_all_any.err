@@ -1,4 +1,4 @@
-warning[W0030]: exception in task 5 was never retrieved: EInvalidOperation: fails
+WARN  puy.runtime: exception in task 5 was never retrieved: EInvalidOperation: fails code=W0030 name=unretrieved-task-exception task=5
   at TasksWaitForAllAny.<main>.<anon5> (tasks_wait_for_all_any.pas:50)
   task started at:
   at TasksWaitForAllAny.<main> (tasks_wait_for_all_any.pas:50)

@@ -1,0 +1,34 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+#: main.pas:10
+msgctxt "Shop.SWelcome"
+msgid "Welcome!"
+msgstr ""
+
+#: main.pas:11
+msgctxt "Shop.SCart"
+msgid "Your cart is empty."
+msgstr ""
+
+#: main.pas:12
+msgctxt "Shop.SCheckoutNow"
+msgid "Check out"
+msgstr ""
+
+#: main.pas:13
+msgctxt "Shop.SRestored"
+msgid "Restored"
+msgstr ""
+
+#: main.pas:14
+msgctxt "Shop.SNew"
+msgid "New text"
+msgstr ""
+
+#: main.pas:18
+#, object-pascal-format
+msgid "%d item"
+msgid_plural "%d items in the cart"
+msgstr[0] ""
+msgstr[1] ""

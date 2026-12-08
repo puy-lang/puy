@@ -1244,6 +1244,13 @@ impl<'a, 't> FuncGen<'a, 't> {
                 self.emit(opc, a, reg(self, 2), 0);
                 self.instrs.push((Instr::TypeWord(t), self.line));
             }
+            op::Shape::ACursorBCursorType => {
+                let a = self.cursor(&operands[..2]);
+                let b = self.cursor(&operands[2..4]);
+                let t = self.type_operand(&operands[4]);
+                self.emit(opc, a, b, 0);
+                self.instrs.push((Instr::TypeWord(t), self.line));
+            }
             op::Shape::ABPath | op::Shape::ABPathType => {
                 let a = reg(self, 0);
                 let n = imm(2) as u32;
@@ -1305,7 +1312,12 @@ impl<'a, 't> FuncGen<'a, 't> {
         enum Form {
             Short,
             Wide,
-            /// The compare-and-branch cannot reach: skip over a `Jmp` with the inverted condition (inverted branch + Jmp)
+            /// The compare-and-branch cannot reach in `sC` (8 bits): the inverted condition skips over
+            /// a `Jmp` (16 bits), both without `Wide` (`Wide` goes to the slow path of the execution
+            /// loop; `docs/design/vm.md` 3.14)
+            Skip,
+            /// The compare-and-branch cannot reach in 16 bits, or its registers need `Wide`: skip over
+            /// a `Jmp` with the inverted condition (inverted branch + Jmp, each with `Wide`)
             Expanded,
             /// `ForLoopUp` / `ForLoopDown` that cannot reach `top`: the three instructions it
             /// stands for (`JmpIfEqInt` over the next two, `AddIntI`, `Jmp`), without `Wide`
@@ -1334,6 +1346,7 @@ impl<'a, 't> FuncGen<'a, 't> {
             match (f, i) {
                 (Form::Short, _) => 1 + ext,
                 (Form::Wide, _) => 3 + ext,
+                (Form::Skip, _) => 2,
                 (Form::Expanded, _) => 6,
                 (Form::Loop3, _) => 3,
                 (Form::Loop9, _) => 9,
@@ -1379,10 +1392,16 @@ impl<'a, 't> FuncGen<'a, 't> {
                         let next_wide = positions[i] + 3;
                         let off_short = target as i64 - next as i64;
                         let off_wide = target as i64 - next_wide as i64;
+                        // The `Jmp` of `Skip` is the second word
+                        let off_skip = target as i64 - (positions[i] + 2) as i64;
                         if fused {
                             if !regs_wide && (i8::MIN as i64..=i8::MAX as i64).contains(&off_short)
                             {
                                 Form::Short
+                            } else if !regs_wide
+                                && (i16::MIN as i64..=i16::MAX as i64).contains(&off_skip)
+                            {
+                                Form::Skip
                             } else if (i16::MIN as i64..=i16::MAX as i64).contains(&off_wide) {
                                 Form::Wide
                             } else {
@@ -1400,9 +1419,12 @@ impl<'a, 't> FuncGen<'a, 't> {
                 // Only ever grow (so that it converges)
                 let rank = |f: Form| match f {
                     Form::Short => 0,
-                    Form::Wide | Form::Loop3 => 1,
-                    Form::Expanded => 2,
-                    Form::Loop9 => 3,
+                    // `Skip` grows to `Wide` when its `Jmp` (one word later) cannot reach but
+                    // the wide branch can
+                    Form::Skip => 1,
+                    Form::Wide | Form::Loop3 => 2,
+                    Form::Expanded => 3,
+                    Form::Loop9 => 4,
                 };
                 if rank(needed) > rank(forms[i]) {
                     forms[i] = needed;
@@ -1511,6 +1533,13 @@ impl<'a, 't> FuncGen<'a, 't> {
                                 (off >> 8) & 0xFFFF,
                                 (off >> 16) & 0xFFFF,
                             ));
+                        }
+                        Form::Skip => {
+                            // The inverted condition skips over the next word, the `Jmp`
+                            let (inv, ia, ib) = invert_fused(*op, *a, *b);
+                            code.push(bytecode::encode(inv, ia, ib, 1));
+                            let off = (target - (code.len() as i64 + 1)) as i16 as u16 as u32;
+                            code.push(bytecode::encode(op::JMP, 0, off & 0xFF, off >> 8));
                         }
                         Form::Expanded => {
                             // Skip over a 3-word (Wide) Jmp with the inverted condition; the inverted branch is also Wide, 3 words
@@ -2088,7 +2117,7 @@ end.
         assert!(!d.contains("ForLoopUp"), "{d}");
         assert!(
             d.contains(
-                "  00d1  JmpIfEqInt   r2, r7, -> 00d4\n  00d2  AddIntI      r2, r2, 1\n  00d3  Jmp          -> 0007\n"
+                "  00d0  JmpIfEqInt   r2, r7, -> 00d3\n  00d1  AddIntI      r2, r2, 1\n  00d2  Jmp          -> 0006\n"
             ),
             "{d}"
         );
@@ -2106,24 +2135,45 @@ end.
         assert!(d.contains("ForLoopUp    r2, r7, -> 0005\n"), "{d}");
     }
 
-    /// A script with `if N > -5` around `n` statements (`vm::tests` runs the same shape).
-    fn long_if_negative(n: usize) -> String {
-        let mut src = String::from("var N := 1;\nvar S := 0;\nif N > -5 then begin\n");
-        for _ in 0..n {
-            src.push_str("  S := S + 1;\n");
+    /// A routine with `pad` integer variables before `N` (so that `N` gets a register past them)
+    /// and `if N > -5` around `n` statements, called with `N = v` (`vm::tests` runs the same
+    /// shapes).
+    pub(crate) fn long_if_negative(n: usize, pad: usize, v: i64) -> String {
+        let mut src = String::from("procedure Run(V: Integer);\nvar\n");
+        for i in 0..pad {
+            src.push_str(&format!("  P{i}: Integer;\n"));
         }
-        src.push_str("end;\nWriteLn(S);\n");
+        src.push_str("  N, S: Integer;\nbegin\n  N := V;\n  S := 0;\n  if N > -5 then\n  begin\n");
+        for _ in 0..n {
+            src.push_str("    S := S + 1;\n");
+        }
+        src.push_str(&format!("  end;\n  WriteLn(S);\nend;\nRun({v});\n"));
         src
     }
 
-    // A compare-and-branch with a negative immediate over a long body takes the `Wide` form,
-    // whose extension word carries the sign of `sB` (`docs/spec/bytecode.md` 1.2; M3-58)
+    // A compare-and-branch whose target is out of reach of `sC` (8 bits) skips over a `Jmp` with
+    // the inverted condition, without `Wide` while its registers fit in 8 bits (`Wide` goes to the
+    // slow path of the run loop; `docs/spec/bytecode.md` 2.3; M5-287)
+    #[test]
+    fn far_compare_skips_over_jmp() {
+        let d = dump(&long_if_negative(150, 0, 1));
+        assert!(!d.contains("w."), "{d}");
+        assert!(
+            d.contains("  0002  JmpIfGtIntI  r1, -5, -> 0004\n  0003  Jmp          -> 0130\n"),
+            "{d}"
+        );
+        let d = dump(&long_if_negative(1, 0, 1));
+        assert!(d.contains("  JmpIfLeIntI  r1, -5, -> "), "{d}");
+    }
+
+    // A compare-and-branch whose register needs `Wide` takes the `Wide` form, whose extension
+    // word carries the sign of `sB` (`docs/spec/bytecode.md` 1.2; M3-58)
     #[test]
     fn wide_compare_with_negative_immediate() {
-        let d = dump(&long_if_negative(150));
-        assert!(d.contains("w.JmpIfLeIntI r0, -5, -> "), "{d}");
-        let d = dump(&long_if_negative(1));
-        assert!(d.contains("  JmpIfLeIntI  r0, -5, -> "), "{d}");
+        let d = dump(&long_if_negative(150, 300, 1));
+        assert!(d.contains("w.JmpIfLeIntI r301, -5, -> "), "{d}");
+        let d = dump(&long_if_negative(1, 300, 1));
+        assert!(d.contains("w.JmpIfLeIntI r301, -5, -> "), "{d}");
     }
 
     #[test]

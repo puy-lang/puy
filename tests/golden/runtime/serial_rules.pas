@@ -1,8 +1,9 @@
 program SerialRules;
 
-// The string forms of TSerialRules (TDateTime, TTimeSpan) in both directions, the inputs they
-// refuse, and IsDefault<T>.
-uses System.SysUtils, System.DateUtils, System.TimeSpan, Puy.Serialization;
+// The string forms of TSerialRules (TDateTime, TTimeSpan, TGUID) in both directions, the inputs
+// they refuse, IsDefault<T>, the type OrdinalRoot follows an ordinal type to, and the decimal
+// texts TryDecimalToCurrency reads with and without leading zeros.
+uses System.SysUtils, System.DateUtils, System.TimeSpan, System.Rtti, Puy.Serialization;
 
 type
   TPoint = record
@@ -11,6 +12,11 @@ type
 
   TColor = (Red, Green);
   TColors = set of TColor;
+  TShade = (Light, Mid, Dark, Black);
+  TGrey = TShade.Mid..TShade.Dark;
+  TCount = type Integer;
+  TSmallCount = 0..9;
+  TPositive = type TCount;
 
   TItem = class
   end;
@@ -79,6 +85,34 @@ begin
   end;
 end;
 
+procedure Guids;
+begin
+  var Values: TArray<TGUID> := [TGUID.Empty,
+    TGUID.Create('{0F8FAD5B-D9CB-469F-A165-70867728950E}'),
+    TGUID.Create('{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}')];
+  for var V in Values do
+  begin
+    var S := TSerialRules.GuidToString(V);
+    var Back: TGUID;
+    var Ok := TSerialRules.TryStringToGuid(S, Back);
+    WriteLn('  ', V.ToString, ' -> ', S, ' -> ', Ok, ' ', Back = V);
+  end;
+  var Texts: TArray<string> := ['0f8fad5b-d9cb-469f-a165-70867728950e',
+    '0F8FAD5B-D9CB-469F-A165-70867728950E', '{0f8fad5b-d9cb-469f-a165-70867728950e}',
+    '{0F8FAD5B-d9cb-469f-A165-70867728950E}', '0f8fad5bd9cb469fa16570867728950e',
+    '{0f8fad5b-d9cb-469f-a165-70867728950e', '0f8fad5b-d9cb-469f-a165-70867728950e}',
+    'urn:uuid:0f8fad5b-d9cb-469f-a165-70867728950e', '0f8fad5b-d9cb-469f-a165-70867728950',
+    '0f8fad5b-d9cb-469f-a165-70867728950g', ' 0f8fad5b-d9cb-469f-a165-70867728950e', '{}', ''];
+  for var S in Texts do
+  begin
+    var V: TGUID;
+    if TSerialRules.TryStringToGuid(S, V) then
+      WriteLn('  ''', S, ''' -> ', V.ToString)
+    else
+      WriteLn('  ''', S, ''' -> invalid');
+  end;
+end;
+
 procedure Defaults;
 begin
   var P := Default(TPoint);
@@ -103,11 +137,47 @@ begin
   end;
 end;
 
+procedure Roots;
+begin
+  var Ctx := Default(TRttiContext);
+  var Infos: TArray<PTypeInfo> := [TypeInfo(TGrey), TypeInfo(TShade), TypeInfo(TCount),
+    TypeInfo(TPositive), TypeInfo(TSmallCount), TypeInfo(Integer), TypeInfo(TPoint), TypeInfo(TColors)];
+  for var P in Infos do
+    WriteLn('  ', Ctx.GetType(P).Name, ' -> ', Ctx.GetType(TSerialRules.OrdinalRoot(P)).Name);
+end;
+
+// TryDecimalToCurrency on each text, without and with leading zeros: the value or 'no'.
+procedure Decimals;
+var
+  V: Currency;
+begin
+  var Texts: TArray<string> := ['0', '-0', '12.5', '0.0001', '-0.0001', '1.2345', '1.23456',
+    '007.5', '-00', '0.5', '922337203685477.5807', '922337203685477.5808',
+    '-922337203685477.5808', '-922337203685477.5809', '0922337203685477.5807',
+    '9223372036854775807', '1e2', '+1', ' 1', '1 ', '1.', '.5', '-', '', '1,5'];
+  for var S in Texts do
+  begin
+    Write('  ''', S, '''');
+    for var Zeros := False to True do
+      if TSerialRules.TryDecimalToCurrency(S, Zeros, V) then
+        Write(' ', TValue.From<Currency>(V).ToString)
+      else
+        Write(' no');
+    WriteLn;
+  end;
+end;
+
 begin
   WriteLn('TDateTime:');
   DateTimes;
   WriteLn('TTimeSpan:');
   TimeSpans;
+  WriteLn('TGUID:');
+  Guids;
   WriteLn('IsDefault:');
   Defaults;
+  WriteLn('OrdinalRoot:');
+  Roots;
+  WriteLn('TryDecimalToCurrency:');
+  Decimals;
 end.

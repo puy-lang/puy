@@ -39,7 +39,13 @@ type
 
 {$I System.SysUtils/DateTime.Interface.inc}
 
+{$I System.SysUtils/TDateTimeHelper.Interface.inc}
+
 {$I System.SysUtils/IfThen.Interface.inc}
+
+{$I System.SysUtils/GUID.Interface.inc}
+
+{$I System.SysUtils/StrToCurr.Interface.inc}
 
 implementation
 
@@ -55,7 +61,13 @@ uses
 
 {$I System.SysUtils/DateTime.Implementation.inc}
 
+{$I System.SysUtils/TDateTimeHelper.Implementation.inc}
+
 {$I System.SysUtils/IfThen.Implementation.inc}
+
+{$I System.SysUtils/GUID.Implementation.inc}
+
+{$I System.SysUtils/StrToCurr.Implementation.inc}
 
 finalization
 

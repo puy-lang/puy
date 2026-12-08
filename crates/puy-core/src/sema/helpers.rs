@@ -779,7 +779,7 @@ impl<'a, 's> Sema<'a, 's> {
             .filter_map(|&h| self.types.get(h).name.clone())
             .collect();
         for h in &standard {
-            self.system_part_known(h);
+            self.system_part_known(h, Some(range));
         }
         for &step in &steps {
             let found = self.helpers_with(step, name, &visible);
@@ -1135,7 +1135,7 @@ impl<'a, 's> Sema<'a, 's> {
             }
             // The other members are those the part of `System` written in Pascal declares
             let helper = self.types.get(h).name.clone().unwrap_or_default();
-            if !self.standard_member(h, name) || !self.system_part_known(&helper) {
+            if !self.standard_member(h, name) || !self.system_part_known(&helper, Some(range)) {
                 let t = self.tn(Ty::Helper(h));
                 self.error(Code::E(700), format!("`{t}` has no member `{name}`"), range);
                 return Resolved::Error;

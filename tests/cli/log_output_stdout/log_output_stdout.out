@@ -1,0 +1,7 @@
+before
+WARN  puy.runtime: exception in task 1 was never retrieved: EInvalidOperation: lost code=W0030 name=unretrieved-task-exception task=1
+  at LogOutputStdout.Lose.<anon1> (log_output_stdout.pas:11)
+  task started at:
+  at LogOutputStdout.Lose (log_output_stdout.pas:11)
+  at LogOutputStdout.<main> (log_output_stdout.pas:16)
+after

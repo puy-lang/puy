@@ -8,8 +8,8 @@
 //!
 //! The included files that share a name before their section (`TEncoding.Interface.inc`,
 //! `TEncoding.Implementation.inc`) make a part, which the compiler reads only when the program
-//! writes a name the part declares; the table lists those names and the names of other parts
-//! each part writes.
+//! writes a name the part declares (or the type of a helper it declares); the table lists those
+//! names and the names of other parts each part writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 
 #[path = "src/scan.rs"]
 mod scan;
+
+#[path = "src/date_types.rs"]
+mod date_types;
 
 /// A piece of the source of a unit: the bytes `start..end` of a file, of the part `part` (an
 /// included file) or of the unit's own file (`None`).
@@ -35,10 +38,15 @@ struct Part {
     name: String,
     /// The indices of its files in the unit's files.
     files: Vec<usize>,
-    /// The names declared at the top level of its files, lowercase.
+    /// The names declared at the top level of its files, lowercase (and those of the types of
+    /// the helpers it declares: [`add_helper_targets`]).
     names: Vec<String>,
     /// The names of other parts (of any unit) written in its files, lowercase.
     refs: Vec<String>,
+    /// The types of the helpers it declares that [`add_helper_targets`] added to `names` (those
+    /// the part does not declare itself), lowercase: the other parts of its unit do not read it
+    /// by writing them ([`find_refs`]).
+    targets: Vec<String>,
 }
 
 struct Unit {
@@ -55,6 +63,7 @@ fn main() {
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo")).join("units");
     println!("cargo:rerun-if-changed=units");
+    println!("cargo:rerun-if-changed={SYSTEM_USES_FILE}");
     let mut units: Vec<Unit> = Vec::new();
     let mut included: Vec<String> = Vec::new();
     for name in entries(&dir) {
@@ -69,19 +78,9 @@ fn main() {
             );
         };
         let unit = read_unit(&dir, unit, &mut included);
-        for part in &unit.parts {
-            for &f in &part.files {
-                let text = read(&dir, &unit.files[f]);
-                assert!(
-                    unit.name == "System" || helper_members(&text).is_empty(),
-                    "units/{}: a helper outside `System` goes in the unit's own file: its members \
-                     are used without its name, so the file would not be read",
-                    unit.files[f]
-                );
-            }
-        }
         units.push(unit);
     }
+    add_helper_targets(&dir, &mut units);
     // Every file under a directory of `units/` is included once
     let mut parts: Vec<String> = Vec::new();
     for name in entries(&dir) {
@@ -143,6 +142,7 @@ fn main() {
     out.push_str("];\n");
     write_public_exports(&mut out, &units);
     out.push_str(&unavailable_table(&dir, &units));
+    out.push_str(&system_uses_table(&dir, &units));
     out.push_str(
         "/// The members the part of `System` written in Pascal declares in each helper, with the\n\
          /// part (of the unit `System`) that declares the helper, in the order of the declarations.\n\
@@ -221,6 +221,82 @@ fn write_public_exports(out: &mut String, units: &[Unit]) {
         writeln!(out, "    ({name:?}, &{units:?}),").unwrap();
     }
     out.push_str("];\n");
+}
+
+/// The table of the parts of `System` that each part of the standard library uses, made by the
+/// compiler's analysis (`docs/spec/stdlib/System/README.md` 2).
+const SYSTEM_USES_FILE: &str = "system-uses.txt";
+
+/// The table of the parts of `System` each part (or a unit's own file) uses, from
+/// [`SYSTEM_USES_FILE`]. A line is empty, a `//` comment, or `<unit or part>: <parts of System>`:
+/// a unit (`System.Character`) stands for its own file, a part is named as its files are
+/// (`System.JSON/TJSONNumber`), and the parts of `System` are named without the directory
+/// (`IntegerHelpers`), separated by spaces.
+fn system_uses_table(dir: &Path, units: &[Unit]) -> String {
+    let path = dir
+        .parent()
+        .expect("units/ is in the crate")
+        .join(SYSTEM_USES_FILE);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let system = units
+        .iter()
+        .find(|u| u.name == "System")
+        .expect("the unit System");
+    let mut out = String::from(
+        "/// The parts of `System` each part of the standard library uses (`system-uses.txt`), by\n\
+         /// unit and part.\n\
+         pub const SYSTEM_USES: &[SystemUses] = &[\n",
+    );
+    let mut seen: Vec<String> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let at = format!("{SYSTEM_USES_FILE}:{}", i + 1);
+        let (left, right) = line
+            .split_once(':')
+            .unwrap_or_else(|| panic!("{at}: expected `<unit or part>: <parts of System>`"));
+        let left = left.trim();
+        assert!(
+            !seen.iter().any(|s| s == left),
+            "{at}: `{left}` is listed twice"
+        );
+        seen.push(left.to_string());
+        let (unit, part) = match units.iter().find(|u| u.name == left) {
+            Some(u) => (u, "NO_PART".to_string()),
+            None => units
+                .iter()
+                .find_map(|u| {
+                    let k = u.parts.iter().position(|p| p.name == left)?;
+                    Some((u, k.to_string()))
+                })
+                .unwrap_or_else(|| panic!("{at}: no unit or part is named `{left}`")),
+        };
+        let mut parts: Vec<usize> = right
+            .split_whitespace()
+            .map(|name| {
+                let full = format!("System/{name}");
+                system
+                    .parts
+                    .iter()
+                    .position(|p| p.name == full)
+                    .unwrap_or_else(|| panic!("{at}: `System` has no part `{name}`"))
+            })
+            .collect();
+        assert!(!parts.is_empty(), "{at}: no part of `System` is listed");
+        parts.sort_unstable();
+        parts.dedup();
+        writeln!(
+            out,
+            "    SystemUses {{\n        unit: {:?},\n        part: {part},\n        system: &{parts:?},\n    }},",
+            unit.name
+        )
+        .unwrap();
+    }
+    out.push_str("];\n");
+    out
 }
 
 /// The extension of a unit's list of names not provided (`docs/spec/stdlib/README.md`).
@@ -373,6 +449,7 @@ fn read_unit(dir: &Path, name: &str, included: &mut Vec<String>) -> Unit {
                         files: Vec::new(),
                         names: Vec::new(),
                         refs: Vec::new(),
+                        targets: Vec::new(),
                     });
                     parts.len() - 1
                 }
@@ -444,17 +521,94 @@ fn part_of(path: &str) -> (String, &str) {
     (part.to_string(), section)
 }
 
+/// Adds to the names of a part that declares a helper outside `System` the type the helper is
+/// for and the distinct types declared from it (`TDate = type TDateTime`, which the compiler
+/// declares; in any unit, through any number of steps; `docs/spec/types.md` 1.3): a member of
+/// the helper is used without the helper's name (`D.Year`), so the part is read when a file
+/// writes the name of its type (`docs/spec/collections.md` 1.2). The helpers of `System` have
+/// the table of their members.
+fn add_helper_targets(dir: &Path, units: &mut [Unit]) {
+    // The distinct types of all units, `(name, the type it is declared from)`, lowercase; the
+    // compiler declares `TDate` and `TTime` from `TDateTime` (`docs/spec/types.md` 8.4)
+    let [date, others @ ..] = date_types::DATE_TYPE_NAMES;
+    let mut distinct: Vec<(String, String)> = others
+        .iter()
+        .map(|n| (n.to_ascii_lowercase(), date.to_ascii_lowercase()))
+        .collect();
+    for unit in units.iter() {
+        for f in &unit.files {
+            for line in read(dir, f).lines() {
+                let code = line.split("//").next().expect("split yields one piece");
+                let Some((name, rest)) = code.split_once('=') else {
+                    continue;
+                };
+                let rest = rest.trim().to_ascii_lowercase();
+                let Some(base) = rest.strip_prefix("type ") else {
+                    continue;
+                };
+                let (name, base) = (name.trim(), leading_ident(base.trim()));
+                if !base.is_empty() && !name.is_empty() && leading_ident(name) == name {
+                    distinct.push((name.to_ascii_lowercase(), base));
+                }
+            }
+        }
+    }
+    for unit in units.iter_mut() {
+        if unit.name == "System" {
+            continue;
+        }
+        for part in unit.parts.iter_mut() {
+            for &f in &part.files {
+                for target in helper_targets(&read(dir, &unit.files[f])) {
+                    let mut targets = vec![target];
+                    let mut i = 0;
+                    while i < targets.len() {
+                        for (name, base) in &distinct {
+                            if *base == targets[i] && !targets.contains(name) {
+                                targets.push(name.clone());
+                            }
+                        }
+                        i += 1;
+                    }
+                    for t in targets {
+                        if !part.names.contains(&t) {
+                            part.names.push(t.clone());
+                            part.targets.push(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The types (lowercase) that the helpers declared in a file are for
+/// (`TName = record helper for TDateTime`, one declaration per line).
+fn helper_targets(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .filter_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            ["= record helper for ", "= class helper for "]
+                .iter()
+                .find_map(|k| lower.split_once(k))
+                .map(|(_, rest)| leading_ident(rest.trim()))
+        })
+        .collect()
+}
+
 /// For each part, the names of the other parts (of any unit) that its files write
 /// ([`Part::refs`]), in the order of the parts that declare them.
 fn find_refs(dir: &Path, units: &mut [Unit]) {
-    let all: Vec<(usize, usize, String)> = units
+    let all: Vec<(usize, usize, String, bool)> = units
         .iter()
         .enumerate()
         .flat_map(|(i, u)| {
-            u.parts
-                .iter()
-                .enumerate()
-                .flat_map(move |(k, p)| p.names.iter().map(move |n| (i, k, n.clone())))
+            u.parts.iter().enumerate().flat_map(move |(k, p)| {
+                p.names
+                    .iter()
+                    .map(move |n| (i, k, n.clone(), p.targets.contains(n)))
+            })
         })
         .collect();
     for (i, unit) in units.iter_mut().enumerate() {
@@ -464,7 +618,15 @@ fn find_refs(dir: &Path, units: &mut [Unit]) {
                 identifiers(&read(dir, &unit.files[f]), &mut written);
             }
             let mut refs: Vec<String> = Vec::new();
-            for (j, l, n) in &all {
+            for (j, l, n, target) in &all {
+                // A part writing the type of a helper of another part of its unit (the routines
+                // of `System.SysUtils/DateTime` write `TDateTime`) does not read the helper: the
+                // parts of a unit use its routines, not the helper's members, and the helper's
+                // part reads what it needs (`TTimeSpan` for `TDateTimeHelper`) only when a file
+                // writes the type (`docs/spec/collections.md` 1.2)
+                if *target && *j == i {
+                    continue;
+                }
                 if (*j, *l) != (i, k) && written.contains(n) && !refs.contains(n) {
                     refs.push(n.clone());
                 }

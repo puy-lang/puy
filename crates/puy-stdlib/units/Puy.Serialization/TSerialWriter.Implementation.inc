@@ -30,17 +30,17 @@ begin
   if FDepth = Length(FFrames) then
     SetLength(FFrames, FDepth + 1);
   FFrames[FDepth].IsObject := IsObject;
-  FFrames[FDepth].Path := FPath;
   FFrames[FDepth].Count := 0;
+  FFrames[FDepth].HasName := False;
   Inc(FDepth);
-  if not IsObject then
-    FPath := FFrames[FDepth - 1].Path + '/0';
 end;
 
 procedure TSerialWriter.Named(const Name: string);
 begin
-  if FDepth > 0 then
-    FPath := FFrames[FDepth - 1].Path + '/' + SerialPointerSegment(Name);
+  if FDepth = 0 then
+    Exit;
+  FFrames[FDepth - 1].HasName := True;
+  FFrames[FDepth - 1].Name := Name;
 end;
 
 procedure TSerialWriter.Written;
@@ -48,13 +48,9 @@ begin
   if FDepth = 0 then
     Exit;
   var Top := FDepth - 1;
-  if FFrames[Top].IsObject then
-    FPath := FFrames[Top].Path
-  else
-  begin
+  FFrames[Top].HasName := False;
+  if not FFrames[Top].IsObject then
     Inc(FFrames[Top].Count);
-    FPath := FFrames[Top].Path + '/' + IntToStr(FFrames[Top].Count);
-  end;
 end;
 
 procedure TSerialWriter.Closed;
@@ -62,13 +58,23 @@ begin
   if FDepth = 0 then
     Exit;
   Dec(FDepth);
-  FPath := FFrames[FDepth].Path;
+  FFrames[FDepth].Name := '';
   Written;
+end;
+
+function TSerialWriter.GetPath: string;
+begin
+  Result := '';
+  for var I := 0 to FDepth - 1 do
+    if FFrames[I].HasName then
+      Result := Result + '/' + SerialPointerSegment(FFrames[I].Name)
+    else if not FFrames[I].IsObject then
+      Result := Result + '/' + IntToStr(FFrames[I].Count);
 end;
 
 procedure TSerialWriter.Fail(Kind: TSerialErrorKind; const Message: string);
 begin
-  SerialFail(Kind, FPath, Message);
+  SerialFail(Kind, GetPath, Message);
 end;
 
 function TSerialWriter.DateTimeText(V: TDateTime): string;

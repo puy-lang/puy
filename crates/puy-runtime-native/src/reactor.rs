@@ -247,8 +247,18 @@ impl Direction {
         self.waker.is_some() || !self.watchers.is_empty()
     }
 
+    /// An operation waits in this direction. A wait that was not there yet is I/O the isolate
+    /// starts ([`crate::pool::stir`]); polling it again is not.
+    fn wait(&mut self, waker: &Waker) {
+        if !self.waker.as_ref().is_some_and(|w| w.will_wake(waker)) {
+            crate::pool::stir();
+        }
+        self.waker = Some(waker.clone());
+    }
+
     fn watch(&mut self, waker: &Waker) {
         if !self.watchers.iter().any(|w| w.will_wake(waker)) {
+            crate::pool::stir();
             self.watchers.push(waker.clone());
         }
     }
@@ -370,6 +380,15 @@ impl Reactor {
         result
     }
 
+    /// Whether a task waits for the readiness of a registered source (an operation or a
+    /// watcher), which only the outside (a peer, a child, the OS) can bring.
+    pub(crate) fn has_waits(&self) -> bool {
+        self.readiness
+            .borrow()
+            .values()
+            .any(|entry| entry.read.waited() || entry.write.waited())
+    }
+
     pub(crate) fn notifier(&self) -> Notifier {
         self.backend.borrow().notifier()
     }
@@ -425,13 +444,14 @@ impl<S: Source> Registration<S> {
         let write = interest.is_writable() && state.interest.is_writable();
         debug_assert!(read || write, "poll_ready needs a registered direction");
         if (read && state.read.ready) || (write && state.write.ready) {
+            crate::pool::stir();
             return Poll::Ready(());
         }
         if read {
-            state.read.waker = Some(cx.waker().clone());
+            state.read.wait(cx.waker());
         }
         if write {
-            state.write.waker = Some(cx.waker().clone());
+            state.write.wait(cx.waker());
         }
         Poll::Pending
     }
@@ -492,6 +512,7 @@ impl<S: Source> Registration<S> {
             },
         };
         if !ready.is_empty() {
+            crate::pool::stir();
             return Poll::Ready(ready);
         }
         if wanted.read {
@@ -586,6 +607,8 @@ impl<S: Source> Registration<S> {
     }
 
     fn release(&mut self) {
+        // Closing a source is I/O of the isolate: its peer may answer soon
+        crate::pool::stir();
         let _ = self
             .reactor
             .backend

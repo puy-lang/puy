@@ -4,7 +4,7 @@ use super::hash::HashKeys;
 use super::sort;
 use crate::bytecode::{
     SLOT_OBJ, SLOT_PLAIN, SLOT_REF, STDLIB_EXCEPTIONS, TYPE_ARRAY, TYPE_CLASS, TYPE_DYNARRAY,
-    TYPE_SET, TypeEntry,
+    TYPE_RECORD, TYPE_SET, TypeEntry,
 };
 use crate::sema::types::MAX_STRING_LEN;
 use std::any::Any;
@@ -376,6 +376,17 @@ impl PStr {
         PStr::build_ascii(bytes.len(), |buf| buf.copy_from_slice(bytes))
     }
 
+    /// A one-byte string of the text `s`, which is all below U+0080 (not checked): in place when
+    /// it is short, otherwise in the buffer of `s` (whose spare capacity [`Heap::alloc_str`] gives
+    /// back). The buffer was allocated by the extension, not through [`try_reserve`].
+    pub fn from_ascii_string(s: String) -> Result<PStr, OutOfMemory> {
+        debug_assert!(s.is_ascii());
+        if s.len() <= SHORT_LEN {
+            return PStr::ascii(s.as_bytes());
+        }
+        Ok(PStr::Ascii(s.into_bytes()))
+    }
+
     /// A string of the given code units (one byte each when all are below U+0080).
     pub fn from_units(units: &[u16]) -> Result<PStr, OutOfMemory> {
         if units.iter().all(|u| *u < 0x80) {
@@ -401,12 +412,12 @@ impl PStr {
     }
 
     /// The string as an extension borrows it (`docs/design/extensions.md` 3.5).
+    #[inline]
     pub fn ext_view(&self) -> puy_ext::PasStr<'_> {
         match self.view() {
-            // One byte per character means every character is below U+0080
-            View::Ascii(a) => {
-                puy_ext::PasStr::Ascii(std::str::from_utf8(a).expect("a one-byte string is ASCII"))
-            }
+            // One byte per character means every character is below U+0080; handed over as
+            // bytes, so that borrowing does not read the string
+            View::Ascii(a) => puy_ext::PasStr::Ascii(a),
             View::Utf16(u) => puy_ext::PasStr::Utf16(u),
         }
     }
@@ -730,10 +741,10 @@ impl PStr {
     /// place in either representation; `None` when `sub` is empty or does not occur.
     pub fn find(&self, sub: &PStr) -> Option<usize> {
         match (self.view(), sub.view()) {
-            (View::Ascii(s), View::Ascii(t)) => find_units(s, t),
-            (View::Ascii(s), View::Utf16(t)) => find_units(s, t),
-            (View::Utf16(s), View::Ascii(t)) => find_units(s, t),
-            (View::Utf16(s), View::Utf16(t)) => find_units(s, t),
+            (View::Ascii(s), View::Ascii(t)) => puy_ext::find_units(s, t),
+            (View::Ascii(s), View::Utf16(t)) => puy_ext::find_units(s, t),
+            (View::Utf16(s), View::Ascii(t)) => puy_ext::find_units(s, t),
+            (View::Utf16(s), View::Utf16(t)) => puy_ext::find_units(s, t),
         }
     }
 
@@ -771,25 +782,6 @@ impl PartialEq for PStr {
 }
 
 impl Eq for PStr {}
-
-/// The 0-based index of the first occurrence of `sub` in `s`, comparing code units; `None` when
-/// `sub` is empty or does not occur ([`PStr::find`]).
-fn find_units<A, B>(s: &[A], sub: &[B]) -> Option<usize>
-where
-    A: Copy + Into<u16>,
-    B: Copy + Into<u16>,
-{
-    let (first, rest) = sub.split_first()?;
-    let first: u16 = (*first).into();
-    let last = s.len().checked_sub(sub.len())?;
-    (0..=last).find(|&i| {
-        s[i].into() == first
-            && s[i + 1..i + sub.len()]
-                .iter()
-                .zip(rest)
-                .all(|(x, y)| (*x).into() == (*y).into())
-    })
-}
 
 /// The result of joining strings ([`Heap::join_strs`]).
 #[derive(Debug)]
@@ -1194,7 +1186,7 @@ fn make_handle(index: usize, generation: u32) -> i64 {
     (i64::from(generation) << 32) | (index as i64 + 1)
 }
 
-/// The most slots of an instance whose slot box [`Heap::slot_pool`] keeps.
+/// The most slots of an instance, a record or an array whose slot box [`Heap::slot_pool`] keeps.
 const SLOT_POOL_LENS: usize = 8;
 /// The most slot boxes of one length [`Heap::slot_pool`] keeps.
 const SLOT_POOL_KEEP: usize = 16;
@@ -1221,11 +1213,22 @@ pub struct Heap {
     /// hash table instructions read ([`Heap::hash_arrays`]); computed once, as each of those
     /// instructions asks it of 3 or 4 arrays.
     hash_types: Vec<bool>,
-    /// The slot boxes of freed instances kept for reuse, by length less 1 (at most
-    /// [`SLOT_POOL_LENS`] slots, [`SLOT_POOL_KEEP`] boxes per length), so that an instance made
-    /// right after one of the same size is freed does not go to the allocator. Not counted in
-    /// `used`: a box here belongs to no block, like memory the allocator keeps.
+    /// The slot boxes of freed instances, records and arrays kept for reuse, by length less 1 (at
+    /// most [`SLOT_POOL_LENS`] slots, [`SLOT_POOL_KEEP`] boxes per length), so that an instance or
+    /// a record made right after one of the same size is freed does not go to the allocator. Not
+    /// counted in `used`: a box here belongs to no block, like memory the allocator keeps.
     slot_pool: Vec<Vec<Box<[i64]>>>,
+    /// One freed record block per slot count (less 1, at most [`SLOT_POOL_LENS`]): its index,
+    /// kept out of [`Heap::free`], and its slot box, so that the next record of that size made
+    /// from its default value (`Unique` of 0; [`Heap::unique`]) takes both back at once
+    /// (`R := Make(…)` in a loop frees the old value of `R` right before the callee's `Unique` of
+    /// its `Result`). The block is freed like any other (no body), and the box is not
+    /// counted in `used`, like those of [`Heap::slot_pool`]. Empty when reuse is off.
+    spare: Vec<Option<(usize, Vec<i64>)>>,
+    /// The slot count of each type index whose blocks go through [`Heap::spare`]: a record of 1
+    /// to [`SLOT_POOL_LENS`] fields; 0 for the other types. Computed once, as freeing a block asks
+    /// it each time.
+    spare_lens: Vec<u8>,
     /// Indexes of freed blocks available for reuse (empty and unused when reuse is off).
     free: Vec<usize>,
     /// Reuse the indexes of freed blocks. Off under leak checking so that releasing too often always
@@ -1410,6 +1413,15 @@ impl Heap {
         types.extend_from_slice(section);
         let ancestors = class_ancestors(&types);
         let runs_code = types.iter().map(entry_runs_code).collect();
+        let spare_lens = types
+            .iter()
+            .map(|t| {
+                let n = t.slots as usize;
+                let fits =
+                    t.kind == TYPE_RECORD && (1..=SLOT_POOL_LENS).contains(&n) && t.refs.len() == n;
+                if fits { n as u8 } else { 0 }
+            })
+            .collect();
         let hash_types = types
             .iter()
             .map(|t| t.kind == TYPE_DYNARRAY && t.elem_width() == 1)
@@ -1425,6 +1437,8 @@ impl Heap {
             runs_code,
             hash_types,
             slot_pool: (0..SLOT_POOL_LENS).map(|_| Vec::new()).collect(),
+            spare: (0..SLOT_POOL_LENS).map(|_| None).collect(),
+            spare_lens,
             free: Vec::new(),
             reuse,
             used: 0,
@@ -2140,8 +2154,47 @@ impl Heap {
             .is_some_and(|e| e.intf_entry(intf).is_some())
     }
 
+    /// Whether the class `class` implements an interface whose GUID is `guid` and which is the
+    /// interface `intf` or a descendant of it (`SupportsGuid`; `docs/spec/objects.md` 7.6). An
+    /// all-zero query matches nothing, even if an interface explicitly declares that GUID.
+    pub fn class_implements_guid(&self, class: u32, guid: &[u8; 16], intf: u32) -> bool {
+        if *guid == [0; 16] {
+            return false;
+        }
+        self.type_entry(class).is_some_and(|e| {
+            e.intfs.iter().any(|x| {
+                self.type_entry(x.intf).is_some_and(|t| t.guid == *guid)
+                    && self.intf_inherits(x.intf, intf)
+            })
+        })
+    }
+
+    /// Whether the interface `a` is `b` or a descendant of it (stops after as many steps as
+    /// there are types, so a malformed chain cannot loop).
+    fn intf_inherits(&self, a: u32, b: u32) -> bool {
+        let mut cur = Some(a);
+        for _ in 0..=self.types.len() {
+            match cur {
+                Some(c) if c == b => return true,
+                Some(c) => cur = self.type_entry(c).and_then(|e| e.parent),
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// A block of type `ty` with every slot at its default value (0), holding one reference.
     pub fn alloc_default(&mut self, ty: u32) -> Result<Result<StrRef, OutOfMemory>, BadRef> {
+        Ok(match self.default_slots(ty)? {
+            Ok(slots) => self.alloc(Body::Agg { ty, slots }),
+            Err(e) => Err(e),
+        })
+    }
+
+    /// The slots of a block of type `ty` at their default value (0), to fill before
+    /// [`Heap::alloc_filled`] makes the block: a box from [`Heap::slot_pool`] when it has one of
+    /// their length.
+    pub fn default_slots(&mut self, ty: u32) -> Result<Result<Vec<i64>, OutOfMemory>, BadRef> {
         let entry = self.type_entry(ty).ok_or_else(|| BadRef {
             message: format!("type {ty} out of range"),
         })?;
@@ -2155,12 +2208,63 @@ impl Heap {
         if !self.fits(n * 8) {
             return Ok(Err(OutOfMemory));
         }
-        let mut slots = Vec::new();
-        if try_reserve(&mut slots, n).is_err() {
+        let mut slots = match self.fresh_slots(n) {
+            Ok(slots) => slots,
+            Err(e) => return Ok(Err(e)),
+        };
+        slots.fill(0);
+        Ok(Ok(slots))
+    }
+
+    /// A block of type `ty` holding `slots` (from [`Heap::default_slots`], each value one the
+    /// block now owns), holding one reference. When the usage limit refuses the block, the values
+    /// are let go of.
+    pub fn alloc_filled(
+        &mut self,
+        ty: u32,
+        slots: Vec<i64>,
+    ) -> Result<Result<StrRef, OutOfMemory>, BadRef> {
+        let body = Body::Agg { ty, slots };
+        if !self.fits(body.size()) {
+            if let Body::Agg { slots, .. } = &body {
+                self.release_slots(ty, slots)?;
+            }
             return Ok(Err(OutOfMemory));
         }
+        Ok(Ok(self.place(body)))
+    }
+
+    /// Lets go of the values in `slots`, the first slots of a value of type `ty` (of an element,
+    /// for an array type) that no block holds, each as the kind of its slot.
+    pub fn release_slots(&mut self, ty: u32, slots: &[i64]) -> Result<(), BadRef> {
+        for (i, &v) in slots.iter().enumerate() {
+            if v != 0 {
+                self.release_kind(v, self.slot_kind(ty, i))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A record or array block of type `ty` holding a copy of `values` (each a value the block
+    /// now owns), holding one reference; its slots come from [`Heap::slot_pool`] when it has a
+    /// box of their length.
+    pub fn alloc_agg_copy(&mut self, ty: u32, values: &[i64]) -> Result<StrRef, OutOfMemory> {
+        let mut slots = self.fresh_slots(values.len())?;
+        slots.copy_from_slice(values);
+        self.alloc_agg(ty, slots)
+    }
+
+    /// The slots of a new record or array block as a vector of length and capacity `n` whose
+    /// values are unspecified (the caller fills them): a box from [`Heap::slot_pool`] when it has
+    /// one of that length, otherwise a new allocation. `OutOfMemory` when the system refuses.
+    fn fresh_slots(&mut self, n: usize) -> Result<Vec<i64>, OutOfMemory> {
+        if let Some(slots) = self.slot_pool_of(n).and_then(Vec::pop) {
+            return Ok(Vec::from(slots));
+        }
+        let mut slots = Vec::new();
+        try_reserve(&mut slots, n)?;
         slots.resize(n, 0);
-        Ok(self.alloc(Body::Agg { ty, slots }))
+        Ok(slots)
     }
 
     /// A big set block of type `ty` with the given bit words (padded to the type's size).
@@ -2772,6 +2876,75 @@ impl Heap {
         Some(())
     }
 
+    /// The slots of the block `r` a cursor names (a record or array, or an instance by its slab
+    /// index + 1; `docs/spec/bytecode.md` 2.8) for the fast paths of `SlotGet` / `SlotSet`, `AggLoad`
+    /// and `AggStore`, as [`Heap::elems_fast`] gives a record's or array's: `None` when none of its
+    /// slots may be touched without the body's checks (one of them is lent, or a record or static
+    /// array to write is shared).
+    #[inline(always)]
+    pub fn place_slots_fast(&mut self, r: StrRef, write: bool) -> Option<&mut [i64]> {
+        if (r as u64) >> 32 != 0 {
+            return None;
+        }
+        let index = slab_index(r)?;
+        let block = self.blocks.get(index)?;
+        if block.lent != 0 {
+            return None;
+        }
+        if !matches!(block.body, Some(Body::Obj { .. })) {
+            return self.elems_fast(r, write);
+        }
+        match self.blocks[index].body.as_mut()? {
+            // An instance is written while shared
+            Body::Obj { slots, .. } => Some(slots),
+            _ => None,
+        }
+    }
+
+    /// Slot `i` of the block `r` a cursor names (`SlotGet` on the fast path), or `None` as
+    /// [`Heap::place_slots_fast`] says.
+    #[inline(always)]
+    pub fn place_get_fast(&mut self, r: StrRef, i: usize) -> Option<i64> {
+        self.place_slots_fast(r, false)?.get(i).copied()
+    }
+
+    /// Writes `v` into slot `i` of the block `r` a cursor names (`SlotSet` on the fast path; with
+    /// `managed`, `SlotSetRef`, counting `v` and letting go of the old value as
+    /// [`Heap::assign_ref_fast`] does), or `None` with nothing changed.
+    #[inline(always)]
+    pub fn place_set_fast(&mut self, r: StrRef, i: usize, v: i64, managed: bool) -> Option<()> {
+        let old = *self.place_slots_fast(r, true)?.get(i)?;
+        if managed && !self.assign_ref_fast(v, old) {
+            return None;
+        }
+        // The counts changed the blocks' counts only, so the slot is still there and writable
+        let slot = self
+            .place_slots_fast(r, true)
+            .and_then(|s| s.get_mut(i))
+            .expect("the slot was checked above");
+        *slot = v;
+        Some(())
+    }
+
+    /// Swaps `values` with the slots from `start` of the block `r` a cursor names (the fast paths
+    /// of `AggLoad` and `AggStore`; no count changes), or `None` with nothing changed as
+    /// [`Heap::place_slots_fast`] says or when the slots are not all in the block.
+    #[inline]
+    pub fn place_swap_fast(&mut self, r: StrRef, start: usize, values: &mut [i64]) -> Option<()> {
+        let end = start.checked_add(values.len())?;
+        self.place_slots_fast(r, true)?
+            .get_mut(start..end)?
+            .swap_with_slice(values);
+        Some(())
+    }
+
+    /// The slots of the live record or array block `r` (the fast paths of `AggLoad` and
+    /// `AggStore`), or `None` as [`Heap::elems_fast`] says.
+    #[inline]
+    pub fn agg_slots_fast(&mut self, r: StrRef) -> Option<&[i64]> {
+        self.elems_fast(r, false).map(|s| &*s)
+    }
+
     /// `Unique` of `r` when it is already the only reference to a live record or array (the fast
     /// path): nothing to do, as in [`Heap::unique`] (only copying a shared block looks at the
     /// lending table). `false` otherwise.
@@ -3010,6 +3183,9 @@ impl Heap {
     /// value that now takes the place of `r`.
     pub fn unique(&mut self, r: StrRef, ty: u32) -> Result<Result<StrRef, OutOfMemory>, BadRef> {
         if r == 0 {
+            if let Some(r) = self.take_spare(ty) {
+                return Ok(r);
+            }
             // An empty dynamic array (a value open array parameter) stays empty
             if self.is_dyn_type(ty) {
                 return Ok(Ok(0));
@@ -3029,19 +3205,26 @@ impl Heap {
             self.release(r)?;
             return Ok(Ok(copy));
         }
-        let (bty, slots) = self.agg(r, "copy")?;
-        let slots = slots.to_vec();
-        if !self.fits(slots.len() * 8) {
+        let n = self.agg(r, "copy")?.1.len();
+        if !self.fits(n * 8) {
             return Ok(Err(OutOfMemory));
         }
+        let mut slots = match self.fresh_slots(n) {
+            Ok(slots) => slots,
+            Err(e) => return Ok(Err(e)),
+        };
+        let (bty, from) = self.agg(r, "copy")?;
+        slots.copy_from_slice(from);
         for (i, v) in slots.iter().enumerate() {
             self.add_ref_kind(*v, self.slot_kind(bty, i))?;
         }
-        let copy = match self.alloc_agg(bty, slots.clone()) {
+        let copy = match self.alloc_agg(bty, slots) {
             Ok(c) => c,
             Err(e) => {
-                for (i, v) in slots.iter().enumerate() {
-                    self.release_kind(*v, self.slot_kind(bty, i))?;
+                // The original still holds the values the copy counted
+                for i in 0..n {
+                    let v = self.agg(r, "copy")?.1[i];
+                    self.release_kind(v, self.slot_kind(bty, i))?;
                 }
                 return Ok(Err(e));
             }
@@ -3446,6 +3629,48 @@ impl Heap {
         done
     }
 
+    /// [`Heap::append_str`] on the fast path (`AppendStr`; `docs/design/vm.md` 3.14): when `r` is
+    /// a live string block with `rc` references, `x` is another live string (or 0), and the text
+    /// of `x` fits in the capacity `r` has to spare without changing its form (ASCII onto ASCII,
+    /// anything onto UTF-16), it is appended with each block looked at once. `None` with nothing
+    /// changed otherwise: the buffer must grow (the usage is counted), the form changes, `x` is
+    /// `r`, or the length passes the limit; the instruction's body then decides.
+    #[inline(always)]
+    pub fn append_str_fast(&mut self, r: StrRef, x: StrRef, rc: u32) -> Option<()> {
+        let ir = slab_index(r)?;
+        if x == 0 {
+            let block = self.blocks.get(ir)?;
+            return (block.rc == rc && matches!(block.body, Some(Body::Str(_)))).then_some(());
+        }
+        let ix = slab_index(x)?;
+        let [block, other] = self.blocks.get_disjoint_mut([ir, ix]).ok()?;
+        if block.rc != rc {
+            return None;
+        }
+        let (Some(Body::Str(s)), Some(Body::Str(o))) = (&mut block.body, &other.body) else {
+            return None;
+        };
+        match (s, o.view()) {
+            (PStr::Ascii(a), View::Ascii(b))
+                if b.len() <= a.capacity() - a.len() && a.len() + b.len() <= MAX_STRING_LEN =>
+            {
+                a.extend_from_slice(b);
+            }
+            (PStr::Utf16(u), v)
+                if o.len() <= u.capacity() - u.len() && u.len() + o.len() <= MAX_STRING_LEN =>
+            {
+                match v {
+                    View::Ascii(b) => u.extend(b.iter().map(|c| u16::from(*c))),
+                    View::Utf16(w) => u.extend_from_slice(w),
+                }
+            }
+            _ => return None,
+        }
+        // The content changed: the remembered hash no longer matches (`Block::body_to_rewrite`)
+        block.hash = 0;
+        Some(())
+    }
+
     /// Appends the string `x` to the string block `r` in place with no capacity to spare, as
     /// `ConcatStr` makes a new value (`docs/spec/types.md` 9.1): the caller has checked that `r`
     /// is its only reference and is not `x`. On `OutOfMemory` the string is unchanged.
@@ -3730,6 +3955,88 @@ impl Heap {
         Some(value)
     }
 
+    /// `Lend` (`place` is `None`) or `LendPlace` (`place` is the type of the flat place, of
+    /// `width` slots) of the slot `step` of the live instance `h` (a path of one step from an
+    /// instance's handle; the fast path): records `loan` as [`Heap::push_loan`] does, with its
+    /// container and lent slots filled in here, and counts the instance for the loan
+    /// (`docs/spec/objects.md` 14.3). Returns the loan's position in the table and the value
+    /// taken out of the slot (0 for a flat place, which stays where it is). `None`, with nothing
+    /// changed, when `h` is no live instance, the slots are not all in it, one of them is lent, or
+    /// a table would have to grow (the body reports the errors and grows the tables).
+    #[inline]
+    pub fn lend_obj_fast(
+        &mut self,
+        h: i64,
+        step: i64,
+        width: usize,
+        place: Option<u32>,
+        mut loan: Loan,
+    ) -> Option<(usize, i64)> {
+        if self.loans.len() == self.loans.capacity()
+            || self.loan_containers.len() == self.loan_containers.capacity()
+        {
+            return None;
+        }
+        let index = self.obj_index(h).ok()?;
+        let r = index as StrRef + 1;
+        let i = usize::try_from(step).ok()?;
+        let block = &self.blocks[index];
+        let Some(Body::Obj { ty, slots, .. }) = &block.body else {
+            return None;
+        };
+        let ty = *ty;
+        if i.checked_add(width)? > slots.len() {
+            return None;
+        }
+        if block.lent != 0 && self.any_loan(|l| l.overlaps(r, i, i + width)) {
+            return None;
+        }
+        let value = match place {
+            Some(_) => 0,
+            None => {
+                let Some(Body::Obj { slots, .. }) = &mut self.blocks[index].body else {
+                    unreachable!("the block was checked above");
+                };
+                std::mem::take(&mut slots[i])
+            }
+        };
+        loan.containers = self.loan_containers.len();
+        loan.ncontainers = 1;
+        loan.loc = Some((r, i));
+        loan.width = width;
+        loan.place = place;
+        loan.kind = match place {
+            Some(_) => SLOT_PLAIN,
+            None => self.slot_kind(ty, i),
+        };
+        self.loan_containers.push(LoanContainer {
+            block: Some(r),
+            ty,
+            marked: false,
+        });
+        self.loans.push(loan);
+        self.mark_containers(loan.containers);
+        self.add_ref_obj_fast(h);
+        Some((self.loans.len() - 1, value))
+    }
+
+    /// Whether the slots a loan lends from slot `i` of the instance block `r` are still where its
+    /// path from the handle `h` leads, so that `Unlend` takes them back without following the path
+    /// again (the fast path): `h` is the live instance of the block `r` (a freed one raises in the
+    /// body), and a lent slot (`value`) is still empty.
+    pub fn obj_back_ready(&self, h: i64, r: StrRef, i: usize, value: bool) -> bool {
+        let Ok(index) = self.obj_index(h) else {
+            return false;
+        };
+        if index as StrRef + 1 != r {
+            return false;
+        }
+        match &self.blocks[index].body {
+            Some(Body::Obj { slots, .. }) => !value || slots.get(i) == Some(&0),
+            _ => false,
+        }
+    }
+
     /// `LendPlace` on the fast path: lends the flat place of `width` slots (of type `place`)
     /// that the step `step` (an element index), followed by `inner` (the slot number in the
     /// element) when given, selects in the dynamic array `r`, when the element is in range, no
@@ -3811,6 +4118,20 @@ impl Heap {
     /// of the place) and the place's block is a plain record or array block.
     #[inline(always)]
     pub fn place_slot_fast(&mut self, j: usize, i: i64) -> Option<&mut i64> {
+        let (r, k) = self.place_loan_slot_fast(j, i)?;
+        let index = self.plain_index(r)?;
+        match self.blocks[index].body.as_mut()? {
+            Body::Agg { slots, .. } => slots.get_mut(k),
+            _ => None,
+        }
+    }
+
+    /// The block and slot number of slot `i` of the flat place loan `j` lends, when `j` is the
+    /// newest loan (no later one can hold a slot of the place) and lends a flat place not taken
+    /// out into a block: the checks of [`Heap::place_slot_fast`] and
+    /// [`Heap::place_slot_any_fast`].
+    #[inline(always)]
+    fn place_loan_slot_fast(&self, j: usize, i: i64) -> Option<(StrRef, usize)> {
         if j + 1 != self.loans.len() {
             return None;
         }
@@ -3820,9 +4141,24 @@ impl Heap {
         }
         let (r, start) = loan.loc?;
         let i = usize::try_from(i).ok().filter(|i| *i < loan.width)?;
-        let index = self.plain_index(r)?;
-        match self.blocks[index].body.as_mut()? {
-            Body::Agg { slots, .. } => slots.get_mut(start + i),
+        Some((r, start + i))
+    }
+
+    /// [`Heap::place_slot_fast`] also for a flat place in a live instance (a record field lent
+    /// from an instance), for the bodies of `RefFieldGet` / `RefFieldSet` and their counted forms
+    /// in `exec_op`. Kept out of `run_loop`, whose code an arm for instances there slowed down
+    /// (M5-269).
+    #[inline]
+    pub fn place_slot_any_fast(&mut self, j: usize, i: i64) -> Option<&mut i64> {
+        let (r, k) = self.place_loan_slot_fast(j, i)?;
+        if (r as u64) >> 32 != 0 {
+            return None;
+        }
+        let block = self.blocks.get_mut(slab_index(r)?)?;
+        let kind = block.tag & TAG_KIND;
+        match block.body.as_mut()? {
+            Body::Agg { slots, .. } if kind == TAG_PLAIN => slots.get_mut(k),
+            Body::Obj { slots, .. } => slots.get_mut(k),
             _ => None,
         }
     }
@@ -3843,28 +4179,40 @@ impl Heap {
         }
     }
 
-    /// Ends the loans from position `from` of the table on, oldest first, each of one slot whose
-    /// block [`Heap::give_back_ready`] accepted: unmarks their containers and writes back the
-    /// value `take` gives for each (what [`Heap::take_loans`] and `Unlend` do for them).
-    pub fn give_back_fast(&mut self, from: usize, mut take: impl FnMut(&Loan) -> i64) {
+    /// Ends the loans from position `from` of the table on, oldest first, each of one slot or a
+    /// flat place whose block [`Heap::give_back_ready`], [`Heap::place_back_ready`] or
+    /// [`Heap::obj_back_ready`] accepted: unmarks their containers and writes back the value
+    /// `take` gives for each, then lets go of the instance a loan whose root `handle` says is an
+    /// instance's handle counted (what [`Heap::take_loans`] and `Unlend` do for them).
+    pub fn give_back_fast(
+        &mut self,
+        from: usize,
+        mut take: impl FnMut(&Loan) -> i64,
+        handle: impl Fn(i64) -> bool,
+    ) -> Result<(), BadRef> {
         self.unmark_containers(self.loans[from].containers);
+        let mut result = Ok(());
         for k in from..self.loans.len() {
             let loan = self.loans[k];
-            let (r, i) = loan.loc.expect("give_back_ready accepted the lent slot");
+            let (r, i) = loan.loc.expect("the fast path accepted the lent slot");
             let value = take(&loan);
             // A flat place was written where it is
-            if loan.place.is_some() {
-                continue;
+            if loan.place.is_none() {
+                let index = slab_index(r).expect("the fast path accepted the block");
+                match &mut self.blocks[index].body {
+                    Some(Body::Agg { slots, .. }) => slots[i] = value,
+                    Some(Body::Obj { slots, .. }) => slots[i] = value,
+                    _ => unreachable!("the fast path accepted the block"),
+                }
             }
-            let index = self
-                .plain_index(r)
-                .expect("give_back_ready accepted the block");
-            let Some(Body::Agg { slots, .. }) = &mut self.blocks[index].body else {
-                unreachable!("give_back_ready accepted the block");
-            };
-            slots[i] = value;
+            if handle(loan.root)
+                && let Err(b) = self.release_obj(loan.root)
+            {
+                result = result.and(Err(b));
+            }
         }
         self.loans.truncate(from);
+        result
     }
 
     /// The position in the table of the first loan made at frame depth `depth` or deeper (the
@@ -4056,13 +4404,42 @@ impl Heap {
         }
     }
 
-    /// [`Heap::check_slot`] for each slot `lo..hi` of the block `r` (nothing to look at when no
-    /// element is lent).
+    /// [`Heap::check_slot`] for the slots `lo..hi` of the block `r`, looked up once for the
+    /// range: refused for the first lent slot of the range, as checking each slot in turn would
+    /// be (nothing to look at when no element of the block is lent).
     pub fn check_slots(&self, r: StrRef, lo: i64, hi: i64) -> Result<(), Aliased> {
-        if !self.lending() {
+        if !self.lending() || r == 0 {
             return Ok(());
         }
-        (lo..hi).try_for_each(|i| self.check_slot(r, i))
+        // Negative slots are never lent (`check_slot` skips them)
+        let lo = usize::try_from(lo.max(0)).unwrap_or(usize::MAX);
+        let Ok(hi) = usize::try_from(hi) else {
+            return Ok(());
+        };
+        if lo >= hi || self.block(r, "read").map_or(true, |b| b.lent == 0) {
+            return Ok(());
+        }
+        match self.first_lent_slot(r, lo, hi) {
+            Some(i) => Err(self.aliased_slot(r, i as i64, false)),
+            None => Ok(()),
+        }
+    }
+
+    /// The first of the slots `lo..hi` of the block `r` that a loan of the running task or of a
+    /// task not running holds ([`Heap::check_slots`]).
+    fn first_lent_slot(&self, r: StrRef, lo: usize, hi: usize) -> Option<usize> {
+        let first = |loans: &[Loan]| {
+            loans
+                .iter()
+                .filter(|l| l.overlaps(r, lo, hi))
+                .filter_map(|l| l.loc.map(|(_, s)| s.max(lo)))
+                .min()
+        };
+        let parked = self.parked_loans.iter().map(|p| p.loans.as_slice());
+        std::iter::once(self.loans.as_slice())
+            .chain(parked)
+            .filter_map(first)
+            .min()
     }
 
     /// The refusal for slot `i` of the block `r` (an element of a dynamic or static array, or a
@@ -4385,6 +4762,9 @@ impl Heap {
             self.count_capacity::<Work>(before, after);
             return Ok(());
         }
+        if self.may_spare(r) && self.spare_freed(r) {
+            return Ok(());
+        }
         // Most releases only decrement the count: no work list then
         // `decrement_kept` was tried above
         match self.decrement_rest(r)? {
@@ -4406,7 +4786,7 @@ impl Heap {
                     work.extend(caps[from..].iter().rev().map(|v| Work::Ref(*v)));
                 }),
             },
-            Dec::Freed(body @ Body::Obj { .. }) => {
+            Dec::Freed(body @ (Body::Obj { .. } | Body::Agg { .. })) => {
                 let result = match self.let_go_fields(&body)? {
                     None => Ok(()),
                     Some((dec, from)) => self.cascade_listed(dec, |heap, work| {
@@ -4504,7 +4884,10 @@ impl Heap {
         while let Some(w) = work.pop() {
             match self.let_go(w)? {
                 Dec::Kept => {}
-                Dec::Freed(body) => self.push_children(&body, work),
+                Dec::Freed(body) => {
+                    self.push_children(&body, work);
+                    self.keep_slots(body);
+                }
                 Dec::Dying(h) => {
                     self.open_job(VecDeque::from([Work::Destroy(h)]));
                     return Ok(());
@@ -4536,24 +4919,36 @@ impl Heap {
         Ok(None)
     }
 
-    /// Lets go of the fields of a freed instance (and an exception's `Suppressed`) in order,
-    /// without the work list, while each only drops a count or frees a block that holds no
-    /// references (the common case of an instance with string fields replaced in a loop): `None`
-    /// once all are let go, or the result for the value that needs more (a freed block holding
-    /// references, or an instance losing its last reference) and the position of the next value
-    /// (as [`Heap::push_children_from`] counts them), for the work list to go on from.
+    /// Lets go of the fields of a freed instance (and an exception's `Suppressed`) or the slots of
+    /// a freed record or array in order, without the work list, while each only drops a count or
+    /// frees a block that holds no references (the common case of an instance or a record with
+    /// string fields replaced in a loop): `None` once all are let go, or the result for the value
+    /// that needs more (a freed block holding references, or an instance losing its last
+    /// reference) and the position of the next value (as [`Heap::push_children_from`] counts
+    /// them), for the work list to go on from.
     #[inline]
     fn let_go_fields(&mut self, body: &Body) -> Result<Option<(Dec, usize)>, BadRef> {
-        let Body::Obj {
-            ty, slots, extra, ..
-        } = body
-        else {
-            return Ok(None);
+        let (ty, slots, suppressed): (&u32, &[i64], &[i64]) = match body {
+            Body::Obj {
+                ty, slots, extra, ..
+            } => (ty, slots, extra.as_ref().map_or(&[], |x| &x.suppressed)),
+            Body::Agg { ty, slots } => (ty, slots, &[]),
+            _ => return Ok(None),
         };
-        let suppressed: &[i64] = extra.as_ref().map_or(&[], |x| &x.suppressed);
+        // A record or array type with no managed slot (a record of ordinals and reals) holds
+        // nothing to let go of. Not looked for in an instance, whose class mostly has some
+        if matches!(body, Body::Agg { .. })
+            && self
+                .types
+                .get(*ty as usize)
+                .is_none_or(|t| t.refs.iter().all(|&k| k == SLOT_PLAIN))
+        {
+            return Ok(None);
+        }
         let n = slots.len();
         for i in 0..n + suppressed.len() {
             let (v, kind) = match slots.get(i) {
+                Some(&0) => continue,
                 Some(v) => (*v, self.slot_kind(*ty, i)),
                 None => (suppressed[i - n], SLOT_REF),
             };
@@ -4585,15 +4980,158 @@ impl Heap {
         Ok(None)
     }
 
-    /// Keeps the slot box of a freed instance in [`Heap::slot_pool`] when there is room for it
-    /// (the rest of the body is dropped).
+    /// Keeps the slot box of a freed instance, record or array in [`Heap::slot_pool`] when there
+    /// is room for it (the rest of the body is dropped). A record's or array's slots are kept
+    /// only when they fill their allocation, so that the box is the vector's own.
     fn keep_slots(&mut self, body: Body) {
-        if let Body::Obj { slots, .. } = body
-            && let Some(pool) = self.slot_pool_of(slots.len())
+        let slots = match body {
+            Body::Obj { slots, .. } => slots,
+            Body::Agg { slots, .. } if slots.len() == slots.capacity() => slots.into_boxed_slice(),
+            _ => return,
+        };
+        if let Some(pool) = self.slot_pool_of(slots.len())
             && pool.len() < SLOT_POOL_KEEP
         {
             pool.push(slots);
         }
+    }
+
+    /// The slot count of a block of type `ty` that goes through [`Heap::spare`] (0 for one that
+    /// does not).
+    #[inline(always)]
+    fn spare_len(&self, ty: u32) -> usize {
+        self.spare_lens
+            .get(ty as usize)
+            .map_or(0, |n| usize::from(*n))
+    }
+
+    /// Whether `r` may be a block [`Heap::spare_freed`] takes: a live record block of a type that
+    /// goes to [`Heap::spare`] and holding its last reference (the look a release of anything else
+    /// costs).
+    #[inline(always)]
+    fn may_spare(&self, r: StrRef) -> bool {
+        self.plain_index(r).is_some_and(|i| {
+            let block = &self.blocks[i];
+            block.rc == 1
+                && matches!(&block.body, Some(Body::Agg { ty, .. }) if self.spare_len(*ty) != 0)
+        })
+    }
+
+    /// The slab index of the block whose count letting go of the value `v` of a field of kind
+    /// `kind` (not 0, not plain) drops, for [`Heap::spare_freed`]: `Ok(None)` when it changes no
+    /// count (an instance managed by hand in a field counted by its contents), `Ok(Some(i))` when
+    /// it only drops the count of the block at slab index `i` (a string, record, array or
+    /// instance of a reference counted class with another reference), `Err(())` when it may free
+    /// something.
+    #[inline(always)]
+    fn field_count(&self, v: i64, kind: u8) -> Result<Option<usize>, ()> {
+        let index = match self.plain_index(v) {
+            Some(i) => i,
+            None => match self.counted_index(v) {
+                Some(i) => i,
+                None if kind == SLOT_OBJ => return Ok(None),
+                None => return Err(()),
+            },
+        };
+        if self.blocks[index].rc >= 2 {
+            Ok(Some(index))
+        } else {
+            Err(())
+        }
+    }
+
+    /// Frees the record block `r` holding its last reference into [`Heap::spare`] when its type
+    /// goes there ([`Heap::spare_len`]), its spare place is free and letting go of its fields only
+    /// drops counts ([`Heap::field_count`]; no destructor runs then): `false`, with nothing
+    /// changed, otherwise. The block is freed as
+    /// [`Heap::decrement_rest`] frees one (its generation advanced). No job is open (a release
+    /// with one goes behind it). Kept out of [`Heap::release`], so that the rest of it stays as
+    /// small as before.
+    #[inline(never)]
+    fn spare_freed(&mut self, r: StrRef) -> bool {
+        let Some(index) = self.plain_index(r) else {
+            return false;
+        };
+        let block = &self.blocks[index];
+        let Some(Body::Agg { ty, slots }) = &block.body else {
+            return false;
+        };
+        let n = self.spare_len(*ty);
+        if n == 0
+            || block.rc != 1
+            || block.lent != 0
+            || !self.reuse
+            || slots.len() != n
+            || slots.capacity() != n
+            || self.spare[n - 1].is_some()
+        {
+            return false;
+        }
+        let ty = *ty as usize;
+        let mut values = [0; SLOT_POOL_LENS];
+        values[..n].copy_from_slice(slots);
+        // Drop the counts in field order; two fields may hold the same value, so a later field
+        // may find the count an earlier one dropped. When one would free its value, the counts
+        // dropped so far are put back and the work list frees the block instead
+        let mut dropped = [0; SLOT_POOL_LENS];
+        let mut ndropped = 0;
+        for (i, &v) in values[..n].iter().enumerate() {
+            let kind = self.types[ty].refs[i];
+            if v == 0 || kind == SLOT_PLAIN {
+                continue;
+            }
+            match self.field_count(v, kind) {
+                Ok(None) => {}
+                Ok(Some(k)) => {
+                    self.blocks[k].rc -= 1;
+                    dropped[ndropped] = k;
+                    ndropped += 1;
+                }
+                Err(()) => {
+                    for &k in &dropped[..ndropped] {
+                        self.blocks[k].rc += 1;
+                    }
+                    return false;
+                }
+            }
+        }
+        let Some(Body::Agg { slots, .. }) = self.blocks[index].body.take() else {
+            unreachable!("the block was just read");
+        };
+        self.used -= n * 8 + std::mem::size_of::<Body>();
+        let block = &mut self.blocks[index];
+        block.rc = 0;
+        let generation = (block.tag >> 8) + 1;
+        block.tag = generation << 8;
+        // A block whose generation is used up is retired, as `retire` does
+        if generation < MAX_GENERATION {
+            self.spare[n - 1] = Some((index, slots));
+        }
+        true
+    }
+
+    /// A block of type `ty` with every slot at its default value, holding one reference, made from
+    /// [`Heap::spare`] (`Unique` of 0): `None` when the type does not
+    /// go there or no block of its size is kept, `Some(Err)` when the usage limit refuses it.
+    #[inline(always)]
+    pub fn take_spare(&mut self, ty: u32) -> Option<Result<StrRef, OutOfMemory>> {
+        let n = self.spare_len(ty);
+        if n == 0 || self.spare[n - 1].is_none() {
+            return None;
+        }
+        let size = n * 8 + std::mem::size_of::<Body>();
+        if !self.fits(size) {
+            return Some(Err(OutOfMemory));
+        }
+        let (index, mut slots) = self.spare[n - 1].take().expect("looked at above");
+        slots.fill(0);
+        self.change_used(0, size);
+        let block = &mut self.blocks[index];
+        block.rc = 1;
+        block.lent = 0;
+        block.hash = 0;
+        block.body = Some(Body::Agg { ty, slots });
+        Some(Ok(index as StrRef + 1))
     }
 
     /// The boxes of [`Heap::slot_pool`] of `n` slots (`None` for 0 or more than

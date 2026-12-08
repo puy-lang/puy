@@ -1,0 +1,42 @@
+error[E3022]: `System.JSON.TJSONValue.Owned` is not supported in Puy
+  --> json_dom_unavailable.pas:8:15
+   |
+ 8 |   WriteLn(Obj.Owned, Obj.Size, Arr.Size);
+   |               ^^^^^
+   |
+   = note: use reference counting (assign `nil`) instead
+
+error[E3022]: `System.JSON.TJSONObject.Size` is not supported in Puy
+  --> json_dom_unavailable.pas:8:26
+   |
+ 8 |   WriteLn(Obj.Owned, Obj.Size, Arr.Size);
+   |                          ^^^^
+   |
+   = note: use `Count` instead
+
+error[E3022]: `System.JSON.TJSONArray.Size` is not supported in Puy
+  --> json_dom_unavailable.pas:8:36
+   |
+ 8 |   WriteLn(Obj.Owned, Obj.Size, Arr.Size);
+   |                                    ^^^^
+   |
+   = note: use `Count` instead
+
+error[E3022]: `System.JSON.TJSONArray.Get` is not supported in Puy
+  --> json_dom_unavailable.pas:9:7
+   |
+ 9 |   Arr.Get(0);
+   |       ^^^
+   |
+   = note: use `Items` instead
+
+error[E3019]: `Free` is not supported in Puy
+   --> json_dom_unavailable.pas:10:7
+    |
+ 10 |   Obj.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = suggestion: replace with `Obj := nil`
+
+error: aborting due to 5 errors

@@ -64,12 +64,14 @@ bb0:
   .line 49
   New          t7, DumpProcs.TFoo
   StoreGlobalRef t7, g3
+  Release      t7
   .line 50
   LoadGlobal   t11, g3
   Move         t9, t11
   LoadInt      t10, 6
   VirtualRef   t8, t9, t10
   StoreGlobalRef t8, g1
+  Release      t8
   .line 51
   LoadGlobalRef t12, g1
   LoadGlobal   t16, g3
@@ -82,6 +84,7 @@ bb0:
   LoadInt      t19, 2
   MethodRef    t17, t18, t19
   StoreGlobalRef t17, g2
+  Release      t17
   .line 53
   LoadGlobalRef t21, g2
   CallClosure  -, t21()
@@ -91,10 +94,12 @@ bb0:
   LoadInt      t25, 3
   ClassMethodRef t23, t24, t25
   StoreGlobalRef t23, g2
+  Release      t23
   .line 55
   LoadInt      t28, 6
   RoutineRef   t27, t28
   StoreGlobalRef t27, g2
+  Release      t27
   .line 56
   LoadGlobalRef t31, g2
   CallableAssigned t30, t31

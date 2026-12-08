@@ -1,0 +1,10 @@
+INFO  bound call=1 ver=2 svc=api
+INFO  db: child logger ver=2 svc=api
+INFO  default logger is not bound
+INFO  in the scope call=1 ver=2 svc=api request_id=r-1
+INFO  in the isolate n=1 isolate=1
+INFO  nested user=alice http.method=GET request_id=r-1
+INFO  in a task request_id=r-1 task=2
+INFO  after the exception request_id=r-1
+INFO  outside
+INFO  in a task after the scope request_id=r-1 task=3

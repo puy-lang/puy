@@ -8,21 +8,11 @@ begin
   Result := (C >= '0') and (C <= '9');
 end;
 
-function AsciiLower(C: Char): Char;
-begin
-  if (C >= 'A') and (C <= 'Z') then
-    Exit(Chr(Ord(C) + 32));
-  Result := C;
-end;
-
+// Equal after folding ASCII letters. SameText folds the same way in one instruction; on strings
+// of different lengths the comparison of the lengths is cheaper than the instruction.
 function SameAscii(const A, B: string): Boolean;
 begin
-  if Length(A) <> Length(B) then
-    Exit(False);
-  for var I := 1 to Length(A) do
-    if AsciiLower(A[I]) <> AsciiLower(B[I]) then
-      Exit(False);
-  Result := True;
+  Result := (Length(A) = Length(B)) and SameText(A, B);
 end;
 
 function IsToken(const S: string): Boolean;
@@ -173,6 +163,29 @@ begin
   Result.MaxBodySize := -1;
 end;
 
+// The length of a part of the text of a parsed head that is 255 or more (THttpParsed of
+// Puy.Net.Http.Native): the four bytes after the byte 255 at Span - 1, least significant first.
+// Moves Span past them.
+function LongPart(const Spans: TBytes; var Span: Integer): Integer;
+begin
+  Result := Spans[Span] or (Spans[Span + 1] shl 8) or (Spans[Span + 2] shl 16) or
+    (Spans[Span + 3] shl 24);
+  Inc(Span, 4);
+end;
+
+// The next part of the text of a parsed head: the characters of Text from Pos on, as many as
+// the length at the byte Span of Spans says. Moves Span and Pos past it. A length below 255 is
+// one byte; 255 is followed by the four bytes of the length (LongPart).
+function NextPart(const Text: string; const Spans: TBytes; var Span, Pos: Integer): string;
+begin
+  var Len: Integer := Spans[Span];
+  Inc(Span);
+  if Len = 255 then
+    Len := LongPart(Spans, Span);
+  Result := Copy(Text, Pos, Len);
+  Inc(Pos, Len);
+end;
+
 procedure CheckHeaderName(const Name: string);
 begin
   if Name = '' then
@@ -183,9 +196,9 @@ end;
 
 procedure CheckHeaderValue(const Name, Value: string);
 begin
-  for var C in Value do
-    if (C = #0) or (C = #10) or (C = #13) then
-      raise EArgumentException.Create('the value of the HTTP header `' + Name + '` contains CR, LF or NUL');
+  // Pos looks in one instruction; a loop over the characters takes several for each
+  if (Pos(#13, Value) > 0) or (Pos(#10, Value) > 0) or (Pos(#0, Value) > 0) then
+    raise EArgumentException.Create('the value of the HTTP header `' + Name + '` contains CR, LF or NUL');
 end;
 
 constructor THttpHeaders.Create;
@@ -215,10 +228,12 @@ begin
   Result := FieldAt(Index).Value;
 end;
 
+// The lengths are compared first: most names differ in length, and then no call is made.
 function THttpHeaders.FindName(const Name: string): Integer;
 begin
+  var Len := Length(Name);
   for var I := 0 to FCount - 1 do
-    if SameAscii(FFields[I].Name, Name) then
+    if (Length(FFields[I].Name) = Len) and SameText(FFields[I].Name, Name) then
       Exit(I);
   Result := -1;
 end;
@@ -232,6 +247,42 @@ begin
   Inc(FCount);
   Inc(FRevision);
 end;
+
+// Replaces the fields with the header lines THttpReader parsed, already checked: the names and
+// values alternate in Text from the character Pos on, with their lengths in Spans from the byte
+// Span on (NextPart). The lengths come from the parse that made Text, so the ranges hold:
+// written without range and overflow checks.
+{$IFOPT Q+}{$DEFINE PARTS_Q_ON}{$Q-}{$ENDIF}
+{$IFOPT R+}{$DEFINE PARTS_R_ON}{$R-}{$ENDIF}
+procedure THttpHeaders.AssignParts(const Text: string; const Spans: TBytes; Span, Pos: Integer);
+begin
+  // Each length takes a byte at least: Count is a bound, and the loop stops at the end
+  SetLength(FFields, (Length(Spans) - Span) div 2);
+  var Count := 0;
+  // NextPart written out: a call for each part is a large share of the cost of a head
+  var Len: Integer;
+  while Span < Length(Spans) do
+  begin
+    Len := Spans[Span];
+    Inc(Span);
+    if Len = 255 then
+      Len := LongPart(Spans, Span);
+    FFields[Count].Name := Copy(Text, Pos, Len);
+    Inc(Pos, Len);
+    Len := Spans[Span];
+    Inc(Span);
+    if Len = 255 then
+      Len := LongPart(Spans, Span);
+    FFields[Count].Value := Copy(Text, Pos, Len);
+    Inc(Pos, Len);
+    Inc(Count);
+  end;
+  SetLength(FFields, Count);
+  FCount := Count;
+  Inc(FRevision);
+end;
+{$IFDEF PARTS_Q_ON}{$Q+}{$UNDEF PARTS_Q_ON}{$ENDIF}
+{$IFDEF PARTS_R_ON}{$R+}{$UNDEF PARTS_R_ON}{$ENDIF}
 
 procedure THttpHeaders.Add(const Name, Value: string);
 begin
@@ -291,32 +342,45 @@ begin
   Inc(FRevision);
 end;
 
+// The look-ups check the name only when no field has it: every field name is a token, and
+// folding ASCII letters keeps a token a token and anything else not one, so a name that
+// matches a field is valid.
 function THttpHeaders.Contains(const Name: string): Boolean;
 begin
-  CheckHeaderName(Name);
   Result := FindName(Name) >= 0;
+  if not Result then
+    CheckHeaderName(Name);
 end;
 
 function THttpHeaders.Value(const Name: string): string;
 begin
-  CheckHeaderName(Name);
   var Index := FindName(Name);
   if Index < 0 then
+  begin
+    CheckHeaderName(Name);
     Exit('');
+  end;
   Result := FFields[Index].Value;
 end;
 
 function THttpHeaders.Values(const Name: string): TArray<string>;
 begin
-  CheckHeaderName(Name);
-  var N := 0;
-  for var I := 0 to FCount - 1 do
-    if SameAscii(FFields[I].Name, Name) then
+  var First := FindName(Name);
+  if First < 0 then
+  begin
+    CheckHeaderName(Name);
+    Exit(nil);
+  end;
+  var Len := Length(Name);
+  var N := 1;
+  for var I := First + 1 to FCount - 1 do
+    if (Length(FFields[I].Name) = Len) and SameText(FFields[I].Name, Name) then
       Inc(N);
   SetLength(Result, N);
-  N := 0;
-  for var I := 0 to FCount - 1 do
-    if SameAscii(FFields[I].Name, Name) then
+  Result[0] := FFields[First].Value;
+  N := 1;
+  for var I := First + 1 to FCount - 1 do
+    if (Length(FFields[I].Name) = Len) and SameText(FFields[I].Name, Name) then
     begin
       Result[N] := FFields[I].Value;
       Inc(N);
@@ -353,18 +417,21 @@ end;
 function ConnectionKeepAlive(Version: THttpVersion; const Headers: THttpHeaders): Boolean;
 begin
   Result := Version = THttpVersion.Http11;
-  for var Line in Headers.Values('Connection') do
-  begin
-    var Start := 1;
-    while Start <= Length(Line) do
+  // The fields in place of Values('Connection'): no array, and the name is known to be valid
+  for var I := 0 to Headers.FCount - 1 do
+    if SameAscii(Headers.FFields[I].Name, 'Connection') then
     begin
-      var Item := NextListItem(Line, Start);
-      if SameAscii(Item, 'close') then
-        Exit(False);
-      if SameAscii(Item, 'keep-alive') then
-        Result := True;
+      var Line := Headers.FFields[I].Value;
+      var Start := 1;
+      while Start <= Length(Line) do
+      begin
+        var Item := NextListItem(Line, Start);
+        if SameAscii(Item, 'close') then
+          Exit(False);
+        if SameAscii(Item, 'keep-alive') then
+          Result := True;
+      end;
     end;
-  end;
 end;
 
 constructor THttpRequestHead.Create;

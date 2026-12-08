@@ -5,8 +5,8 @@ program InterfaceMemberErrors;
 // an interface, a `var` section, a method resolution inside an interface, a calling convention
 // (W0009) and `stored` (W0022); a method resolution naming something that is not an interface, one
 // whose method has other parameters, and one written in a record (E0750); an interface method
-// named `Free` that only `TObject` has (E0749); `TContainedObject` (E3020); the GUID routines and
-// a `Supports` asking with a GUID (E3200).
+// named `Free` that only `TObject` has (E0749); `TContainedObject` (E3020). The GUID routines and
+// `Supports` asking with a GUID are in golden/diag/guid_errors.
 
 uses
   System.SysUtils;
@@ -74,10 +74,6 @@ var
   G: Boolean;
 begin
   O := TImpl.Create;
-  G := Supports(O, '{0F9A1B2C-3D4E-5F60-7182-93A4B5C6D7E8}');
-  G := IsEqualGUID(1, 2);
-  WriteLn(GUIDToString(1));
-  WriteLn(StringToGUID(''));
-  CreateGUID(G);
+  G := Supports(O, IRun);
   WriteLn(G);
 end.

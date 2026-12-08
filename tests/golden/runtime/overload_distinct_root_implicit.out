@@ -1,0 +1,11 @@
+assigned 2.5
+TK 2.5
+string s
+TValue TRUE
+TValue TRUE
+Nullable<TDateTime> TRUE
+Nullable<Double> TRUE
+Double 2.5
+added 5.0
+key 2.5
+name n

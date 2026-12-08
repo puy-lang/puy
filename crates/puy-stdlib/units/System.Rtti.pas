@@ -187,8 +187,12 @@ type
   TRttiInterfaceType = class(TRttiType)
   private
     function GetInterfaceBaseType: TRttiInterfaceType;
+    function GetGUID: TGUID;
+    function GetHasGUID: Boolean;
   public
     property BaseType: TRttiInterfaceType read GetInterfaceBaseType;
+    property GUID: TGUID read GetGUID;
+    property HasGUID: Boolean read GetHasGUID;
   end;
 
   TRttiClassRefType = class(TRttiType)
@@ -307,6 +311,7 @@ implementation
 // The fields of a type entry (RttiTypeField; docs/spec/bytecode.md 2.24).
 const
   FieldKind = 0;
+  FieldFlags = 1;
   FieldName = 2;
   FieldFullName = 3;
   FieldShape = 5;
@@ -320,6 +325,7 @@ const
   FieldElem = 14;
   FieldElemCount = 16;
   FieldParent = 18;
+  FieldGuid = 19;
   FieldClass = 20;
   FieldFieldsFirst = 21;
   FieldFieldsCount = 22;
@@ -335,6 +341,12 @@ const
   FieldGenericDef = 32;
   FieldGenericArgCount = 33;
   FieldGenericArg = 34;
+
+// The maximum number of base type links that EnumValues follows.
+const EnumBaseSteps = 16;
+
+// RTTI_GUID in the type entry's flags.
+const TypeFlagGuid = 8;
 
 // The member tables and the fields of their entries (RttiMemberField).
 const
@@ -811,12 +823,19 @@ end;
 
 { TRttiEnumerationType }
 
-// The entry holding the values of the enumeration P: P, or the enumeration P is a subrange of.
+// Find the entry holding the enumeration values, or return the last entry reached.
 function EnumValues(P: PTypeInfo): PTypeInfo;
 begin
   Result := P;
-  while (TypeField(Result, FieldValueCount) = 0) and (TypeField(Result, FieldBase) <> 0) do
-    Result := TypeOfField(Result, FieldBase, 0);
+  for var Step := 1 to EnumBaseSteps do
+  begin
+    if TypeField(Result, FieldValueCount) <> 0 then
+      Break;
+    var Base := TypeField(Result, FieldBase);
+    if Base = 0 then
+      Break;
+    Result := TypeInfoOfNumber(Integer(Base));
+  end;
 end;
 
 function TRttiEnumerationType.GetUnderlyingType: TRttiType;
@@ -905,6 +924,28 @@ end;
 function TRttiInterfaceType.GetInterfaceBaseType: TRttiInterfaceType;
 begin
   Result := TRttiInterfaceType(GetBaseType);
+end;
+
+function TRttiInterfaceType.GetGUID: TGUID;
+begin
+  if not HasGUID then
+    Exit(TGUID.Empty);
+
+  // The RTTI stores the GUID bytes in written order, packed into two little-endian halves.
+  var Bytes: TArray<Byte>;
+  SetLength(Bytes, 16);
+  for var HalfIndex := 0 to 1 do
+  begin
+    var Half := RttiTypeField(FHandle, FieldGuid, HalfIndex);
+    for var I := 0 to 7 do
+      Bytes[8 * HalfIndex + I] := Byte((Half shr (8 * I)) and $FF);
+  end;
+  Result := TGUID.Create(Bytes, True);
+end;
+
+function TRttiInterfaceType.GetHasGUID: Boolean;
+begin
+  Result := (TypeField(FHandle, FieldFlags) and TypeFlagGuid) <> 0;
 end;
 
 { TRttiClassRefType }

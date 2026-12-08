@@ -110,6 +110,11 @@ impl TlsSettings {
         Ok(settings)
     }
 
+    /// `PUY_TLS_REQUIRE_OS_STORE` asked for the OS's store.
+    pub(crate) fn requires_os_store(&self) -> bool {
+        self.require_os_store
+    }
+
     /// Makes these the settings of the process's TLS host, which is created on first use.
     pub(crate) fn install(self) {
         *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(self);
@@ -614,11 +619,13 @@ impl TlsHost for NativeTlsHost {
     }
 
     fn trust_info(&self) -> TlsTrustInfo {
+        let trust = self.default_trust();
         TlsTrustInfo {
             bundled_roots: self.uses_bundled_roots(),
             blocklist_version: bundled_blocklist::VERSION.into(),
             blocklist_files: self.blocklist_files.clone(),
-            trust: self.default_trust(),
+            added_fingerprints: trust.added.iter().map(|der| sha256(der)).collect(),
+            trust,
         }
     }
 }

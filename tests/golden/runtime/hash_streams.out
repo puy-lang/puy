@@ -1,0 +1,9 @@
+stream = bytes: TRUE
+file = bytes: TRUE
+SHA-1 file: 4fa3b414b52f18a8b007acc492540659f310282d
+MD5 file: 415d6e662118c229c6ad3f950c24702a
+SHA-384 file bytes: 48
+from position: 900150983cd24fb0d6963f7d28e17f72
+at the end: d41d8cd98f00b204e9800998ecf8427e
+bytes: 20
+EFOpenError

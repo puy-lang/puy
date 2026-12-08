@@ -15,6 +15,7 @@ use super::heap::BadRef;
 use super::report::{RuntimeWarning, StackFrame, WarningField};
 use super::task::{PROGRAM_TASK, Start, TaskId, Watch, tasks_unit_function};
 use super::{Isolate, Slot};
+use crate::log::{LogLevel, LogTime, LogTimestamp, RUNTIME_LOGGER};
 
 impl Isolate {
     pub(super) fn warn_tls_verification_disabled(&mut self, server_name: String) {
@@ -260,21 +261,78 @@ impl Isolate {
         (self.stack_frames(&t), t.omitted, serial)
     }
 
-    /// Writes a runtime warning to standard error, after writing out standard output; dropped
-    /// without a `Console`. The isolate waits there until it is written.
+    /// Writes a runtime warning as a record of the log (`docs/spec/tasks.md` 10), unless the
+    /// levels of the log leave out `Warn` for `puy.runtime`.
     pub(super) fn write_warning(&mut self, w: &RuntimeWarning) {
-        let text = if self.sched.warnings_json {
-            let mut j = w.to_json();
-            j.push('\n');
-            j
-        } else {
-            w.render()
+        if !self
+            .sched
+            .log
+            .levels
+            .enabled(LogLevel::Warn, RUNTIME_LOGGER)
+        {
+            return;
+        }
+        let time = self.log_time();
+        let record = w.to_record(time, self.task.cold.serial, self.link.number);
+        let rendered = record.render(self.sched.log.format);
+        self.write_warning_log(rendered.as_bytes(), &|| record.to_json_object());
+    }
+
+    /// The time of a record now, as the settings of the log write it: the program's clock (the
+    /// virtual one in a test), with the offset of local time for `local`. `None` for `none`, or
+    /// without a clock.
+    pub(super) fn log_time(&mut self) -> Option<LogTimestamp> {
+        if self.sched.log.time == LogTime::None {
+            return None;
+        }
+        let unix_nanos = self.clock.now(&mut self.host).ok()?;
+        self.log_time_at(unix_nanos)
+    }
+
+    /// The time `unix_nanos` (nanoseconds since 1970 in UTC) of a record, as the settings of the
+    /// log write it: with the offset of local time at that time for `local`; `None` for `none`.
+    pub(super) fn log_time_at(&mut self, unix_nanos: i64) -> Option<LogTimestamp> {
+        let local = match self.sched.log.time {
+            LogTime::None => return None,
+            LogTime::Utc => false,
+            LogTime::Local => true,
         };
+        let offset = if local {
+            let clock = self.host.clock.as_mut()?;
+            Some(clock.local_offset(unix_nanos).ok().flatten().unwrap_or(0))
+        } else {
+            None
+        };
+        Some(LogTimestamp { unix_nanos, offset })
+    }
+
+    /// Writes a record of the log (`docs/design/logging.md` 4.2) through `LogSink::write_record`.
+    pub(super) fn write_log(&mut self, bytes: &[u8]) {
+        self.write_log_with(bytes, None);
+    }
+
+    /// Writes a runtime warning through `LogSink::write_runtime_warning`, which can also take
+    /// the `puy.log/1` JSON object of the record.
+    fn write_warning_log(&mut self, bytes: &[u8], json: &dyn Fn() -> String) {
+        self.write_log_with(bytes, Some(json));
+    }
+
+    /// Writes a record (a runtime warning when `json` is given): after writing out standard
+    /// output, to the host's `LogSink`, or without one to the console's standard error (dropped
+    /// without a console). The isolate waits there until it is written.
+    fn write_log_with(&mut self, bytes: &[u8], json: Option<&dyn Fn() -> String>) {
         self.flush_stdout().ok();
+        if let Some(sink) = self.host.log.as_mut() {
+            match json {
+                Some(json) => sink.write_runtime_warning(bytes, json).ok(),
+                None => sink.write_record(bytes).ok(),
+            };
+            return;
+        }
         // No task runs while it waits here (and the loop below would spin for a thread)
         let fut = self.inline_now(|iso| {
             let console = iso.host.console.as_mut()?;
-            Some(console.write(OutStream::Stderr, text.as_bytes()))
+            Some(console.write(OutStream::Stderr, bytes))
         });
         let Some(mut fut) = fut else {
             return;
@@ -335,10 +393,11 @@ mod tests {
         }
     }
 
-    // A runtime warning as JSON: one line of `puy.runtime-warning/1`, the warning's own fields
-    // after `message` (a missing target is `null`), then the stack as an exception's.
+    // A runtime warning is a record of `puy.runtime` at `Warn`: its own fields after `code` and
+    // `name` (a missing target is `null`), the stack as an exception's in JSON and in the lines
+    // after the first in text; its `task` is the record's, not a field (docs/spec/tasks.md 10).
     #[test]
-    fn runtime_warning_json() {
+    fn runtime_warning_record() {
         let w = RuntimeWarning {
             code: "W0029",
             name: "long-host-operation",
@@ -360,13 +419,24 @@ mod tests {
             started: Vec::new(),
             started_by: None,
         };
+        let r = w.to_record(None, 5, 0);
         assert_eq!(
-            w.to_json(),
-            r#"{"schema":"puy.runtime-warning/1","code":"W0029","name":"long-host-operation","message":"host operation `File.Read` has been running for 10 s","operation":"File.Read","target":null,"elapsed_ms":10000,"task":0,"stack":[{"function":"Hello.<main>","file":"src/Hello.pas","line":20}],"omitted":0}"#
+            r.to_json(),
+            "{\"schema\":\"puy.log/1\",\"level\":\"warn\",\"logger\":\"puy.runtime\",\"msg\":\"host operation `File.Read` has been running for 10 s\",\"task\":0,\"isolate\":0,\"code\":\"W0029\",\"name\":\"long-host-operation\",\"operation\":\"File.Read\",\"target\":null,\"elapsed_ms\":10000,\"stack\":[{\"function\":\"Hello.<main>\",\"file\":\"src/Hello.pas\",\"line\":20}],\"omitted\":0}\n"
         );
         assert_eq!(
-            w.render(),
-            "warning[W0029]: host operation `File.Read` has been running for 10 s\n  at Hello.<main> (src/Hello.pas:20)\n"
+            r.to_text(),
+            "WARN  puy.runtime: host operation `File.Read` has been running for 10 s code=W0029 name=long-host-operation operation=File.Read target=null elapsed_ms=10000\n  at Hello.<main> (src/Hello.pas:20)\n"
+        );
+        // With a time, it starts the line
+        let time = crate::log::LogTimestamp {
+            unix_nanos: 1_796_119_200_123_000_000,
+            offset: None,
+        };
+        assert!(
+            w.to_record(Some(time), 0, 0)
+                .to_text()
+                .starts_with("2026-12-01T10:00:00.123Z WARN  puy.runtime: host operation"),
         );
     }
 
@@ -406,19 +476,20 @@ mod tests {
             started: vec![frame("Hello.<main>", "", 0)],
             started_by: Some("task"),
         };
+        let r = w.to_record(None, 0, 0);
         assert_eq!(
-            w.render(),
-            "warning[W0030]: exception in task 2 was never retrieved: EConvertError: bad\n  at Hello.Parse (src/Hello.pas:9)\n  task started at:\n  at Hello.<main>\n"
+            r.to_text(),
+            "WARN  puy.runtime: exception in task 2 was never retrieved: EConvertError: bad code=W0030 name=unretrieved-task-exception task=2\n  at Hello.Parse (src/Hello.pas:9)\n  task started at:\n  at Hello.<main>\n"
         );
         assert_eq!(
-            w.to_json(),
-            r#"{"schema":"puy.runtime-warning/1","code":"W0030","name":"unretrieved-task-exception","message":"exception in task 2 was never retrieved: EConvertError: bad","task":2,"exception":{"class":"EConvertError","message":"bad","stack":[{"function":"Hello.Parse","file":"src/Hello.pas","line":9}],"omitted":0,"properties":{},"suppressed":[],"inner":null},"started":[{"function":"Hello.<main>","file":null,"line":null}]}"#
+            r.to_json(),
+            "{\"schema\":\"puy.log/1\",\"level\":\"warn\",\"logger\":\"puy.runtime\",\"msg\":\"exception in task 2 was never retrieved: EConvertError: bad\",\"task\":2,\"isolate\":0,\"code\":\"W0030\",\"name\":\"unretrieved-task-exception\",\"exception\":{\"class\":\"EConvertError\",\"message\":\"bad\",\"stack\":[{\"function\":\"Hello.Parse\",\"file\":\"src/Hello.pas\",\"line\":9}],\"omitted\":0,\"properties\":{},\"suppressed\":[],\"inner\":null},\"started\":[{\"function\":\"Hello.<main>\",\"file\":null,\"line\":null}]}\n"
         );
     }
 
-    // W0033 reports the server name and caller's stack in the runtime warning schema.
+    // W0033 reports the server name and the caller's stack, of the task that made the stream.
     #[test]
-    fn tls_verification_disabled_json() {
+    fn tls_verification_disabled_record() {
         let warning = tls_verification_disabled(
             "localhost".into(),
             vec![frame("Main.<main>", "Main.pas", 8)],
@@ -426,8 +497,8 @@ mod tests {
             2,
         );
         assert_eq!(
-            warning.to_json(),
-            r#"{"schema":"puy.runtime-warning/1","code":"W0033","name":"tls-verification-disabled","message":"TLS certificate verification is disabled for localhost","server_name":"localhost","task":2,"stack":[{"function":"Main.<main>","file":"Main.pas","line":8}],"omitted":0}"#
+            warning.to_record(None, 0, 1).to_json(),
+            "{\"schema\":\"puy.log/1\",\"level\":\"warn\",\"logger\":\"puy.runtime\",\"msg\":\"TLS certificate verification is disabled for localhost\",\"task\":2,\"isolate\":1,\"code\":\"W0033\",\"name\":\"tls-verification-disabled\",\"server_name\":\"localhost\",\"stack\":[{\"function\":\"Main.<main>\",\"file\":\"Main.pas\",\"line\":8}],\"omitted\":0}\n"
         );
     }
 
@@ -524,8 +595,8 @@ mod tests {
         );
     }
 
-    // W0031 shows where the isolate was started in place of a stack; W0032 shows the exception
-    // and then where the isolate was started (docs/spec/isolates.md 13.4, 13.5).
+    // W0031 shows where the isolate was started in place of a stack, and is a record of that
+    // isolate's program task, whatever task writes it (docs/spec/isolates.md 13.4).
     #[test]
     fn isolate_warnings() {
         let w = RuntimeWarning {
@@ -542,13 +613,14 @@ mod tests {
             started: vec![frame("Main.<main>", "src/Main.pas", 30)],
             started_by: Some("isolate"),
         };
+        let r = w.to_record(None, 3, 0);
         assert_eq!(
-            w.render(),
-            "warning[W0031]: isolate 2 was still running when the program ended\n  isolate started at:\n  at Main.<main> (src/Main.pas:30)\n"
+            r.to_text(),
+            "WARN  puy.runtime: isolate 2 was still running when the program ended code=W0031 name=isolate-still-running isolate_name=null isolate=2\n  isolate started at:\n  at Main.<main> (src/Main.pas:30)\n"
         );
         assert_eq!(
-            w.to_json(),
-            r#"{"schema":"puy.runtime-warning/1","code":"W0031","name":"isolate-still-running","message":"isolate 2 was still running when the program ended","isolate":2,"isolate_name":null,"started":[{"function":"Main.<main>","file":"src/Main.pas","line":30}]}"#
+            r.to_json(),
+            "{\"schema\":\"puy.log/1\",\"level\":\"warn\",\"logger\":\"puy.runtime\",\"msg\":\"isolate 2 was still running when the program ended\",\"task\":0,\"isolate\":2,\"code\":\"W0031\",\"name\":\"isolate-still-running\",\"isolate_name\":null,\"started\":[{\"function\":\"Main.<main>\",\"file\":\"src/Main.pas\",\"line\":30}]}\n"
         );
     }
 }

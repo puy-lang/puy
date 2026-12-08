@@ -1,0 +1,86 @@
+== --help
+Manage the files.
+
+Usage: commandline_subcommands [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a file.
+  remove  Remove a file.
+  ls
+
+Options:
+  -q, --quiet  Print less.
+  -h, --help   Print help.
+== add a.txt
+add a.txt force=FALSE quiet=FALSE
+== -q add --force b.txt
+add b.txt force=TRUE quiet=TRUE
+== remove c.txt --quiet
+remove c.txt quiet=TRUE
+== ls --long
+ls long=TRUE quiet=FALSE
+== add --help
+Add a file.
+
+Usage: commandline_subcommands add [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>
+
+Options:
+  -q, --quiet  Print less.
+      --force
+  -h, --help   Print help.
+== ls -h
+Usage: commandline_subcommands ls [OPTIONS]
+
+Options:
+  -q, --quiet  Print less.
+      --long
+  -h, --help   Print help.
+== 
+error: a subcommand is required
+
+Usage: commandline_subcommands [OPTIONS] <COMMAND>
+Try 'commandline_subcommands --help' for more information.
+== -q
+error: a subcommand is required
+
+Usage: commandline_subcommands [OPTIONS] <COMMAND>
+Try 'commandline_subcommands --help' for more information.
+== rm x
+error: unknown command 'rm'
+
+Usage: commandline_subcommands [OPTIONS] <COMMAND>
+Try 'commandline_subcommands --help' for more information.
+== --force add x
+error: unknown option '--force'
+
+Usage: commandline_subcommands add [OPTIONS] <PATH>
+Try 'commandline_subcommands add --help' for more information.
+== add
+error: the argument '<PATH>' is required
+
+Usage: commandline_subcommands add [OPTIONS] <PATH>
+Try 'commandline_subcommands add --help' for more information.
+== remove x --long
+error: unknown option '--long'
+
+Usage: commandline_subcommands remove [OPTIONS] <PATH>
+Try 'commandline_subcommands remove --help' for more information.
+== 
+TTool verbose=FALSE
+== --verbose status --short
+TStatusCmd verbose=TRUE
+== tag
+TagCmd verbose=FALSE
+== -h
+Usage: commandline_subcommands [OPTIONS] [COMMAND]
+
+Commands:
+  status
+  tag
+
+Options:
+      --verbose
+  -h, --help     Print help.

@@ -16,7 +16,7 @@
 .host
   0: Console.Write params=1 ret=0
 .extunit
-  0: System.Native fingerprint=8ed9e8f31dd86a99 classes=[]
+  0: System.Native fingerprint=c664726f233ed0ac classes=[]
 .unit System.Native file="<ext>/System.Native.pas" init=- fini=- entry=-
 .unit System file="<stdlib>/System.pas" init=- fini=- entry=-
 .unit DumpTValue file="dump_tvalue.pas" init=- fini=- entry=0
@@ -28,57 +28,61 @@
   0001  Call         r12, f1
   0002  MoveRef      r0, r12
   0003  StoreGlobalRef r0, g0
+  0004  Release      r0
   .line 18
-  0004  MakeGlobalRef r13, g0
-  0005  Call         r13, f2
-  0006  Move         r12, r13
-  0007  IntToStr     r1, r12
-  0008  LoadConst    r2, k0
-  0009  ConcatStr    r1, r1, r2
-  000a  CallHost     r1, h0
+  0005  MakeGlobalRef r13, g0
+  0006  Call         r13, f2
+  0007  Move         r12, r13
+  0008  IntToStr     r1, r12
+  0009  LoadConst    r2, k0
+  000a  ConcatStr    r1, r1, r2
+  000b  CallHost     r1, h0
   .line 19
-  000b  LoadConst    r4, k1
-  000c  Move         r12, r4
-  000d  Call         r12, f3
-  000e  MoveRef      r3, r12
-  000f  StoreGlobalRef r3, g0
+  000c  LoadConst    r4, k1
+  000d  Move         r12, r4
+  000e  Call         r12, f3
+  000f  MoveRef      r3, r12
+  0010  StoreGlobalRef r3, g0
+  0011  Release      r3
   .line 20
-  0010  MakeGlobalRef r12, g0
-  0011  Call         r12, f4
-  0012  MoveRef      r5, r12
-  0013  LoadConst    r6, k0
-  0014  ConcatStr    r5, r5, r6
-  0015  CallHost     r5, h0
+  0012  MakeGlobalRef r12, g0
+  0013  Call         r12, f4
+  0014  MoveRef      r5, r12
+  0015  LoadConst    r6, k0
+  0016  ConcatStr    r5, r5, r6
+  0017  CallHost     r5, h0
   .line 21
-  0016  LoadZero     r12
-  0017  New          r12, ty64
-  0018  StoreGlobal  r12, g1
+  0018  LoadZero     r12
+  0019  New          r12, ty64
+  001a  StoreGlobal  r12, g1
   .line 22
-  0019  Call         r12, f5
-  001a  MoveRef      r7, r12
-  001b  StoreGlobalRef r7, g0
+  001b  Call         r12, f5
+  001c  MoveRef      r7, r12
+  001d  StoreGlobalRef r7, g0
+  001e  Release      r7
   .line 23
-  001c  MakeGlobalRef r14, g0
-  001d  Call         r14, f6
-  001e  Move         r13, r14
-  001f  LoadGlobal   r14, g1
-  0020  EqInt        r12, r13, r14
-  0021  BoolToStr    r8, r12
-  0022  LoadConst    r9, k0
-  0023  ConcatStr    r8, r8, r9
-  0024  CallHost     r8, h0
+  001f  MakeGlobalRef r14, g0
+  0020  Call         r14, f6
+  0021  Move         r13, r14
+  0022  LoadGlobal   r14, g1
+  0023  EqInt        r12, r13, r14
+  0024  BoolToStr    r8, r12
+  0025  LoadConst    r9, k0
+  0026  ConcatStr    r8, r8, r9
+  0027  CallHost     r8, h0
   .line 24
-  0025  LoadGlobal   r13, g1
-  0026  AssignObj    r11, r13
-  0027  Move         r12, r11
-  0028  Call         r12, f7
-  0029  MoveRef      r10, r12
-  002a  StoreGlobalRef r10, g0
+  0028  LoadGlobal   r13, g1
+  0029  AssignObj    r11, r13
+  002a  Move         r12, r11
+  002b  Call         r12, f7
+  002c  MoveRef      r10, r12
+  002d  StoreGlobalRef r10, g0
+  002e  Release      r10
   .line 25
-  002b  LoadGlobal   r12, g1
-  002c  Free         r12
+  002f  LoadGlobal   r12, g1
+  0030  Free         r12
   .line 26
-  002d  RetVoid
+  0031  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11:obj
 .func 1 System.TValue.From<Integer> params=1 regs=4 file=4
   .local r0 AValue

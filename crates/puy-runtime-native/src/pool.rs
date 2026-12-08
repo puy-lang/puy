@@ -24,16 +24,24 @@ struct Slot<T> {
     waker: Option<Waker>,
 }
 
-/// The `Future` of work handed to a thread.
-pub(crate) struct Done<T>(Arc<Mutex<Slot<T>>>);
+/// The `Future` of work handed to a thread. It counts as a wait of the isolate's thread for
+/// work outside it ([`Pending`]) until its result is taken or it is dropped.
+pub(crate) struct Done<T> {
+    slot: Arc<Mutex<Slot<T>>>,
+    pending: Option<Pending>,
+}
 
 impl<T> Future for Done<T> {
     type Output = T;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let this = self.get_mut();
+        let mut slot = this.slot.lock().unwrap_or_else(|e| e.into_inner());
         match slot.result.take() {
-            Some(r) => Poll::Ready(r),
+            Some(r) => {
+                this.pending = None;
+                Poll::Ready(r)
+            }
             None => {
                 slot.waker = Some(cx.waker().clone());
                 Poll::Pending
@@ -63,10 +71,88 @@ impl<T> Future for Work<T> {
 
 // Nothing of it is pinned: `Done` holds an `Arc`, and the value of `Now` is moved out
 impl<T> Unpin for Work<T> {}
+impl<T> Unpin for Done<T> {}
+
+std::thread_local! {
+    /// The number of waits of this thread's isolate for work outside it, by [`Ends`].
+    static PENDING: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+    /// When the isolate on this thread last did I/O ([`stir`]).
+    static STIRRED: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The isolate on this thread does I/O (it starts or ends an operation, starts a wait, closes a
+/// source, or signals a child), which may end one of its waits soon ([`last_io`]).
+// WASI has no threads: nothing waits there
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) fn stir() {
+    STIRRED.with(|s| s.set(Some(std::time::Instant::now())));
+}
+
+/// When the isolate on this thread last did I/O ([`stir`]).
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) fn last_io() -> Option<std::time::Instant> {
+    STIRRED.with(|s| s.get())
+}
+
+/// Whether the work a [`Pending`] waits for ends of itself.
+#[derive(Clone, Copy)]
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) enum Ends {
+    /// The runtime's own work that always ends: starting a child, a file or name operation,
+    /// a write to the console.
+    Surely,
+    /// What may never end or take long: an extension's job (`Offload`), the end of a child, a
+    /// wait of `TPoll`.
+    Maybe,
+}
+
+/// A wait of the isolate on this thread for I/O or work outside it: a job on another thread
+/// (the runtime's or an extension's, such as the cryptography of a TLS handshake), a child
+/// process to start or end. Made and dropped on the isolate's thread (it is not `Send`).
+pub(crate) struct Pending {
+    ends: Ends,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+impl Pending {
+    pub(crate) fn new(ends: Ends) -> Pending {
+        PENDING.with(|n| {
+            let mut counts = n.get();
+            counts[ends as usize] += 1;
+            n.set(counts);
+        });
+        stir();
+        Pending {
+            ends,
+            _thread: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        PENDING.with(|n| {
+            let mut counts = n.get();
+            counts[self.ends as usize] -= 1;
+            n.set(counts);
+        });
+    }
+}
+
+/// The number of [`Pending`] waits of this thread for work that ends of itself, and for work
+/// that may not.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) fn pending() -> (usize, usize) {
+    let [surely, maybe] = PENDING.with(|n| n.get());
+    (surely, maybe)
+}
 
 /// The result channel of a job and the future that receives it.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn completion<T: Send + 'static>() -> (impl FnOnce(T) + Send, Done<T>) {
+pub(crate) fn completion<T: Send + 'static>(ends: Ends) -> (impl FnOnce(T) + Send, Done<T>) {
+    let pending = Some(Pending::new(ends));
     let slot = Arc::new(Mutex::new(Slot {
         result: None,
         waker: None,
@@ -82,15 +168,16 @@ pub(crate) fn completion<T: Send + 'static>() -> (impl FnOnce(T) + Send, Done<T>
             w.wake();
         }
     };
-    (finish, Done(slot))
+    (finish, Done { slot, pending })
 }
 
 /// A job for a thread, with the slot its result goes to (the task is woken once it is there).
 #[cfg(not(target_family = "wasm"))]
 fn job<T: Send + 'static>(
+    ends: Ends,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> (Box<dyn FnOnce() + Send>, Done<T>) {
-    let (finish, done) = completion();
+    let (finish, done) = completion(ends);
     (Box::new(|| finish(f())), done)
 }
 
@@ -121,14 +208,19 @@ mod threads {
         if n > 0 {
             return n;
         }
-        let n = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .max(4);
+        let n = default_io_threads();
         // The first value taken is kept
         match IO_THREADS.compare_exchange(0, n, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => n,
             Err(set) => set,
         }
+    }
+
+    /// The number of threads of the pool when it is not set: `max(4, available parallelism)`.
+    pub fn default_io_threads() -> usize {
+        std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .max(4)
     }
 
     /// The number of threads the environment variable [`IO_THREADS_VAR`] asks for (`value`, if
@@ -346,7 +438,8 @@ mod threads {
 
 #[cfg(not(target_family = "wasm"))]
 pub use threads::{
-    IO_THREADS_VAR, Serial, count_setting, io_threads, io_threads_setting, set_io_threads,
+    IO_THREADS_VAR, Serial, count_setting, default_io_threads, io_threads, io_threads_setting,
+    set_io_threads,
 };
 
 /// Does `f` on a thread of the pool, or at once when `inline` (the isolate has no other task;
@@ -357,7 +450,7 @@ pub(crate) fn blocking<T: Send + 'static>(
 ) -> Work<T> {
     #[cfg(not(target_family = "wasm"))]
     if !inline {
-        let (run, done) = job(f);
+        let (run, done) = job(Ends::Surely, f);
         if let Err((_, run)) = threads::submit(run) {
             run();
         }
@@ -373,7 +466,7 @@ impl Offload for NativeOffload {
     fn run(&self, f: Box<dyn FnOnce() + Send>) -> HostFuture<()> {
         #[cfg(not(target_family = "wasm"))]
         if !self.0.get() {
-            let (run, done) = job(f);
+            let (run, done) = job(Ends::Maybe, f);
             return match threads::submit(run) {
                 Ok(()) => Box::pin(async move {
                     done.await;
@@ -430,7 +523,7 @@ impl NativeLane {
 #[cfg(not(target_family = "wasm"))]
 impl puy_host::Lane for NativeLane {
     fn run(&self, f: Box<dyn FnOnce() + Send>) -> HostFuture<()> {
-        let (run, done) = job(f);
+        let (run, done) = job(Ends::Maybe, f);
         match self.jobs.send(run) {
             Ok(()) => Box::pin(async move {
                 done.await;
@@ -452,7 +545,7 @@ impl puy_host::Lane for NativeLane {
 pub(crate) fn waiting<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<Work<T>> {
-    let (run, done) = job(f);
+    let (run, done) = job(Ends::Maybe, f);
     threads::submit_wait(run)?;
     Ok(Work::Later(done))
 }
@@ -468,7 +561,7 @@ pub(crate) fn serial<T: Send + 'static>(
     if inline {
         return Work::Now(Some(serial.now(f)));
     }
-    let (run, done) = job(f);
+    let (run, done) = job(Ends::Surely, f);
     serial.submit(run);
     Work::Later(done)
 }

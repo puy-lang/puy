@@ -1,0 +1,13 @@
+INFO  numbers int=-42 big=18446744073709551615 double=3.25 single=0.1 currency=12.5
+INFO  others bool=true char=z enum=Green set=[Red,Blue] utf8=utf8 nil=null
+INFO  strings empty="" space="a b" eq="a=b" quote="say \"hi\"" line="one\ntwo"
+INFO  message with\na newline
+INFO  arrays ints=[1,2,3] names="[a b,c]" values=[7,x]
+INFO  times datetime=2026-11-01T12:04:05.123 date=2026-11-01T00:00:00 time=1899-12-30T12:04:05 instant=2026-11-01T03:04:05.123Z
+INFO  types record=TPoint object=TThing class=TThing none=null
+INFO  groups http.method=GET http.peer.port=80 k=v
+INFO  bad keys !BADKEY=42 x=key
+INFO  more keys utf8=1 f=2 k=TLogField !BADKEY=last
+ERROR failed error="EConvertError: bad id" after=1
+  at LoggingValues.Fail (logging_values.pas:23)
+  at LoggingValues.<main> (logging_values.pas:78)

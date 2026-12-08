@@ -1,0 +1,4 @@
+all EAliasError: array element 3 is passed to a var parameter of a call in progress
+upper EAliasError: array element 3 is passed to a var parameter of a call in progress
+lower read 7
+given back read 7

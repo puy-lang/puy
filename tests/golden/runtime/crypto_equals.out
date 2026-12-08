@@ -1,0 +1,15 @@
+bytes equal: TRUE
+bytes first differs: FALSE
+bytes last differs: FALSE
+bytes shorter: FALSE
+bytes longer: FALSE
+bytes empty: TRUE
+bytes empty and not: FALSE
+strings equal: TRUE
+strings differ: FALSE
+strings lengths: FALSE
+strings empty: TRUE
+strings case: FALSE
+surrogates differ: FALSE FALSE
+surrogates equal: TRUE
+surrogate and U+FFFD: FALSE

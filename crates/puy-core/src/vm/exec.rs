@@ -106,6 +106,13 @@ pub(super) fn int_overflow(t: &str) -> RtError {
     )
 }
 
+/// The references a place's string has when `AppendStr A B C` / `AppendU8 A B C` may append to
+/// it in place (`docs/spec/bytecode.md` 2.4): the place's own and the counted copy in `rB`, or
+/// only the place's when `A` is `B` (no copy was taken).
+fn append_refs(ra: usize, rb: usize) -> u32 {
+    if ra == rb { 1 } else { 2 }
+}
+
 /// The `ERangeError` of a string index outside `1..len`.
 fn str_index_error(i: i64, len: usize) -> RefError {
     RefError::Rt(rt(
@@ -839,10 +846,15 @@ impl Isolate {
     /// read without counting (the place's own reference) and `rB` the counted copy of it taken
     /// before the operands were evaluated (`docs/spec/bytecode.md` 2.4). When `rA` and `rB` are
     /// still the same string and nothing else refers to it, `rC` is appended in place; otherwise
-    /// this is `ConcatStr` (the place's old value is let go).
+    /// this is `ConcatStr` (the place's old value is let go). When `A` is `B` there is no copy
+    /// (the operands call no code): the place's own reference is the only one to append in place.
     fn op_append_str(&mut self, ra: usize, rb: usize, rc: usize) -> Result<(), RefError> {
         let (sa, sb, sc) = (self.task.regs[ra], self.task.regs[rb], self.task.regs[rc]);
-        if sa == sb && sa != 0 && self.heap.ref_count(sa)? == 2 {
+        let own = append_refs(ra, rb);
+        if sa == sb && sa != 0 && self.heap.append_str_fast(sa, sc, own).is_some() {
+            return Ok(());
+        }
+        if sa == sb && sa != 0 && self.heap.ref_count(sa)? == own {
             let n = self.heap.get(sa)?.len() + self.heap.get(sc)?.len();
             if n > MAX_STRING_LEN {
                 return Err(RefError::Rt(oom()));
@@ -878,7 +890,7 @@ impl Isolate {
     /// `AppendU8 A B C`: `AppendStr` of `UTF8String`s.
     fn op_append_u8(&mut self, ra: usize, rb: usize, rc: usize) -> Result<(), RefError> {
         let (sa, sb, sc) = (self.task.regs[ra], self.task.regs[rb], self.task.regs[rc]);
-        if sa == sb && sa != 0 && self.heap.ref_count(sa)? == 2 {
+        if sa == sb && sa != 0 && self.heap.ref_count(sa)? == append_refs(ra, rb) {
             let n = self.heap.get_u8(sa)?.len() + self.heap.get_u8(sc)?.len();
             if n > MAX_STRING_LEN {
                 return Err(RefError::Rt(oom()));
@@ -1177,8 +1189,13 @@ impl Isolate {
         managed: bool,
     ) -> Result<(), RefError> {
         let place = self.task.regs[rb];
-        if deref(place).0 == lend::PLACE_REF {
+        if let (lend::PLACE_REF, j) = deref(place) {
             // The slot of a flat place (`docs/design/records.md` 3.7 B)
+            if let Some(v) = self.heap.place_slot_any_fast(j, i).map(|s| *s)
+                && self.get_fast(ra, v, managed)
+            {
+                return Ok(());
+            }
             let (j, loan) = self.place_loan(place)?;
             let (r, k) = self.place_slot(&loan, i)?;
             return self.place_get(ra, r, k, Some(j), managed);
@@ -1190,7 +1207,7 @@ impl Isolate {
     /// `RefFieldSet` / `RefFieldSetRef`: slot `i` of the record the reference slot `rA` points to
     /// := `rC` (`docs/spec/bytecode.md` 2.8). The record is made unique first, as `Unique` with
     /// the type `ty` does, and the location takes the new block (uncounted, as `StoreRef`).
-    fn op_ref_field_set(
+    pub(super) fn op_ref_field_set(
         &mut self,
         ra: usize,
         i: i64,
@@ -1199,9 +1216,20 @@ impl Isolate {
         managed: bool,
     ) -> Result<(), RefError> {
         let place = self.task.regs[ra];
-        if deref(place).0 == lend::PLACE_REF {
+        if let (lend::PLACE_REF, j) = deref(place) {
             // The slot of a flat place, written in place (its container was made unique before it
             // was lent, or is a dynamic array; the type word is not needed)
+            let v = self.task.regs[rc];
+            if let Some(old) = self.heap.place_slot_any_fast(j, i).map(|s| *s)
+                && (!managed || self.heap.assign_ref_fast(v, old))
+            {
+                // The counts changed the blocks' counts only, so the slot is still there
+                *self
+                    .heap
+                    .place_slot_any_fast(j, i)
+                    .expect("the slot was checked above") = v;
+                return Ok(());
+            }
             let (j, loan) = self.place_loan(place)?;
             let (r, k) = self.place_slot(&loan, i)?;
             return self.place_set(r, k, self.task.regs[rc], Some(j), managed);
@@ -1357,7 +1385,14 @@ impl Isolate {
         managed: bool,
     ) -> Result<(), RefError> {
         match self.cursor_slot(rb, off)? {
-            Some((r, i)) => self.place_get(ra, r, i, None, managed),
+            Some((r, i)) => {
+                if let Some(v) = self.heap.place_get_fast(r, i)
+                    && self.get_fast(ra, v, managed)
+                {
+                    return Ok(());
+                }
+                self.place_get(ra, r, i, None, managed)
+            }
             None if managed => Ok(self.put(ra, 0)?),
             None => {
                 self.task.regs[ra] = 0;
@@ -1381,7 +1416,11 @@ impl Isolate {
                 "write to a flat place of a default value".into(),
             ));
         };
-        self.place_set(r, i, self.task.regs[rc], None, managed)
+        let v = self.task.regs[rc];
+        if self.heap.place_set_fast(r, i, v, managed).is_some() {
+            return Ok(());
+        }
+        self.place_set(r, i, v, None, managed)
     }
 
     /// `rA :=` slot `i` of the record, array or instance block `r` (counted when `managed`),
@@ -1469,6 +1508,30 @@ impl Isolate {
         self.agg_store(r, i, ty, self.task.regs[rb], None)
     }
 
+    /// `AggCopy A B` with the type `ty` (the type word): the flat place at the cursor `rA`,
+    /// `r(A+1)` := the value of type `ty` in the flat place at the cursor `rB`, `r(B+1)` (the
+    /// default for the container 0), as `AggLoad` into a register then `AggStore` from it would,
+    /// without the block of the register: the slots read are refused as `AggLoad` refuses them,
+    /// then counted, then written as `AggStore` writes them (the old ones let go after).
+    pub(super) fn op_agg_copy(&mut self, ra: usize, rb: usize, ty: u32) -> Result<(), RefError> {
+        let Some((r, i)) = self.cursor_slot(ra, 0)? else {
+            return Err(RefError::Fatal(
+                "write to a flat place of a default value".into(),
+            ));
+        };
+        let (src, j) = self
+            .cursor_slot(rb, 0)?
+            .map_or((None, 0), |(s, j)| (Some(s), j));
+        let w = self.place_width(ty)?;
+        let mut values = std::mem::take(&mut self.place_buf);
+        values.clear();
+        let result = self
+            .agg_gather(src, j, ty, w, None, &mut values)
+            .and_then(|()| self.agg_write(r, i, ty, &mut values, None));
+        self.place_buf = values;
+        result
+    }
+
     /// `rA :=` the value of type `ty` whose slots are those of the flat place from slot `i` of
     /// the block `r` (all 0 for `None`), counting the managed ones; the old `rA` is let go.
     /// When every slot is 0 the value is 0 (the default). Otherwise the value goes into the
@@ -1487,44 +1550,69 @@ impl Isolate {
         let w = self.place_width(ty)?;
         let mut values = std::mem::take(&mut self.place_buf);
         values.clear();
-        let gathered = (|| -> Result<(), RefError> {
-            let Some(r) = r else {
-                values.resize(w, 0);
-                return Ok(());
-            };
-            match after {
-                // Through the reference to the flat place, only the loans after it refuse
-                Some(_) => {
-                    for k in i..i + w {
-                        self.check_place_slot(r, k, after)?;
-                    }
-                    let slots = self.heap.any_slots(r)?.1;
-                    for (k, v) in slots.iter().skip(i).take(w).enumerate() {
-                        if self.heap.slot_kind(ty, k) == bytecode::SLOT_REF {
-                            self.heap.check_share(*v)?;
-                        }
-                    }
-                }
-                // Copying a lent slot or a value containing a lent location
-                None => self.heap.check_copy_slots(r, i, i + w)?,
-            }
-            let slots = self.heap.any_slots(r)?.1;
-            let range = slots.get(i..i + w).ok_or_else(|| {
-                RefError::Fatal(format!(
-                    "flat place {i}..{} out of range in heap block {r}",
-                    i + w
-                ))
-            })?;
-            values.extend_from_slice(range);
-            Ok(())
-        })();
-        let result = gathered.and_then(|()| self.agg_put(ra, &values, ty));
+        let result = self
+            .agg_gather(r, i, ty, w, after, &mut values)
+            .and_then(|()| self.agg_put(ra, &mut values, ty));
         self.place_buf = values;
         result
     }
 
-    /// The end of [`Isolate::agg_load`]: `rA :=` the value of type `ty` with the slots `values`.
-    fn agg_put(&mut self, ra: usize, values: &[Slot], ty: u32) -> Result<(), RefError> {
+    /// Appends to `values` the `w` slots of the flat place of type `ty` from slot `i` of the
+    /// block `r` (`w` zeros for `None`), without counting them: what `AggLoad` and `AggCopy`
+    /// read. Refused as [`Isolate::agg_load`] says.
+    fn agg_gather(
+        &mut self,
+        r: Option<heap::StrRef>,
+        i: usize,
+        ty: u32,
+        w: usize,
+        after: Option<usize>,
+        values: &mut Vec<Slot>,
+    ) -> Result<(), RefError> {
+        let Some(r) = r else {
+            values.resize(w, 0);
+            return Ok(());
+        };
+        // Nothing lent: no slot to refuse and no value containing a lent location
+        if !self.heap.lending()
+            && let Some(range) = self
+                .heap
+                .place_slots_fast(r, false)
+                .and_then(|s| s.get(i..i.checked_add(w)?))
+        {
+            values.extend_from_slice(range);
+            return Ok(());
+        }
+        match after {
+            // Through the reference to the flat place, only the loans after it refuse
+            Some(_) => {
+                for k in i..i + w {
+                    self.check_place_slot(r, k, after)?;
+                }
+                let slots = self.heap.any_slots(r)?.1;
+                for (k, v) in slots.iter().skip(i).take(w).enumerate() {
+                    if self.heap.slot_kind(ty, k) == bytecode::SLOT_REF {
+                        self.heap.check_share(*v)?;
+                    }
+                }
+            }
+            // Copying a lent slot or a value containing a lent location
+            None => self.heap.check_copy_slots(r, i, i + w)?,
+        }
+        let slots = self.heap.any_slots(r)?.1;
+        let range = slots.get(i..i + w).ok_or_else(|| {
+            RefError::Fatal(format!(
+                "flat place {i}..{} out of range in heap block {r}",
+                i + w
+            ))
+        })?;
+        values.extend_from_slice(range);
+        Ok(())
+    }
+
+    /// The end of [`Isolate::agg_load`]: `rA :=` the value of type `ty` with the slots `values`
+    /// (which may hold anything afterwards).
+    fn agg_put(&mut self, ra: usize, values: &mut [Slot], ty: u32) -> Result<(), RefError> {
         if values.iter().all(|v| *v == 0) {
             return Ok(self.put(ra, 0)?);
         }
@@ -1533,17 +1621,17 @@ impl Isolate {
         }
         let old = self.task.regs[ra];
         if self.heap.reusable_box(old, ty) {
-            for (k, v) in values.iter().enumerate() {
-                let slot = self.heap.any_slot_mut(old, k)?;
-                let before = std::mem::replace(slot, *v);
-                self.heap.release_kind(before, self.heap.slot_kind(ty, k))?;
+            // The block's old values come out in one go, then are let go in slot order
+            self.heap
+                .place_swap_fast(old, 0, values)
+                .ok_or_else(|| RefError::Fatal(format!("heap block {old} is not reusable")))?;
+            for (k, before) in values.iter().enumerate() {
+                self.heap
+                    .release_kind(*before, self.heap.slot_kind(ty, k))?;
             }
             return Ok(());
         }
-        let mut slots = Vec::new();
-        let made =
-            heap::try_extend(&mut slots, values).and_then(|()| self.heap.alloc_agg(ty, slots));
-        match made {
+        match self.heap.alloc_agg_copy(ty, values) {
             Ok(b) => Ok(self.put(ra, b)?),
             Err(OutOfMemory) => {
                 for (k, v) in values.iter().enumerate() {
@@ -1567,20 +1655,27 @@ impl Isolate {
         after: Option<usize>,
     ) -> Result<(), RefError> {
         let w = self.place_width(ty)?;
-        let n = self.heap.any_slots(r)?.1.len();
-        if i + w > n {
-            return Err(RefError::Fatal(format!(
-                "flat place {i}..{} out of range in heap block {r}",
-                i + w
-            )));
-        }
-        for k in i..i + w {
-            self.check_place_slot(r, k, after)?;
-        }
-        self.heap.check_share(v)?;
         let mut values = std::mem::take(&mut self.place_buf);
         values.clear();
         let result = (|| -> Result<(), RefError> {
+            if !self.heap.lending() {
+                if v == 0 {
+                    values.resize(w, 0);
+                } else if let Some(s) = self.heap.agg_slots_fast(v)
+                    && s.len() == w
+                {
+                    values.extend_from_slice(s);
+                }
+                if values.len() == w && self.agg_write_fast(r, i, ty, &mut values)? {
+                    return Ok(());
+                }
+                values.clear();
+            }
+            self.place_fits(r, i, w)?;
+            for k in i..i + w {
+                self.check_place_slot(r, k, after)?;
+            }
+            self.heap.check_share(v)?;
             if v == 0 {
                 values.resize(w, 0);
             } else {
@@ -1592,24 +1687,106 @@ impl Isolate {
                 }
                 values.extend_from_slice(self.heap.elems(v)?);
             }
-            for (k, x) in values.iter().enumerate() {
-                self.heap.add_ref_kind(*x, self.heap.slot_kind(ty, k))?;
-            }
-            // Writable checked before anything is let go
-            self.heap.any_slots_mut(r)?;
-            for (k, x) in values.iter().enumerate() {
-                let old = std::mem::replace(self.heap.any_slot_mut(r, i + k)?, *x);
-                self.heap.release_kind(old, self.heap.slot_kind(ty, k))?;
-            }
-            Ok(())
+            self.agg_write_checked(r, i, ty, &mut values)
         })();
         self.place_buf = values;
         result
     }
 
+    /// The flat place of type `ty` from slot `i` of the block `r` := the slots `values` (which
+    /// may hold anything afterwards): they are counted, then the old ones let go. Refused while
+    /// a loan after `after` holds one of the place's slots (`EAliasError`); the values were
+    /// checked when they were read ([`Isolate::agg_gather`]).
+    fn agg_write(
+        &mut self,
+        r: heap::StrRef,
+        i: usize,
+        ty: u32,
+        values: &mut [Slot],
+        after: Option<usize>,
+    ) -> Result<(), RefError> {
+        if !self.heap.lending() && self.agg_write_fast(r, i, ty, values)? {
+            return Ok(());
+        }
+        self.place_fits(r, i, values.len())?;
+        for k in i..i + values.len() {
+            self.check_place_slot(r, k, after)?;
+        }
+        self.agg_write_checked(r, i, ty, values)
+    }
+
+    /// Whether the flat place of `w` slots from slot `i` lies in the block `r` (`Fatal` if not).
+    fn place_fits(&self, r: heap::StrRef, i: usize, w: usize) -> Result<(), RefError> {
+        let n = self.heap.any_slots(r)?.1.len();
+        if i + w > n {
+            return Err(RefError::Fatal(format!(
+                "flat place {i}..{} out of range in heap block {r}",
+                i + w
+            )));
+        }
+        Ok(())
+    }
+
+    /// The end of [`Isolate::agg_write`] once its checks passed: `values` are counted, then
+    /// written slot by slot, each old value let go as it comes out.
+    fn agg_write_checked(
+        &mut self,
+        r: heap::StrRef,
+        i: usize,
+        ty: u32,
+        values: &mut [Slot],
+    ) -> Result<(), RefError> {
+        for (k, x) in values.iter().enumerate() {
+            self.heap.add_ref_kind(*x, self.heap.slot_kind(ty, k))?;
+        }
+        // Writable checked before anything is let go
+        self.heap.any_slots_mut(r)?;
+        for (k, x) in values.iter().enumerate() {
+            let old = std::mem::replace(self.heap.any_slot_mut(r, i + k)?, *x);
+            self.heap.release_kind(old, self.heap.slot_kind(ty, k))?;
+        }
+        Ok(())
+    }
+
+    /// [`Isolate::agg_write`] while nothing is lent (no slot to refuse), when the place's block
+    /// takes the fast path ([`Heap::place_slots_fast`]): `values` are counted, swapped in at
+    /// once, and the old ones let go in slot order. `false`, with nothing changed, otherwise.
+    fn agg_write_fast(
+        &mut self,
+        r: heap::StrRef,
+        i: usize,
+        ty: u32,
+        values: &mut [Slot],
+    ) -> Result<bool, RefError> {
+        let fits = self.heap.place_slots_fast(r, true).is_some_and(|s| {
+            i.checked_add(values.len())
+                .is_some_and(|end| end <= s.len())
+        });
+        if !fits {
+            return Ok(false);
+        }
+        for (k, x) in values.iter().enumerate() {
+            self.heap.add_ref_kind(*x, self.heap.slot_kind(ty, k))?;
+        }
+        // Counting changed counts only: the place is still writable and holds the slots
+        self.heap
+            .place_swap_fast(r, i, values)
+            .ok_or_else(|| RefError::Fatal(format!("flat place lost in heap block {r}")))?;
+        for (k, old) in values.iter().enumerate() {
+            self.heap.release_kind(*old, self.heap.slot_kind(ty, k))?;
+        }
+        Ok(true)
+    }
+
     /// `Unique A Bx`: makes the block `rA` (of type `Bx`) the only reference, copying it if shared.
     fn op_unique(&mut self, ra: usize, ty: u32) -> Result<(), RefError> {
         if self.heap.unique_fast(self.task.regs[ra]) {
+            return Ok(());
+        }
+        if self.task.regs[ra] == 0
+            && let Some(r) = self.heap.take_spare(ty)
+        {
+            self.task.regs[ra] = r?;
             return Ok(());
         }
         self.check_copy_shared(self.task.regs[ra])?;

@@ -2,7 +2,7 @@
 .global
 .func f0 System.SysUtils.<fini> params=0
 bb0:
-  .line 64
+  .line 76
   RetVoid
 .finally
 .func f1 BranchAssign.<main> params=0
@@ -26,7 +26,6 @@ bb0:
   .reg t1: string temp
   .reg t2: string temp
   .reg t3: string temp
-  .reg t4: string temp
 bb0:
   .line 13
   LoadZero     t0
@@ -45,19 +44,17 @@ bb3:
   .line 17
   Release      v2
   .line 18
-  AssignRef    t1, v2
-  AppendStr    v2, t1, v1
-  Release      t1
+  AppendStr    v2, v2, v1
   .line 19
   AssignRef    v2, v1
-  Release      t2
-  ConcatStr    v2, v2, t2
+  Release      t1
+  ConcatStr    v2, v2, t1
   .line 20
-  AssignRef    t3, v2
-  LoadConst    t4, "\n"
-  ConcatStr    t3, t3, t4
-  CallHost     -, h0(t3)
-  Release      t3
+  AssignRef    t2, v2
+  LoadConst    t3, "\n"
+  ConcatStr    t2, t2, t3
+  CallHost     -, h0(t2)
+  Release      t2
   .line 21
   RetVoid
-.finally v1, v2, t1, t2, t3, t4
+.finally v1, v2, t1, t2, t3

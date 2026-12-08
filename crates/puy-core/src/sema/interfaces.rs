@@ -196,8 +196,8 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     /// The GUID of an interface (`docs/spec/objects.md` 7.1): a string constant of the form
-    /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` (E0750 otherwise). All zeros is the same as no
-    /// GUID.
+    /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` (E0750 otherwise). Keep an explicit all-zero GUID
+    /// so that RTTI can distinguish it from a missing GUID (M5-255).
     fn interface_guid(&mut self, g: &ast::GuidSpec) -> Option<[u8; 16]> {
         let e = self.lower_expr(&g.expr()?);
         if e.ty.is_error() {
@@ -221,7 +221,6 @@ impl<'a, 's> Sema<'a, 's> {
             }
         };
         match parse_guid(&text) {
-            Some(g) if g == [0; 16] => None,
             Some(g) => Some(g),
             None => {
                 self.error(Code::E(750), format!("invalid GUID `{text}`"), e.span);

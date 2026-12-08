@@ -1,0 +1,16 @@
+v4: cb04fb71-1f01-4000-8b04-fb711f010000 version 4 variant 2
+v4 again: cb04fb71-1f01-4000-8b04-fb711f010000 version 4 variant 2
+v7 first: 01a23f72-0712-7b04-bb71-1f010000cb04 version 7 variant 2 time 2026-12-04T05:06:07.250Z
+  after the last: TRUE
+v7 same millisecond: 01a23f72-0712-7b04-bb71-1f01cb05c676 version 7 variant 2 time 2026-12-04T05:06:07.250Z
+  after the last: TRUE
+1000 in one millisecond: in order TRUE, time of the clock TRUE
+v7 1000th: 01a23f72-0712-7b04-bb71-221ad67bfbc6 version 7 variant 2 time 2026-12-04T05:06:07.250Z
+v7 after 5 ms: 01a23f72-0717-7b04-bb71-1f010000cb04 version 7 variant 2 time 2026-12-04T05:06:07.255Z
+  after the last: TRUE
+v7 after the clock went back: 01a23f72-0717-7b04-bb71-1f01cb05c676 version 7 variant 2 time 2026-12-04T05:06:07.255Z
+  after the last: TRUE
+v7 again: 01a23f72-0717-7b04-bb71-1f02960ac1e8 version 7 variant 2 time 2026-12-04T05:06:07.255Z
+  after the last: TRUE
+v7 at the next second: 01a23f72-0a00-7b04-bb71-1f010000cb04 version 7 variant 2 time 2026-12-04T05:06:08Z
+  after the last: TRUE

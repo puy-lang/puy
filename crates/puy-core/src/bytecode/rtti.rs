@@ -24,11 +24,19 @@ pub const TK_POINTER: u8 = 20;
 pub const TK_PROCEDURE: u8 = 21;
 
 /// The flags of a type entry: the member stage, an instantiation, a reference counted class, a
-/// GUID written.
+/// GUID written, an enumeration's attributes written (the range follows its values).
 pub const RTTI_MEMBERS: u8 = 1;
 pub const RTTI_INSTANCE: u8 = 2;
 pub const RTTI_REF_COUNTED: u8 = 4;
 pub const RTTI_GUID: u8 = 8;
+pub const RTTI_ATTRS: u8 = 16;
+/// The flags of a type entry for the typed conversion through RTTI (`docs/spec/rtti.md` 7.6):
+/// `TDateTime` or a distinct type made from it, a class without a public constructor `Create`
+/// without parameters (its nearest ancestor declaring `Create` declares none), the function
+/// telling whether a value is the default value written (after the type arguments).
+pub const RTTI_DATETIME: u8 = 32;
+pub const RTTI_NO_CTOR: u8 = 64;
+pub const RTTI_DEFAULT_FUNC: u8 = 128;
 
 /// The shape of an ordinal type entry: 0 to 7 the integer widths (`ShortInt` to `UInt64`,
 /// `docs/spec/bytecode.md` 2.2), then `Char` and the enumerations (`Boolean` included).
@@ -92,19 +100,24 @@ pub struct RttiTypeEntry {
     pub ext: RttiExt,
     /// An instantiation's definition (its fully qualified name) and type arguments.
     pub generic: Option<(u32, Vec<u32>)>,
+    /// The function telling whether a `TValue` of the type holds its default value
+    /// ([`RTTI_DEFAULT_FUNC`]; [`NONE_INDEX`] without one).
+    pub default_func: u32,
 }
 
 /// The part of a type entry that depends on its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RttiExt {
     /// `tkInteger`, `tkInt64`, `tkWChar`, `tkEnumeration`: the shape, the range, the original
-    /// type of a subrange or distinct type (0 if none), and an enumeration's values.
+    /// type of a subrange or distinct type (0 if none), an enumeration's values, and the
+    /// attributes written on an enumeration (written only with [`RTTI_ATTRS`]; empty otherwise).
     Ordinal {
         shape: u8,
         min: i64,
         max: i64,
         base: u32,
         values: Vec<(i64, u32)>,
+        attrs: Range,
     },
     /// `tkFloat`: the `TFloatType` ordinal.
     Float(u8),
@@ -305,6 +318,7 @@ impl RttiSection {
                     max,
                     base,
                     values,
+                    attrs,
                 } => {
                     w.u8(*shape);
                     w.u8(0);
@@ -318,6 +332,9 @@ impl RttiSection {
                             w.i64(*ord);
                             w.u32(*name);
                         }
+                    }
+                    if t.flags & RTTI_ATTRS != 0 {
+                        w.range(*attrs);
                     }
                 }
                 RttiExt::Float(f) => {
@@ -378,6 +395,9 @@ impl RttiSection {
                 for a in args {
                     w.u32(*a);
                 }
+            }
+            if t.flags & RTTI_DEFAULT_FUNC != 0 {
+                w.u32(t.default_func);
             }
         }
         w.u32(self.fields.len() as u32);
@@ -462,12 +482,18 @@ impl RttiSection {
                             values.push((r.i64()?, r.u32()?));
                         }
                     }
+                    let attrs = if flags & RTTI_ATTRS != 0 {
+                        r.range()?
+                    } else {
+                        (0, 0)
+                    };
                     RttiExt::Ordinal {
                         shape,
                         min,
                         max,
                         base,
                         values,
+                        attrs,
                     }
                 }
                 TK_FLOAT => {
@@ -527,6 +553,11 @@ impl RttiSection {
             } else {
                 None
             };
+            let default_func = if flags & RTTI_DEFAULT_FUNC != 0 {
+                r.u32()?
+            } else {
+                NONE_INDEX
+            };
             s.types.push(RttiTypeEntry {
                 kind,
                 flags,
@@ -535,6 +566,7 @@ impl RttiSection {
                 type_index,
                 ext,
                 generic,
+                default_func,
             });
         }
         let n = r.count("type information field")?;
@@ -675,7 +707,14 @@ impl Module {
                     max,
                     base,
                     values,
+                    attrs,
                 } => {
+                    // Only an enumeration has attributes, and only with the flag
+                    let attrs_ok = if t.flags & RTTI_ATTRS != 0 {
+                        *shape == SHAPE_ENUM && range(*attrs, s.attrs.len())
+                    } else {
+                        *attrs == (0, 0)
+                    };
                     let kind_ok = match *shape {
                         0..=5 => t.kind == TK_INTEGER,
                         6 | 7 => t.kind == TK_INT64,
@@ -684,6 +723,7 @@ impl Module {
                         _ => false,
                     };
                     kind_ok
+                        && attrs_ok
                         && (*shape == 7 || min <= max)
                         && ty(*base)
                         && values.iter().all(|(_, n)| name(*n))
@@ -748,6 +788,8 @@ impl Module {
                 RttiExt::Proc { params, ret } => ty(*ret) && range(*params, s.params.len()),
                 RttiExt::None => true,
             };
+            // The attributes' flag is an enumeration's (checked with its range above)
+            let ok = ok && (t.flags & RTTI_ATTRS == 0 || matches!(t.ext, RttiExt::Ordinal { .. }));
             if !ok {
                 return bad(format!("{what} is malformed"));
             }
@@ -758,6 +800,11 @@ impl Module {
                 && (!name(*def) || !args.iter().all(|a| some_ty(*a)))
             {
                 return bad(format!("{what} has a malformed instantiation"));
+            }
+            if (t.flags & RTTI_DEFAULT_FUNC != 0) != (t.default_func != NONE_INDEX)
+                || (t.default_func != NONE_INDEX && t.default_func as usize >= self.funcs.len())
+            {
+                return bad(format!("{what} has a bad default value function"));
             }
         }
         // The size of the virtual method table of the class whose methods and properties the
@@ -905,6 +952,15 @@ pub(super) fn disassemble(s: &RttiSection, out: &mut String) {
         if t.flags & RTTI_REF_COUNTED != 0 {
             line.push_str(" refcounted");
         }
+        if t.flags & RTTI_DATETIME != 0 {
+            line.push_str(" datetime");
+        }
+        if t.flags & RTTI_NO_CTOR != 0 {
+            line.push_str(" noctor");
+        }
+        if t.default_func != NONE_INDEX {
+            line.push_str(&format!(" default=f{}", t.default_func));
+        }
         match &t.ext {
             RttiExt::Ordinal {
                 shape,
@@ -912,6 +968,7 @@ pub(super) fn disassemble(s: &RttiSection, out: &mut String) {
                 max,
                 base,
                 values,
+                ..
             } => {
                 let (min, max) = if *shape == 7 {
                     ((*min as u64).to_string(), (*max as u64).to_string())
@@ -977,6 +1034,7 @@ pub(super) fn disassemble(s: &RttiSection, out: &mut String) {
                 ..
             } => (*fields, *props, *methods, *attrs),
             RttiExt::Intf { methods, attrs, .. } => ((0, 0), (0, 0), *methods, *attrs),
+            RttiExt::Ordinal { attrs, .. } => ((0, 0), (0, 0), (0, 0), *attrs),
             _ => continue,
         };
         attr_lines(attrs, "    ", out);
@@ -1168,6 +1226,7 @@ impl RttiSection {
                 ..
             } => (*fields, *props, *methods, *attrs, none),
             RttiExt::Intf { methods, attrs, .. } => (none, none, *methods, *attrs, none),
+            RttiExt::Ordinal { attrs, .. } => (none, none, none, *attrs, none),
             RttiExt::Proc { params, .. } => (none, none, none, none, *params),
             _ => (none, none, none, none, none),
         };
@@ -1346,6 +1405,45 @@ mod tests {
         assert_eq!(m.rtti.as_ref().map(|s| s.types.len()), Some(4));
     }
 
+    // The attributes written on an enumeration are written after its values, with the flag,
+    // and read back; an enumeration without attributes has neither (rtti.md 1.3,
+    // bytecode.md 3.2).
+    #[test]
+    fn enumeration_attributes_round_trip() {
+        let m = compile(
+            "program T;
+             uses System.Rtti;
+             type
+               TTagAttribute = class(TCustomAttribute)
+               end;
+               [TTag] [TTag]
+               TLevel = (Low, High);
+               TPlain = (A, B);
+             begin
+               var Ctx := TRttiContext.Create;
+               WriteLn(Length(Ctx.GetType(TypeInfo(TLevel)).GetAttributes),
+                 Length(Ctx.GetType(TypeInfo(TPlain)).GetAttributes));
+             end.",
+        );
+        assert_eq!(m.verify(), Ok(()));
+        let back = Module::decode(&m.encode(crate::VERSION), crate::VERSION).expect("valid");
+        assert_eq!(back.rtti, m.rtti);
+        let s = m.rtti.as_ref().expect("a type information section");
+        let attrs = |name: &str| {
+            let t = s
+                .types
+                .iter()
+                .find(|t| s.name(t.full_name) == name)
+                .expect("an entry");
+            match &t.ext {
+                RttiExt::Ordinal { attrs, .. } => (t.flags & RTTI_ATTRS != 0, attrs.1),
+                _ => panic!("{name} is not ordinal"),
+            }
+        };
+        assert_eq!(attrs("T.TLevel"), (true, 2));
+        assert_eq!(attrs("T.TPlain"), (false, 0));
+    }
+
     // An ordinary three-argument function passes the range and arity checks but is not a
     // bridge (bytecode.md 3.3).
     #[test]
@@ -1389,7 +1487,7 @@ mod tests {
     #[test]
     fn verify_rejects_malformed_sections() {
         type Break = fn(&mut Module);
-        let cases: [(&str, Break); 7] = [
+        let cases: [(&str, Break); 9] = [
             ("type 1 has a name out of range", |m| {
                 rtti(m).types[0].name = 1000;
             }),
@@ -1400,6 +1498,17 @@ mod tests {
             }),
             ("type 4 is malformed", |m| {
                 rtti(m).types[3].type_index = NONE_INDEX;
+            }),
+            ("type 2 is malformed", |m| {
+                // An enumeration's attributes outside the table
+                rtti(m).types[1].flags |= RTTI_ATTRS;
+                if let RttiExt::Ordinal { attrs, .. } = &mut rtti(m).types[1].ext {
+                    *attrs = (0, 1);
+                }
+            }),
+            ("type 1 is malformed", |m| {
+                // The attributes' flag on a class
+                rtti(m).types[0].flags |= RTTI_ATTRS;
             }),
             ("type 3 is a record or class without a type index", |m| {
                 // A record without fields has no slot to check its fields against

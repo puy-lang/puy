@@ -4,6 +4,12 @@ const
   SerialOther = 0;
   SerialUpper = 1;
   SerialDigit = 2;
+  // The fields of a type entry RttiTypeField reads (docs/spec/bytecode.md 2.24): the kind, and
+  // the type an ordinal type is made from (a set's element type for a set); and the most steps
+  // OrdinalRoot follows it
+  SerialFieldOrdKind = 0;
+  SerialFieldOrdBase = 8;
+  SerialOrdRootSteps = 16;
 
 function SerialCharClass(C: Char): Integer;
 begin
@@ -151,6 +157,53 @@ begin
   Result := True;
 end;
 
+// Whether Text is a number in the form of JSON: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+function SerialIsNumberText(const Text: string): Boolean;
+begin
+  var I := 1;
+  var N := Length(Text);
+  if (I <= N) and (Text[I] = '-') then
+    Inc(I);
+  var Start := I;
+  while (I <= N) and (Text[I] >= '0') and (Text[I] <= '9') do
+    Inc(I);
+  if I = Start then
+    Exit(False);
+  // JSON allows no leading zero before other digits of the integer part
+  if (I - Start > 1) and (Text[Start] = '0') then
+    Exit(False);
+  if (I <= N) and (Text[I] = '.') then
+  begin
+    Inc(I);
+    Start := I;
+    while (I <= N) and (Text[I] >= '0') and (Text[I] <= '9') do
+      Inc(I);
+    if I = Start then
+      Exit(False);
+  end;
+  if (I <= N) and ((Text[I] = 'e') or (Text[I] = 'E')) then
+  begin
+    Inc(I);
+    if (I <= N) and ((Text[I] = '+') or (Text[I] = '-')) then
+      Inc(I);
+    Start := I;
+    while (I <= N) and (Text[I] >= '0') and (Text[I] <= '9') do
+      Inc(I);
+    if I = Start then
+      Exit(False);
+  end;
+  Result := I > N;
+end;
+
+class function TSerialRules.TryDecimalToCurrency(const S: string; AllowLeadingZeros: Boolean;
+  out V: Currency): Boolean;
+begin
+  if AllowLeadingZeros then
+    Result := TryStrToCurr(S, V, [TCurrConvertOption.ccLeadingZeros])
+  else
+    Result := TryStrToCurr(S, V);
+end;
+
 // N in decimal with zeros before it up to Width digits (N >= 0).
 function SerialPad(N: Int64; Width: Integer): string;
 begin
@@ -164,23 +217,17 @@ begin
   Result := FloatToStr(V) + ' is out of range for `TDateTime`';
 end;
 
-// The text of TSerialRules.DateTimeToString; False outside the years 1 to 9999.
+// The text of TSerialRules.DateTimeToString (TDateTime's ToString of System.SysUtils); False
+// outside the years 1 to 9999.
 function SerialTryDateTimeText(V: TDateTime; out S: string): Boolean;
-var
-  Year, Month, Day, Hour, Minute, Second, Millisecond: Word;
 begin
   S := '';
   try
-    DecodeDate(V, Year, Month, Day);
-    DecodeTime(V, Hour, Minute, Second, Millisecond);
+    S := V.ToString;
   except
     on ERangeError do
       Exit(False);
   end;
-  S := SerialPad(Year, 4) + '-' + SerialPad(Month, 2) + '-' + SerialPad(Day, 2) + 'T' +
-    SerialPad(Hour, 2) + ':' + SerialPad(Minute, 2) + ':' + SerialPad(Second, 2);
-  if Millisecond <> 0 then
-    S := S + '.' + SerialPad(Millisecond, 3);
   Result := True;
 end;
 
@@ -411,7 +458,36 @@ begin
   Result := True;
 end;
 
+class function TSerialRules.GuidToString(const V: TGUID): string;
+begin
+  // ToString writes {…} in uppercase
+  Result := LowerCase(Copy(V.ToString, 2, 36));
+end;
+
+class function TSerialRules.TryStringToGuid(const S: string; out V: TGUID): Boolean;
+begin
+  if (S <> '') and (S[1] = '{') then
+    Result := TGUID.TryParse(S, V)
+  else
+    Result := TGUID.TryParse('{' + S + '}', V);
+end;
+
 class function TSerialRules.IsDefault<T>(const V: T): Boolean;
 begin
   Result := KeyEquals<T>(V, Default(T));
+end;
+
+class function TSerialRules.OrdinalRoot(P: PTypeInfo): PTypeInfo;
+begin
+  Result := P;
+  // The base of a set type is its element type, not a type it is made from
+  if RttiTypeField(P, SerialFieldOrdKind, 0) = Ord(TTypeKind.tkSet) then
+    Exit;
+  for var I := 1 to SerialOrdRootSteps do
+  begin
+    var Base := RttiTypeField(Result, SerialFieldOrdBase, 0);
+    if Base = 0 then
+      Break;
+    Result := TypeInfoOfNumber(Integer(Base));
+  end;
 end;

@@ -1,0 +1,7 @@
+insert while locked: ETimeoutError
+  within 10 s: TRUE
+rows: 2
+commit while read: ETimeoutError
+  within 10 s: TRUE
+EDbError: the transaction has already been rolled back
+rows: 2

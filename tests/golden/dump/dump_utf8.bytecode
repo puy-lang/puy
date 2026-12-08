@@ -22,78 +22,82 @@
   0004  LoadGlobalRef r3, g2
   0005  StrToU8      r2, r3
   0006  StoreGlobalRef r2, g1
-  0007  Release      r3
+  0007  Release      r2
+  0008  Release      r3
   .line 15
-  0008  LoadGlobalRef r4, g0
-  0009  LoadGlobalRef r5, g1
-  000a  ConcatU8     r4, r4, r5
-  000b  StoreGlobalRef r4, g1
-  000c  Release      r5
+  0009  LoadGlobalRef r4, g0
+  000a  LoadGlobalRef r5, g1
+  000b  ConcatU8     r4, r4, r5
+  000c  StoreGlobalRef r4, g1
+  000d  Release      r4
+  000e  Release      r5
   .line 16
-  000d  LoadGlobalRef r7, g0
-  000e  U8ToStr      r6, r7
-  000f  LoadGlobalRef r8, g2
-  0010  ConcatStr    r6, r6, r8
-  0011  StoreGlobalRef r6, g2
-  0012  Release      r8
-  0013  Release      r7
+  000f  LoadGlobalRef r7, g0
+  0010  U8ToStr      r6, r7
+  0011  LoadGlobalRef r8, g2
+  0012  ConcatStr    r6, r6, r8
+  0013  StoreGlobalRef r6, g2
+  0014  Release      r6
+  0015  Release      r8
+  0016  Release      r7
   .line 17
-  0014  LoadGlobal   r23, g1
-  0015  U8Len        r22, r23
-  0016  LoadGlobal   r24, g1
-  0017  LoadInt      r25, 1
-  0018  U8Index      r23, r24, r25
-  0019  AddInt       r22, r22, r23
-  001a  NarrowOvf    r22, r22, 4
-  001b  LoadGlobalRef r9, g0
-  001c  Move         r25, r9
-  001d  LoadGlobalRef r10, g1
-  001e  Move         r26, r10
-  001f  U8Pos        r24, r25
-  0020  Release      r10
-  0021  Release      r9
-  0022  AddInt       r22, r22, r24
-  0023  NarrowOvf    r22, r22, 4
-  0024  StoreGlobal  r22, g3
+  0017  LoadGlobal   r23, g1
+  0018  U8Len        r22, r23
+  0019  LoadGlobal   r24, g1
+  001a  LoadInt      r25, 1
+  001b  U8Index      r23, r24, r25
+  001c  AddInt       r22, r22, r23
+  001d  NarrowOvf    r22, r22, 4
+  001e  LoadGlobalRef r9, g0
+  001f  Move         r25, r9
+  0020  LoadGlobalRef r10, g1
+  0021  Move         r26, r10
+  0022  U8Pos        r24, r25
+  0023  Release      r10
+  0024  Release      r9
+  0025  AddInt       r22, r22, r24
+  0026  NarrowOvf    r22, r22, 4
+  0027  StoreGlobal  r22, g3
   .line 18
-  0025  LoadGlobalRef r11, g0
-  0026  LoadGlobalRef r12, g1
-  0027  CmpU8        r22, r11, r12
-  0028  JmpIfGeIntI  r22, 0, -> 0033
-  0029  Release      r12
-  002a  Release      r11
+  0028  LoadGlobalRef r11, g0
+  0029  LoadGlobalRef r12, g1
+  002a  CmpU8        r22, r11, r12
+  002b  JmpIfGeIntI  r22, 0, -> 0037
+  002c  Release      r12
+  002d  Release      r11
   .line 19
-  002b  LoadGlobalRef r14, g1
-  002c  Move         r22, r14
-  002d  LoadInt      r23, 1
-  002e  LoadInt      r24, 2
-  002f  U8Copy       r13, r22
-  0030  Release      r14
-  0031  StoreGlobalRef r13, g1
+  002e  LoadGlobalRef r14, g1
+  002f  Move         r22, r14
+  0030  LoadInt      r23, 1
+  0031  LoadInt      r24, 2
+  0032  U8Copy       r13, r22
+  0033  Release      r14
+  0034  StoreGlobalRef r13, g1
+  0035  Release      r13
   .line 18
-  0032  Jmp          -> 0035
-  0033  Release      r12
-  0034  Release      r11
+  0036  Jmp          -> 0039
+  0037  Release      r12
+  0038  Release      r11
   .line 20
-  0035  LoadGlobal   r22, g3
-  0036  LoadGlobal   r23, g1
-  0037  U8SetLen     r23, r22
-  0038  StoreGlobal  r23, g1
+  0039  LoadGlobal   r22, g3
+  003a  LoadGlobal   r23, g1
+  003b  U8SetLen     r23, r22
+  003c  StoreGlobal  r23, g1
   .line 21
-  0039  LoadGlobalRef r16, g1
-  003a  U8ToStr      r15, r16
-  003b  LoadGlobalRef r18, g2
-  003c  LoadGlobalRef r20, g0
-  003d  U8ToStr      r19, r20
-  003e  EqStr        r22, r18, r19
-  003f  BoolToStr    r17, r22
-  0040  ConcatStr    r15, r15, r17
-  0041  LoadConst    r21, k2
-  0042  ConcatStr    r15, r15, r21
-  0043  CallHost     r15, h0
-  0044  Release      r20
-  0045  Release      r18
-  0046  Release      r16
+  003d  LoadGlobalRef r16, g1
+  003e  U8ToStr      r15, r16
+  003f  LoadGlobalRef r18, g2
+  0040  LoadGlobalRef r20, g0
+  0041  U8ToStr      r19, r20
+  0042  EqStr        r22, r18, r19
+  0043  BoolToStr    r17, r22
+  0044  ConcatStr    r15, r15, r17
+  0045  LoadConst    r21, k2
+  0046  ConcatStr    r15, r15, r21
+  0047  CallHost     r15, h0
+  0048  Release      r20
+  0049  Release      r18
+  004a  Release      r16
   .line 22
-  0047  RetVoid
+  004b  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21

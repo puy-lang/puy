@@ -1,0 +1,81 @@
+integers: same {"B":200,"S":-5,"W":65535,"C":4000000000,"I":-7,"I64":-9000000000,"U64":18000000000000000000,"Digit":7}
+BeginObject TInts
+WriteName B
+WriteInt64 200
+WriteName S
+WriteInt64 -5
+WriteName W
+WriteInt64 65535
+WriteName C
+WriteInt64 4000000000
+WriteName I
+WriteInt64 -7
+WriteName I64
+WriteInt64 -9000000000
+WriteName U64
+WriteUInt64 18000000000000000000
+WriteName Digit
+WriteInt64 7
+EndObject
+integers read: same {"B":200,"S":-5,"W":65535,"C":4000000000,"I":-7,"I64":-9000000000,"U64":18000000000000000000,"Digit":7}
+integers read: same /B: 300 is out of range for `Byte` (and 4 more errors)
+  /B: 300 is out of range for `Byte`
+  /S: expected an integer but found 1.5
+  /U64: -1 is out of range for `UInt64`
+  /Digit: 12 is out of range for `TDigit`
+  /I: expected an integer but found a string
+reals: same {"Sg":1.5,"D":0.1,"Cy":12.3456,"T":-40.25}
+reals read: same {"Sg":1.5,"D":0.1,"Cy":12.3456,"T":-40.25}
+reals read: same /Sg: 1e40 is out of range for `Single` (and 2 more errors)
+  /Sg: 1e40 is out of range for `Single`
+  /Cy: 0.12345 cannot be represented as `Currency`
+  /T: expected a number but found a string
+texts: same {"Ok":true,"Ch":"z","Str":"hé\"llo","U8":"ü","Code":"A-1"}
+texts read: same {"Ok":true,"Ch":"z","Str":"hé\"llo","U8":"ü","Code":"A-1"}
+texts read: same /Ok: expected a boolean but found a number (and 2 more errors)
+  /Ok: expected a boolean but found a number
+  /Ch: expected a single character but found 2 characters
+  /Code: expected a string but found a number
+enumerations and sets: same {"Color":"light_green","Level":2,"Color2":2,"Colors":["dark_red","blue"],"Digits":[1,3],"Letters":[97,122]}
+BeginObject TEnums
+WriteName Color
+WriteEnum light_green 1
+WriteName Level
+WriteInt64 2
+WriteName Color2
+WriteInt64 2
+WriteName Colors
+BeginArray 2
+WriteEnum dark_red 0
+WriteEnum blue 2
+EndArray
+WriteName Digits
+BeginArray 2
+WriteInt64 1
+WriteInt64 3
+EndArray
+WriteName Letters
+BeginArray 2
+WriteInt64 97
+WriteInt64 122
+EndArray
+EndObject
+enumerations and sets read: same {"Color":"light_green","Level":2,"Color2":2,"Colors":["dark_red","blue"],"Digits":[1,3],"Letters":[97,122]}
+enumerations and sets read: same /Color: 'Purple' is not a value of `TColor` (and 3 more errors)
+  /Color: 'Purple' is not a value of `TColor`
+  /Level: 7 is out of range for `TLevel`
+  /Colors/1: 'pink' is not a value of `TColor`
+  /Digits/1: 10 is out of range for `TDigit`
+dates and bytes: same {"When":"2026-11-01T12:04:05.123","Day":"2026-01-02T00:00:00","Stamp":"2025-05-06T00:00:00","At":"2023-11-14T22:13:20Z","Span":"PT1H30M","Data":"AQL/"}
+dates and bytes read: same {"When":"2026-11-01T12:04:05.123","Day":"2026-01-02T00:00:00","Stamp":"2025-05-06T00:00:00","At":"2023-11-14T22:13:20Z","Span":"PT1H30M","Data":"AQL/"}
+dates and bytes read: same /When: 'x' is not a valid date and time (and 4 more errors)
+  /When: 'x' is not a valid date and time
+  /Day: '2026-02-30' is not a valid date and time
+  /At: '2026' is not a valid RFC 3339 date and time
+  /Span: 'P1Y' is not a valid ISO 8601 duration
+  /Data: invalid Base64: base64: invalid character at position 1
+nullables: same {"Some":42,"None":null,"Level":null}
+nullables: same {"Some":42,"None":null,"Level":1}
+nullables read: same {"Some":42,"None":null,"Level":1}
+nullables read: same /Level: 9 is out of range for `TLevel`
+  /Level: 9 is out of range for `TLevel`

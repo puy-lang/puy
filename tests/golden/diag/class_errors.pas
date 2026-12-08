@@ -48,7 +48,6 @@ var
   S: string;
   K: TClass;
   F: TFunc;
-  G: TGUID;
 
 begin
   B := TBase.Create;

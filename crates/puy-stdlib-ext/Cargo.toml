@@ -15,13 +15,23 @@ sqlite = ["dep:rusqlite"]
 
 [dependencies]
 puy-ext.workspace = true
+puy-markdown.workspace = true
+puy-toml.workspace = true
 regex.workspace = true
+# Cryptography for System.Hash and Puy.Crypto, on every target (docs/design/crypto.md 3.2)
+ring.workspace = true
+md-5.workspace = true
+argon2.workspace = true
+subtle.workspace = true
 rustls = { workspace = true, optional = true }
 puy-tls-roots = { workspace = true, optional = true, features = ["pem"] }
 rusqlite = { workspace = true, optional = true }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom02.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
-[target.'cfg(not(any(target_family = "wasm", all(windows, target_arch = "aarch64"))))'.dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true

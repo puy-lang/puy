@@ -8,7 +8,7 @@ end;
 { THttpServerRequest }
 
 constructor THttpServerRequest.Create(const Head: THttpRequestHead; const Path, Query: string;
-  const Body: TStream; const Remote, Local: TIPEndPoint; IsTls: Boolean);
+  const Body: TStream; const Remote, Local: TIPEndPoint; IsTls: Boolean; const Id: string);
 begin
   inherited Create;
   FHead := Head;
@@ -18,6 +18,7 @@ begin
   FRemote := Remote;
   FLocal := Local;
   FIsTls := IsTls;
+  FId := Id;
 end;
 
 function THttpServerRequest.GetMethod: string;

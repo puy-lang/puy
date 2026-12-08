@@ -12,51 +12,52 @@
   .line 38
   0000  New          r0, ty64
   0001  StoreGlobalRef r0, g0
+  0002  Release      r0
   .line 39
-  0002  LoadGlobalRef r1, g0
-  0003  Move         r10, r1
-  0004  LoadInt      r11, 1
-  0005  LoadGlobalRef r2, g0
-  0006  Move         r13, r2
-  0007  LoadInt      r14, 2
-  0008  ClassType    r16, r13
+  0003  LoadGlobalRef r1, g0
+  0004  Move         r10, r1
+  0005  LoadInt      r11, 1
+  0006  LoadGlobalRef r2, g0
+  0007  Move         r13, r2
+  0008  LoadInt      r14, 2
+  0009  ClassType    r16, r13
   .inline f1 DumpDefaultProperties.TSeq.Get line=39
   .line 21
-  0009  Move         r12, r14
+  000a  Move         r12, r14
   .endinline
   .line 39
-  000a  ClassType    r13, r10
+  000b  ClassType    r13, r10
   .line 40
-  000b  LoadGlobalRef r4, g0
-  000c  Move         r11, r4
-  000d  LoadInt      r13, 3
-  000e  Release      r5
-  000f  Unique       r5, ty26
-  0010  LoadInt      r14, 1
-  0011  FieldSet     r5, 0, r13
-  0012  FieldSet     r5, 2, r14
-  0013  Move         r12, r5
-  0014  CallMethod   r11, f3
-  0015  Move         r10, r11
-  0016  IntToStr     r3, r10
-  0017  LoadGlobalRef r7, g0
-  0018  Move         r12, r7
-  0019  LoadInt      r14, 4
-  001a  Release      r8
-  001b  Unique       r8, ty26
-  001c  LoadInt      r15, 1
-  001d  FieldSet     r8, 1, r14
-  001e  FieldSet     r8, 3, r15
-  001f  Move         r13, r8
-  0020  CallMethod   r12, f3
-  0021  Move         r11, r12
-  0022  IntToStr     r6, r11
-  0023  ConcatStr    r3, r3, r6
-  0024  LoadConst    r9, k0
-  0025  ConcatStr    r3, r3, r9
-  0026  CallHost     r3, h0
+  000c  LoadGlobalRef r4, g0
+  000d  Move         r11, r4
+  000e  LoadInt      r13, 3
+  000f  Release      r5
+  0010  Unique       r5, ty26
+  0011  LoadInt      r14, 1
+  0012  FieldSet     r5, 0, r13
+  0013  FieldSet     r5, 2, r14
+  0014  Move         r12, r5
+  0015  CallMethod   r11, f3
+  0016  Move         r10, r11
+  0017  IntToStr     r3, r10
+  0018  LoadGlobalRef r7, g0
+  0019  Move         r12, r7
+  001a  LoadInt      r14, 4
+  001b  Release      r8
+  001c  Unique       r8, ty26
+  001d  LoadInt      r15, 1
+  001e  FieldSet     r8, 1, r14
+  001f  FieldSet     r8, 3, r15
+  0020  Move         r13, r8
+  0021  CallMethod   r12, f3
+  0022  Move         r11, r12
+  0023  IntToStr     r6, r11
+  0024  ConcatStr    r3, r3, r6
+  0025  LoadConst    r9, k0
+  0026  ConcatStr    r3, r3, r9
+  0027  CallHost     r3, h0
   .line 41
-  0027  RetVoid
+  0028  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9
 .func 1 DumpDefaultProperties.TSeq.Get params=2 regs=3
   .local r0 Self

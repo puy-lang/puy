@@ -1,0 +1,12 @@
+Exec: ETimeoutError
+next: 42
+Query: ETimeoutError
+next: 42
+first row: 1
+Next: ETimeoutError
+next: 42
+canceled: ECanceledError
+next: 42
+Exec beside rows: ETimeoutError
+sum of the rows: 500500
+next: 42

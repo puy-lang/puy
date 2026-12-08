@@ -110,22 +110,26 @@ impl ChildState {
 struct Wait {
     child: Arc<ChildState>,
     waiter: Arc<Mutex<Option<Waker>>>,
+    /// A wait for work outside the isolate until the child has ended.
+    pending: Option<crate::pool::Pending>,
 }
 
 impl Future for Wait {
     type Output = Outcome;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut state = self.child.lock();
+        let this = self.get_mut();
+        let mut state = this.child.lock();
         if let Some(outcome) = &state.outcome {
+            this.pending = None;
             return Poll::Ready(outcome.clone());
         }
-        let mut waker = self
+        let mut waker = this
             .waiter
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if waker.is_none() {
-            state.waiters.push(Arc::clone(&self.waiter));
+            state.waiters.push(Arc::clone(&this.waiter));
         }
         *waker = Some(cx.waker().clone());
         Poll::Pending
@@ -168,6 +172,7 @@ impl Child for NativeChild {
         Box::pin(Wait {
             child: Arc::clone(&self.child),
             waiter: Arc::default(),
+            pending: Some(crate::pool::Pending::new(crate::pool::Ends::Maybe)),
         })
     }
 
@@ -176,6 +181,8 @@ impl Child for NativeChild {
     }
 
     fn kill(&mut self, how: KillHow, group: bool) -> Result<(), HostError> {
+        // The child may now end soon: its wait is a fresh one again
+        crate::pool::stir();
         self.child.kill(how, group)
     }
 }
@@ -227,7 +234,7 @@ pub fn become_subreaper() -> Result<(), HostError> {
 
 pub(crate) fn spawn(reactor: Rc<Reactor>, spec: SpawnSpec) -> HostFuture<Box<dyn Child>> {
     Box::pin(async move {
-        let (finish, done) = crate::pool::completion();
+        let (finish, done) = crate::pool::completion(crate::pool::Ends::Surely);
         watcher()?.submit(Box::new(move |children, watcher| {
             let started = invocation(&spec)
                 .and_then(|(program, dir)| {

@@ -1,0 +1,18 @@
+field: n2 2 20
+elem: n2! 5 20
+copied: n3 3 30
+3 7 7
+same: n3 3 30
+back: n2 2 20
+p0: n3 3 99
+p1: n3 3 30
+box: n3 3 30
+box changed
+default:  0 0
+[] 0
+pick 2
+pick 0
+picked: n2 2 20
+target: ERangeError
+source: ERangeError
+kept: n2 2 20

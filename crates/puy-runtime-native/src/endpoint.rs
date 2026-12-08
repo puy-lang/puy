@@ -63,11 +63,19 @@ impl<S: Source> Endpoint<S> {
         }
     }
 
+    /// Whether dropping the endpoint closes the OS handle now: it was neither taken nor is it
+    /// pinned (a pinned handle stays open until the last pin goes).
+    pub(crate) fn closes_on_drop(&self) -> bool {
+        self.shared.registration.borrow().is_some() && self.shared.pins.get() == 0
+    }
+
     /// Runs `f` on the registered object, or fails if the endpoint is closed.
     pub(crate) fn with_source<T>(
         &self,
         f: impl FnOnce(&S) -> io::Result<T>,
     ) -> Result<T, HostError> {
+        // An operation on the source (shutting a direction down, for one) is I/O too
+        crate::pool::stir();
         let registration = self.shared.registration.borrow();
         let registration = registration
             .as_ref()
@@ -91,6 +99,9 @@ impl<S: Source> Endpoint<S> {
             interest,
             ticket: Rc::default(),
         };
+        // Starting and ending an operation is I/O of the isolate, which may end a wait of
+        // another of its tasks soon (`Waiter::last_io_while_waiting`)
+        crate::pool::stir();
         Box::pin(poll_fn(move |cx| {
             let result = {
                 let mut registration = operation.shared.registration.borrow_mut();
@@ -101,6 +112,7 @@ impl<S: Source> Endpoint<S> {
                 poll(registration, cx)
             };
             if result.is_ready() {
+                crate::pool::stir();
                 operation.leave();
             }
             result

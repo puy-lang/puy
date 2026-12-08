@@ -36,9 +36,9 @@ const BOOLEAN_NAME: &str = "System.Boolean";
 /// A value of a `TValue` as its three slots (`docs/spec/rtti.md` 3.1).
 #[derive(Clone, Copy)]
 pub(super) struct Value {
-    ty: i64,
-    bits: i64,
-    r: i64,
+    pub(super) ty: i64,
+    pub(super) bits: i64,
+    pub(super) r: i64,
 }
 
 impl Value {
@@ -49,6 +49,11 @@ impl Value {
             bits: regs[rb + 1],
             r: regs[rb + 2],
         }
+    }
+
+    /// The three slots of a `TValue` laid out flat (an element of an array of `TValue`).
+    pub(super) fn from_slots(slots: &[Slot]) -> Value {
+        Value::at(slots, 0)
     }
 }
 
@@ -139,7 +144,7 @@ impl Isolate {
     }
 
     /// Whether the entry `n` is `Boolean` or a type made from it (a subrange, a distinct type).
-    fn is_boolean_entry(&self, mut n: i64) -> bool {
+    pub(super) fn is_boolean_entry(&self, mut n: i64) -> bool {
         for _ in 0..8 {
             if self.rtti_full_name(n) == BOOLEAN_NAME {
                 return true;
@@ -288,7 +293,7 @@ impl Isolate {
     }
 
     /// Writes a new string of `text` into `rA`.
-    fn put_text(&mut self, ra: usize, text: &str) -> Result<(), RefError> {
+    pub(super) fn put_text(&mut self, ra: usize, text: &str) -> Result<(), RefError> {
         let s = PStr::from_text(text).map_err(|_| RefError::Rt(oom()))?;
         let x = self.alloc_string(s).map_err(RefError::Rt)?;
         Ok(self.put(ra, x)?)
@@ -315,7 +320,7 @@ impl Isolate {
     }
 
     /// The text of the value `bits` of the ordinal entry `n` (`ToString`, the elements of a set).
-    fn ordinal_text(&self, n: i64, bits: i64) -> String {
+    pub(super) fn ordinal_text(&self, n: i64, bits: i64) -> String {
         match self.rtti_entry(n).map(|e| (&e.ext, e.kind)) {
             Some((RttiExt::Ordinal { shape, .. }, _)) if *shape == SHAPE_CHAR => {
                 String::from_utf16_lossy(&[bits as u16])
@@ -436,7 +441,11 @@ impl Isolate {
 
     /// The type entry, length, element width and element type of the array a `TValue` of the
     /// type `ty` holds in `r` (`EInvalidCast` when it is not an array).
-    fn value_array_shape(&self, ty: i64, r: Slot) -> Result<(usize, usize, i64), RefError> {
+    pub(super) fn value_array_shape(
+        &self,
+        ty: i64,
+        r: Slot,
+    ) -> Result<(usize, usize, i64), RefError> {
         let Some(e) = self.rtti_entry(ty) else {
             return Err(self.value_cast_error(ty, "array"));
         };

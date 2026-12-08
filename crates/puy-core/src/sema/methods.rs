@@ -115,7 +115,9 @@ pub(super) fn methods_named(
 /// first. Built-in methods (`ToString` of `TObject`) have no routine and are left out.
 ///
 /// A class's methods hide those of its ancestors with the same name unless they are all
-/// `overload`, and a method hides an ancestor's with the same parameters (as Delphi does).
+/// `overload`. Methods with the same parameters hide ancestors in the same group, preserving
+/// candidates with other numbers of type parameters for the choice in
+/// `docs/spec/generics.md` 5.4.
 pub(super) fn method_set(
     types: &super::types::TypeTable,
     routines: &[RoutineInfo],
@@ -123,6 +125,11 @@ pub(super) fn method_set(
     name: &str,
     visible: impl Fn(Visibility, TypeId) -> bool,
 ) -> Vec<RoutineId> {
+    let arity = |method: &ClassMethod| {
+        method
+            .routine
+            .map_or(0, |id| routines[id.0 as usize].type_params.len())
+    };
     let mut out: Vec<(TypeId, ClassMethod)> = Vec::new();
     for (c, m) in methods_named(types, class, name) {
         if !visible(m.vis, c) {
@@ -138,7 +145,7 @@ pub(super) fn method_set(
         }
         if out
             .iter()
-            .any(|(_, n)| same_signature(&n.params, &m.params))
+            .any(|(_, n)| same_signature(&n.params, &m.params) && arity(n) == arity(&m))
         {
             continue;
         }
@@ -469,19 +476,22 @@ impl<'a, 's> Sema<'a, 's> {
                 self.push(d);
                 continue;
             }
-            let earlier = methods
-                .iter()
-                .filter(|m| {
-                    !is_operator
-                        && m.kind != MethodKind::Operator
-                        && m.name.eq_ignore_ascii_case(&name)
-                })
-                .find(|m| {
-                    !(dirs.overload
-                        && self.routines[m.routine.expect("a declared method").0 as usize].overload
-                        && !same_signature(&m.params, &sig))
-                })
-                .map(|m| m.span);
+            // Overloads are told apart by their numbers of type parameters and then by their
+            // parameters, those of two generic methods read with the same type parameters
+            // (`docs/spec/generics.md` 2.3)
+            let mut earlier = None;
+            for m in methods.iter().filter(|m| {
+                !is_operator && m.kind != MethodKind::Operator && m.name.eq_ignore_ascii_case(&name)
+            }) {
+                let r = m.routine.expect("a declared method");
+                let same = self.same_overload_as(&header, tparams.as_ref(), &params, r, |a, b| {
+                    same_signature(&signature(a), &signature(b))
+                });
+                if !(dirs.overload && self.routines[r.0 as usize].overload && !same) {
+                    earlier = Some(m.span);
+                    break;
+                }
+            }
             if let Some(prev) = field.or(earlier) {
                 let d = Diagnostic::error(
                     Code::E(701),
@@ -1544,10 +1554,17 @@ impl<'a, 's> Sema<'a, 's> {
         // without parameters, since nothing is left out
         let omitted = header.param_list().is_none() && header.return_type().is_none();
         let sig = signature(params);
+        // A generic method and one that is not are told apart by their numbers of type
+        // parameters (`docs/spec/generics.md` 2.3)
+        let arity = super::generics::own_type_param_count(&qname);
         let routines = &self.routines;
         let matches = |m: &ClassMethod| {
             let overloaded = m.routine.is_some_and(|r| routines[r.0 as usize].overload);
+            let same_arity = m
+                .routine
+                .is_some_and(|r| routines[r.0 as usize].type_params.len() == arity);
             m.kind == heading_kind
+                && (!overloaded || same_arity)
                 && (m.self_kind != SelfKind::Instance) == is_class
                 && if omitted {
                     if overloaded {

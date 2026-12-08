@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpClientRedirects;
 
 // How THTTPClient follows 301, 302, 303, 307 and 308: the method and body each keeps or

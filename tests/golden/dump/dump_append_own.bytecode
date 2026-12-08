@@ -1,0 +1,88 @@
+; puyc format 0
+.const
+  0: str "x"
+  1: str "f"
+  2: str "a"
+  3: str "u"
+  4: str "\n"
+.type
+  64: class DumpAppendOwn.TBox slots=1 refs=0 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+.global
+  0: ref G
+  1: int B
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpAppendOwn file="dump_append_own.pas" init=- fini=- entry=0
+.func 0 DumpAppendOwn.<main> params=0 regs=3
+  .line 40
+  0000  LoadZero     r1
+  0001  New          r1, ty64
+  0002  StoreGlobal  r1, g1
+  .line 41
+  0003  LoadConst    r0, k0
+  0004  Move         r2, r0
+  0005  Call         r1, f2
+  .line 42
+  0006  LoadGlobal   r1, g1
+  0007  Free         r1
+  .line 43
+  0008  RetVoid
+.finally r0
+.func 1 DumpAppendOwn.F params=0 regs=1
+  .local r0 Result
+  .line 18
+  0000  LoadConst    r0, k1
+  .line 19
+  0001  Ret          r0
+.finally r0
+.func 2 DumpAppendOwn.P params=2 regs=16
+  .local r0 Box
+  .local r1 X
+  .local r2 S
+  .local r3 U
+  .line 26
+  0000  Release      r2
+  .line 27
+  0001  AppendStr    r2, r2, r1
+  .line 28
+  0002  AssignRef    r4, r1
+  0003  LoadConst    r5, k2
+  0004  ConcatStr    r4, r4, r5
+  0005  AppendStr    r2, r2, r4
+  .line 29
+  0006  AssignRef    r6, r2
+  0007  Call         r15, f1
+  0008  MoveRef      r7, r15
+  0009  AppendStr    r2, r6, r7
+  000a  Release      r6
+  .line 30
+  000b  LoadGlobal   r15, g0
+  000c  AppendStr    r15, r15, r1
+  000d  StoreGlobal  r15, g0
+  .line 31
+  000e  ObjGet       r15, r0, 0
+  000f  AppendStr    r15, r15, r1
+  0010  ObjSet       r0, 0, r15
+  .line 32
+  0011  Release      r3
+  .line 33
+  0012  LoadConst    r8, k3
+  0013  StrToU8      r9, r8
+  0014  AppendU8     r3, r3, r9
+  .line 34
+  0015  AssignRef    r10, r2
+  0016  LoadGlobalRef r11, g0
+  0017  ConcatStr    r10, r10, r11
+  0018  ObjGetRef    r12, r0, 0
+  0019  ConcatStr    r10, r10, r12
+  001a  U8ToStr      r13, r3
+  001b  ConcatStr    r10, r10, r13
+  001c  LoadConst    r14, k4
+  001d  ConcatStr    r10, r10, r14
+  001e  CallHost     r10, h0
+  001f  Release      r12
+  0020  Release      r11
+  0021  Release      r10
+  .line 35
+  0022  RetVoid
+.finally r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14

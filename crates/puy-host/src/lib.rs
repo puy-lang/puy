@@ -20,6 +20,8 @@ mod fs;
 mod handle;
 mod io;
 mod os;
+mod runtime_info;
+mod settings;
 
 pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenOptions, SeekFrom};
 pub use handle::{BorrowedOsHandle, OsHandlePin, OsHandleSource, OwnedOsHandle, RawOsHandle};
@@ -32,6 +34,12 @@ pub use io::{
     UdpSocket, UnixListener, UnixStream, signal_watch_closed,
 };
 pub use os::{Os, OsVersion, UserInfo};
+pub use runtime_info::{
+    IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA,
+    RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo, RuntimeSection, SHUTDOWN_GRACE_SETTING, TlsSection,
+    byte_count, grace_millis, hex, runtime_build, runtime_target,
+};
+pub use settings::{RuntimeSetting, RuntimeSettings, SettingSource};
 
 /// Kinds of host errors (`docs/design/host-interface.md` 3.3).
 ///
@@ -246,6 +254,31 @@ pub trait Console {
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>>;
 }
 
+/// Where the records of the log go (`docs/design/logging.md` 4.2, 4.3): the runtime opens the
+/// output the settings name (standard error, standard output, a file) and every isolate of the
+/// process writes to the same one.
+///
+/// - `write_record` writes one record, already formatted (a line of text and its trailing lines,
+///   or a line of JSON, each ending with a newline), and returns only once all of it is written.
+///   The records of the isolates are written one at a time, so that two never mix.
+/// - The isolate writes out its buffer of standard output before it calls it, so the order of the
+///   two holds when they go to the same stream.
+/// - It is called on the isolate's thread and is short: it is not a wait of the host
+///   (`docs/spec/tasks.md` 5.5).
+pub trait LogSink {
+    fn write_record(&mut self, bytes: &[u8]) -> Result<(), HostError>;
+
+    /// Writes a runtime warning. A test runner can use the callback to get the `puy.log/1`
+    /// JSON object without a trailing newline, regardless of the format of `bytes`.
+    fn write_runtime_warning(
+        &mut self,
+        bytes: &[u8],
+        _json: &dyn Fn() -> String,
+    ) -> Result<(), HostError> {
+        self.write_record(bytes)
+    }
+}
+
 /// Reading environment variables (synchronous). Writing is not the host's: an isolate keeps its
 /// own table of changes and leaves the process's variables alone (`docs/design/stdlib.md` 3.4.3).
 ///
@@ -272,17 +305,42 @@ pub trait Clock {
     fn monotonic_nanos(&mut self) -> Result<u64, HostError>;
     /// The offset of the local time from UTC, in seconds (east positive), at the instant
     /// `utc_nanos` (nanoseconds since the UNIX epoch): asked for each instant, since daylight
-    /// saving time changes it. The current time zone is `TZ` if it is set, else the OS's
-    /// setting. `None` when the target cannot tell (WASI, an embedding that gives no time zone):
-    /// the local time is then UTC (`docs/spec/stdlib/System.SysUtils/DateTime.md`).
+    /// saving time changes it. A runtime computes it in the zone of [`Clock::local_zone`] with
+    /// the bundled time zone data when it has the zone, and asks the OS otherwise. `None` when
+    /// the target cannot tell (an embedding that gives no time zone): the local time is then UTC
+    /// (`docs/spec/stdlib/System.SysUtils/DateTime.md` 2).
     fn local_offset(&mut self, utc_nanos: i64) -> Result<Option<i32>, HostError> {
         let _ = utc_nanos;
         Ok(None)
     }
+
+    /// The current time zone as the host names it (`docs/design/apps.md` 4.4): taken once,
+    /// when the process starts, and the same for every call after. An embedding that knows the
+    /// zone gives its name here (and the offsets in [`Clock::local_offset`]).
+    fn local_zone(&mut self) -> Result<LocalZone, HostError> {
+        Ok(LocalZone::Unknown)
+    }
+
+    /// The clock as `Any`, for a wrapper that replaces its own settings rather than wrapping
+    /// itself again (`TTestClock.SetLocalZone`). `None` by default.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+}
+
+/// The current time zone of a [`Clock`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalZone {
+    /// An IANA name (`Asia/Tokyo`), whether or not the bundled data has it.
+    Name(String),
+    /// A rule in the POSIX form of `TZ` (`JST-9`, `EST5EDT,M3.2.0,M11.1.0`).
+    Posix(String),
+    /// The host cannot name it: the offsets are the OS's, or UTC.
+    Unknown,
 }
 
 /// Source of randomness (synchronous; §8.9). Failure is a `HostError`, which the VM treats as a
-/// fatal error.
+/// fatal error ([`random_failure`]).
 pub trait Random {
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), HostError>;
 
@@ -300,6 +358,13 @@ pub trait Random {
         // Another thread may have set it meanwhile: its value wins, so all agree
         Ok(*SEED.get_or_init(|| u64::from_le_bytes(buf)))
     }
+}
+
+/// The message of the fatal error (F0001) when the source of random numbers fails (§8.9: never a
+/// weaker substitute): the one text for the isolate's hash seed and an extension's random bytes
+/// (`docs/design/crypto.md` 7).
+pub fn random_failure(e: &HostError) -> String {
+    format!("random source failed: {}", e.message)
 }
 
 /// Process-wide memory usage (§5.12). Implemented by the runtime's allocator wrapper.
@@ -586,6 +651,9 @@ pub struct HostSet {
     pub os: Option<Box<dyn Os>>,
     pub process: Option<Box<dyn Process>>,
     pub net: Option<Box<dyn Net>>,
+    /// Where the records of the log go (`docs/design/logging.md` 4.2). `None`: they go to the
+    /// standard error of `console`, and without a console nowhere.
+    pub log: Option<Box<dyn LogSink>>,
     pub absent: AbsentSet,
     /// The test runner's side of the isolate of a test (`puy test`); `None` elsewhere. Not a
     /// capability the embedder grants: what `Puy.Testing` asks the runner.

@@ -10,6 +10,8 @@
 
 include!(concat!(env!("OUT_DIR"), "/units.rs"));
 
+pub mod tz;
+
 /// The standard library's extensions, for the compiler and the isolate alike.
 pub fn extensions() -> puy_ext::ExtensionSet {
     let mut set = puy_ext::ExtensionSet::new();
@@ -19,9 +21,20 @@ pub fn extensions() -> puy_ext::ExtensionSet {
     set
 }
 
-// The bundled SQLite and its compile-time options (docs/design/data.md 6.1). Puy.Data.Sqlite
-// (M5-198) is not written yet, so these only check that the crate builds and links on every
-// native target with the options of `.cargo/config.toml`. Only puy-runtime-native enables the
+// ring's own source of randomness on wasm32-unknown-unknown (docs/design/crypto.md 3.2): getrandom
+// 0.2 builds there only with a source registered. Puy never uses ring's generator (random numbers
+// always come from the isolate's host, `CallCtx::random_fill`), so the source always fails.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn no_random_source(_: &mut [u8]) -> Result<(), getrandom02::Error> {
+    Err(getrandom02::Error::UNSUPPORTED)
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+getrandom02::register_custom_getrandom!(no_random_source);
+
+// The bundled SQLite and its compile-time options (docs/design/data.md 6.1): that the crate
+// builds and links on every native target with the options of `.cargo/config.toml` (the driver,
+// `units/puy_data_sqlite.rs`, has tests of its own). Only puy-runtime-native enables the
 // `sqlite` feature, so they run under `cargo test --workspace` (feature unification) or with
 // `cargo test -p puy-stdlib-ext --features sqlite`; plain `cargo test -p puy-stdlib-ext` skips them.
 #[cfg(all(test, feature = "sqlite"))]

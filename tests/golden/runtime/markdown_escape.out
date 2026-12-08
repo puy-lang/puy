@@ -1,0 +1,30 @@
+--- html block
+<p>&lt;div onclick=&quot;x()&quot;&gt;
+*hi*
+&lt;/div&gt;</p>
+--- inline tags
+<p>a &lt;b&gt;bold&lt;/b&gt; &lt;!-- note --&gt; &amp; &lt;x y=&quot;1&quot;&gt;</p>
+--- script block
+<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>
+--- text
+<p>Tom &amp; &quot;Jerry&quot; &lt;3 © A &amp;bogus;</p>
+--- code
+<p><code>&lt;a href=&quot;x&quot;&gt;</code></p>
+<pre><code class="language-html">&lt;p&gt;&amp;amp;&lt;/p&gt;
+</code></pre>
+--- attributes
+<p><a href="/a?b=%22c%22&amp;d=e" title="t&quot;itle&amp;&lt;&gt;">link</a></p>
+<p><img src="x.png" alt="a &quot;b&quot; &lt;c&gt;" /></p>
+--- raw html block
+<div onclick="x()">
+*hi*
+</div>
+--- raw inline tags
+<p>a <b>bold</b> <!-- note --></p>
+--- raw tag filter
+&lt;script>alert(1)&lt;/script>
+<p>x &lt;iframe src="y">&lt;/iframe> &lt;style></p>
+--- raw without gfm
+<script>alert(1)</script>
+--- default
+<p>&lt;b&gt;x&lt;/b&gt;</p>

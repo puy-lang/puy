@@ -1,4 +1,4 @@
-// puy-test: test-fs, clock=1795178096000000000
+// puy-test: test-fs, clock=1795178096000000000, random=12345
 program HttpFileHandler;
 
 // THttpFileHandler on a connection in memory over the runner's file system: files and their

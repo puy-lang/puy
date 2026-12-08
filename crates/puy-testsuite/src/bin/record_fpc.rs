@@ -25,9 +25,14 @@ mod native {
         ("string_helper", "no helper for UnicodeString"),
         // FPC 3.2.2 has no anonymous methods
         ("overload_proc_values", "no anonymous methods"),
+        ("nil_typecast_refs", "no anonymous methods"),
         // FPC 3.2.2 has no `System.RegularExpressions`
         ("regex_basics", "no System.RegularExpressions"),
         ("regex_replace", "no System.RegularExpressions"),
+        // FPC 3.2.2 has no Delphi-style System.JSON unit
+        ("json_dom_api", "no System.JSON"),
+        // FPC 3.2.2 has no Delphi-style Xml.XMLIntf / Xml.XMLDoc units
+        ("xml_dom_api", "no Xml.XMLIntf or Xml.XMLDoc"),
         // FPC 3.2.2 has no Delphi-style System.ZLib unit
         ("zlib_api", "no System.ZLib"),
         // FPC 3.2.2's `TStream` has no `TBytes` forms of `Read` / `Write`
@@ -47,6 +52,11 @@ mod native {
         ("rtti_invoke", "Rtti has another Invoke"),
         // FPC 3.2.2 does not resolve System.Rtti directly
         ("rtti_published_no_m", "no System.Rtti"),
+        // FPC 3.2.2's `TGUID` has no `=` / `<>` and its helper has no `Empty`
+        ("tguid_methods", "no TGUID = or TGUID.Empty"),
+        // FPC 3.2.2's `DateUtils` has no `TTimeZone`
+        ("timezone_offsets", "no TTimeZone"),
+        ("timezone_rules", "no TTimeZone"),
     ];
 
     pub fn main() -> ExitCode {

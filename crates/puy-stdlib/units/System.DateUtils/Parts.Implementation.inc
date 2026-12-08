@@ -2,37 +2,37 @@
 
 function YearOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).Year;
+  Result := AValue.Year;
 end;
 
 function MonthOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).Month;
+  Result := AValue.Month;
 end;
 
 function DayOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).Day;
+  Result := AValue.Day;
 end;
 
 function HourOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).Hour;
+  Result := AValue.Hour;
 end;
 
 function MinuteOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).Minute;
+  Result := AValue.Minute;
 end;
 
 function SecondOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).Second;
+  Result := AValue.Second;
 end;
 
 function MilliSecondOf(const AValue: TDateTime): Word;
 begin
-  Result := DuParts(AValue).MilliSecond;
+  Result := AValue.Millisecond;
 end;
 
 procedure DecodeDateTime(const AValue: TDateTime; out AYear, AMonth, ADay, AHour, AMinute,
@@ -65,7 +65,7 @@ end;
 function DayOfTheYear(const AValue: TDateTime): Word;
 begin
   var Days := DuDays(DuToMillis(AValue));
-  Result := Days - Trunc(EncodeDate(YearOf(AValue), 1, 1)) + 1;
+  Result := Days - DaysOfDate(YearOf(AValue), 1, 1) + 1;
 end;
 
 function DayOfTheWeek(const AValue: TDateTime): Word;
@@ -84,7 +84,7 @@ end;
 // The number of the week of Thursday, a day of the year Year.
 function DuWeekNumber(const Thursday: Int64; Year: Word): Word;
 begin
-  Result := (Thursday - Trunc(EncodeDate(Year, 1, 1))) div 7 + 1;
+  Result := (Thursday - DaysOfDate(Year, 1, 1)) div 7 + 1;
 end;
 
 function WeekOfTheYear(const AValue: TDateTime; out AYear: Word): Word;
@@ -130,8 +130,7 @@ end;
 
 function DaysInMonth(const AValue: TDateTime): Word;
 begin
-  var P := DuParts(AValue);
-  Result := DaysInAMonth(P.Year, P.Month);
+  Result := DaysInAMonth(AValue.Year, AValue.Month);
 end;
 
 function DaysInYear(const AValue: TDateTime): Word;

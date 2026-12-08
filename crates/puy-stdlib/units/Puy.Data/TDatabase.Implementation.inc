@@ -609,6 +609,356 @@ begin
   Result := GetInstant(DbColumn(Self, Name));
 end;
 
+function TDbRows.GetGUID(Index: Integer): TGUID;
+begin
+  Result := DbReadGuid(CurrentValue(Index), Where(Index));
+end;
+
+function TDbRows.GetGUID(const Name: string): TGUID;
+begin
+  Result := GetGUID(DbColumn(Self, Name));
+end;
+
+{ TDbRowReader }
+
+type
+  TDbRowReaderState = (drsTop, drsKey, drsValue, drsDone);
+
+  // Reads the current row of a TDbRows for the code the compiler generates for SerialRead<T>
+  // (docs/spec/stdlib/Puy.Data/README.md 3.5): an object whose keys are the names of the
+  // columns, matched to the members ignoring case, or (Single) the value of the first column.
+  // A value is read by the functions of TDbRows.Get*, which raise EDbError.
+  TDbRowReader = class(TSerialReader)
+  private
+    FRows: TDbRows;
+    FSingle: Boolean;
+    FState: TDbRowReaderState;
+    FCol: Integer;
+    // The columns read into a member in this row
+    FRead: TArray<Integer>;
+    function AtValue(const Call: string): TDbValue;
+    procedure Invalid(const Call: string);
+    // The value at hand is read into a member: the next key, or the end
+    procedure Consumed(Mark: Boolean);
+    procedure Unreadable(const V: TDbValue; const What: string);
+  public
+    constructor Create(const Rows: TDbRows; Single: Boolean);
+    function Peek: TSerialKind; override;
+    function BeginObject: Boolean; override;
+    function NextName(out Name: string): Boolean; override;
+    function BeginArray: Boolean; override;
+    function NextElement: Boolean; override;
+    function TryReadNull: Boolean; override;
+    function ReadBoolean(out V: Boolean): Boolean; override;
+    function ReadInt64(out V: Int64): Boolean; override;
+    function ReadUInt64(out V: UInt64): Boolean; override;
+    function ReadDouble(out V: Double): Boolean; override;
+    function ReadSingle(out V: Single): Boolean; override;
+    function ReadCurrency(out V: Currency): Boolean; override;
+    function ReadString(out V: string): Boolean; override;
+    function ReadBytes(out V: TBytes): Boolean; override;
+    function ReadDateTime(out V: TDateTime): Boolean; override;
+    function ReadInstant(out V: TInstant): Boolean; override;
+    function ReadNumberText(out Text: string): Boolean; override;
+    function PeekObjectKey(const Key: string; out Value: string): Boolean; override;
+    procedure Skip; override;
+    function Format: TSerialFormat; override;
+  end;
+
+// Names are matched ignoring case (docs/spec/stdlib/Puy.Data/README.md 3.5)
+function DbRowOptions: TSerialOptions;
+begin
+  Result := TSerialOptions.Default;
+  Result.CaseInsensitiveKeys := True;
+end;
+
+constructor TDbRowReader.Create(const Rows: TDbRows; Single: Boolean);
+begin
+  inherited Create(DbRowOptions);
+  FRows := Rows;
+  FSingle := Single;
+  if Single then
+    FState := TDbRowReaderState.drsValue;
+  FCol := 0;
+end;
+
+procedure TDbRowReader.Invalid(const Call: string);
+begin
+  raise ESerializationError.Create([TSerialError.Create(Path, TSerialErrorKind.sekInvalidValue,
+    'invalid reader call: ' + Call)]);
+end;
+
+function TDbRowReader.AtValue(const Call: string): TDbValue;
+begin
+  if FState <> TDbRowReaderState.drsValue then
+    Invalid(Call);
+  Result := FRows.CurrentValue(FCol);
+end;
+
+procedure TDbRowReader.Consumed(Mark: Boolean);
+begin
+  if Mark then
+  begin
+    // Two columns whose names differ at most in case go to the same member
+    for var I in FRead do
+      if SameText(FRows.FNames[I], FRows.FNames[FCol]) then
+        raise EDbError.Create('the columns ''' + FRows.FNames[I] + ''' and ''' +
+          FRows.FNames[FCol] + ''' match the same member');
+    FRead := FRead + [FCol];
+  end;
+  if FSingle then
+    FState := TDbRowReaderState.drsDone
+  else
+  begin
+    FState := TDbRowReaderState.drsKey;
+    Inc(FCol);
+  end;
+end;
+
+procedure TDbRowReader.Unreadable(const V: TDbValue; const What: string);
+begin
+  raise EDbError.Create(FRows.Where(FCol) + ': cannot read ' + DbValueWhat(V) + ' as ' + What);
+end;
+
+function TDbRowReader.Peek: TSerialKind;
+begin
+  if (FState = TDbRowReaderState.drsTop) then
+    Exit(TSerialKind.skObject);
+  case AtValue('Peek').Kind of
+    TDbValueKind.dvNull: Result := TSerialKind.skNull;
+    TDbValueKind.dvInteger, TDbValueKind.dvFloat: Result := TSerialKind.skNumber;
+  else
+    Result := TSerialKind.skString;
+  end;
+end;
+
+function TDbRowReader.BeginObject: Boolean;
+begin
+  if FState = TDbRowReaderState.drsTop then
+  begin
+    Entered(True);
+    FState := TDbRowReaderState.drsKey;
+    Exit(True);
+  end;
+  // A record or a class read from the value of one column
+  Unreadable(AtValue('BeginObject'), 'a record or a class');
+  Result := False;
+end;
+
+function TDbRowReader.NextName(out Name: string): Boolean;
+begin
+  Name := '';
+  if FState <> TDbRowReaderState.drsKey then
+    Invalid('NextName');
+  if FCol >= Length(FRows.FNames) then
+  begin
+    Left;
+    FState := TDbRowReaderState.drsDone;
+    Exit(False);
+  end;
+  Name := FRows.FNames[FCol];
+  Named(Name);
+  FState := TDbRowReaderState.drsValue;
+  Result := True;
+end;
+
+function TDbRowReader.BeginArray: Boolean;
+begin
+  Unreadable(AtValue('BeginArray'), 'an array');
+  Result := False;
+end;
+
+function TDbRowReader.NextElement: Boolean;
+begin
+  Invalid('NextElement');
+  Result := False;
+end;
+
+function TDbRowReader.TryReadNull: Boolean;
+begin
+  if (FState <> TDbRowReaderState.drsValue) or not FRows.CurrentValue(FCol).IsNull then
+    Exit(False);
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadBoolean(out V: Boolean): Boolean;
+begin
+  V := DbReadBoolean(AtValue('ReadBoolean'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadInt64(out V: Int64): Boolean;
+begin
+  V := DbReadInt64(AtValue('ReadInt64'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadUInt64(out V: UInt64): Boolean;
+begin
+  var D := AtValue('ReadUInt64');
+  if (D.Kind <> TDbValueKind.dvInteger) or (D.AsInt64 < 0) then
+    Unreadable(D, '`UInt64`');
+  V := UInt64(D.AsInt64);
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadDouble(out V: Double): Boolean;
+begin
+  V := DbReadDouble(AtValue('ReadDouble'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadSingle(out V: Single): Boolean;
+begin
+  var D := AtValue('ReadSingle');
+  var F := DbReadDouble(D, FRows.Where(FCol));
+  if not IsNan(F) and not IsInfinite(F) and (Abs(F) > MaxSingle) then
+    Unreadable(D, '`Single`');
+  V := F;
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadCurrency(out V: Currency): Boolean;
+begin
+  V := DbReadCurrency(AtValue('ReadCurrency'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadString(out V: string): Boolean;
+begin
+  V := DbReadString(AtValue('ReadString'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadBytes(out V: TBytes): Boolean;
+begin
+  V := DbReadBytes(AtValue('ReadBytes'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadDateTime(out V: TDateTime): Boolean;
+begin
+  V := DbReadDateTime(AtValue('ReadDateTime'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadInstant(out V: TInstant): Boolean;
+begin
+  V := DbReadInstant(AtValue('ReadInstant'), FRows.Where(FCol));
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.ReadNumberText(out Text: string): Boolean;
+begin
+  Text := '';
+  var D := AtValue('ReadNumberText');
+  case D.Kind of
+    TDbValueKind.dvInteger: Text := IntToStr(D.AsInt64);
+    TDbValueKind.dvFloat: Text := FloatToStr(D.AsDouble);
+  else
+    Unreadable(D, 'a number');
+  end;
+  Consumed(True);
+  Result := True;
+end;
+
+function TDbRowReader.PeekObjectKey(const Key: string; out Value: string): Boolean;
+begin
+  Value := '';
+  if FState <> TDbRowReaderState.drsTop then
+    Exit(False);
+  for var I := 0 to High(FRows.FNames) do
+    if SameText(FRows.FNames[I], Key) then
+    begin
+      var D := FRows.CurrentValue(I);
+      if D.Kind <> TDbValueKind.dvText then
+        Exit(False);
+      Value := D.AsString;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure TDbRowReader.Skip;
+begin
+  case FState of
+    TDbRowReaderState.drsTop: FState := TDbRowReaderState.drsDone;
+    TDbRowReaderState.drsValue: Consumed(False);
+  else
+    Invalid('Skip');
+  end;
+end;
+
+function TDbRowReader.Format: TSerialFormat;
+begin
+  Result := TSerialFormat.sfData;
+end;
+
+function TDbRows.RowReader(Single: Boolean): TSerialReader;
+begin
+  if not FOnRow then
+    raise EDbError.Create('there is no current row');
+  Result := TDbRowReader.Create(Self, Single);
+end;
+
+// A JSON Pointer segment (RFC 6901) as the name it stands for: ~1 as / and ~0 as ~
+function DbPointerName(const Segment: string): string;
+begin
+  Result := StringReplace(Segment, '~1', '/', [TReplaceFlag.rfReplaceAll]);
+  Result := StringReplace(Result, '~0', '~', [TReplaceFlag.rfReplaceAll]);
+end;
+
+class procedure TDbRows.ReadFailed(const E: ESerializationError; const Column: string);
+var
+  Msg: string;
+begin
+  var Error := E.Errors[0];
+  Msg := Error.Message;
+  // The place of a member of the row (/name) is the column of that name
+  if Error.Path.StartsWith('/') then
+    Msg := 'column ''' + DbPointerName(Error.Path.Substring(1)) + ''': ' + Msg
+  else if Column <> '' then
+    Msg := 'column ''' + Column + ''': ' + Msg;
+  var More := Length(E.Errors) - 1;
+  if More = 1 then
+    Msg := Msg + ' (and 1 more error)'
+  else if More > 1 then
+    Msg := Msg + ' (and ' + IntToStr(More) + ' more errors)';
+  raise EDbError.Create(Msg);
+end;
+
+function TDbRows.Read<T>: T;
+begin
+  var R := RowReader(False);
+  Result := System.Default(T);
+  try
+    try
+      SerialRead<T>(R, Result, [TSerialShape.ssNull]);
+      R.Finish;
+    except
+      on E: ESerializationError do
+        ReadFailed(E, '');
+    end;
+  except
+    // An instance made before the error is freed (manually managed) or released
+    if not IsRefCountedObject(Result) then
+      FreeIfClass(Result);
+    Result := System.Default(T);
+    raise;
+  end;
+end;
+
 { TDbExecutor }
 
 // The elements of an `array of const` as values of the database.
@@ -738,6 +1088,136 @@ begin
   if Args = nil then
     raise EArgumentNilException.Create('Query: the arguments are nil');
   Result := Open(SQL, nil, Args);
+end;
+
+class function TDbExecutor.AllOf<T>(const Rows: TDbRows): TArray<T>;
+begin
+  Result := nil;
+  var N := 0;
+  try
+    while Rows.Next do
+    begin
+      if N = Length(Result) then
+        SetLength(Result, N * 2 + 4);
+      Result[N] := Rows.Read<T>;
+      Inc(N);
+    end;
+  except
+    // The instances read before the error are freed (manually managed) or released
+    for var I := 0 to N - 1 do
+      if not IsRefCountedObject(Result[I]) then
+        FreeIfClass(Result[I]);
+    Result := nil;
+    raise;
+  end;
+  SetLength(Result, N);
+end;
+
+class function TDbExecutor.OneOf<T>(const Rows: TDbRows; OrDefault: Boolean): T;
+begin
+  if not Rows.Next then
+  begin
+    if OrDefault then
+      Exit(System.Default(T));
+    raise EDbNoRows.Create('the query returned no rows');
+  end;
+  Result := Rows.Read<T>;
+  try
+    if Rows.Next then
+      raise EDbError.Create('the query returned more than one row');
+  except
+    if not IsRefCountedObject(Result) then
+      FreeIfClass(Result);
+    Result := System.Default(T);
+    raise;
+  end;
+end;
+
+class function TDbExecutor.ValueOf<T>(const Rows: TDbRows): T;
+begin
+  if Rows.ColumnCount <> 1 then
+    raise EDbError.Create('the query returned ' + DbCount(Rows.ColumnCount, 'column') +
+      ', but QueryValue reads 1');
+  if not Rows.Next then
+    raise EDbNoRows.Create('the query returned no rows');
+  var R := Rows.RowReader(True);
+  Result := System.Default(T);
+  try
+    try
+      SerialRead<T>(R, Result, [TSerialShape.ssNull]);
+      R.Finish;
+    except
+      on E: ESerializationError do
+        TDbRows.ReadFailed(E, Rows.ColumnName(0));
+    end;
+    if Rows.Next then
+      raise EDbError.Create('the query returned more than one row');
+  except
+    if not IsRefCountedObject(Result) then
+      FreeIfClass(Result);
+    Result := System.Default(T);
+    raise;
+  end;
+end;
+
+function TDbExecutor.QueryAll<T>(const SQL: string): TArray<T>;
+begin
+  Result := AllOf<T>(Query(SQL));
+end;
+
+function TDbExecutor.QueryAll<T>(const SQL: string; const Args: array of const): TArray<T>;
+begin
+  Result := AllOf<T>(Query(SQL, Args));
+end;
+
+function TDbExecutor.QueryAll<T>(const SQL: string; const Args: TDbArgs): TArray<T>;
+begin
+  Result := AllOf<T>(Query(SQL, Args));
+end;
+
+function TDbExecutor.QueryOne<T>(const SQL: string): T;
+begin
+  Result := OneOf<T>(Query(SQL), False);
+end;
+
+function TDbExecutor.QueryOne<T>(const SQL: string; const Args: array of const): T;
+begin
+  Result := OneOf<T>(Query(SQL, Args), False);
+end;
+
+function TDbExecutor.QueryOne<T>(const SQL: string; const Args: TDbArgs): T;
+begin
+  Result := OneOf<T>(Query(SQL, Args), False);
+end;
+
+function TDbExecutor.QueryOneOrDefault<T>(const SQL: string): T;
+begin
+  Result := OneOf<T>(Query(SQL), True);
+end;
+
+function TDbExecutor.QueryOneOrDefault<T>(const SQL: string; const Args: array of const): T;
+begin
+  Result := OneOf<T>(Query(SQL, Args), True);
+end;
+
+function TDbExecutor.QueryOneOrDefault<T>(const SQL: string; const Args: TDbArgs): T;
+begin
+  Result := OneOf<T>(Query(SQL, Args), True);
+end;
+
+function TDbExecutor.QueryValue<T>(const SQL: string): T;
+begin
+  Result := ValueOf<T>(Query(SQL));
+end;
+
+function TDbExecutor.QueryValue<T>(const SQL: string; const Args: array of const): T;
+begin
+  Result := ValueOf<T>(Query(SQL, Args));
+end;
+
+function TDbExecutor.QueryValue<T>(const SQL: string; const Args: TDbArgs): T;
+begin
+  Result := ValueOf<T>(Query(SQL, Args));
 end;
 
 { TDbTransaction }

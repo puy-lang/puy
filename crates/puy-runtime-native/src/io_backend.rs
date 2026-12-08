@@ -13,7 +13,8 @@ const EXPLICIT_BACKENDS: [IoBackend; 5] = [
     IoBackend::Select,
 ];
 
-fn backend_name(backend: IoBackend) -> &'static str {
+/// The name of the backend as `PUY_IO_BACKEND` takes it.
+pub(crate) fn backend_name(backend: IoBackend) -> &'static str {
     match backend {
         IoBackend::Epoll => "epoll",
         IoBackend::Kqueue => "kqueue",

@@ -1,0 +1,37 @@
+inserted pair: TRUE
+8: replaced 8 array TRUE
+9: 雪 9 array TRUE
+kept pair: 雪 FALSE
+key case: TRUE TRUE
+removed: TRUE TRUE 9
+removed item: TRUE 6
+shared: TRUE
+first|ref|int|double|bool|nil|eighth|ninth|array|
+0|a|7|2.5|true|null|10|
+{"first":"雪","ref":[0,"a",7,2.5,true,null,10],"int":-2,"double":1.25,"bool":false,"nil":null,"eighth":8,"ninth":9,"array":[0,"a",7,2.5,true,null,10]}
+ToString: TRUE empty container value: []
+clone: TRUE TRUE TRUE
+cloned scalars: TRUE TRUE
+original unaffected: 7 7
+{
+"": [
+"雪"
+]
+}
+{
+  "": [
+    "雪"
+  ]
+}
+{
+    "": [
+        "雪"
+    ]
+}
+[{"":["\u96ea"]}]
+pair index -1 is out of range 0..8
+array index 99 is out of range 0..6
+array index 0 is out of range 0..-1
+nil pair rejected
+nil key rejected
+nil writer rejected

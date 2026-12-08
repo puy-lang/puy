@@ -14,7 +14,7 @@ uses
 implementation
 
 uses
-  System.Math, System.StrUtils, Puy.Net.Sockets;
+  System.Math, System.StrUtils, Puy.Net.Sockets, Puy.Net.Http.Native;
 
 {$I Puy.Net.Http/HttpTypes.Implementation.inc}
 {$I Puy.Net.Http/HttpStreams.Implementation.inc}

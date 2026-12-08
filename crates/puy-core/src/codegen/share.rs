@@ -138,6 +138,9 @@ pub(super) fn share(
         for attr in &mut rtti.attrs {
             attr.make = func(attr.make);
         }
+        for t in &mut rtti.types {
+            t.default_func = func(t.default_func);
+        }
     }
     m.entry = func(m.entry);
     for u in &mut m.units {

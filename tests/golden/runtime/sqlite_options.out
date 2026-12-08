@@ -1,0 +1,33 @@
+BusyTimeout: 5000
+JournalMode: 0
+ForeignKeys: TRUE
+ReadOnly: FALSE
+CreateIfMissing: TRUE
+TransactionMode: 1
+FetchRows: 256
+FetchBytes: 65536
+TSqliteDriver.Create: 1
+foreign_keys: 1
+journal_mode: 'memory'
+busy_timeout: 0
+MaxOpen: 1
+ESqliteConstraintError (19, 1555): UNIQUE constraint failed: p.id
+ESqliteConstraintError (19, 2067): UNIQUE constraint failed: p.name
+ESqliteConstraintError (19, 1299): NOT NULL constraint failed: p.name
+ESqliteConstraintError (19, 275): CHECK constraint failed: n > 0
+ESqliteConstraintError (19, 787): FOREIGN KEY constraint failed
+caught as EDbConstraintError
+foreign_keys: 0
+journal_mode: 'off'
+no error: insert into c values (9)
+file::memory: 1
+file:x?mode=memory&cache=private: 1
+app.db: 0
+uri: 42
+EArgumentOutOfRangeException: TSqliteDriver.Create: the busy timeout must not be negative
+EArgumentOutOfRangeException: TSqliteDriver.Create: FetchRows must be 0 to 65536, not -1
+EArgumentOutOfRangeException: TSqliteDriver.Create: FetchRows must be 0 to 65536, not 65537
+EArgumentOutOfRangeException: TSqliteDriver.Create: FetchBytes must be 0 or 1024 to 67108864, not -1
+EArgumentOutOfRangeException: TSqliteDriver.Create: FetchBytes must be 0 or 1024 to 67108864, not 1023
+EArgumentOutOfRangeException: TSqliteDriver.Create: FetchBytes must be 0 or 1024 to 67108864, not 67108865
+by name: 1

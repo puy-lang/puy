@@ -10,6 +10,10 @@ Commands:
   fix <file>               Apply safe fixes to the file
   test [paths...]          Run the tests of the package (or the test files given)
   serve [directory]        Serve a directory over HTTP or HTTPS (default: the current directory)
+  i18n extract <files...>  Write the texts to translate to a template (`locales/messages.pot`)
+  i18n update <files...>   Extract and merge the template into each translation (`locales/*.po`)
+  i18n init <language>     Make a translation (`locales/<language>.po`) from the template
+  i18n check [files...]    Check the translations against the template
   explain <code>           Explain an error code
 
 Options:
@@ -17,6 +21,10 @@ Options:
   --color auto|always|never
   --define NAME            Define a conditional symbol (repeatable)
   --stdout-buffering auto|line|full|none
+  --log-level LEVELS       Lowest level of the log (`info`, or `warn,server=debug`)
+  --log-format text|json   Form of the records of the log (default: text, json with --format json)
+  --log-output OUTPUT      Where the log goes: stderr (default), stdout or a file to append to
+  --runtime-info=WHEN      `run`: write the runtime information at startup, exit or both
   --keep-line-endings      `fix`: keep the file's line endings
   --filter TEXT            `test`: run the tests whose names contain TEXT (repeatable)
   --exact                  `test`: `--filter` matches whole names
@@ -32,6 +40,8 @@ Options:
   --no-listing             `serve`: answer 404 for a directory without index.html
   --tls-cert FILE          `serve`: serve HTTPS with the certificate chain in FILE (PEM)
   --tls-key FILE           `serve`: the private key of `--tls-cert` (PEM)
+  -o, --output FILE        `i18n extract`: the template to write (default locales/messages.pot)
+  --dir DIRECTORY          `i18n update|init|check`: the translations (default locales)
   -V, --version            Print the version
   -h, --help               Print this help
 

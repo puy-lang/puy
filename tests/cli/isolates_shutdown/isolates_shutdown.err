@@ -1,10 +1,10 @@
-warning[W0032]: exception in isolate 1 (`parser`) was never retrieved: EArgumentException: never read
+WARN  puy.runtime: exception in isolate 1 (`parser`) was never retrieved: EArgumentException: never read code=W0032 name=unretrieved-isolate-exception isolate_name=parser isolate=1
   at Main.<main>.<anon1> (main.pas:26)
   isolate started at:
   at Main.<main> (main.pas:22)
-warning[W0031]: isolate 2 was still running when the program ended
+WARN  puy.runtime: isolate 2 was still running when the program ended code=W0031 name=isolate-still-running isolate_name=null isolate=2
   isolate started at:
   at Main.<main> (main.pas:32)
-warning[W0031]: isolate 3 (`idle`) was still running when the program ended
+WARN  puy.runtime: isolate 3 (`idle`) was still running when the program ended code=W0031 name=isolate-still-running isolate_name=idle isolate=3
   isolate started at:
   at Main.<main> (main.pas:42)

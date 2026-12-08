@@ -24,32 +24,33 @@
   0002  AddRefObj    r0
   0003  StoreGlobal  r0, g0
   0004  ReleaseObj   r8
+  0005  ReleaseObj   r0
   .line 50
-  0005  LoadGlobal   r10, g0
-  0006  AssignObj    r1, r10
-  0007  Move         r8, r1
-  0008  LoadInt      r9, 2
-  0009  CallIntf     r8, ic0
+  0006  LoadGlobal   r10, g0
+  0007  AssignObj    r1, r10
+  0008  Move         r8, r1
+  0009  LoadInt      r9, 2
+  000a  CallIntf     r8, ic0
   .line 51
-  000a  LoadGlobal   r9, g0
-  000b  AssignObj    r3, r9
-  000c  Move         r8, r3
-  000d  CallIntf     r8, ic1
-  000e  MoveRef      r2, r8
-  000f  LoadConst    r4, k0
-  0010  ConcatStr    r2, r2, r4
-  0011  LoadGlobal   r10, g0
-  0012  AssignObj    r6, r10
-  0013  Move         r9, r6
-  0014  CallIntf     r9, ic2
-  0015  Move         r8, r9
-  0016  IntToStr     r5, r8
-  0017  ConcatStr    r2, r2, r5
-  0018  LoadConst    r7, k1
-  0019  ConcatStr    r2, r2, r7
-  001a  CallHost     r2, h0
+  000b  LoadGlobal   r9, g0
+  000c  AssignObj    r3, r9
+  000d  Move         r8, r3
+  000e  CallIntf     r8, ic1
+  000f  MoveRef      r2, r8
+  0010  LoadConst    r4, k0
+  0011  ConcatStr    r2, r2, r4
+  0012  LoadGlobal   r10, g0
+  0013  AssignObj    r6, r10
+  0014  Move         r9, r6
+  0015  CallIntf     r9, ic2
+  0016  Move         r8, r9
+  0017  IntToStr     r5, r8
+  0018  ConcatStr    r2, r2, r5
+  0019  LoadConst    r7, k1
+  001a  ConcatStr    r2, r2, r7
+  001b  CallHost     r2, h0
   .line 52
-  001b  RetVoid
+  001c  RetVoid
 .finally r0:obj, r1:obj, r2, r3:obj, r4, r5, r6:obj, r7
 .func 1 DumpInterface.TBase.GetName params=1 regs=2
   .local r0 Self

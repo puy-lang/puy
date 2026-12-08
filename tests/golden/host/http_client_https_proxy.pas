@@ -1,4 +1,4 @@
-// puy-test: native-only, tls, test-ext, test-net=native
+// puy-test: native-only, tls, test-ext, test-net=native, random=12345
 program HttpClientHttpsProxy;
 
 // THTTPClient sends https:// requests through an http:// proxy with CONNECT: the CONNECT request

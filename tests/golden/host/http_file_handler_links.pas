@@ -1,4 +1,4 @@
-// puy-test: no-fs, clock=1795178096000000000
+// puy-test: no-fs, clock=1795178096000000000, random=12345
 program HttpFileHandlerLinks;
 
 // THttpFileHandler and symbolic links, on a file system in memory that adds links to

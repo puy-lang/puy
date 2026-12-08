@@ -61,11 +61,17 @@ pub(super) struct Demand {
     pub props: bool,
     /// The attributes are returned (`RttiAttrFunc`, `I143`): their functions are entries.
     pub attrs: bool,
+    /// `ValueMake` is reached (`I146`): the dynamic arrays and big sets with type information
+    /// are put in the type section, so that their values can be made (`docs/spec/rtti.md` 7.6).
+    pub make: bool,
 }
 
 impl Demand {
     /// Notes what an instruction of a kept function asks for: the intrinsics reading the
-    /// section.
+    /// section. The analysis reads the same from the built-ins lowered to them
+    /// (`sema::invoke::RttiWants::note`) to tell the classes whose bodies it analyzes
+    /// (`docs/spec/units.md` 6.1): what adds classes here (`members`, `names`) must be asked for
+    /// there too.
     pub(super) fn note(&mut self, inst: &super::Inst) {
         if inst.op != op::INTRINSIC {
             return;
@@ -82,9 +88,11 @@ impl Demand {
         if (op::intr::RTTI_TYPE_FIELD..=op::intr::RTTI_CLASS_TYPE).contains(&id)
             || id == op::intr::VALUE_OF_OBJECT
             || id == op::intr::VALUE_ARRAY
+            || id == op::intr::VALUE_MAKE
         {
             self.any = true;
         }
+        self.make |= id == op::intr::VALUE_MAKE;
         // The API returning the attributes is one returning members too (1.3)
         self.members |= id == op::intr::RTTI_MEMBER_FIELD || id == op::intr::RTTI_ATTR_FUNC;
         self.names |= id == op::intr::RTTI_FIND_TYPE;
@@ -121,6 +129,8 @@ pub(super) struct Collect<'p> {
     func_index: &'p [u32],
     /// The calls (`Demand::calls`) whose functions each entry's members gave the walk.
     entries_done: Vec<Option<(bool, bool, bool)>>,
+    /// The entries whose default value functions were given to the walk (a prefix of `found`).
+    defaults_done: usize,
 }
 
 impl<'p> Collect<'p> {
@@ -152,6 +162,7 @@ impl<'p> Collect<'p> {
             attrs,
             func_index,
             entries_done: Vec::new(),
+            defaults_done: 0,
         }
     }
 
@@ -203,7 +214,7 @@ impl<'p> Collect<'p> {
             }
             if demand.members {
                 for i in 0..self.found.len() {
-                    if self.members_done[i] || !has_members(self.found[i]) {
+                    if self.members_done[i] || !reads_members(self.found[i]) {
                         continue;
                     }
                     self.members_done[i] = true;
@@ -214,7 +225,8 @@ impl<'p> Collect<'p> {
                     progress = true;
                 }
                 for i in 0..self.found.len() {
-                    if !has_members(self.found[i]) || self.entries_done[i] == Some(demand.calls()) {
+                    if !reads_members(self.found[i]) || self.entries_done[i] == Some(demand.calls())
+                    {
                         continue;
                     }
                     self.entries_done[i] = Some(demand.calls());
@@ -223,6 +235,22 @@ impl<'p> Collect<'p> {
             }
             if !progress {
                 break;
+            }
+        }
+        // The functions telling whether a value is the default value (`ValueMake`; 7.5)
+        if demand.make {
+            while self.defaults_done < self.found.len() {
+                let t = self.found[self.defaults_done];
+                self.defaults_done += 1;
+                if let Some(f) = self
+                    .p
+                    .rtti_funcs
+                    .defaults
+                    .get(&t)
+                    .and_then(|r| self.func(*r))
+                {
+                    funcs.push(f);
+                }
             }
         }
         // Classes found by any rule go into the type section (1.2)
@@ -242,9 +270,9 @@ impl<'p> Collect<'p> {
         self.found
             .iter()
             .map(|&t| {
-                if demand.members && has_members(t) {
+                let mut m = if demand.members && reads_members(t) {
                     let mut m = self.members(t, demand);
-                    m.members = true;
+                    m.members = has_members(t);
                     m
                 } else {
                     RttiType {
@@ -254,8 +282,22 @@ impl<'p> Collect<'p> {
                         props: Vec::new(),
                         methods: Vec::new(),
                         attrs: Vec::new(),
+                        in_types: false,
+                        serial: false,
+                        default_func: None,
                     }
+                };
+                m.in_types = demand.make && matches!(t, Ty::DynArray(_) | Ty::BigSet(_));
+                m.serial = demand.make;
+                if demand.make {
+                    m.default_func = self
+                        .p
+                        .rtti_funcs
+                        .defaults
+                        .get(&t)
+                        .and_then(|r| self.func(*r));
                 }
+                m
             })
             .collect()
     }
@@ -318,7 +360,8 @@ impl<'p> Collect<'p> {
 
     /// The members a record, class or interface holds in the section (`docs/spec/rtti.md` 1.4):
     /// its own public fields, properties and methods, in declaration order, and its attributes;
-    /// what the methods and properties call as `demand` asks (1.5).
+    /// what the methods and properties call as `demand` asks (1.5). An enumeration has only its
+    /// attributes (1.3).
     fn members(&self, t: Ty, demand: &Demand) -> RttiType {
         let types = self.types;
         let mut out = RttiType {
@@ -328,6 +371,9 @@ impl<'p> Collect<'p> {
             props: Vec::new(),
             methods: Vec::new(),
             attrs: Vec::new(),
+            in_types: false,
+            serial: false,
+            default_func: None,
         };
         let Some(id) = t.type_id() else {
             return out;
@@ -344,7 +390,7 @@ impl<'p> Collect<'p> {
                 let fs = fields
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| (f.name.clone(), f.ty, f.vis, f.span, i as u32))
+                    .map(|(i, f)| (f.name.clone(), f.ty, f.vis, f.span, i as u32, i as u32))
                     .collect::<Vec<_>>();
                 (fs, methods.as_slice(), properties.as_slice(), *unit)
             }
@@ -357,12 +403,17 @@ impl<'p> Collect<'p> {
             } => {
                 let fs = fields
                     .iter()
-                    .map(|f| (f.name.clone(), f.ty, f.vis, f.span, f.slot))
+                    .enumerate()
+                    .map(|(i, f)| (f.name.clone(), f.ty, f.vis, f.span, f.slot, i as u32))
                     .collect::<Vec<_>>();
                 (fs, methods.as_slice(), properties.as_slice(), *unit)
             }
             TypeKind::Interface { methods, unit, .. } => {
                 (Vec::new(), methods.as_slice(), &[][..], *unit)
+            }
+            TypeKind::Enum { unit, .. } => {
+                out.attrs = self.attrs_of(*unit, def.span, demand);
+                return out;
             }
             _ => return out,
         };
@@ -374,20 +425,20 @@ impl<'p> Collect<'p> {
             _ => types.field_offset(t, slot),
         };
         if !builtin {
-            for (name, ty, vis, span, slot) in fields {
+            for (name, ty, vis, span, slot, index) in fields {
                 if !vis.is_public() {
                     continue;
                 }
                 out.fields.push(RttiField {
                     name,
-                    ty: strong(types, ty),
+                    ty: types.rtti_declared_ty(id, index, strong(types, ty)),
                     vis: member_visibility(vis),
                     pos: place(slot),
                     width: types.slot_width(ty),
                     attrs: self.attrs_of(unit, span, demand),
                 });
             }
-            for pr in props {
+            for (index, pr) in props.iter().enumerate() {
                 if !invoke::lists_property(pr) {
                     continue;
                 }
@@ -410,7 +461,11 @@ impl<'p> Collect<'p> {
                 }
                 out.props.push(RttiProp {
                     name: pr.name.clone(),
-                    ty: strong(types, pr.ty),
+                    ty: types.rtti_declared_ty(
+                        id,
+                        crate::sema::types::DECLARED_PROP | index as u32,
+                        strong(types, pr.ty),
+                    ),
                     vis: member_visibility(pr.vis),
                     flags,
                     read: target(&pr.read),
@@ -521,6 +576,12 @@ fn has_members(t: Ty) -> bool {
     matches!(t, Ty::Record(_) | Ty::Class(_) | Ty::Intf(_))
 }
 
+/// Whether a type's entry takes something from its declaration when the members are read: the
+/// members, or an enumeration's attributes (1.3).
+fn reads_members(t: Ty) -> bool {
+    has_members(t) || matches!(t, Ty::Enum(_))
+}
+
 /// The types an entry of the identification stage names (1.2): the elements, the base and
 /// original types, the parents, the class of a class reference, the type arguments, the
 /// parameters and result of a procedural type.
@@ -540,9 +601,11 @@ fn ident_kids(types: &TypeTable, t: Ty) -> Vec<Ty> {
         TypeKind::Set { base, .. } => out.push(*base),
         TypeKind::Array { index, elem, .. } => {
             out.push(*index);
-            out.push(*elem);
+            out.push(types.rtti_declared_ty(id, crate::sema::types::DECLARED_ELEM, *elem));
         }
-        TypeKind::DynArray { elem, .. } => out.push(*elem),
+        TypeKind::DynArray { elem, .. } => {
+            out.push(types.rtti_declared_ty(id, crate::sema::types::DECLARED_ELEM, *elem))
+        }
         TypeKind::Class {
             parent: Some(p), ..
         } => out.push(Ty::Class(*p)),
@@ -878,6 +941,41 @@ end.
     method Scale function virtual (N: ti1): ti1 call=v6 bridge=f11
     method Destroy destructor virtual (): - call=v0 bridge=-"
         );
+    }
+
+    // When the members are read, an enumeration's entry has the attributes written on its type,
+    // with their functions when the attributes are returned, and the attribute classes get
+    // entries; it stays out of the member stage, and an enumeration without attributes has none
+    // (rtti.md 1.3).
+    #[test]
+    fn enumeration_entries_have_their_attributes() {
+        let got = rtti_dump_with(
+            "program T;
+             uses InvokeStd;
+             type
+               TTagAttribute = class(TCustomAttribute)
+               end;
+               [TTag]
+               TLevel = (Low, High);
+               TPlain = (A, B);
+             begin
+               WriteLn(Member(0), Make(0), TypeInfo(TLevel) <> nil, TypeInfo(TPlain) <> nil);
+             end.",
+            INVOKE_STD,
+        );
+        let enums = got
+            .lines()
+            .skip_while(|l| !l.contains("T.TLevel"))
+            .take_while(|l| !l.contains("T.TTagAttribute"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            enums,
+            "  4: enumeration T.TLevel name=TLevel shape=9 min=0 max=1 (Low=0, High=1)
+    attr ti6 make=f3
+  5: enumeration T.TPlain name=TPlain shape=9 min=0 max=1 (A=0, B=1)"
+        );
+        assert!(got.contains("  6: class T.TTagAttribute "), "{got}");
     }
 
     // A search by name gives the types of the user's package their entries, whether or not

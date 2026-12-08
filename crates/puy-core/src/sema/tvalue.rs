@@ -17,15 +17,14 @@ impl Sema<'_, '_> {
     /// `RttiFieldGet`, `RttiFieldSet`).
     pub(super) fn value_builtin(&mut self, f: Builtin, args: &[ast::Arg], span: TextRange) -> Expr {
         // What `sema::finish` makes for `System.Rtti` (`docs/spec/rtti.md` 1.5)
-        match f {
-            Builtin::RttiMethodRef => self.instances.rtti_wants.invoke = true,
-            Builtin::RttiPropRef => self.instances.rtti_wants.props = true,
-            Builtin::RttiAttrFunc => self.instances.rtti_wants.attrs = true,
-            _ => {}
-        }
+        self.instances.rtti_wants.note(f);
         let expected = match f {
             Builtin::ValueIs | Builtin::ValueArrayValue | Builtin::RttiFieldGet => 3,
-            Builtin::ValueArraySetValue | Builtin::RttiFieldSet | Builtin::RttiBridge => 4,
+            Builtin::ValueArraySetValue
+            | Builtin::RttiFieldSet
+            | Builtin::RttiBridge
+            | Builtin::ValueMake
+            | Builtin::ValueTest => 4,
             Builtin::RttiMethodRef | Builtin::RttiAttrFunc => 2,
             Builtin::RttiPropRef | Builtin::RttiArgSet => 3,
             _ => 2,
@@ -50,7 +49,7 @@ impl Sema<'_, '_> {
         let Some(values) = values else {
             return err_expr(span);
         };
-        let tvalue = self.tvalue_type();
+        let tvalue = self.tvalue_type(Some(span));
         // The built-ins whose arguments are plain values: their parameters' types and their type
         let plain = match f {
             // `AType`, `ARef`, `Index` (and the `TValue` to write)
@@ -64,6 +63,11 @@ impl Sema<'_, '_> {
             // `Table`, `Index`, the instance's `TValue` (and the `TValue` to write)
             Builtin::RttiFieldGet | Builtin::RttiFieldSet => {
                 Some(([Ty::Integer, Ty::Integer, tvalue, tvalue], tvalue))
+            }
+            // The mode, a type, an integer and a `TValue` (`docs/spec/rtti.md` 7.5)
+            Builtin::ValueMake => Some(([Ty::Integer, Ty::TypeInfo, Ty::Int64, tvalue], tvalue)),
+            Builtin::ValueTest => {
+                Some(([Ty::Integer, Ty::TypeInfo, Ty::Int64, tvalue], Ty::Boolean))
             }
             // `Index` and the instance's `TValue`; `Index`, `Which` and the instance's `TValue`
             Builtin::RttiMethodRef => Some((

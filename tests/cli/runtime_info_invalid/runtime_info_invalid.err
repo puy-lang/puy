@@ -1,0 +1,1 @@
+fatal[F0006]: invalid runtime setting `PUY_RUNTIME_INFO`: expected `startup`, `exit` or `both`, found `bogus`

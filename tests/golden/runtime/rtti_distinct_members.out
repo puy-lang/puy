@@ -1,0 +1,11 @@
+When: System.TDateTime
+Day: System.TDate
+Temp: RttiDistinctMembers.TTemperature
+Code: RttiDistinctMembers.TCode
+Times: TArray<System.TDateTime>
+Plain: System.Double
+CodeProp: RttiDistinctMembers.TCode
+TRUE 1.5
+TRUE
+3
+invalid type cast: `TValue` of `Double` to `TDateTime`

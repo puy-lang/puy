@@ -1,0 +1,16 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: tlh\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. The greeting.
+#: main.pas:5
+#, object-pascal-format
+msgctxt "App.SHello"
+msgid "Hello, %s!"
+msgstr ""
+
+#: main.pas:9
+#, object-pascal-format
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] ""
+msgstr[1] ""

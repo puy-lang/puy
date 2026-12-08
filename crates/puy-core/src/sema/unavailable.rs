@@ -4,6 +4,7 @@
 
 use super::Sema;
 use super::generics::GenericScope;
+use super::types::TypeKind;
 use crate::diagnostics::Code;
 use crate::source::TextRange;
 use crate::syntax::{SyntaxElement, SyntaxKind};
@@ -45,7 +46,9 @@ impl Sema<'_, '_> {
     /// E3022 when `name`, not a member of the class or record `class`, is a member that the unit
     /// declaring that type (or one of its ancestors) lists as not provided
     /// (`TMemoryStream.Memory`, listed as `TMemoryStream.Memory` by `System.Classes`;
-    /// `TFile.GetLastWriteTime` by `System.IOUtils`). Returns whether it reported.
+    /// `TFile.GetLastWriteTime` by `System.IOUtils`). `class` may also be an enumeration whose
+    /// value is not provided (`TSHA2Version.SHA224` by `System.Hash`). Returns whether it
+    /// reported.
     pub(super) fn unavailable_member(
         &mut self,
         class: super::types::TypeId,
@@ -54,9 +57,11 @@ impl Sema<'_, '_> {
     ) -> bool {
         let mut at = Some(class);
         while let Some(id) = at {
-            let unit = self
-                .types
-                .class_unit(id)
+            let unit = match &self.types.get(id).kind {
+                TypeKind::Enum { unit, .. } => *unit,
+                _ => self.types.class_unit(id),
+            };
+            let unit = unit
                 .filter(|u| *u != self.unit_index)
                 .and_then(|u| self.units.get(u as usize))
                 .map(|u| u.name.clone());

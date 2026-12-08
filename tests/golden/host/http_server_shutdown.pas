@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpServerShutdown;
 
 // Shutdown closes listeners and idle connections, drains one response per active connection,

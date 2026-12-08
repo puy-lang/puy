@@ -584,7 +584,7 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     /// The stage of passing the operand `e` to a parameter of type `p` (`docs/spec/semantics.md`
-    /// 4.7) on the scale of [`Self::conversion_stage`]: 0–4 by the built-in rules, 6 through
+    /// 4.7) on the scale of [`Self::conversion_stage`]: 0–4 by the built-in rules, 6–7 through
     /// `Implicit` (`docs/spec/objects.md` 11.4).
     pub(super) fn operand_stage(&mut self, e: &Expr, p: Ty) -> Option<u8> {
         if e.ty == p {
@@ -595,10 +595,31 @@ impl<'a, 's> Sema<'a, 's> {
         if fits {
             return Some(self.conversion_stage(e.ty, e.value.is_some(), p));
         }
+        self.implicit_stage(e, p)
+    }
+
+    /// The stage of passing `e` to a parameter of type `p` through a user's `Implicit`
+    /// (`docs/spec/semantics.md` 4.7 stage 3, `docs/spec/objects.md` 11.4) on the scale of
+    /// [`Self::conversion_stage`]: 6 by an `Implicit` taking the value's type as written, 7 by
+    /// one taking the root type of a value of a distinct type (`docs/spec/types.md` 1.3), as
+    /// the assignment tries them in that order.
+    pub(super) fn implicit_stage(&self, e: &Expr, p: Ty) -> Option<u8> {
         match self.conversion_for(e, p, &["Implicit"]) {
-            ConvPick::One(_) => Some(6),
-            _ => None,
+            ConvPick::One(_) => return Some(6),
+            // Ambiguous as written: the assignment reports it rather than reading the root type
+            ConvPick::Ambiguous(_) => return None,
+            ConvPick::None => {}
         }
+        if let Ty::Distinct(_) = e.ty {
+            let root = self.rooted(e.clone());
+            if matches!(
+                self.conversion_for(&root, p, &["Implicit"]),
+                ConvPick::One(_)
+            ) {
+                return Some(7);
+            }
+        }
+        None
     }
 
     /// The operator among `cands` that takes `operands` (`docs/spec/objects.md` 11.3, by the
@@ -861,6 +882,59 @@ impl<'a, 's> Sema<'a, 's> {
             [one] => ConvPick::One(*one),
             _ => ConvPick::Ambiguous(found),
         }
+    }
+
+    /// The note and the fix for a value of a type that is not a distinct type, converted to
+    /// `target` by none of the `Implicit` / `Explicit` operators (`names`) but one taking a
+    /// distinct type the value converts to (`Implicit(const A: TDateTime)` of
+    /// `Nullable<TDateTime>` for `D + 1` of type `Double`): a value of the root type does not
+    /// reach it (`docs/spec/objects.md` 11.4), and `TDateTime(…)` makes it one. `None` when no
+    /// such operator, or more than one distinct type, takes it.
+    pub(super) fn distinct_conversion_hint(
+        &mut self,
+        e: &Expr,
+        target: Ty,
+        names: &[&str],
+    ) -> Option<(String, Fix)> {
+        if self.dry_run > 0 || matches!(e.ty, Ty::Distinct(_)) || e.ty.is_error() {
+            return None;
+        }
+        // The distinct types taken, with the name of an operator taking each
+        let mut found: Vec<(Ty, String)> = Vec::new();
+        for c in self.operators_of(&[e.ty, target], names) {
+            let r = &self.routines[c.0 as usize];
+            if r.ret != Some(target) {
+                continue;
+            }
+            let Some(p) = r.params.first().map(|p| p.ty) else {
+                continue;
+            };
+            if !matches!(p, Ty::Distinct(_)) || found.iter().any(|(t, _)| *t == p) {
+                continue;
+            }
+            let name = r.name.clone();
+            let probe = e.clone();
+            if self.dry_run(|s| !s.coerce_with(probe, p, false, None, false).ty.is_error()) {
+                found.push((p, name));
+            }
+        }
+        let [(p, ref op)] = found[..] else {
+            return None;
+        };
+        let (from, to) = (self.tn(e.ty), self.tn(p));
+        // The operator's own name (`Implicit` of `Nullable<TDateTime>.Implicit`)
+        let kind = op.rsplit('.').next().unwrap_or(op);
+        let note = format!(
+            "`{op}` takes the distinct type `{to}`; a value of `{from}` is not converted to it before `{kind}`"
+        );
+        let fix = Fix::suggestion(
+            format!("convert with `{to}(…)`"),
+            vec![
+                TextEdit::insert(self.input.file, e.span.start(), format!("{to}(")),
+                TextEdit::insert(self.input.file, e.span.end(), ")"),
+            ],
+        );
+        Some((note, fix))
     }
 
     /// `e` converted to `target` by `Implicit` / `Explicit` (`names`; `docs/spec/objects.md`

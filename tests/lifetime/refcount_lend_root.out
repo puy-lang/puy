@@ -1,4 +1,7 @@
 in the call
 after the call: FALSE
-destroy with text changed
+in the call of the record
+after the call of the record: FALSE
+destroy with text changed,  0
+destroy with box, item changed 1
 end

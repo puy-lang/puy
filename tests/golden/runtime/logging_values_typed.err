@@ -1,0 +1,7 @@
+INFO  records point="{\"X\":1,\"Y\":2}" shape="{\"kind\":\"square\",\"Corner\":{\"X\":1,\"Y\":2}}" guid="\"00000000-0000-0000-0000-000000000000\""
+INFO  instances user="{\"Id\":7,\"Tags\":[\"a b\",\"c\"]}" nobody=null
+INFO  arrays points="[{\"X\":1,\"Y\":2},{\"X\":1,\"Y\":2}]" users="[{\"Id\":7,\"Tags\":[\"a b\",\"c\"]},null]" ints=[1,2]
+INFO  groups http.peer="{\"X\":1,\"Y\":2}"
+WARN  cannot write node="TNode (maximum nesting depth of 512 exceeded)" job="TJob (type `TProc` cannot be serialized)" faulty="TFaulty (EConvertError: not ready)" after=1
+INFO  exceptions errors="[EConvertError: bad id]"
+INFO  text handler point="{\"X\":1,\"Y\":2}"

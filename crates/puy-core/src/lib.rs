@@ -15,6 +15,7 @@ pub mod driver;
 pub mod fix;
 pub mod ir;
 pub mod lexer;
+pub mod log;
 pub mod numfmt;
 pub mod parser;
 pub mod sema;

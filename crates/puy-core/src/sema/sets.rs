@@ -303,7 +303,9 @@ impl<'a, 's> Sema<'a, 's> {
         };
         let t = self.dry_run(|s| s.lower_expr_raw(&first).ty);
         if t.is_error() {
-            self.lower_ctor_elements_quietly(ac);
+            // The dry run dropped the first element's diagnostic, and the constructor gets none
+            // of its own: its elements are reported, `nil` included (`const C = [nil];`)
+            self.lower_ctor_elements(ac, false);
             return Some(err_expr(span));
         }
         match self.inferred_set_type(t, span)? {

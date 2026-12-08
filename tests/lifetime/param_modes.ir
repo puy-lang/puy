@@ -41,18 +41,15 @@ bb0:
   .reg v0 S: string var param
   .reg t0: string temp
   .reg t1: string temp
-  .reg t2: string temp
 bb0:
   .line 24
-  LoadRefRef   t0, v0
-  LoadConst    t1, "!"
-  LoadRef      t2, v0
-  AppendStr    t2, t0, t1
-  StoreRef     v0, t2
-  Release      t0
+  LoadConst    t0, "!"
+  LoadRef      t1, v0
+  AppendStr    t1, t1, t0
+  StoreRef     v0, t1
   .line 25
   RetVoid
-.finally t0, t1
+.finally t0
 .func f4 ParamModes.Both params=2
   .reg v0 A: string const param
   .reg v1 B: string var param

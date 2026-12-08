@@ -1,0 +1,23 @@
+error[E0797]: invalid serialization attribute: two members of `TDup` are serialized as "id"
+   --> serial_codegen_names.pas:11:5
+    |
+ 10 |     [SerialName('id')] A: Integer;
+    |                        - declared here
+ 11 |     id: Integer;
+    |     ^^
+
+error[E0797]: invalid serialization attribute: two members of `TCased` are serialized as "userId"
+   --> serial_codegen_names.pas:16:5
+    |
+ 15 |     UserId: Integer;
+    |     ------ declared here
+ 16 |     User_Id: Integer;
+    |     ^^^^^^^
+
+error[E0797]: invalid serialization attribute: two members of `TTyped` are serialized as "$type"
+   --> serial_codegen_names.pas:22:27
+    |
+ 22 |     [SerialName('$type')] Tag: string;
+    |                           ^^^
+
+error: aborting due to 3 errors

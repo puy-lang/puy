@@ -1,0 +1,45 @@
+error[E0798]: command line cannot hold `TWithRecord`
+   --> commandline_not_holdable.pas:42:26
+    |
+ 14 |     Address: TAddress;
+    |     ------- declared here
+...
+ 42 |   R := TCommandLine.Parse<TWithRecord>;
+    |                          ^^^^^^^^^^^^^
+    |
+    = note: `Address` is a nested object
+
+error[E0798]: command line cannot hold `TWithSet`
+   --> commandline_not_holdable.pas:43:26
+    |
+ 20 |     Colors: set of TColor;
+    |     ------ declared here
+...
+ 43 |   S := TCommandLine.Parse<TWithSet>;
+    |                          ^^^^^^^^^^
+    |
+    = note: `Colors` is a set
+
+error[E0798]: command line cannot hold `TWithMap`
+   --> commandline_not_holdable.pas:44:26
+    |
+ 25 |     Env: TDictionary<string, string>;
+    |     --- declared here
+...
+ 44 |   M := TCommandLine.Parse<TWithMap>;
+    |                          ^^^^^^^^^^
+    |
+    = note: `Env` is a map
+
+error[E0798]: command line cannot hold `TWithClass`
+   --> commandline_not_holdable.pas:45:26
+    |
+ 33 |     Other: TOther;
+    |     ----- declared here
+...
+ 45 |   C := TCommandLine.Parse<TWithClass>;
+    |                          ^^^^^^^^^^^^
+    |
+    = note: `Other` is a nested object
+
+error: aborting due to 4 errors

@@ -1,0 +1,15 @@
+error[E0735]: no overload of `P` matches these arguments
+   --> overload_ctor_nil_no_match.pas:19:3
+    |
+ 10 | procedure P(const S: string; X: Integer); overload;
+    |           - candidate
+...
+ 14 | procedure P(const S: string; const A: TA); overload;
+    |           - candidate
+...
+ 19 |   P('x', [1, nil]);
+    |   ^^^^^^^^^^^^^^^^
+    |
+    = note: the arguments have types `Char`, `[…]`
+
+error: aborting due to 1 error

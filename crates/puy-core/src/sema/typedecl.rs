@@ -525,7 +525,7 @@ impl<'a, 's> Sema<'a, 's> {
             .unwrap_or(a.syntax().text_range());
         let elem = if a.of_const() {
             // `array of const` is `array of TValue` (`docs/spec/rtti.md` 4.1)
-            self.tvalue_type()
+            self.tvalue_type(Some(span))
         } else {
             self.resolve_type(a.element())
         };
@@ -1709,7 +1709,12 @@ impl<'a, 's> Sema<'a, 's> {
         }
         let low = values.iter().map(|v| v.ord).min().unwrap_or(0);
         let high = values.iter().map(|v| v.ord).max().unwrap_or(0);
-        self.types.get_mut(id).kind = TypeKind::Enum { values, low, high };
+        self.types.get_mut(id).kind = TypeKind::Enum {
+            values,
+            low,
+            high,
+            unit: Some(self.unit_index),
+        };
     }
 
     /// The base type and bounds of `L..H` (`docs/spec/types.md` 8.2): constants of the same
@@ -2217,7 +2222,7 @@ impl<'a, 's> Sema<'a, 's> {
                     None => self
                         .unit_type(&lower)
                         .or_else(|| Ty::from_name(&lower))
-                        .or_else(|| self.system_pas_type(&lower))
+                        .or_else(|| self.system_pas_type(&lower, Some(e.syntax().text_range())))
                         .or_else(|| match builtins::lookup_system(&lower) {
                             // The built-in types of `System` (`TObject`, `TIndexRange`, `TProc`, …)
                             Some(builtins::SystemName::Type(t)) if !matches!(t, Ty::Helper(_)) => {
@@ -2244,7 +2249,8 @@ impl<'a, 's> Sema<'a, 's> {
                 ) && self.lookup_type_symbol("system").is_none() =>
             {
                 let lower = f.field()?.name().to_ascii_lowercase();
-                Ty::from_name(&lower).or_else(|| self.system_pas_type(&lower))
+                Ty::from_name(&lower)
+                    .or_else(|| self.system_pas_type(&lower, Some(e.syntax().text_range())))
             }
             ast::Expr::Field(f) => {
                 // A type of a unit (`Default(Shapes.TRec)`; `docs/spec/units.md` 3.2), or a type
@@ -2496,7 +2502,7 @@ impl<'a, 's> Sema<'a, 's> {
         }
         // A type of the part of `System` written in Pascal (`TInstant`, `System.TInstant`)
         if (lower == unqualified || self.builtin_unit_named("system").is_some())
-            && let Some(ty) = self.system_pas_type(&unqualified)
+            && let Some(ty) = self.system_pas_type(&unqualified, Some(t.syntax().text_range()))
         {
             return ty;
         }

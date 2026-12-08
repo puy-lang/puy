@@ -557,6 +557,15 @@ pub struct RttiType {
     pub methods: Vec<RttiMethod>,
     /// The attributes written on the type.
     pub attrs: Vec<RttiAttr>,
+    /// Put in the type section although the code does not use it otherwise (a dynamic array or
+    /// big set whose values `ValueMake` makes; `docs/spec/rtti.md` 7.6).
+    pub in_types: bool,
+    /// The typed conversion through RTTI is reached (`ValueMake`): the flags it reads are
+    /// written (`docs/spec/rtti.md` 7.6).
+    pub serial: bool,
+    /// The function telling whether a value of the type is its default value (a record's or a
+    /// static array's, when the typed conversion through RTTI is reached).
+    pub default_func: Option<u32>,
 }
 
 /// An attribute: its class, and the function making its instance (`docs/spec/rtti.md` 7.4;

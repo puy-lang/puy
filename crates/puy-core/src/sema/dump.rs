@@ -1418,15 +1418,20 @@ impl<'a> Dumper<'a> {
                 intf,
                 target,
                 class_ref,
+                guid,
             } => {
                 // `docs/spec/objects.md` 15.4
-                let kind = if *class_ref {
-                    "supports-class"
-                } else {
-                    "supports"
+                let kind = match (*class_ref, guid.is_some()) {
+                    (true, false) => "supports-class",
+                    (false, false) => "supports",
+                    (true, true) => "supports-class-guid",
+                    (false, true) => "supports-guid",
                 };
                 self.line(depth, &format!("{kind} {}", self.t(Ty::Intf(*intf))));
                 self.expr(operand, depth + 1);
+                if let Some(g) = guid {
+                    self.expr(g, depth + 1);
+                }
                 if let Some(t) = target {
                     self.line(depth + 1, "out");
                     self.place(t, depth + 2);
@@ -1596,6 +1601,15 @@ fn builtin_text(b: Builtin) -> &'static str {
         Builtin::PoolOp => "PoolOp",
         Builtin::PoolTake => "PoolTake",
         Builtin::PoolPut => "PoolPut",
+        Builtin::LogThreshold => "LogThreshold",
+        Builtin::LogWrite => "LogWrite",
+        Builtin::LogScope => "LogScope",
+        Builtin::LogEmit => "LogEmit",
+        Builtin::LogFormatJson => "LogFormatJson",
+        Builtin::TrRegister => "TrRegister",
+        Builtin::TrInfo => "TrInfo",
+        Builtin::TrSelect => "TrSelect",
+        Builtin::TrPlural => "TrPlural",
         Builtin::FrozenFind => "FrozenFind",
         Builtin::FrozenLookup => "FrozenLookup",
         Builtin::IsFrozenKey => "IsFrozenKey",
@@ -1615,6 +1629,8 @@ fn builtin_text(b: Builtin) -> &'static str {
         Builtin::RttiFindType => "RttiFindType",
         Builtin::RttiTypeCount => "RttiTypeCount",
         Builtin::RttiFieldGet => "RttiFieldGet",
+        Builtin::ValueMake => "ValueMake",
+        Builtin::ValueTest => "ValueTest",
         Builtin::RttiFieldSet => "RttiFieldSet",
         Builtin::RttiClassType => "RttiClassType",
         Builtin::RttiClassOf => "RttiClassOf",

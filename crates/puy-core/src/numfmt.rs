@@ -11,70 +11,202 @@ use std::fmt;
 /// back to the same value, in fixed notation when the decimal exponent is in −5..14, otherwise as
 /// `digitsEexp`.
 pub fn f64_to_str(v: f64) -> String {
-    if v.is_nan() {
-        return "NAN".into();
-    }
-    if v.is_infinite() {
-        return if v < 0.0 { "-INF" } else { "INF" }.into();
-    }
-    layout_sci(&format!("{v:e}"))
+    f64_text(v).as_str().to_owned()
 }
 
 /// The default text of a `Single`: the shortest digits that read back as binary32.
 pub fn f32_to_str(v: f32) -> String {
-    if v.is_nan() {
-        return "NAN".into();
+    f32_text(v).as_str().to_owned()
+}
+
+/// [`f64_to_str`] built on the stack, without allocating (`FloatToStr` makes one string of it).
+pub fn f64_text(v: f64) -> RealText {
+    default_text(&v, v.is_nan(), v.is_infinite(), v < 0.0)
+}
+
+/// [`f32_to_str`] built on the stack, without allocating.
+pub fn f32_text(v: f32) -> RealText {
+    default_text(&v, v.is_nan(), v.is_infinite(), v < 0.0)
+}
+
+/// The default text of a real of either size, from Rust's shortest `{:e}` digits for its size.
+fn default_text(v: &impl fmt::LowerExp, nan: bool, infinite: bool, negative: bool) -> RealText {
+    let mut out = RealText::new();
+    if nan {
+        out.push(b"NAN");
+        return out;
     }
-    if v.is_infinite() {
-        return if v < 0.0 { "-INF" } else { "INF" }.into();
+    if infinite {
+        out.push(if negative { b"-INF" } else { b"INF" });
+        return out;
     }
-    layout_sci(&format!("{v:e}"))
+    // The shortest `{:e}` form of a `Double` has at most 24 characters (`-1.2345678901234567e-308`)
+    let mut sci = RealText::new();
+    fmt::Write::write_fmt(&mut sci, format_args!("{v:e}")).expect("`{:e}` of a real fits");
+    layout_sci_into(&mut out, sci.as_bytes());
+    out
+}
+
+/// The capacity of [`RealText`]: the default text of a `Double` has at most 24 characters (17
+/// digits with a sign, a point and `E-324`, or with a sign and `0.0000`).
+const REAL_TEXT_LEN: usize = 32;
+
+/// A short ASCII text kept on the stack: the default text of a real ([`f64_text`]).
+pub struct RealText {
+    len: usize,
+    buf: [u8; REAL_TEXT_LEN],
+}
+
+impl RealText {
+    fn new() -> RealText {
+        RealText {
+            len: 0,
+            buf: [0; REAL_TEXT_LEN],
+        }
+    }
+
+    /// Appends ASCII bytes that fit (the callers write at most [`REAL_TEXT_LEN`]). Byte by
+    /// byte: the pieces are a few bytes long, shorter than a call to copy them.
+    fn push(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.buf[self.len] = *b;
+            self.len += 1;
+        }
+    }
+
+    /// The bytes of the text, all below U+0080.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(self.as_bytes()).expect("the text of a real is ASCII")
+    }
+}
+
+impl fmt::Write for RealText {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if s.len() > REAL_TEXT_LEN - self.len {
+            return Err(fmt::Error);
+        }
+        self.push(s.as_bytes());
+        Ok(())
+    }
 }
 
 /// Lays out the digits of a Rust `{:e}` form (`-1.5e-7`) by the rules of 6.1 (the digits as
 /// given: `Format`'s `g` passes digits rounded to a precision).
 pub(crate) fn layout_sci(sci: &str) -> String {
-    let (mantissa, exp) = sci.split_once('e').expect("`{:e}` has an exponent");
-    let exp: i32 = exp.parse().expect("`{:e}` has a decimal exponent");
-    let (neg, mantissa) = match mantissa.strip_prefix('-') {
-        Some(m) => (true, m),
-        None => (false, mantissa),
+    let mut out = Vec::new();
+    layout_sci_into(&mut out, sci.as_bytes());
+    String::from_utf8(out).expect("the layout of `{:e}` is ASCII")
+}
+
+/// Where [`layout_sci_into`] writes ASCII bytes.
+trait AsciiSink {
+    fn put(&mut self, bytes: &[u8]);
+
+    fn put_zeros(&mut self, n: usize) {
+        for _ in 0..n {
+            self.put(b"0");
+        }
+    }
+}
+
+impl AsciiSink for Vec<u8> {
+    fn put(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+impl AsciiSink for RealText {
+    fn put(&mut self, bytes: &[u8]) {
+        self.push(bytes);
+    }
+}
+
+/// [`layout_sci`] written to `out`.
+fn layout_sci_into(out: &mut impl AsciiSink, sci: &[u8]) {
+    let e = sci
+        .iter()
+        .position(|b| *b == b'e')
+        .expect("`{:e}` has an exponent");
+    let (mantissa, exp) = (&sci[..e], parse_exp(&sci[e + 1..]));
+    let (neg, mantissa) = match mantissa.split_first() {
+        Some((b'-', m)) => (true, m),
+        _ => (false, mantissa),
     };
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let mut out = String::new();
+    // `d` or `d.ddd`: the first digit, then the rest after the point
+    let (first, rest) = match mantissa.split_first() {
+        Some((_, [b'.', rest @ ..])) => (&mantissa[..1], rest),
+        _ => (mantissa, &[][..]),
+    };
+    let n_digits = first.len() + rest.len();
+    // The digits `from..to` of `first` followed by `rest`
+    let digits = |out: &mut _, from: usize, to: usize| {
+        let f = first.len();
+        if from < f {
+            AsciiSink::put(out, &first[from..to.min(f)]);
+        }
+        if to > f {
+            AsciiSink::put(out, &rest[from.max(f) - f..to - f]);
+        }
+    };
     if neg {
-        out.push('-');
+        out.put(b"-");
     }
     if (-5..15).contains(&exp) {
         if exp < 0 {
-            out.push_str("0.");
-            for _ in 0..(-exp - 1) {
-                out.push('0');
-            }
-            out.push_str(&digits);
+            out.put(b"0.");
+            out.put_zeros((-exp - 1) as usize);
+            digits(out, 0, n_digits);
         } else {
             let int_len = exp as usize + 1;
-            if digits.len() <= int_len {
-                out.push_str(&digits);
-                for _ in digits.len()..int_len {
-                    out.push('0');
-                }
+            if n_digits <= int_len {
+                digits(out, 0, n_digits);
+                out.put_zeros(int_len - n_digits);
             } else {
-                out.push_str(&digits[..int_len]);
-                out.push('.');
-                out.push_str(&digits[int_len..]);
+                digits(out, 0, int_len);
+                out.put(b".");
+                digits(out, int_len, n_digits);
             }
         }
     } else {
-        out.push_str(&digits[..1]);
-        if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
+        digits(out, 0, 1);
+        if n_digits > 1 {
+            out.put(b".");
+            digits(out, 1, n_digits);
         }
-        out.push('E');
-        out.push_str(&exp.to_string());
+        out.put(if exp < 0 { b"E-" } else { b"E" });
+        // At most 3 digits (`E-324`; `g` with a precision rounds up to at most `E308`)
+        let e = exp.unsigned_abs();
+        debug_assert!(e < 1000);
+        let text = [
+            b'0' + (e / 100 % 10) as u8,
+            b'0' + (e / 10 % 10) as u8,
+            b'0' + (e % 10) as u8,
+        ];
+        let skip = match e {
+            100.. => 0,
+            10.. => 1,
+            _ => 2,
+        };
+        out.put(&text[skip..]);
     }
-    out
+}
+
+/// The decimal exponent of a Rust `{:e}` form (the text after `e`: an optional `-` and digits).
+fn parse_exp(exp: &[u8]) -> i32 {
+    let (neg, digits) = match exp.split_first() {
+        Some((b'-', d)) => (true, d),
+        _ => (false, exp),
+    };
+    debug_assert!(!digits.is_empty() && digits.iter().all(u8::is_ascii_digit));
+    let mut v: i32 = 0;
+    for b in digits {
+        v = v * 10 + i32::from(b - b'0');
+    }
+    if neg { -v } else { v }
 }
 
 /// `X:W:D` of a real (`docs/spec/semantics.md` 6.1): the exact decimal value of the binary value
@@ -324,29 +456,47 @@ pub fn curr_to_int(c: i64, round: bool) -> i64 {
 /// `StrToFloat` (`docs/spec/semantics.md` 5.3): leading blanks, a sign, decimal digits, `.` and a
 /// fraction, `e` / `E` and an exponent; or `INF`, `-INF`, `NAN` (any case). Nothing may follow.
 pub fn parse_f64(units: &[u16]) -> Option<f64> {
-    let mut i = 0;
-    while i < units.len() && matches!(units[i], 32 | 9) {
-        i += 1;
+    let start = units.iter().position(|u| !matches!(u, 32 | 9));
+    let rest = &units[start.unwrap_or(units.len())..];
+    // Every form taken is ASCII, so a unit at or above U+0080 rejects the text. The text of a
+    // number is short: copied to the stack, otherwise to the heap
+    let ascii = |u: &u16| u8::try_from(*u).ok().filter(u8::is_ascii);
+    const SHORT: usize = 64;
+    if rest.len() <= SHORT {
+        let mut short = [0u8; SHORT];
+        for (b, u) in short.iter_mut().zip(rest) {
+            *b = ascii(u)?;
+        }
+        parse_f64_ascii(&short[..rest.len()])
+    } else {
+        let long: Vec<u8> = rest.iter().map(ascii).collect::<Option<_>>()?;
+        parse_f64_ascii(&long)
     }
-    let s: String = char::decode_utf16(units[i..].iter().copied())
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let (neg, body) = match s.as_bytes().first() {
+}
+
+/// [`parse_f64`] of a one-byte string (every byte below U+0080), read in place.
+pub fn parse_f64_bytes(bytes: &[u8]) -> Option<f64> {
+    let start = bytes.iter().position(|b| !matches!(b, b' ' | b'\t'));
+    parse_f64_ascii(&bytes[start.unwrap_or(bytes.len())..])
+}
+
+/// [`parse_f64`] of ASCII text whose leading blanks are skipped.
+fn parse_f64_ascii(s: &[u8]) -> Option<f64> {
+    let (neg, b) = match s.first() {
         Some(b'-') => (true, &s[1..]),
         Some(b'+') => (false, &s[1..]),
-        _ => (false, &s[..]),
+        _ => (false, s),
     };
-    if body.eq_ignore_ascii_case("inf") {
+    if b.eq_ignore_ascii_case(b"inf") {
         return Some(if neg {
             f64::NEG_INFINITY
         } else {
             f64::INFINITY
         });
     }
-    if body.eq_ignore_ascii_case("nan") {
+    if b.eq_ignore_ascii_case(b"nan") {
         return Some(f64::NAN);
     }
-    let b = body.as_bytes();
     let mut j = 0;
     let digits = |j: &mut usize| {
         let start = *j;
@@ -376,7 +526,7 @@ pub fn parse_f64(units: &[u16]) -> Option<f64> {
     if j != b.len() {
         return None;
     }
-    let v: f64 = body.parse().ok()?;
+    let v: f64 = std::str::from_utf8(b).ok()?.parse().ok()?;
     Some(if neg { -v } else { v })
 }
 
@@ -402,6 +552,12 @@ mod tests {
             (f64::INFINITY, "INF"),
             (f64::NEG_INFINITY, "-INF"),
             (f64::NAN, "NAN"),
+            // The longest texts (built on the stack)
+            (-1.2345678901234568e-5, "-0.000012345678901234568"),
+            (-2.2250738585072014e-308, "-2.2250738585072014E-308"),
+            (123456789012345.67, "123456789012345.67"),
+            (f64::MAX, "1.7976931348623157E308"),
+            (5e-324, "5E-324"),
         ] {
             assert_eq!(f64_to_str(v), s, "{v}");
         }
@@ -514,7 +670,16 @@ mod tests {
     // StrToFloat accepts the forms of 5.3 and nothing after them.
     #[test]
     fn parse_reals() {
-        let p = |s: &str| parse_f64(&s.encode_utf16().collect::<Vec<_>>());
+        // The code units of a UTF-16 string and the bytes of a one-byte string read the same
+        let p = |s: &str| {
+            let v = parse_f64(&s.encode_utf16().collect::<Vec<_>>());
+            assert_eq!(
+                parse_f64_bytes(s.as_bytes()).map(f64::to_bits),
+                v.map(f64::to_bits),
+                "{s}"
+            );
+            v
+        };
         assert_eq!(p("  1.5"), Some(1.5));
         assert_eq!(p("-2e3"), Some(-2000.0));
         assert_eq!(p(".5"), Some(0.5));
@@ -525,5 +690,12 @@ mod tests {
         assert_eq!(p("."), None);
         assert_eq!(p("1,5"), None);
         assert_eq!(p(""), None);
+        assert_eq!(p(" \t"), None);
+        // Longer than the part kept on the stack
+        assert_eq!(p(&format!("0.{}1", "0".repeat(100))), Some(1e-101));
+        assert_eq!(p(&format!("  1{}x", "0".repeat(100))), None);
+        // Text that is not ASCII is no number
+        assert_eq!(parse_f64(&[0x31, 0x00E9]), None);
+        assert_eq!(parse_f64(&[0xD800, 0x31]), None);
     }
 }

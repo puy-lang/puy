@@ -1,0 +1,18 @@
+msgid ""
+msgstr "Language: ja\nPlural-Forms: nplurals=1; plural=0;\n"
+
+msgctxt "App.SHello"
+msgid "Hello, %s!"
+msgstr "こんにちは、%s さん！"
+
+msgctxt "App.SBye"
+msgid "Goodbye."
+msgstr ""
+
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "ファイル"
+
+msgctxt "App.SMoved"
+msgid "Moved %0:s to %1:s."
+msgstr "%0:s を %1:s に移しました。"

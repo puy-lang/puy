@@ -1,0 +1,5 @@
+error: unknown option '--prot' (did you mean '--port'?)
+error: invalid value for '--port <PORT>': expected an integer but found 'x'
+
+Usage: commandline_exit_error [OPTIONS] [ROOT]
+Try 'commandline_exit_error --help' for more information.

@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpClientCookies;
 
 // THTTPClient keeps the cookies of its responses in its TCookieManager and sends them: the

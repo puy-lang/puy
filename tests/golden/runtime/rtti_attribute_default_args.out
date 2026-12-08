@@ -1,0 +1,2 @@
+TOne: TObject FALSE FALSE 7 none
+TTwo: TObject TRUE FALSE 2 none TOne

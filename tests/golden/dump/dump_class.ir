@@ -82,6 +82,7 @@ bb0:
   AddRefObj    t24
   StoreGlobal  t24, g1
   ReleaseObj   t25
+  ReleaseObj   t24
   .line 31
   LoadGlobal   t26, g1
   Destroy      t26

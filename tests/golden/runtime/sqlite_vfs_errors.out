@@ -1,0 +1,10 @@
+inserted 1
+2: ESqliteError (10): disk I/O error
+3: EInvalidOperation: the file system gave up
+inserted 4
+after the failures: 1,4
+5: ETimeoutError
+inserted 6
+after the deadline: 1,4,6
+opened again: 1,4,6
+integrity: ok

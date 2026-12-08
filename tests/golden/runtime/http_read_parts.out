@@ -1,0 +1,12 @@
+GET 301 TRUE
+Host=[a] 1
+X-Emoji=[😀 ok] 5
+X-Long=<long> 256
+X-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=[short] 5
+X-Empty=[] 0
+X-Bad=[a�] 2
+X-After=[ok] 2
+200 256 TRUE
+X-Kana=[かな] 2
+204 []
+X-A=[1] 1

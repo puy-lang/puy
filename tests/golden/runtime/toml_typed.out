@@ -1,0 +1,72 @@
+Title = "demo"
+port = 8080
+Enabled = true
+Ratio = 0.25
+Small = 0.1
+Price = 12.3456
+Big = 42
+Color = "Blue"
+Colors = ["Red", "Blue"]
+Tags = ["a", "b"]
+Matrix = [[1, 2], [3]]
+Created = 2026-11-01T12:04:05.123
+Day = 2026-11-02T00:00:00
+At = 1899-12-30T08:30:00
+Stamp = 2026-11-01T02:26:40Z
+Data = "AQID"
+Count = 7
+
+[Address]
+City = "Tokyo"
+zip-code = "100-0001"
+
+[[Items]]
+Name = "bolt"
+Qty = 10
+
+[[Items]]
+Name = "nut"
+Qty = 0
+
+[Limits]
+max = 5
+
+[Owner]
+Name = "Ann"
+
+[Shape]
+"$type" = "TCircle"
+Id = 1
+Radius = 2.5
+-- read back
+demo 8080 TRUE 0.25 0.1 12.3456 42 2 TRUE
+2 2 3 Tokyo 100-0001 bolt 0 5
+2026-11-01T12:04:05.123 2026-11-02 08:30:00 2026-11-01T02:26:40Z 3
+TRUE 7 FALSE Ann TRUE TCircle 2.5
+-- dates read as local and offset date-times
+2026-11-01T00:00:00 07:30:00 2026-11-01T07:30:00.500 2026-11-01T00:00:00Z
+-- table and back
+x 9
+-- big integers
+/Value: 18446744073709551615 is out of range for a TOML integer
+Value = "18446744073709551615"
+18446744073709551615
+-- write errors
+/Values/1: a TOML array cannot hold null
+(root): the top-level value of a TOML document must be a table, not an integer
+(root): the top-level value of a TOML document must be a table, not null
+-- read errors
+/port: expected an integer but found a string
+/Enabled: expected a boolean but found an integer
+/Ratio: expected a float but found a string
+/Price: 0.12345 cannot be represented as `Currency`
+/Big: -1 is out of range for `UInt64`
+/Color: 'Purple' is not a value of `TColor`
+/Tags: expected an array but found a string
+/Created: expected a local date-time but found an offset date-time
+/Stamp: expected an offset date-time but found a local date
+/Data: invalid Base64: base64: invalid character at position 1
+/Address/City: expected a string but found an integer
+(root): expected a value at line 1, column 9
+(root): `a` is already defined as an array of tables at line 2, column 2
+(root): expected an integer but found a table

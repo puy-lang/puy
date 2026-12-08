@@ -1,0 +1,13 @@
+rows: 1000 sum: 500500 next after the end: FALSE
+1 40000 40000
+2 40000 40000
+3 40000 40000
+4 40000 40000
+5 40000 40000
+round 1: 2
+round 2: 2
+copied: 600 max: 1200
+columns: 1 only next: FALSE
+batches of 3 rows: 1000 sum: 800500
+batches of 0 rows: 1000 sum: 800500
+in use after dropping: 0

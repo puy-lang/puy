@@ -28,60 +28,65 @@
   .line 49
   000b  New          r2, ty64
   000c  StoreGlobalRef r2, g3
+  000d  Release      r2
   .line 50
-  000d  LoadGlobal   r19, g3
-  000e  Move         r17, r19
-  000f  LoadInt      r18, 6
-  0010  VirtualRef   r3, r17
-  0011  StoreGlobalRef r3, g1
+  000e  LoadGlobal   r19, g3
+  000f  Move         r17, r19
+  0010  LoadInt      r18, 6
+  0011  VirtualRef   r3, r17
+  0012  StoreGlobalRef r3, g1
+  0013  Release      r3
   .line 51
-  0012  LoadGlobalRef r4, g1
-  0013  LoadGlobal   r19, g3
-  0014  AssignObj    r5, r19
-  0015  Move         r18, r5
-  0016  CallClosure  r17, r4
+  0014  LoadGlobalRef r4, g1
+  0015  LoadGlobal   r19, g3
+  0016  AssignObj    r5, r19
+  0017  Move         r18, r5
+  0018  CallClosure  r17, r4
   .line 52
-  0017  LoadGlobal   r19, g3
-  0018  Move         r17, r19
-  0019  LoadInt      r18, 2
-  001a  MethodRef    r6, r17
-  001b  StoreGlobalRef r6, g2
+  0019  LoadGlobal   r19, g3
+  001a  Move         r17, r19
+  001b  LoadInt      r18, 2
+  001c  MethodRef    r6, r17
+  001d  StoreGlobalRef r6, g2
+  001e  Release      r6
   .line 53
-  001c  LoadGlobalRef r7, g2
-  001d  CallClosure  r17, r7
+  001f  LoadGlobalRef r7, g2
+  0020  CallClosure  r17, r7
   .line 54
-  001e  LoadInt      r19, 65
-  001f  Move         r17, r19
-  0020  LoadInt      r18, 3
-  0021  ClassMethodRef r8, r17
-  0022  StoreGlobalRef r8, g2
+  0021  LoadInt      r19, 65
+  0022  Move         r17, r19
+  0023  LoadInt      r18, 3
+  0024  ClassMethodRef r8, r17
+  0025  StoreGlobalRef r8, g2
+  0026  Release      r8
   .line 55
-  0023  LoadInt      r17, 6
-  0024  RoutineRef   r9, r17
-  0025  StoreGlobalRef r9, g2
+  0027  LoadInt      r17, 6
+  0028  RoutineRef   r9, r17
+  0029  StoreGlobalRef r9, g2
+  002a  Release      r9
   .line 56
-  0026  LoadGlobalRef r11, g2
-  0027  CallableAssigned r17, r11
-  0028  BoolToStr    r10, r17
-  0029  LoadGlobal   r19, g0
-  002a  LoadInt      r20, 5
-  002b  EqInt        r18, r19, r20
-  002c  BoolToStr    r12, r18
-  002d  ConcatStr    r10, r10, r12
-  002e  LoadGlobalRef r14, g1
-  002f  Release      r15
-  0030  Move         r20, r14
-  0031  Move         r21, r15
-  0032  CallableEqual r19, r20
-  0033  NotBool      r19, r19
-  0034  BoolToStr    r13, r19
-  0035  ConcatStr    r10, r10, r13
-  0036  LoadConst    r16, k0
-  0037  ConcatStr    r10, r10, r16
-  0038  CallHost     r10, h0
-  0039  Release      r14
+  002b  LoadGlobalRef r11, g2
+  002c  CallableAssigned r17, r11
+  002d  BoolToStr    r10, r17
+  002e  LoadGlobal   r19, g0
+  002f  LoadInt      r20, 5
+  0030  EqInt        r18, r19, r20
+  0031  BoolToStr    r12, r18
+  0032  ConcatStr    r10, r10, r12
+  0033  LoadGlobalRef r14, g1
+  0034  Release      r15
+  0035  Move         r20, r14
+  0036  Move         r21, r15
+  0037  CallableEqual r19, r20
+  0038  NotBool      r19, r19
+  0039  BoolToStr    r13, r19
+  003a  ConcatStr    r10, r10, r13
+  003b  LoadConst    r16, k0
+  003c  ConcatStr    r10, r10, r16
+  003d  CallHost     r10, h0
+  003e  Release      r14
   .line 57
-  003a  RetVoid
+  003f  RetVoid
 .finally r0, r1, r2, r3, r4, r5:obj, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16
 .func 1 DumpProcs.TFoo.Handle params=2 regs=2
   .local r0 Self

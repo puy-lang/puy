@@ -5,7 +5,7 @@
   g2 Q: TSquare
 .func f0 System.SysUtils.<fini> params=0
 bb0:
-  .line 64
+  .line 76
   RetVoid
 .finally
 .func f1 DumpInterfaceChecks.<main> params=0
@@ -59,6 +59,7 @@ bb0:
   AddRefObj    t0
   StoreGlobal  t0, g0
   ReleaseObj   t1
+  ReleaseObj   t0
   .line 32
   LoadGlobal   t4, g0
   Move         t3, t4
@@ -77,6 +78,7 @@ bb0:
   AddRefObj    t7
   StoreGlobal  t7, g1
   ReleaseObj   t10
+  ReleaseObj   t7
   .line 34
   LoadGlobal   t12, g0
   AssignObj    t11, t12
@@ -86,11 +88,13 @@ bb0:
   AddRefObj    t11
   StoreGlobal  t11, g1
   ReleaseObj   t14
+  ReleaseObj   t11
   .line 35
   LoadGlobal   t16, g1
   AssignObj    t15, t16
   AsClass      t15, DumpInterfaceChecks.TSquare
   StoreGlobalRef t15, g2
+  Release      t15
   .line 36
   LoadGlobal   t18, g1
   AssignObj    t17, t18
@@ -98,6 +102,7 @@ bb0:
   AddRefObj    t17
   StoreGlobal  t17, g0
   ReleaseObj   t19
+  ReleaseObj   t17
   .line 37
   LoadGlobal   t23, g0
   AssignObj    t22, t23

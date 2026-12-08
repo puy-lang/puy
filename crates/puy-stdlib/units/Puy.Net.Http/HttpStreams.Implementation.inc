@@ -9,10 +9,35 @@ const
   BrokenHead = 'the connection closed in the middle of the HTTP message head';
   BrokenChunk = 'the message body ended before the last chunk';
   BadLineEnding = 'the HTTP message has a line that does not end with CRLF';
+  BadChunkEnding = 'an HTTP chunk does not end with CRLF';
   PendingBody = 'the previous HTTP message body has not been read to the end';
+
+  // THttpParsed.State and THttpParsed.Error (Puy.Net.Http.Native)
+  ParseDone = 0;
+  ParseMore = 1;
+  // Set by ParseBuffered: the stream ended before the first byte of a head
+  ParseEnded = 3;
+  StartLineTooLong = 1;
+  HeaderLineTooLong = 2;
+  HeadTooLarge = 3;
+  TooManyHeaders = 4;
+  LineEndingError = 5;
+  ObsoleteFolding = 6;
+  MalformedHeader = 7;
+  HeaderControl = 8;
+  RequestLineError = 9;
+  StatusLineError = 10;
+  UnsupportedVersion = 11;
+  HeadEnded = 12;
+  ChunkLineTooLong = 13;
+  ChunkSizeError = 14;
+  ChunkSizeTooLarge = 15;
+  ChunkEnded = 16;
+  ChunkEndingError = 17;
 
 type
   TBodyFraming = (NoBody, FixedLength, ChunkedBody, UntilEof);
+  TParseKind = (RequestHead, ResponseHead, ChunkLine, ChunkLineAfterData);
 
   THttpBodyStream = class(TStream)
   protected
@@ -65,20 +90,6 @@ begin
   if Version = THttpVersion.Http10 then
     Exit('HTTP/1.0');
   Result := 'HTTP/1.1';
-end;
-
-function ParseVersion(const Version, BadLine: string): THttpVersion;
-begin
-  if Version = 'HTTP/1.1' then
-    Exit(THttpVersion.Http11);
-  if Version = 'HTTP/1.0' then
-    Exit(THttpVersion.Http10);
-  if (Length(Version) = 8) and (Copy(Version, 1, 5) = 'HTTP/') and
-    IsDigit(Version[6]) and (Version[7] = '.') and IsDigit(Version[8]) and
-    (Version <> 'HTTP/0.9') then
-    raise EHttpProtocolError.Create('HTTP version `' + Version + '` is not supported',
-      THttpStatus.HTTPVersionNotSupported);
-  raise EHttpProtocolError.Create(BadLine);
 end;
 
 function StatusHasNoPayload(Code: Integer): Boolean;
@@ -165,12 +176,21 @@ begin
   Result := FStart < FStop;
 end;
 
-function THttpReader.ReadByte: Integer;
+// Reads more bytes after the buffered ones and keeps those: moves them to the front of the
+// buffer, and doubles the buffer when they fill it. False at the end of the stream.
+function THttpReader.ReadMore: Boolean;
 begin
-  if not FillBuffer then
-    Exit(-1);
-  Result := FBuffer[FStart];
-  Inc(FStart);
+  if FStart > 0 then
+  begin
+    BytesCopy(FBuffer, 0, FBuffer, FStart, FStop - FStart);
+    Dec(FStop, FStart);
+    FStart := 0;
+  end;
+  if FStop = Length(FBuffer) then
+    SetLength(FBuffer, Length(FBuffer) * 2);
+  var Count := FInner.Read(FBuffer, FStop, Length(FBuffer) - FStop);
+  Inc(FStop, Count);
+  Result := Count > 0;
 end;
 
 function THttpReader.ReadBuffered(var Buffer: TBytes; Offset, Count: Integer): Integer;
@@ -180,91 +200,109 @@ begin
   Inc(FStart, Result);
 end;
 
-// The return value counts bytes on the wire, including the CRLF. Zero is clean EOF.
-function THttpReader.ReadLine(out Line: string; Limit: Integer; const TooLong, UnexpectedEnd: string;
-  Status: Integer; AllowEof: Boolean): Int64;
+procedure RaiseParseError(Error: Integer; const Detail: string; const Limits: THttpLimits;
+  Kind: TParseKind);
 begin
-  var Bytes: TBytes := nil;
-  var Count := 0;
-  var B := ReadByte;
-  while B <> 13 do
-  begin
-    if B = -1 then
-    begin
-      if AllowEof and (Count = 0) then
-      begin
-        Line := '';
-        Exit(0);
-      end;
-      raise EHttpProtocolError.Create(UnexpectedEnd);
-    end;
-    if B = 10 then
-      raise EHttpProtocolError.Create(BadLineEnding);
-    if Count = Limit then
-      raise EHttpProtocolError.Create(TooLong, Status);
-    if Count = Length(Bytes) then
-      SetLength(Bytes, Integer(Min(Int64(Limit), Max(Int64(64), Int64(Count) * 2))));
-    Bytes[Count] := Byte(B);
-    Inc(Count);
-    B := ReadByte;
-  end;
-  var Next := ReadByte;
-  if Next = -1 then
-    raise EHttpProtocolError.Create(UnexpectedEnd);
-  if Next <> 10 then
-    raise EHttpProtocolError.Create(BadLineEnding);
-  Line := TEncoding.UTF8.GetString(Bytes, 0, Count);
-  Result := Int64(Count) + 2;
-end;
-
-function THttpReader.ReadStartLine(out Line: string; IsRequest: Boolean): Int64;
-begin
-  var TooLong := 'the HTTP status line is longer than ';
-  if IsRequest then
-    TooLong := 'the HTTP request line is longer than ';
-  TooLong := TooLong + IntToStr(FLimits.MaxStartLine) + ' bytes';
-  Result := ReadLine(Line, FLimits.MaxStartLine, TooLong, BrokenHead, THttpStatus.URITooLong, True);
-  if IsRequest and (Result = 2) then
-    Result := ReadLine(Line, FLimits.MaxStartLine, TooLong, BrokenHead, THttpStatus.URITooLong, False);
-end;
-
-procedure CheckHeaderBytes(Total: Int64; Limit: Integer);
-begin
-  if Total > Limit then
-    raise EHttpProtocolError.Create('the HTTP message head is larger than ' + IntToStr(Limit) +
-      ' bytes', THttpStatus.RequestHeaderFieldsTooLarge);
-end;
-
-// Passing nil validates trailers without storing them.
-procedure THttpReader.ReadHeaders(const Headers: THttpHeaders; Total: Int64; const UnexpectedEnd: string);
-begin
-  CheckHeaderBytes(Total, FLimits.MaxHeaderBytes);
-  var TooLong := 'an HTTP header line is longer than ' + IntToStr(FLimits.MaxHeaderLine) + ' bytes';
-  var Count := 0;
-  while True do
-  begin
-    var Line: string;
-    Total := Total + ReadLine(Line, FLimits.MaxHeaderLine, TooLong, UnexpectedEnd,
-      THttpStatus.RequestHeaderFieldsTooLarge, False);
-    CheckHeaderBytes(Total, FLimits.MaxHeaderBytes);
-    if Line = '' then
-      Exit;
-    if Count = FLimits.MaxHeaderCount then
+  case Error of
+    StartLineTooLong:
+      if Kind = TParseKind.RequestHead then
+        raise EHttpProtocolError.Create('the HTTP request line is longer than ' +
+          IntToStr(Limits.MaxStartLine) + ' bytes', THttpStatus.URITooLong)
+      else
+        raise EHttpProtocolError.Create('the HTTP status line is longer than ' +
+          IntToStr(Limits.MaxStartLine) + ' bytes', THttpStatus.URITooLong);
+    HeaderLineTooLong:
+      raise EHttpProtocolError.Create('an HTTP header line is longer than ' +
+        IntToStr(Limits.MaxHeaderLine) + ' bytes', THttpStatus.RequestHeaderFieldsTooLarge);
+    HeadTooLarge:
+      raise EHttpProtocolError.Create('the HTTP message head is larger than ' +
+        IntToStr(Limits.MaxHeaderBytes) + ' bytes', THttpStatus.RequestHeaderFieldsTooLarge);
+    TooManyHeaders:
       raise EHttpProtocolError.Create('the HTTP message has more than ' +
-        IntToStr(FLimits.MaxHeaderCount) + ' headers', THttpStatus.RequestHeaderFieldsTooLarge);
-    Inc(Count);
-    if (Line[1] = ' ') or (Line[1] = #9) then
-      raise EHttpProtocolError.Create('the HTTP message has an obsolete line folding');
-    var Colon := Pos(':', Line);
-    var Name := Copy(Line, 1, Colon - 1);
-    if (Colon <= 1) or not IsToken(Name) then
-      raise EHttpProtocolError.Create('the HTTP header line is malformed');
-    var Value := TrimOWS(Copy(Line, Colon + 1, Length(Line)));
-    if HasControl(Value) then
-      raise EHttpProtocolError.Create('the HTTP header `' + Name + '` has a control character');
-    if Headers <> nil then
-      Headers.AddField(Name, Value);
+        IntToStr(Limits.MaxHeaderCount) + ' headers', THttpStatus.RequestHeaderFieldsTooLarge);
+    LineEndingError: raise EHttpProtocolError.Create(BadLineEnding);
+    ObsoleteFolding: raise EHttpProtocolError.Create('the HTTP message has an obsolete line folding');
+    MalformedHeader: raise EHttpProtocolError.Create('the HTTP header line is malformed');
+    HeaderControl:
+      raise EHttpProtocolError.Create('the HTTP header `' + Detail + '` has a control character');
+    RequestLineError: raise EHttpProtocolError.Create(BadRequestLine);
+    StatusLineError: raise EHttpProtocolError.Create(BadStatusLine);
+    UnsupportedVersion:
+      raise EHttpProtocolError.Create('HTTP version `' + Detail + '` is not supported',
+        THttpStatus.HTTPVersionNotSupported);
+    HeadEnded: raise EHttpProtocolError.Create(BrokenHead);
+    ChunkLineTooLong:
+      raise EHttpProtocolError.Create('an HTTP chunk size line is longer than ' +
+        IntToStr(Limits.MaxChunkLine) + ' bytes', THttpStatus.BadRequest);
+    ChunkSizeError: raise EHttpProtocolError.Create('the HTTP chunk size `' + Detail + '` is not valid');
+    ChunkSizeTooLarge:
+      raise EHttpProtocolError.Create('the HTTP chunk size `' + Detail + '` is too large');
+    ChunkEnded: raise EHttpProtocolError.Create(BrokenChunk);
+    ChunkEndingError: raise EHttpProtocolError.Create(BadChunkEnding);
   end;
+  raise EInvalidOperation.Create('unknown HTTP parse error ' + IntToStr(Error));
+end;
+
+// Parses the buffered bytes as Kind says, reading more until the parse is done, and consumes
+// the bytes it parsed (Puy.Net.Http.Native; design/http.md 2.3). Each call after more bytes
+// goes on from where the one before stopped (Resume). The state is ParseEnded when the stream
+// ends before the first byte of a head.
+function ParseBuffered(const Reader: THttpReader; Kind: TParseKind): THttpParsed;
+begin
+  var Limits := Reader.FLimits;
+  // The error if the stream ends here; none before the first byte of a head
+  var Error := 0;
+  var Resume := Default(THttpResume);
+  case Kind of
+    TParseKind.ChunkLine: Error := ChunkEnded;
+    TParseKind.ChunkLineAfterData: Error := ChunkEndingError;
+  end;
+  repeat
+    if Reader.FStart < Reader.FStop then
+    begin
+      if Kind in [TParseKind.RequestHead, TParseKind.ResponseHead] then
+        Result := Puy.Net.Http.Native.ParseHead(Reader.FBuffer, Reader.FStart, Reader.FStop,
+          Kind = TParseKind.RequestHead, Limits.MaxStartLine, Limits.MaxHeaderLine,
+          Limits.MaxHeaderBytes, Limits.MaxHeaderCount, Resume)
+      else
+        Result := Puy.Net.Http.Native.ParseChunk(Reader.FBuffer, Reader.FStart, Reader.FStop,
+          Kind = TParseKind.ChunkLineAfterData, Limits.MaxChunkLine, Limits.MaxHeaderLine,
+          Limits.MaxHeaderBytes, Limits.MaxHeaderCount, Resume);
+      if Result.State = ParseDone then
+      begin
+        Inc(Reader.FStart, Result.Consumed);
+        Exit;
+      end;
+      if Result.State <> ParseMore then
+        RaiseParseError(Result.Error, Result.Detail, Limits, Kind);
+      Error := Result.Error;
+      Resume := Result.Resume;
+    end;
+  until not Reader.ReadMore;
+  if Error <> 0 then
+    RaiseParseError(Error, '', Limits, Kind);
+  Result := Default(THttpParsed);
+  Result.State := ParseEnded;
+end;
+
+// Framed says the head has a Content-Length or a Transfer-Encoding line: without one, the
+// headers need no look-up.
+procedure THttpReader.TakeFraming(const Headers: THttpHeaders; Version: THttpVersion; Framed: Boolean);
+begin
+  if Framed then
+    ValidateFraming(Headers, Version, FLength, FChunked)
+  else
+  begin
+    FLength := -1;
+    FChunked := False;
+  end;
+end;
+
+function ParsedVersion(const Parsed: THttpParsed): THttpVersion;
+begin
+  Result := THttpVersion.Http10;
+  if Parsed.Version = 1 then
+    Result := THttpVersion.Http11;
 end;
 
 procedure THttpReader.CheckBodyFinished;
@@ -277,29 +315,22 @@ end;
 function THttpReader.ReadRequestHead: THttpRequestHead;
 begin
   CheckBodyFinished;
-  var Line: string;
-  var Total := ReadStartLine(Line, True);
-  if Total = 0 then
+  var Parsed := ParseBuffered(Self, TParseKind.RequestHead);
+  if Parsed.State = ParseEnded then
     Exit(nil);
-  var First := Pos(' ', Line);
-  var Second := PosEx(' ', Line, First + 1);
-  if (First <= 1) or (Second <= First + 1) then
-    raise EHttpProtocolError.Create(BadRequestLine);
-  var Method := Copy(Line, 1, First - 1);
-  var Target := Copy(Line, First + 1, Second - First - 1);
-  if not IsToken(Method) or not IsTarget(Target) then
-    raise EHttpProtocolError.Create(BadRequestLine);
-  var Version := ParseVersion(Copy(Line, Second + 1, Length(Line)), BadRequestLine);
+  var Version := ParsedVersion(Parsed);
   Result := THttpRequestHead.Create;
-  Result.Method := Method;
-  Result.Target := Target;
+  // The method and the target come first in the text, then the headers
+  var Span := 0;
+  var Pos := 1;
+  Result.Method := NextPart(Parsed.Text, Parsed.Spans, Span, Pos);
+  Result.Target := NextPart(Parsed.Text, Parsed.Spans, Span, Pos);
   Result.Version := Version;
-  ReadHeaders(Result.Headers, Total, BrokenHead);
-  ValidateFraming(Result.Headers, Version, FLength, FChunked);
-  var Hosts := Result.Headers.Values('Host');
-  if Length(Hosts) > 1 then
+  Result.Headers.AssignParts(Parsed.Text, Parsed.Spans, Span, Pos);
+  TakeFraming(Result.Headers, Version, (Parsed.ContentLengths > 0) or (Parsed.TransferEncodings > 0));
+  if Parsed.Hosts > 1 then
     raise EHttpProtocolError.Create('the HTTP request has more than one Host header');
-  if (Version = THttpVersion.Http11) and (Length(Hosts) = 0) then
+  if (Version = THttpVersion.Http11) and (Parsed.Hosts = 0) then
     raise EHttpProtocolError.Create('the HTTP/1.1 request has no Host header');
   FHead := Result;
   FBodyPending := FChunked or (FLength >= 0);
@@ -309,32 +340,19 @@ end;
 function THttpReader.ReadResponseHead: THttpResponseHead;
 begin
   CheckBodyFinished;
-  var Line: string;
-  var Total := ReadStartLine(Line, False);
-  if Total = 0 then
+  var Parsed := ParseBuffered(Self, TParseKind.ResponseHead);
+  if Parsed.State = ParseEnded then
     Exit(nil);
-  var Space := Pos(' ', Line);
-  var LastDigit := Space + 3;
-  var Code: Int64;
-  if (Space = 0) or (Length(Line) < LastDigit) or
-    not ReadDecimal(Copy(Line, Space + 1, 3), 599, Code) or (Code < 100) then
-    raise EHttpProtocolError.Create(BadStatusLine);
-  var Reason := '';
-  if Length(Line) > LastDigit then
-  begin
-    if Line[LastDigit + 1] <> ' ' then
-      raise EHttpProtocolError.Create(BadStatusLine);
-    Reason := Copy(Line, LastDigit + 2, Length(Line));
-    if HasControl(Reason) then
-      raise EHttpProtocolError.Create(BadStatusLine);
-  end;
-  var Version := ParseVersion(Copy(Line, 1, Space - 1), BadStatusLine);
+  var Version := ParsedVersion(Parsed);
   Result := THttpResponseHead.Create;
   Result.Version := Version;
-  Result.StatusCode := Integer(Code);
-  Result.ReasonPhrase := Reason;
-  ReadHeaders(Result.Headers, Total, BrokenHead);
-  ValidateFraming(Result.Headers, Version, FLength, FChunked);
+  Result.StatusCode := Parsed.StatusCode;
+  // The reason phrase comes first in the text, then the headers
+  var Span := 0;
+  var Pos := 1;
+  Result.ReasonPhrase := NextPart(Parsed.Text, Parsed.Spans, Span, Pos);
+  Result.Headers.AssignParts(Parsed.Text, Parsed.Spans, Span, Pos);
+  TakeFraming(Result.Headers, Version, (Parsed.ContentLengths > 0) or (Parsed.TransferEncodings > 0));
   FHead := Result;
   FStatusCode := Result.StatusCode;
   FBodyPending := not StatusHasNoPayload(FStatusCode) and (FStatusCode <> THttpStatus.NotModified);
@@ -426,46 +444,16 @@ begin
   FReader.FBodyPending := False;
 end;
 
-function ParseChunkSize(const Line: string): Int64;
-begin
-  var Stop := Pos(';', Line);
-  if Stop = 0 then
-    Stop := Length(Line) + 1;
-  var SizeText := Copy(Line, 1, Stop - 1);
-  if SizeText = '' then
-    raise EHttpProtocolError.Create('the HTTP chunk size `` is not valid');
-  for var C in SizeText do
-    if HexDigit(C) < 0 then
-      raise EHttpProtocolError.Create('the HTTP chunk size `' + SizeText + '` is not valid');
-  Result := 0;
-  for var C in SizeText do
-  begin
-    var Digit := HexDigit(C);
-    if Result > (High(Int64) - Digit) div 16 then
-      raise EHttpProtocolError.Create('the HTTP chunk size `' + SizeText + '` is too large');
-    Result := Result * 16 + Digit;
-  end;
-end;
-
 procedure THttpReadBody.PrepareChunk;
 begin
   if FDone or (FRemaining > 0) then
     Exit;
+  var Kind := TParseKind.ChunkLine;
   if FChunkEnding then
-  begin
-    if (FReader.ReadByte <> 13) or (FReader.ReadByte <> 10) then
-      raise EHttpProtocolError.Create('an HTTP chunk does not end with CRLF');
-  end;
-  var Limit := FReader.FLimits.MaxChunkLine;
-  var Line: string;
-  FReader.ReadLine(Line, Limit, 'an HTTP chunk size line is longer than ' + IntToStr(Limit) + ' bytes',
-    BrokenChunk, THttpStatus.BadRequest, False);
-  FRemaining := ParseChunkSize(Line);
+    Kind := TParseKind.ChunkLineAfterData;
+  FRemaining := ParseBuffered(FReader, Kind).ChunkSize;
   if FRemaining = 0 then
-  begin
-    FReader.ReadHeaders(nil, 0, BrokenChunk);
-    Finish;
-  end
+    Finish
   else
     FChunkEnding := True;
 end;
@@ -580,9 +568,13 @@ function THttpWriter.WriteHead(const StartLine: string; const Headers: THttpHead
   Version: THttpVersion; BodyLength: Int64; NoBody, WriteLength: Boolean): TStream;
 begin
   var Text := StartLine + CRLF;
-  for var Header in Headers do
-    if not SameAscii(Header.Name, ContentLengthName) and not SameAscii(Header.Name, TransferEncodingName) then
-      Text := Text + Header.Name + ': ' + Header.Value + CRLF;
+  // The fields in place of the enumerator: no enumerator object and no copy of each field
+  for var I := 0 to Headers.FCount - 1 do
+  begin
+    var Name := Headers.FFields[I].Name;
+    if not SameAscii(Name, ContentLengthName) and not SameAscii(Name, TransferEncodingName) then
+      Text := Text + Name + ': ' + Headers.FFields[I].Value + CRLF;
+  end;
   var Framing := TBodyFraming.NoBody;
   if WriteLength then
     Text := Text + ContentLengthName + ': ' + IntToStr(BodyLength) + CRLF;

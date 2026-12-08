@@ -1,0 +1,28 @@
+{"userName":"a","id":5,"mail":"m@x"}
+{"userName":"a","id":5,"mail":"m@x","note":"n"}
+b 7 q TRUE
+{"FirstName":"f","HTTPPort":80,"Count":0}
+{"firstName":"f","httpPort":80,"count":0}
+{"first_name":"f","http_port":80,"count":0}
+{"first-name":"f","http-port":80,"count":0}
+{"FIRST_NAME":"f","HTTP_PORT":80,"COUNT":0}
+{
+  "FirstName": "f",
+  "HTTPPort": 80
+}
+g 2
+3
+/x: unknown key "x"
+  /x: unknown key "x"
+/userName: expected a string but found a number (and 3 more errors)
+  /userName: expected a string but found a number
+  /Cache: unknown key "Cache"
+  /z: unknown key "z"
+  /id: missing required key "id"
+/Inner: missing required key "Inner"
+  /Inner: missing required key "Inner"
+(root): unexpected end of input at line 1, column 12
+  (root): unexpected end of input at line 1, column 12
+/Count: expected an integer but found a string (and 1 more error) (stopped after 2 errors)
+  /Count: expected an integer but found a string
+  /HTTPPort: expected an integer but found a string

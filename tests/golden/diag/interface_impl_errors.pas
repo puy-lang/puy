@@ -7,7 +7,7 @@ program InterfaceImplErrors;
 // ancestor interface's method is reported once). An interface's value converts to a
 // class only with `as` (E0702), a class that does not implement an interface does not convert to
 // it, and the value has only the interface's members (E0700). Raising an interface's value is
-// E3021; removed names are E3020 / E3010, and `TGUID` is planned for M5.
+// E3021; removed names are E3020 / E3010.
 
 type
   IShape = interface
@@ -76,7 +76,6 @@ var
   L: TListed;
   T: TSealed;
   D: IDispatch;
-  G: TGUID;
 begin
   O := R;
   L := R;

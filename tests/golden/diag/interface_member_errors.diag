@@ -146,34 +146,4 @@ error[E3020]: `TContainedObject` is not supported in Puy
     |
     = note: use `TRefObject` instead
 
-error[E3200]: querying with a GUID is not supported yet (planned for M5)
-   --> interface_member_errors.pas:77:20
-    |
- 77 |   G := Supports(O, '{0F9A1B2C-3D4E-5F60-7182-93A4B5C6D7E8}');
-    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error[E3200]: `IsEqualGUID` is not supported yet (planned for M5)
-   --> interface_member_errors.pas:78:8
-    |
- 78 |   G := IsEqualGUID(1, 2);
-    |        ^^^^^^^^^^^
-
-error[E3200]: `GUIDToString` is not supported yet (planned for M5)
-   --> interface_member_errors.pas:79:11
-    |
- 79 |   WriteLn(GUIDToString(1));
-    |           ^^^^^^^^^^^^
-
-error[E3200]: `StringToGUID` is not supported yet (planned for M5)
-   --> interface_member_errors.pas:80:11
-    |
- 80 |   WriteLn(StringToGUID(''));
-    |           ^^^^^^^^^^^^
-
-error[E3200]: `CreateGUID` is not supported yet (planned for M5)
-   --> interface_member_errors.pas:81:3
-    |
- 81 |   CreateGUID(G);
-    |   ^^^^^^^^^^
-
-error: aborting due to 24 errors; 2 warnings emitted
+error: aborting due to 19 errors; 2 warnings emitted

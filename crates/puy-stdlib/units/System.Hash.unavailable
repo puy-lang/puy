@@ -1,0 +1,5 @@
+// Names of System.Hash in Delphi that Puy does not provide; using one is E3022
+// (docs/spec/stdlib/System.Hash/README.md 5, which has the same table). One per line: the name
+// (or `<type>.<member>`), `:`, and what to use instead (the note of E3022 is `use … instead`).
+TSHA2Version.SHA224: `TSHA2Version.SHA256`
+TSHA2Version.SHA512_224: `TSHA2Version.SHA512_256`

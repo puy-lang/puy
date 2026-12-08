@@ -54,14 +54,12 @@ end;
 
 function StartOfTheMonth(const AValue: TDateTime): TDateTime;
 begin
-  var P := DuParts(AValue);
-  Result := StartOfAMonth(P.Year, P.Month);
+  Result := StartOfAMonth(AValue.Year, AValue.Month);
 end;
 
 function EndOfTheMonth(const AValue: TDateTime): TDateTime;
 begin
-  var P := DuParts(AValue);
-  Result := EndOfAMonth(P.Year, P.Month);
+  Result := EndOfAMonth(AValue.Year, AValue.Month);
 end;
 
 function StartOfTheYear(const AValue: TDateTime): TDateTime;

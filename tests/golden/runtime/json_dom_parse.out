@@ -1,0 +1,52 @@
+named overload: TRUE
+classes: TRUE TRUE TRUE TRUE TRUE TRUE TRUE
+{"data":[true,false,null,"text",1.50,-0,1E+2],"a.b":{"q'r":5}}
+quoted: 5 5
+lookup: TRUE TRUE TRUE TRUE TRUE
+identity: TRUE TRUE
+converted: TRUE true text 1.50 1.5 100 0
+integers: TRUE 18446744073709551615 18446744073709551615 2147483647 -9223372036854775808 4294967295 0
+fractions: FALSE FALSE 0
+currency: 1.2345 1.5 100 -922337203685477.5808 922337203685477.5807 0
+constructors: 123 18446744073709551615 FALSE
+JSON number 1.0 is not an integer
+JSON number 2147483648 is out of range for `Integer`
+JSON number 9223372036854775808 is out of range for `Int64`
+JSON number 18446744073709551616 is out of range for `UInt64`
+JSON number 1e400 is out of range for `Double`
+JSON number 1e39 is out of range for `Single`
+JSON number 0.12345 cannot be represented as `Currency`
+JSON number 922337203685477.5808 cannot be represented as `Currency`
+JSON number 1e-999999999999999999999 cannot be represented as `Currency`
+'1 ' is not a valid JSON number
+NaN cannot be written as a JSON number
+cannot convert a JSON value to `TSmall`
+subrange rejected: TRUE
+try: TRUE 5
+try incompatible: FALSE 0
+try absent: FALSE 0
+try invalid: FALSE 0
+try self: TRUE 0
+invalid JSON path 'data[00]'
+invalid JSON path '["a.b"]['unclosed]'
+no JSON value at path 'absent'
+cannot convert JSON string to `Integer`
+date as Double: 1.5
+cannot convert JSON string to `TDateTime`
+JSON number 300 is out of range for `Byte`
+bytes: [2] [2]
+bytes options: [2]
+stream: [2] 6
+input exceeds the maximum of 1 bytes at line 1, column 2 (path /0)
+invalid bytes: TRUE TRUE
+offset -1 is out of range 0..6
+compat: TRUE TRUE TRUE
+unexpected data after the top-level value at line 1, column 6
+/outer 1:28 duplicate key "key" at line 1, column 28 (path /outer)
+compat duplicate: TRUE
+last wins: {"outer":{"key":2,"keep":0}}
+maximum nesting depth of 1 exceeded at line 1, column 2 (path /0)
+max depth: TRUE
+maximum nesting depth of 512 exceeded
+maximum nesting depth of 512 exceeded
+maximum nesting depth of 512 exceeded

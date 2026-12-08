@@ -1,0 +1,29 @@
+error[E0798]: this format cannot hold `TRow`
+   --> serial_codegen_shapes.pas:32:3
+    |
+ 11 |     Tags: TArray<string>;
+    |     ---- declared here
+...
+ 32 |   SerialWrite<TRow>(W, Row, []);
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `Tags` is an array
+
+error[E0798]: this format cannot hold `TNested`
+   --> serial_codegen_shapes.pas:33:3
+    |
+ 20 |     Row: TFlat;
+    |     --- declared here
+...
+ 33 |   SerialRead<TNested>(R, N, [TSerialShape.ssArray]);
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `Row` is a nested object
+
+error[E0713]: constant expression required
+   --> serial_codegen_shapes.pas:34:3
+    |
+ 34 |   SerialWrite<TFlat>(W, Flat, S);
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 3 errors

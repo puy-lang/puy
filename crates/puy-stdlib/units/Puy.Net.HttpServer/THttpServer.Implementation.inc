@@ -1,6 +1,7 @@
 const
   ServerBufferSize = 16384;
   InternalErrorText = 'Internal Server Error';
+  HttpLoggerName = 'puy.http';
 
 type
   TConnectionPhase = (Idle, Head, Body);
@@ -23,6 +24,7 @@ type
     FFirst: Boolean;
     FManaged: Boolean;
     FHeadStarted: Boolean;
+    FLineBlank: Boolean;
     FClock: TStopwatch;
     FScratch: TBytes;
     FStart: Integer;
@@ -31,7 +33,11 @@ type
     FReadFailure: Exception;
     FTimedOut: Boolean;
     FWriteFailed: Boolean;
+    FHolding: Boolean;
+    FHeld: TBytes;
+    FHeldCount: Integer;
     function ReadLimit: Integer;
+    procedure WriteThrough(const Buffer: TBytes; Offset, Count: Integer);
     function InnerRead(Count, Limit: Integer): Integer;
     function RequestBytes(Count: Integer): Integer;
   protected
@@ -43,6 +49,8 @@ type
     function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
     function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    procedure Hold;
+    procedure Release;
     property TimedOut: Boolean read FTimedOut;
     property WriteFailed: Boolean read FWriteFailed;
   end;
@@ -103,6 +111,7 @@ type
     procedure ReadLocalEndPoint(const Client: TTcpClient);
     function Handshake: Boolean;
     function ServeRequest: Boolean;
+    function HandleRequest(const Request: THttpServerRequest; const Body: TServerRequestBody): Boolean;
     function Answer(const Request: THttpServerRequest; const Response: THttpServerResponse;
       KeepOpen: Boolean; out HeadWritten: Boolean): Boolean;
   public
@@ -140,9 +149,10 @@ type
     procedure Run(const Server: THttpServer; const Group: TTaskGroup; const Watcher: TSignalWatcher);
   end;
 
-function ConnectionHas(const Headers: THttpHeaders; const Option: string): Boolean;
+// Whether one of the Connection lines lists Option.
+function ConnectionHas(const Lines: TArray<string>; const Option: string): Boolean;
 begin
-  for var Line in Headers.Values('Connection') do
+  for var Line in Lines do
     for var Item in SplitString(Line, ',') do
       if SameText(Trim(Item), Option) then
         Exit(True);
@@ -186,12 +196,6 @@ begin
   Result := HttpDayName(DayOfWeek(Moment)) + ', ' + TwoDigits(Day) + ' ' +
     HttpMonthName(Month) + ' ' + IntToStr(Year) + ' ' + TwoDigits(Seconds div 3600) + ':' +
     TwoDigits(Seconds div 60 mod 60) + ':' + TwoDigits(Seconds mod 60) + ' GMT';
-end;
-
-// The current time as an IMF-fixdate.
-function HttpDate: string;
-begin
-  Result := HttpDateOf(TInstant.Now);
 end;
 
 procedure CheckTimeout(const Field: string; Value: Integer);
@@ -251,6 +255,7 @@ procedure TServerStream.ExpectHead;
 begin
   FHeadStarted := FStart < FStop;
   FBodyBytes := -1;
+  FLineBlank := True;
   if FFirst then
   begin
     FPhase := TConnectionPhase.Head;
@@ -305,9 +310,11 @@ begin
 end;
 
 // Keep read-ahead at request boundaries in this stream, where shutdown can see it. A
-// request head and a chunked body both end at a line break; a fixed body ends at its
-// validated Content-Length. Passing at most one line per read adds reader calls but
-// keeps the next request's bytes here. The HTTP reader still validates the message.
+// request head and a chunked body both end with an empty line; a fixed body ends at its
+// validated Content-Length. A read passes bytes up to the first empty line (the end of a head,
+// or of a chunked body after its last chunk), so a head arrives in one read and the next
+// request's bytes stay here (Puy.Net.Http.Native finds the empty line; FLineBlank carries the
+// state of the line it stopped in to the next read). The HTTP reader validates the message.
 function TServerStream.RequestBytes(Count: Integer): Integer;
 begin
   Result := Count;
@@ -317,12 +324,11 @@ begin
     FBodyBytes := FBodyBytes - Result;
   end
   else
-    for var I := 0 to Result - 1 do
-      if FScratch[FStart + I] = 10 then
-      begin
-        Result := I + 1;
-        Break;
-      end;
+  begin
+    var Passed := Puy.Net.Http.Native.MessageBytes(FScratch, FStart, FStart + Result, FLineBlank);
+    Result := Passed.Count;
+    FLineBlank := Passed.Blank;
+  end;
 end;
 
 function TServerStream.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
@@ -360,9 +366,46 @@ begin
     FHeadStarted := True;
 end;
 
+// Keeps the writes from here to Release, which writes them to the connection at once: the head
+// of a response whose body is in memory goes out with the body in one write.
+procedure TServerStream.Hold;
+begin
+  FHolding := True;
+end;
+
+procedure TServerStream.Release;
+begin
+  FHolding := False;
+  if FHeldCount = 0 then
+    Exit;
+  var Count := FHeldCount;
+  FHeldCount := 0;
+  try
+    WriteThrough(FHeld, 0, Count);
+  finally
+    // An idle keep-alive connection keeps at most the size of one small response
+    if Length(FHeld) > 2 * ServerBufferSize then
+      FHeld := nil;
+  end;
+end;
+
 function TServerStream.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
 begin
   CheckBufferRange(Buffer, Offset, Count);
+  if not FHolding then
+    WriteThrough(Buffer, Offset, Count)
+  else
+  begin
+    if FHeldCount + Count > Length(FHeld) then
+      SetLength(FHeld, Max(FHeldCount + Count, 2 * Length(FHeld)));
+    BytesCopy(FHeld, FHeldCount, Buffer, Offset, Count);
+    Inc(FHeldCount, Count);
+  end;
+  Result := Count;
+end;
+
+procedure TServerStream.WriteThrough(const Buffer: TBytes; Offset, Count: Integer);
+begin
   if FWriteFailed then
     raise EStreamError.Create('the connection is broken: an earlier write failed');
   try
@@ -378,7 +421,6 @@ begin
     FWriteFailed := True;
     raise;
   end;
-  Result := Count;
 end;
 
 { TServerRequestBody }
@@ -564,7 +606,7 @@ begin
     begin
       TTask.CheckCanceled;
       if not ((E is ECanceledError) or (E is EInterrupted)) then
-        FServer.Report(Request, E);
+        FServer.Report(Request, E, 'OnResponse failed');
     end;
   end;
 end;
@@ -579,7 +621,7 @@ begin
   Head.Headers.SetValue('Content-Type', 'text/plain; charset=utf-8');
   Head.Headers.SetValue('Connection', 'close');
   if TCapabilities.Clock then
-    Head.Headers.SetValue('Date', HttpDate);
+    Head.Headers.SetValue('Date', FServer.Date);
   var Bytes := TEncoding.UTF8.GetBytes(Text);
   try
     var Body := OpenBody(Head, Length(Bytes), '');
@@ -603,8 +645,9 @@ begin
   Head.StatusCode := Response.Status;
   for var Header in Response.Headers do
     Head.Headers.Add(Header.Name, Header.Value);
+  // Add in place of SetValue: there is no Date to replace
   if not Head.Headers.Contains('Date') and TCapabilities.Clock then
-    Head.Headers.SetValue('Date', HttpDate);
+    Head.Headers.Add('Date', FServer.Date);
   var BodyLength: Int64 := 0;
   case Response.FKind of
     THttpServerResponse.TBodyKind.Bytes:
@@ -620,43 +663,65 @@ begin
   // An HTTP/1.0 body of unknown length ends with the connection.
   if (BodyLength < 0) and (Version = THttpVersion.Http10) and (Method <> 'HEAD') then
     KeepOpen := False;
-  if FClosing or ConnectionHas(Head.Headers, 'close') then
+  var Connection := Head.Headers.Values('Connection');
+  if FClosing or ConnectionHas(Connection, 'close') then
     KeepOpen := False;
   if FClosing then
     TTask.CheckCanceled;
-  Head.Headers.Remove('Connection');
+  // The handler's Connection lines are replaced by the server's, which go last
+  if Length(Connection) > 0 then
+    Head.Headers.Remove('Connection');
   if not KeepOpen then
-    Head.Headers.SetValue('Connection', 'close')
+    Head.Headers.Add('Connection', 'close')
   else if Version = THttpVersion.Http10 then
-    Head.Headers.SetValue('Connection', 'keep-alive');
+    Head.Headers.Add('Connection', 'keep-alive');
   // Empty(304) does not know the length that a 200 response would send (RFC 9110 8.6).
   // Pass the unknown length after deciding keep-alive: a 304 has no body to delimit.
   if (Response.FKind = THttpServerResponse.TBodyKind.Empty) and (Head.StatusCode = THttpStatus.NotModified) then
     BodyLength := -1;
-  var Body := OpenBody(Head, BodyLength, Method);
-  HeadWritten := True;
-  // HEAD, 204 and 304 carry no body (RFC 9110 9.3.2, 15.3.5, 15.4.5).
-  if (Method <> 'HEAD') and (Response.Status <> THttpStatus.NoContent) and
-    (Response.Status <> THttpStatus.NotModified) then
-    case Response.FKind of
-      THttpServerResponse.TBodyKind.Bytes:
-        Body.WriteBuffer(Response.FBytes, Length(Response.FBytes));
-      THttpServerResponse.TBodyKind.Stream:
-        begin
-          var Chunk: TBytes;
-          SetLength(Chunk, ServerBufferSize);
-          var N := Response.FStream.Read(Chunk, 0, Length(Chunk));
-          while N > 0 do
+  // The head and a small body in memory go out in one write (a large one is not copied); a
+  // held head that is not followed by its body (a failure) still goes out, as it did when it
+  // was written at once.
+  var Held := (Response.FKind = THttpServerResponse.TBodyKind.Bytes) and
+    (Length(Response.FBytes) <= ServerBufferSize);
+  if Held then
+    FStream.Hold;
+  try
+    var Body := OpenBody(Head, BodyLength, Method);
+    HeadWritten := True;
+    // HEAD, 204 and 304 carry no body (RFC 9110 9.3.2, 15.3.5, 15.4.5).
+    if (Method <> 'HEAD') and (Response.Status <> THttpStatus.NoContent) and
+      (Response.Status <> THttpStatus.NotModified) then
+      case Response.FKind of
+        THttpServerResponse.TBodyKind.Bytes:
+          Body.WriteBuffer(Response.FBytes, Length(Response.FBytes));
+        THttpServerResponse.TBodyKind.Stream:
           begin
-            Body.WriteBuffer(Chunk, N);
-            N := Response.FStream.Read(Chunk, 0, Length(Chunk));
+            var Chunk: TBytes;
+            SetLength(Chunk, ServerBufferSize);
+            var N := Response.FStream.Read(Chunk, 0, Length(Chunk));
+            while N > 0 do
+            begin
+              Body.WriteBuffer(Chunk, N);
+              N := Response.FStream.Read(Chunk, 0, Length(Chunk));
+            end;
           end;
-        end;
-      THttpServerResponse.TBodyKind.Writer:
-        Response.FWriter(Body);
-    end;
-  Response.FStream := nil;
-  Body.Close;
+        THttpServerResponse.TBodyKind.Writer:
+          Response.FWriter(Body);
+      end;
+    Response.FStream := nil;
+    Body.Close;
+  finally
+    if Held then
+      try
+        FStream.Release;
+      except
+        // The head went out with the body: a failure is a failed write of the head, which
+        // OnResponse is not told about
+        FBody := nil;
+        raise;
+      end;
+  end;
   Result := KeepOpen;
 end;
 
@@ -784,7 +849,35 @@ begin
     end;
   end;
   var Body := TServerRequestBody.Create(RawBody, FStream, ExpectContinue);
-  var Request := THttpServerRequest.Create(Head, Path, Query, Body, FRemote, FLocal, FIsTls);
+  var Request := THttpServerRequest.Create(Head, Path, Query, Body, FRemote, FLocal, FIsTls,
+    FServer.RequestId(Head.Headers));
+  var KeepOpen := False;
+  TLog.WithFields(['request_id', Request.Id],
+    procedure
+    begin
+      KeepOpen := HandleRequest(Request, Body);
+    end);
+  if not KeepOpen or FClosing then
+    Exit;
+  FDiscarding := True;
+  try
+    Result := FReader.DiscardBody(RawBody);
+  except
+    on Exception do
+    begin
+      TTask.CheckCanceled;
+      Result := False;
+    end;
+  end;
+  FDiscarding := False;
+end;
+
+// Runs the handler, writes the response, and reports failures in the request's log scope.
+function TServerConnection.HandleRequest(const Request: THttpServerRequest;
+  const Body: TServerRequestBody): Boolean;
+begin
+  Result := False;
+  var Version := Request.Version;
   var Response: THttpServerResponse := nil;
   var Failure: Exception := nil;
   var Clock := TStopwatch.StartNew;
@@ -812,14 +905,14 @@ begin
       Notify(Request, Body.FFailureStatus, Clock);
       Exit;
     end;
-    FServer.Report(Request, Failure);
+    FServer.Report(Request, Failure, 'handler failed');
     Reject(Version, THttpStatus.InternalServerError, InternalErrorText);
     Notify(Request, THttpStatus.InternalServerError, Clock);
     Exit;
   end;
   // The body must be readable to the end for another request to follow; a client that waits
   // for 100 Continue sends nothing more.
-  var KeepOpen := Head.KeepAlive and (Body.FFailure = nil) and not Body.FContinuePending;
+  var KeepOpen := Request.FHead.KeepAlive and (Body.FFailure = nil) and not Body.FContinuePending;
   var HeadWritten := False;
   try
     KeepOpen := Answer(Request, Response, KeepOpen, HeadWritten);
@@ -832,7 +925,7 @@ begin
         Notify(Request, Response.Status, Clock);
         Exit;
       end;
-      FServer.Report(Request, E);
+      FServer.Report(Request, E, 'handler failed');
       if HeadWritten then
         Notify(Request, Response.Status, Clock)
       else
@@ -844,19 +937,7 @@ begin
     end;
   end;
   Notify(Request, Response.Status, Clock);
-  if not KeepOpen or FClosing then
-    Exit;
-  FDiscarding := True;
-  try
-    Result := FReader.DiscardBody(RawBody);
-  except
-    on Exception do
-    begin
-      TTask.CheckCanceled;
-      Result := False;
-    end;
-  end;
-  FDiscarding := False;
+  Result := KeepOpen;
 end;
 
 procedure TServerConnection.Serve;
@@ -896,6 +977,44 @@ begin
   CheckTimeout('ShutdownTimeout', Options.ShutdownTimeout);
   FHandler := Handler;
   FOptions := Options;
+  FRequestIds := TRandom.Create;
+end;
+
+// The current time as an IMF-fixdate. The text is made again only when the second changes,
+// so it is the same as making it for each response. The connections' tasks share the fields
+// without a lock: they run in one isolate and switch only where they wait (spec/tasks.md 2.1),
+// and nothing here waits.
+function THttpServer.Date: string;
+begin
+  var Second := TInstant.Now.ToUnixSeconds;
+  if (FDateText = '') or (Second <> FDateSecond) then
+  begin
+    FDateText := HttpDateOf(TInstant.FromUnixSeconds(Second));
+    FDateSecond := Second;
+  end;
+  Result := FDateText;
+end;
+
+function IsRequestId(const Value: string): Boolean;
+begin
+  // Every allowed character is ASCII, so each one takes exactly one byte.
+  if (Length(Value) = 0) or (Length(Value) > 128) then
+    Exit(False);
+  for var I := 1 to Length(Value) do
+    if not (Value[I] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_', '.', ':']) then
+      Exit(False);
+  Result := True;
+end;
+
+function THttpServer.RequestId(const Headers: THttpHeaders): string;
+begin
+  if FOptions.TrustRequestIdHeader then
+  begin
+    var Id := Headers.Value('X-Request-Id');
+    if IsRequestId(Id) then
+      Exit(Id);
+  end;
+  Result := LowerCase(IntToHex(FRequestIds.NextUInt64, 16));
 end;
 
 class procedure THttpServer.Serve(Port: Word; const Handler: THttpHandler);
@@ -967,21 +1086,19 @@ begin
   FListenerTlsOptions := nil;
 end;
 
-procedure WriteDefaultReport(const Request: THttpServerRequest; const E: Exception);
+procedure WriteDefaultReport(const Request: THttpServerRequest; const E: Exception;
+  const Msg: string);
 begin
-  var Where := '';
-  if Request <> nil then
-    Where := Request.Method + ' ' + Request.Target + ': ';
-  WriteLn(ErrOutput, 'THttpServer: ', Where, E.ClassName, ': ', E.Message);
-  if E.StackTrace <> '' then
-    WriteLn(ErrOutput, E.StackTrace);
+  TLog.Logger(HttpLoggerName).Error(Msg, ['method', Request.Method, 'target', Request.Target,
+    'error', E]);
 end;
 
-procedure THttpServer.Report(const Request: THttpServerRequest; const E: Exception);
+procedure THttpServer.Report(const Request: THttpServerRequest; const E: Exception;
+  const Msg: string);
 begin
   if not Assigned(FOnError) then
   begin
-    WriteDefaultReport(Request, E);
+    WriteDefaultReport(Request, E, Msg);
     Exit;
   end;
   try
@@ -990,7 +1107,7 @@ begin
     on Failure: Exception do
     begin
       TTask.CheckCanceled;
-      WriteDefaultReport(Request, Failure);
+      WriteDefaultReport(Request, Failure, 'OnError failed');
     end;
   end;
 end;
@@ -1137,8 +1254,8 @@ begin
                 RetryDelay := 5
               else
                 RetryDelay := Min(RetryDelay * 2, 1000);
-              WriteLn(ErrOutput, 'THttpServer: accept: ', E.ClassName, ': ', E.Message,
-                '; retrying in ', RetryDelay, ' ms');
+              TLog.Logger(HttpLoggerName).Warn('accept failed; retrying',
+                ['error', E, 'retry_ms', RetryDelay]);
               Continue;
             end;
           end;

@@ -1,15 +1,18 @@
 program DataBasic;
 
 // Puy.Data over a fake driver written here (docs/spec/stdlib/Puy.Data/README.md): Exec and
-// Query, the values given as arguments (3.2), the kinds each Get* accepts and refuses (3.3),
+// Query, argument conversion including Nullable<T> and [SerialAsOrdinal] (3.3),
+// the kinds each Get* accepts and refuses (3.4),
 // NULL, the arguments by name, a wrong number of arguments, the columns by index and by name,
 // and opening by the name of a registered driver (6.2).
 
 uses
-  System.SysUtils, System.DateUtils, Puy.Data;
+  System.SysUtils, System.DateUtils, System.Rtti, Puy.Data, Puy.Serialization;
 
 type
   TColor = (Red, Green);
+  [SerialAsOrdinal] TLevel = (Low, High);
+  TLevelLow = TLevel.Low..TLevel.Low;
   TPoint = record
     X, Y: Integer;
   end;
@@ -254,6 +257,12 @@ var
   B: TBytes;
   U: UTF8String;
   P: TPoint;
+  N: Nullable<Integer>;
+  Text: Nullable<string>;
+  Level: Nullable<TLevel>;
+  Point: Nullable<TPoint>;
+  Nested: Nullable<Nullable<Integer>>;
+  Unsigned: Nullable<UInt64>;
 begin
   WriteLn('arguments:');
   P := Default(TPoint);
@@ -275,8 +284,13 @@ begin
   Arg('string', ['it''s']);
   Arg('UTF8String', [U]);
   Arg('enumeration', [TColor.Green]);
+  Arg('ordinal enumeration', [TLevel.High]);
   Arg('Ord', [Ord(TColor.Green)]);
+  // The distinct types of Double for dates and times are text; a Double stays a real
   Arg('TDateTime', [EncodeDateTime(2026, 11, 1, 12, 4, 5, 123)]);
+  Arg('TDate', [TDate(EncodeDate(2026, 11, 1))]);
+  Arg('TTime', [TTime(EncodeTime(12, 4, 5, 0))]);
+  Arg('Double of a TDateTime', [Double(EncodeDate(2026, 11, 1))]);
   Arg('FromDateTime', [TDbValue.FromDateTime(EncodeDateTime(2026, 11, 1, 12, 4, 5, 123))]);
   Arg('FromDateTime 0 ms', [TDbValue.FromDateTime(EncodeDate(2026, 11, 1))]);
   Arg('TInstant', [TInstant.FromUnixMillis(1761966245123)]);
@@ -284,6 +298,34 @@ begin
   Arg('nil', [nil]);
   Arg('TDbValue.Null', [TDbValue.Null]);
   Arg('record', [P]);
+  N := 7;
+  Arg('nullable integer', [N]);
+  WriteLn('  named nullable integer -> ',
+    TDbArgs.Create.Add('n', TValue.From<Nullable<Integer>>(N)).Values[0].ToString);
+  N := Default(Nullable<Integer>);
+  Arg('empty nullable integer', [N]);
+  WriteLn('  named empty nullable integer -> ',
+    TDbArgs.Create.Add('n', TValue.From<Nullable<Integer>>(N)).Values[0].ToString);
+  Text := 'x';
+  Arg('nullable string', [Text]);
+  Level := TLevel.High;
+  Arg('nullable ordinal enumeration', [Level]);
+  Point := Default(Nullable<TPoint>);
+  Arg('empty nullable record', [Point]);
+  Point := P;
+  Arg('nullable record', [Point]);
+  N := 5;
+  Nested := N;
+  Arg('nested nullable integer', [Nested]);
+  Nested := Default(Nullable<Nullable<Integer>>);
+  Arg('empty outer nullable', [Nested]);
+  N := Default(Nullable<Integer>);
+  Nested := N;
+  Arg('empty inner nullable', [Nested]);
+  Unsigned := High(UInt64);
+  Arg('nullable UInt64 too large', [Unsigned]);
+  WriteLn('  named ordinal subrange -> ',
+    TDbArgs.Create.Add('s', TValue.From<TLevelLow>(TLevel.Low)).Values[0].ToString);
   try
     TDbValue.FromDateTime(-700000);
   except
@@ -324,6 +366,8 @@ begin
   ReadAll(TDbValue.FromText('héllo'));
   ReadAll(TDbValue.FromText('-922337203685477.5808'));
   ReadAll(TDbValue.FromText('1.23456'));
+  // Unlike a JSON number, the integer part may have leading zeros
+  ReadAll(TDbValue.FromText('007.5'));
   ReadAll(TDbValue.FromText('2026-11-01 12:04:05.123'));
   ReadAll(TDbValue.FromText('2026-11-01T12:04:05'));
   ReadAll(TDbValue.FromText('2026-11-01T12:04:05+09:00'));

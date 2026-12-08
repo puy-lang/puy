@@ -142,6 +142,19 @@ impl<'a, 's> Sema<'a, 's> {
 
     /// Types an expression, keeping a subrange type (`Low` / `High` of a variable).
     pub(super) fn lower_expr_raw(&mut self, e: &ast::Expr) -> Expr {
+        if self.dry_run > 0
+            && matches!(
+                e,
+                ast::Expr::Call(_) | ast::Expr::Field(_) | ast::Expr::Index(_)
+            )
+        {
+            return self.lower_trial(e);
+        }
+        self.lower_expr_raw_uncached(e)
+    }
+
+    /// [`Self::lower_expr_raw`] without the trial's cache.
+    pub(super) fn lower_expr_raw_uncached(&mut self, e: &ast::Expr) -> Expr {
         let span = ast::trimmed_range(e.syntax());
         match e {
             ast::Expr::Literal(l) => self.lower_literal(l, span),
@@ -283,14 +296,28 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     /// Types the elements of an array constructor that cannot be used (for their own diagnostics).
+    /// A `nil` element is not reported: it has no type without the constructor's, so its E0702
+    /// would only follow from the constructor's error (`docs/spec/semantics.md` chapter 3).
     pub(super) fn lower_ctor_elements_quietly(&mut self, ac: &ast::ArrayCtor) {
+        self.lower_ctor_elements(ac, true);
+    }
+
+    /// Checks elements without an expected type. `contextual_nil` leaves `nil` elements to the
+    /// context: the candidate's parameter type in overload resolution, or nothing when the
+    /// constructor cannot be used.
+    pub(super) fn lower_ctor_elements(&mut self, ac: &ast::ArrayCtor, contextual_nil: bool) {
         for el in ac.elements() {
             match el {
                 ast::CtorElem::Expr(x) => {
-                    if let ast::Expr::ArrayCtor(inner) = &x {
-                        self.lower_ctor_elements_quietly(inner);
-                    } else {
-                        self.lower_expr(&x);
+                    let without_parens = contextual_nil.then(|| strip_parens(&x));
+                    match without_parens.as_ref().unwrap_or(&x) {
+                        ast::Expr::Nil(_) if contextual_nil => {}
+                        ast::Expr::ArrayCtor(inner) => {
+                            self.lower_ctor_elements(inner, contextual_nil);
+                        }
+                        _ => {
+                            self.lower_expr(&x);
+                        }
                     }
                 }
                 ast::CtorElem::Range(r) => {
@@ -501,6 +528,10 @@ impl<'a, 's> Sema<'a, 's> {
                     range,
                 );
                 err_expr(span)
+            }
+            // The name of an interface as a `TGUID` (`docs/spec/objects.md` 7.1)
+            Resolved::Type(Ty::Intf(id)) if !self.allow_type_as_value => {
+                self.intf_guid_value(id, range, span)
             }
             Resolved::Type(t) => {
                 if !self.allow_type_as_value {
@@ -3289,6 +3320,12 @@ impl<'a, 's> Sema<'a, 's> {
                 w.ty = target;
                 w
             }
+            // A string constant to `TGUID` (`docs/spec/stdlib/System/TGUID.md` 4)
+            (Ty::String | Ty::Char, Ty::Record(_))
+                if e.value.is_some() && self.types.is_tguid(target) =>
+            {
+                self.str_const_to_guid(e, target)
+            }
             // Procedural types of the same signature (`docs/spec/objects.md` 9.2)
             (s, t) if self.procedural_assignable(s, t) => self.coerce_procedural(e, target),
             // A descendant's class reference to an ancestor's (`docs/spec/objects.md` 4.3)
@@ -3355,7 +3392,21 @@ impl<'a, 's> Sema<'a, 's> {
                     }
                     _ => None,
                 };
+                // `docs/spec/stdlib/System/TGUID.md` 4: only a constant converts
+                let guid_note = matches!(e.ty, Ty::String) && self.types.is_tguid(target);
+                // A value of a root type for an `Implicit` taking a distinct type (a value of
+                // a distinct type has been tried as written: `docs/spec/objects.md` 11.4)
+                let distinct_hint = if implicit && shown.is_none() {
+                    self.distinct_conversion_hint(&e, target, &["Implicit"])
+                } else {
+                    None
+                };
                 let d = self.error(Code::E(702), msg, span);
+                if guid_note {
+                    d.notes.push(
+                        "use `StringToGUID` to convert a string that is not a constant".into(),
+                    );
+                }
                 if from_real && to_int {
                     d.notes.push(TRUNC_ROUND_NOTE.into());
                 }
@@ -3366,6 +3417,10 @@ impl<'a, 's> Sema<'a, 's> {
                 }
                 if let Some(n) = intf_note {
                     d.notes.push(n.into());
+                }
+                if let Some((note, fix)) = distinct_hint {
+                    d.notes.push(note);
+                    d.fixes.push(fix);
                 }
                 err_expr(span)
             }
@@ -3384,6 +3439,16 @@ impl<'a, 's> Sema<'a, 's> {
         implicit: bool,
     ) -> Expr {
         let from = e.ty;
+        // A user's `Implicit` taking the value's type as written (`Implicit(const A: TDateTime)`
+        // of `Nullable<TDateTime>`) before the value is read as one of its root type
+        // (`docs/spec/objects.md` 11.4)
+        if implicit && !matches!(target, Ty::Distinct(_)) {
+            match self.convert_by_operator(&e, target, &["Implicit"]) {
+                Ok(Some(x)) => return x,
+                Ok(None) => {}
+                Err(()) => return err_expr(e.span),
+            }
+        }
         let e = self.rooted(e);
         // A type mismatch names the types as written, not their roots
         self.mismatch_shown = Some((target, from));
@@ -4090,6 +4155,173 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
+    /// E0782 for each text of a call of `TrN` of `Puy.Translations` that is not made of string
+    /// literals (`docs/spec/stdlib/Puy.Translations/README.md` 6): the texts are every argument
+    /// but the last (`N`).
+    fn check_trn_texts(&mut self, id: RoutineId, args: &[ast::Arg], params: &[super::ParamInfo]) {
+        if !self.is_trn(id) {
+            return;
+        }
+        let texts = params.len().saturating_sub(1);
+        for (a, p) in args.iter().zip(params).take(texts) {
+            let Some(v) = a.value() else { continue };
+            if literal_only(&v) {
+                continue;
+            }
+            let d = Diagnostic::error(
+                Code::E(782),
+                format!("argument `{}` of `TrN` must be a string literal", p.name),
+                Stage::Sema,
+            )
+            .with_primary(self.span(ast::trimmed_range(v.syntax())), "")
+            .with_note(
+                "the original texts of `TrN` are collected from the source for translation; use a `resourcestring` for a text that does not change with a number",
+            );
+            self.push(d);
+        }
+    }
+
+    /// Records the texts of a call of `TrN` of `Puy.Translations` for `puy i18n extract`
+    /// (`hir::Program::texts`): the texts are every argument but the last, constant strings once
+    /// E0782 found them made of literals.
+    fn note_trn_texts(&mut self, id: RoutineId, args: &[CallArg], span: TextRange) {
+        if !self.is_trn(id) {
+            return;
+        }
+        let texts: Vec<&[u16]> = args[..args.len().saturating_sub(1)]
+            .iter()
+            .filter_map(|a| match a {
+                CallArg::Value(e) => match &e.value {
+                    Some(Const::Str(s)) => Some(s.as_slice()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let (context, singular, plural) = match texts.as_slice() {
+            [s, p] => (None, *s, *p),
+            [c, s, p] => (Some(String::from_utf16_lossy(c)), *s, *p),
+            _ => return,
+        };
+        self.note_text(context, singular, Some(plural), span);
+    }
+
+    /// W0034 for the elements of an array constructor passed to an `array of const` parameter
+    /// `Fields` of `Puy.Logging` (`docs/spec/stdlib/Puy.Logging/README.md` 3.2): read as the
+    /// unit reads them, an element where a key is expected that is neither a string nor a
+    /// `TLogField`, and a key without a value. An element of type `TValue` stops the check (its
+    /// type is not known before the program runs).
+    fn check_log_fields(&mut self, id: RoutineId, params: &[super::ParamInfo], args: &[CallArg]) {
+        let r = &self.routines[id.0 as usize];
+        if !self
+            .units
+            .get(r.unit as usize)
+            .is_some_and(|u| u.name.eq_ignore_ascii_case("Puy.Logging"))
+        {
+            return;
+        }
+        let tvalue = self.tvalue_type(None);
+        for (p, a) in params.iter().zip(args) {
+            let of_const = matches!(p.ty, Ty::OpenArray(_))
+                && self.types.elem_of(p.ty).is_some_and(|e| e == tvalue);
+            if !of_const || !p.name.eq_ignore_ascii_case("Fields") {
+                continue;
+            }
+            let CallArg::Value(Expr {
+                kind: ExprKind::ArrayCtor(elems),
+                ..
+            }) = a
+            else {
+                continue;
+            };
+            // The static type of each element (`None`: a `TValue`, or `nil`)
+            let types: Vec<(Option<Ty>, TextRange)> = elems
+                .iter()
+                .map(|e| {
+                    let ty = match &e.kind {
+                        ExprKind::Builtin {
+                            func: Builtin::ValueWrap,
+                            args,
+                        } => match args.get(1).map(|x| &x.kind) {
+                            Some(ExprKind::TypeInfo(t)) => Some(*t),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    (ty, e.span)
+                })
+                .collect();
+            let mut i = 0;
+            while i < types.len() {
+                let (ty, range) = types[i];
+                let is_nil = matches!(
+                    elems[i].kind,
+                    ExprKind::Builtin {
+                        func: Builtin::Default,
+                        ..
+                    }
+                );
+                let Some(ty) = ty.or(is_nil.then_some(Ty::Error)) else {
+                    return;
+                };
+                if self.is_log_field_type(ty) {
+                    i += 1;
+                    continue;
+                }
+                if matches!(ty, Ty::String | Ty::Utf8String) {
+                    if i + 1 < types.len() {
+                        i += 2;
+                        continue;
+                    }
+                    let d = Diagnostic::warning(
+                        Code::W(34),
+                        "key has no value in the fields of the log".to_string(),
+                        Stage::Sema,
+                    )
+                    .with_primary(self.span(range), "")
+                    .with_note("the key is written as the value of a field `!BADKEY`");
+                    self.push(d);
+                    return;
+                }
+                let found = if is_nil {
+                    "nil".to_string()
+                } else {
+                    format!("`{}`", self.tn(ty))
+                };
+                let d = Diagnostic::warning(
+                    Code::W(34),
+                    format!(
+                        "expected a key (a string or a `TLogField`) in the fields of the log, found {found}"
+                    ),
+                    Stage::Sema,
+                )
+                .with_primary(self.span(range), "")
+                .with_note("the element is written as the value of a field `!BADKEY`");
+                self.push(d);
+                i += 1;
+            }
+        }
+    }
+
+    /// Whether `ty` is `TLogField` of `Puy.Logging`.
+    fn is_log_field_type(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Record(_))
+            && self
+                .types
+                .full_name(ty)
+                .eq_ignore_ascii_case("Puy.Logging.TLogField")
+    }
+
+    /// Whether `id` is `TrN` of `Puy.Translations`.
+    fn is_trn(&self, id: RoutineId) -> bool {
+        let r = &self.routines[id.0 as usize];
+        r.name.eq_ignore_ascii_case("TrN")
+            && self
+                .units
+                .get(r.unit as usize)
+                .is_some_and(|u| u.name.eq_ignore_ascii_case("Puy.Translations"))
+    }
+
     /// A call to a user routine (in an expression or a statement).
     pub(super) fn lower_routine_call(
         &mut self,
@@ -4124,6 +4356,7 @@ impl<'a, 's> Sema<'a, 's> {
             self.push(d);
             return err_expr(span);
         }
+        self.check_trn_texts(id, args, &params);
         let mut out: Vec<CallArg> = Vec::new();
         let mut failed = false;
         let checks = self.checks_at(span.start());
@@ -4174,9 +4407,11 @@ impl<'a, 's> Sema<'a, 's> {
         if failed {
             return err_expr(span);
         }
+        self.check_log_fields(id, &params, &out);
         if self.same_location_args(&refs) {
             return err_expr(span);
         }
+        self.note_trn_texts(id, &out, span);
         let _ = name;
         // A closure-form nested routine gets its group's block (`docs/spec/objects.md` 14.9)
         let dispatch = match self.routines[id.0 as usize].closure_info.group {
@@ -4328,6 +4563,8 @@ impl<'a, 's> Sema<'a, 's> {
             | Builtin::ValueArrayValue
             | Builtin::ValueArraySetValue
             | Builtin::RttiFieldGet
+            | Builtin::ValueMake
+            | Builtin::ValueTest
             | Builtin::RttiFieldSet
             | Builtin::RttiMethodRef
             | Builtin::RttiPropRef
@@ -4631,6 +4868,8 @@ impl<'a, 's> Sema<'a, 's> {
         }
         // The arrays: the buckets and the next entries of `Integer`, the hashes of `Int64`, the
         // keys of the type of the key
+        let log_arrays;
+        let emit_arrays;
         let arrays: &[(usize, Option<Ty>)] = match f {
             Builtin::HashFind => &[
                 (1, Some(Ty::Integer)),
@@ -4651,6 +4890,25 @@ impl<'a, 's> Sema<'a, 's> {
             | Builtin::ConsoleWriteError => &[(0, Some(Ty::Byte))],
             // The task numbers (`docs/spec/bytecode.md` 2.25)
             Builtin::WaitTokenWaitTasks | Builtin::WaitTokenSelect => &[(1, Some(Ty::Int64))],
+            // The keys, the values and the shape of the fields (`docs/spec/bytecode.md` 2.28)
+            Builtin::LogWrite => {
+                log_arrays = [
+                    (3, Some(Ty::String)),
+                    (4, Some(self.tvalue_type(None))),
+                    (5, Some(Ty::Integer)),
+                ];
+                &log_arrays
+            }
+            Builtin::LogEmit | Builtin::LogFormatJson => {
+                emit_arrays = [
+                    (0, Some(Ty::Int64)),
+                    (1, Some(Ty::String)),
+                    (2, Some(Ty::String)),
+                    (3, Some(self.tvalue_type(None))),
+                    (4, Some(Ty::Integer)),
+                ];
+                &emit_arrays
+            }
             _ => &[],
         };
         for &(i, elem) in arrays {
@@ -4815,6 +5073,9 @@ impl<'a, 's> Sema<'a, 's> {
                 | Builtin::ConsoleWriteError
                 | Builtin::WaitTokenWaitTasks
                 | Builtin::WaitTokenSelect
+                | Builtin::LogWrite
+                | Builtin::LogEmit
+                | Builtin::LogFormatJson
         ) {
             return self.hash_table_call(f, args, span);
         }
@@ -5518,6 +5779,9 @@ impl<'a, 's> Sema<'a, 's> {
         let Some(v) = args[0].value() else {
             return err_expr(span);
         };
+        if is_nil(&v) {
+            return self.convert_nil(t, span);
+        }
         // A procedural value converted to a procedural type is not called
         // (`docs/spec/objects.md` 9.4)
         let x = if t.is_procedural() {
@@ -5529,6 +5793,20 @@ impl<'a, 's> Sema<'a, 's> {
             return err_expr(span);
         }
         let _ = name_range;
+        if matches!(x.ty, Ty::Distinct(_)) && !matches!(t, Ty::Distinct(_)) {
+            // A user's `Explicit`, or else `Implicit`, taking the value's type as written, before
+            // the value converts as its root type (`docs/spec/objects.md` 11.4)
+            for names in [["Explicit"], ["Implicit"]] {
+                match self.convert_by_operator(&x, t, &names) {
+                    Ok(Some(mut e)) => {
+                        e.span = span;
+                        return e;
+                    }
+                    Ok(None) => {}
+                    Err(()) => return err_expr(span),
+                }
+            }
+        }
         if x.ty != t && (matches!(x.ty, Ty::Distinct(_)) || matches!(t, Ty::Distinct(_))) {
             // A distinct type converts as its root type; the result is of the type written
             // (`docs/spec/types.md` 1.3)
@@ -5541,6 +5819,31 @@ impl<'a, 's> Sema<'a, 's> {
             return e;
         }
         self.convert_to(x, t, &v, span)
+    }
+
+    /// `T(nil)` (`docs/spec/semantics.md` 2.5): `nil` of the type written when that type can be
+    /// `nil`, E0762 for a type parameter that is not a reference (as for `X := nil`), else E0724.
+    fn convert_nil(&mut self, t: Ty, span: TextRange) -> Expr {
+        if t.is_error() {
+            return err_expr(span);
+        }
+        if self.takes_nil_ty(t) {
+            return const_expr(Const::Nil, t, span);
+        }
+        if let Ty::Param(p) = t {
+            // The same diagnostic as assigning `nil` (`docs/spec/generics.md` 3.3)
+            self.param_misuse(p, super::generics::ParamOp::AssignNil, span);
+            return err_expr(span);
+        }
+        self.error(
+            Code::E(724),
+            format!(
+                "a value of type `nil` cannot be converted to `{}`",
+                self.tn(t)
+            ),
+            span,
+        );
+        err_expr(span)
     }
 
     /// `T(x)` of the value `x` (2.5); `v` is the argument as written.
@@ -5777,6 +6080,9 @@ impl<'a, 's> Sema<'a, 's> {
                         Err(()) => return err_expr(span),
                     }
                 }
+                // A value of a root type for an `Explicit` / `Implicit` taking a distinct type
+                // (`docs/spec/objects.md` 11.4)
+                let distinct_hint = self.distinct_conversion_hint(&x, t, &["Explicit", "Implicit"]);
                 let d = self.error(
                     Code::E(724),
                     format!(
@@ -5788,6 +6094,10 @@ impl<'a, 's> Sema<'a, 's> {
                 );
                 if is_fractional(s) && t.is_integer() {
                     d.notes.push(TRUNC_ROUND_NOTE.into());
+                }
+                if let Some((note, fix)) = distinct_hint {
+                    d.notes.push(note);
+                    d.fixes.push(fix);
                 }
                 err_expr(span)
             }
@@ -6551,4 +6861,21 @@ pub(super) fn takes_nil(ty: Ty) -> bool {
             | Ty::TypeInfo
             | Ty::ValueRef
     )
+}
+
+/// Whether `e` is made of string literals only: a literal, `+` of such operands, in parentheses
+/// or not (the texts of `TrN`; E0782).
+fn literal_only(e: &ast::Expr) -> bool {
+    match e {
+        ast::Expr::Literal(l) => l
+            .token()
+            .is_some_and(|t| t.kind() == SyntaxKind::STRING_LIT),
+        ast::Expr::Paren(p) => p.inner().is_some_and(|x| literal_only(&x)),
+        ast::Expr::Binary(b) => {
+            b.op().is_some_and(|t| t.kind() == SyntaxKind::PLUS)
+                && b.lhs().is_some_and(|x| literal_only(&x))
+                && b.rhs().is_some_and(|x| literal_only(&x))
+        }
+        _ => false,
+    }
 }

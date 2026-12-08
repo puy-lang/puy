@@ -1,0 +1,23 @@
+error[E0798]: CSV cannot hold `TUser`
+   --> csv_nested.pas:24:15
+    |
+ 15 |     Address: TAddress;
+    |     ------- declared here
+...
+ 24 |   TCsv.ReadAll<TUser>('Name'#10'a');
+    |               ^^^^^^^
+    |
+    = note: `Address` is a nested object
+
+error[E0798]: CSV cannot hold `TTagged`
+   --> csv_nested.pas:25:16
+    |
+ 20 |     Tags: TArray<string>;
+    |     ---- declared here
+...
+ 25 |   TCsv.WriteAll<TTagged>([]);
+    |                ^^^^^^^^^
+    |
+    = note: `Tags` is an array
+
+error: aborting due to 2 errors

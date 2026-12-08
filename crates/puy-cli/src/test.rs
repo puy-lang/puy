@@ -16,9 +16,9 @@ use puy_core::driver::{PackageRoot, TestSource, compile_tests, root_prefix, test
 use puy_core::source::SourceProvider;
 use puy_core::vm::{
     ExceptionReport, ExitKind, ExitStatus, HashSeed, Isolate, IsolateConfig, IsolateError,
-    RunOutcome, StdoutBuffering, VerifiedModule, hash, render_leaks,
+    RunOutcome, VerifiedModule, VmError, hash, render_leaks,
 };
-use puy_host::{HostFuture, HostSet, OutStream, Random};
+use puy_host::{HostError, HostFuture, HostSet, LogSink, OutStream, Random};
 
 use crate::args::{Format, Options, TestArgs};
 use crate::{metadata, output, runtime};
@@ -58,7 +58,7 @@ struct TestReport {
     /// the leaks (`docs/spec/test.md` 5).
     details: String,
     stdout: Vec<u8>,
-    stderr: Vec<u8>,
+    stderr: CapturedStderr,
     location: TestLocation,
     program: Option<ExitStatus>,
     last: Option<ExitStatus>,
@@ -73,7 +73,7 @@ impl TestReport {
             elapsed: Duration::ZERO,
             details,
             stdout: Vec::new(),
-            stderr: Vec::new(),
+            stderr: CapturedStderr::default(),
             location: TestLocation::new(module, entry),
             program: None,
             last: None,
@@ -105,33 +105,87 @@ impl TestLocation {
     }
 }
 
-/// What a test writes: shared with the isolates it starts, which write there too.
-type Capture = Arc<Mutex<Vec<u8>>>;
+#[derive(Default)]
+struct CapturedStderr {
+    /// Includes warnings in the selected log format, in the order they were written.
+    full: Vec<u8>,
+    json: Option<CapturedJson>,
+}
+
+#[derive(Default)]
+struct CapturedJson {
+    stderr: Vec<u8>,
+    warnings: Vec<String>,
+}
 
 /// A console that keeps what the test writes and gives it an empty standard input
-/// (`docs/spec/test.md` 3).
+/// (`docs/spec/test.md` 3). The test and the isolates it starts share the capture.
 #[derive(Clone, Default)]
 struct CaptureConsole {
-    stdout: Capture,
-    stderr: Capture,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<CapturedStderr>>,
 }
 
 impl CaptureConsole {
+    fn new(format: Format) -> Self {
+        Self {
+            stdout: Arc::default(),
+            stderr: Arc::new(Mutex::new(CapturedStderr {
+                full: Vec::new(),
+                json: (format == Format::Json).then(CapturedJson::default),
+            })),
+        }
+    }
+
+    fn install(&self, host: &mut HostSet) {
+        host.console = Some(Box::new(self.clone()));
+        host.log = Some(Box::new(self.clone()));
+    }
+
     fn record(&self, report: &mut TestReport) {
         report.stdout = std::mem::take(&mut *self.stdout.lock().unwrap_or_else(|e| e.into_inner()));
         report.stderr = std::mem::take(&mut *self.stderr.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    fn write_stderr(&self, bytes: &[u8]) {
+        let mut capture = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        capture.full.extend_from_slice(bytes);
+        if let Some(json) = &mut capture.json {
+            json.stderr.extend_from_slice(bytes);
+        }
+    }
+}
+
+impl LogSink for CaptureConsole {
+    fn write_record(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.write_stderr(bytes);
+        Ok(())
+    }
+
+    fn write_runtime_warning(
+        &mut self,
+        bytes: &[u8],
+        render_json: &dyn Fn() -> String,
+    ) -> Result<(), HostError> {
+        let mut capture = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        capture.full.extend_from_slice(bytes);
+        if let Some(json) = &mut capture.json {
+            json.warnings.push(render_json());
+        }
+        Ok(())
     }
 }
 
 impl puy_host::Console for CaptureConsole {
     fn write(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()> {
-        let to = match stream {
-            OutStream::Stdout => &self.stdout,
-            OutStream::Stderr => &self.stderr,
-        };
-        to.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend_from_slice(bytes);
+        match stream {
+            OutStream::Stdout => self
+                .stdout
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend_from_slice(bytes),
+            OutStream::Stderr => self.write_stderr(bytes),
+        }
         puy_host::ready(Ok(()))
     }
 
@@ -140,15 +194,9 @@ impl puy_host::Console for CaptureConsole {
     }
 }
 
-pub fn test(args: &TestArgs, opts: &Options) -> u8 {
-    let shutdown_grace =
-        match crate::shutdown_grace_from(std::env::var_os(crate::SHUTDOWN_GRACE_VAR).as_deref()) {
-            Ok(grace) => grace.unwrap_or(IsolateConfig::default().shutdown_grace),
-            Err(message) => {
-                output::emit_fatal("F0006", &message, opts);
-                return 101;
-            }
-        };
+/// `puy test` with the runtime settings read at the start (the run's seed among them).
+pub fn test(args: &TestArgs, opts: &Options, settings: runtime::StartupSettings) -> u8 {
+    let shutdown_grace = settings.shutdown_grace;
     let root = metadata::find_package_root("<eval>");
     let prefix = root.as_ref().map(|r| root_prefix("", r.levels));
     let files = match collect(args, root.as_ref(), prefix.as_deref(), opts) {
@@ -165,16 +213,9 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
         }
     }
     let co = crate::compile_options_for_package(root.clone(), opts);
-    let seed = match args.seed {
-        Some(s) => s,
-        None => match run_seed() {
-            Ok(s) => s,
-            Err(e) => {
-                output::emit_fatal("F0001", &e, opts);
-                return 101;
-            }
-        },
-    };
+    let seed = settings
+        .random_seed
+        .expect("the settings of the tests have the run's seed") as i64;
     let mut summary = RunSummary {
         seed,
         jobs: 1,
@@ -244,7 +285,7 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
             queue.push(TestWork {
                 position,
                 index,
-                console: CaptureConsole::default(),
+                console: CaptureConsole::new(opts.format),
             });
         }
     }
@@ -261,8 +302,10 @@ pub fn test(args: &TestArgs, opts: &Options) -> u8 {
         config: IsolateConfig {
             shutdown_grace,
             parallel_tests: summary.jobs > 1,
-            stdout_buffering: StdoutBuffering::Full,
+            stdout_buffering: settings.stdout_buffering,
             leak_check: true,
+            settings: Arc::clone(&settings.table),
+            log: settings.log.clone(),
             extensions: runtime::extensions(),
             ..Default::default()
         },
@@ -568,7 +611,7 @@ fn cannot_read(path: &str, e: &puy_host::HostError, opts: &Options) -> u8 {
 }
 
 /// The seed of the run when `--seed` is not given: from the random source (§8.9).
-fn run_seed() -> Result<i64, String> {
+pub(crate) fn run_seed() -> Result<i64, String> {
     runtime::OsRandom
         .hash_seed()
         .map(|s| s as i64)
@@ -601,15 +644,15 @@ fn test_seed(run: i64, name: &str) -> u64 {
 
 #[derive(Debug)]
 enum Fatal {
-    Vm(String),
+    Vm(VmError),
     Isolate(IsolateError),
 }
 
 impl Fatal {
     fn exit(self, opts: &Options) -> ! {
         match self {
-            Self::Vm(message) => {
-                output::emit_fatal("F0001", &format!("internal error: {message}"), opts);
+            Self::Vm(error) => {
+                output::emit_fatal("F0001", &error.text(), opts);
             }
             Self::Isolate(error) => {
                 let code = match error {
@@ -661,7 +704,7 @@ impl TestRun {
         let entry = &module.tests[test.index];
         let location = TestLocation::new(module, entry);
         let reactor = runtime::Reactor::new()
-            .map_err(|e| Fatal::Vm(format!("cannot create I/O reactor: {e}")))?;
+            .map_err(|e| Fatal::Vm(VmError::internal(format!("cannot create I/O reactor: {e}"))))?;
         let mut host = (self.make_host)(&reactor, test.console.clone());
         let unit_path = module
             .units
@@ -705,10 +748,8 @@ impl TestRun {
                 }
                 RunOutcome::Finished(st) => break (!timed_out()).then_some(st),
                 RunOutcome::BudgetExhausted => {}
-                RunOutcome::Waiting => waiter
-                    .wait(&mut iso, deadline)
-                    .map_err(|e| Fatal::Vm(e.message))?,
-                RunOutcome::Fatal(e) => return Err(Fatal::Vm(e.message)),
+                RunOutcome::Waiting => waiter.wait(&mut iso, deadline).map_err(Fatal::Vm)?,
+                RunOutcome::Fatal(e) => return Err(Fatal::Vm(e)),
             }
         };
         let elapsed = start.elapsed();
@@ -728,7 +769,7 @@ impl TestRun {
             elapsed,
             details,
             stdout: Vec::new(),
-            stderr: Vec::new(),
+            stderr: CapturedStderr::default(),
             location,
             program,
             last,
@@ -738,13 +779,13 @@ impl TestRun {
 
 fn test_host(reactor: &Rc<runtime::Reactor>, console: CaptureConsole) -> HostSet {
     let mut host = runtime::host_set(Some(reactor));
-    host.console = Some(Box::new(console.clone()));
+    console.install(&mut host);
     // The isolates the test starts write where it does (docs/spec/isolates.md 12.8).
     if host.isolates.is_some() {
         host.isolates = Some(runtime::isolate_host(Box::new(move |reactor| {
             // The VM sets the child's `isolates`.
             let mut child = runtime::host_set(reactor);
-            child.console = Some(Box::new(console.clone()));
+            console.install(&mut child);
             child
         })));
     }
@@ -899,7 +940,7 @@ fn print_details(reports: &[TestReport], show_output: bool) {
         if failed {
             print!("{}", r.details);
         }
-        for (label, bytes) in [("stdout", &r.stdout), ("stderr", &r.stderr)] {
+        for (label, bytes) in [("stdout", &r.stdout), ("stderr", &r.stderr.full)] {
             if bytes.is_empty() {
                 continue;
             }
@@ -985,7 +1026,7 @@ mod tests {
     ) -> (Vec<TestReport>, bool) {
         let config = IsolateConfig {
             shutdown_grace: Duration::from_millis(100),
-            stdout_buffering: StdoutBuffering::Full,
+            stdout_buffering: puy_core::vm::StdoutBuffering::Full,
             extensions: runtime::extensions(),
             ..Default::default()
         };

@@ -329,7 +329,7 @@ impl Ty {
             "string" => Ty::String,
             "utf8string" => Ty::Utf8String,
             "single" => Ty::Single,
-            "double" | "extended" | "real" | "tdatetime" => Ty::Double,
+            "double" | "extended" | "real" => Ty::Double,
             "currency" => Ty::Currency,
             "ptypeinfo" => Ty::TypeInfo,
             _ => return None,
@@ -811,12 +811,14 @@ pub enum TypeKind {
     /// `class of T` (`docs/spec/objects.md` 2.8): the class the references point to (`T` or a
     /// descendant).
     ClassRef { class: TypeId },
-    /// `(Red, Green, Blue)`: the values in declaration order, and the range (the smallest and
-    /// largest ordinal; `docs/spec/types.md` 8.1).
+    /// `(Red, Green, Blue)`: the values in declaration order, the range (the smallest and
+    /// largest ordinal; `docs/spec/types.md` 8.1), and the unit declaring it (`None` for the
+    /// built-in ones), which tells the attributes written on it (`docs/spec/rtti.md` 1.3).
     Enum {
         values: Vec<EnumValueDef>,
         low: i128,
         high: i128,
+        unit: Option<u32>,
     },
     /// `L..H` of the ordinal type `base` (`docs/spec/types.md` 8.2).
     Subrange { base: Ty, low: i128, high: i128 },
@@ -986,11 +988,20 @@ pub struct TypeTable {
     /// information of a distinct type is its root's kind under its own name
     /// (`docs/spec/rtti.md` 2.2).
     pub distinct_roots: std::collections::HashMap<TypeId, Ty>,
+    /// The types erased into their root (`sema::erase`) of the members and elements the type
+    /// information names, as declared: a field (owner, field index), a property (owner,
+    /// [`DECLARED_PROP`] | property index), an array's element (array, [`DECLARED_ELEM`]). The
+    /// type information keeps a distinct type (`TDateTime`) where the code holds its root
+    /// (`docs/spec/rtti.md` 2.2).
+    pub rtti_declared: std::collections::HashMap<(TypeId, u32), Ty>,
     /// The parameters of each method as declared in its class or interface: their names and
     /// declared names (where their attributes are written), for the type information
     /// (`docs/spec/rtti.md` 1.4). A body put off or never written has no variables to name them.
     pub decl_params:
         std::collections::HashMap<crate::sema::hir::RoutineId, Vec<(String, TextRange)>>,
+    /// `TDateTime`, the first of the built-in distinct types of dates (`TDateTime`, `TDate`,
+    /// `TTime`; [`TypeTable::date_type`]), once one of them is named.
+    pub date_types: Option<TypeId>,
 }
 
 /// The type's own `Equal` among its methods: the operator both of whose operands are of the
@@ -1112,11 +1123,24 @@ pub struct Instance {
 /// The fully qualified name of `TValue` (`docs/spec/rtti.md` chapter 3).
 pub const TVALUE_NAME: &str = "System.TValue";
 
+/// The fully qualified name of `TGUID` (`docs/spec/stdlib/System/TGUID.md`).
+pub const TGUID_NAME: &str = "System.TGUID";
+
 /// The id of the root exception class `Exception`.
 pub const EXCEPTION: TypeId = TypeId(crate::bytecode::exc::EXCEPTION);
 
 /// The id of the root class `TObject` (`docs/spec/objects.md` 14.1).
 pub const TOBJECT: TypeId = TypeId(crate::bytecode::TOBJECT_TYPE);
+
+/// `TypeTable::plain_ctor` of a class whose nearest class declaring `Create` declares no public
+/// one without parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoPlainCtor;
+
+/// The index of a property in `TypeTable::rtti_declared`: this bit and the property's index.
+pub const DECLARED_PROP: u32 = 1 << 31;
+/// The index of an array's element in `TypeTable::rtti_declared`.
+pub const DECLARED_ELEM: u32 = u32::MAX;
 
 /// The id of `TRefObject`, the root of the reference counted classes.
 pub const TREFOBJECT: TypeId = TypeId(crate::bytecode::TREFOBJECT_TYPE);
@@ -1479,7 +1503,9 @@ impl TypeTable {
             equality_members: Default::default(),
             anon_record_files: Default::default(),
             distinct_roots: Default::default(),
+            rtti_declared: Default::default(),
             decl_params: Default::default(),
+            date_types: None,
         };
         let exceptions = crate::bytecode::BUILTIN_EXCEPTIONS;
         let root = |name: &str, parent: Option<TypeId>, ref_counted: bool| TypeDef {
@@ -1593,6 +1619,7 @@ impl TypeTable {
                     .collect(),
                 low: 0,
                 high: TYPE_KINDS.len() as i128 - 1,
+                unit: None,
             },
             span: TextRange::default(),
         });
@@ -1621,6 +1648,7 @@ impl TypeTable {
                 values,
                 low: 0,
                 high: puy_ext::IO_ERROR_KINDS.len() as i128 - 1,
+                unit: None,
             },
             span: TextRange::default(),
         });
@@ -1914,6 +1942,34 @@ impl TypeTable {
 
     /// Whether instances of a class cannot be created (`docs/spec/objects.md` 3.1): `class
     /// abstract`, or an abstract method no one has overridden.
+    /// The constructor without arguments the typed conversion makes an instance of the class
+    /// `id` with (`docs/spec/stdlib/Puy.Serialization/README.md` 8.4): the public `Create`
+    /// without parameters of the nearest class declaring a constructor `Create` (`Ok(None)` for
+    /// the built-in `TObject.Create`, when no class declares one), `Err` when that class
+    /// declares none. The generated code and the type information (for the path through RTTI)
+    /// both ask this.
+    pub fn plain_ctor(&self, id: TypeId) -> Result<Option<&ClassMethod>, NoPlainCtor> {
+        for c in self.class_chain(id) {
+            if c == TOBJECT || c == TREFOBJECT {
+                return Ok(None);
+            }
+            let mut ctors = self.class_methods(c).iter().filter(|m| {
+                m.kind == MethodKind::Constructor
+                    && m.name.eq_ignore_ascii_case("Create")
+                    && m.routine.is_some()
+            });
+            let Some(first) = ctors.next() else {
+                continue;
+            };
+            return std::iter::once(first)
+                .chain(ctors)
+                .find(|m| m.vis.is_public() && m.params.is_empty())
+                .map(Some)
+                .ok_or(NoPlainCtor);
+        }
+        Ok(None)
+    }
+
     pub fn class_is_abstract(&self, id: TypeId) -> bool {
         match &self.get(id).kind {
             TypeKind::Class {
@@ -1945,6 +2001,41 @@ impl TypeTable {
         false
     }
 
+    /// The built-in distinct type of dates named `lower` (`tdatetime`, `tdate` or `ttime`;
+    /// `docs/spec/types.md` 8.4): `TDateTime` is a distinct type of `Double`, `TDate` and `TTime`
+    /// distinct types of `TDateTime`, all of `System`. The three are added to the table together
+    /// when one of them is first named, so that a program naming none has no distinct type to
+    /// erase (`sema::erase`).
+    pub fn date_type(&mut self, lower: &str) -> Option<Ty> {
+        let k = puy_stdlib::DATE_TYPE_NAMES
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(lower))?;
+        let first = match self.date_types {
+            Some(id) => id,
+            None => {
+                let mut base = Ty::Double;
+                let mut first = None;
+                for (i, name) in puy_stdlib::DATE_TYPE_NAMES.iter().enumerate() {
+                    let id = self.add(TypeDef {
+                        name: Some((*name).to_string()),
+                        full_name: Some(format!("System.{name}")),
+                        kind: TypeKind::Distinct { base },
+                        span: TextRange::default(),
+                    });
+                    if i == 0 {
+                        // `TDate` and `TTime` are declared from `TDateTime`
+                        base = Ty::Distinct(id);
+                        first = Some(id);
+                    }
+                }
+                let first = first.expect("the names of the date types are not empty");
+                self.date_types = Some(first);
+                first
+            }
+        };
+        Some(Ty::Distinct(TypeId(first.0 + k as u32)))
+    }
+
     /// `System.TValue` (`docs/spec/rtti.md` chapter 3), when the part of `System` written in
     /// Pascal that declares it was read.
     pub fn tvalue(&self) -> Option<Ty> {
@@ -1960,6 +2051,32 @@ impl TypeTable {
     /// Whether `ty` is `System.TValue`.
     pub fn is_tvalue(&self, ty: Ty) -> bool {
         matches!(ty, Ty::Record(id) if self.get(id).full_name.as_deref() == Some(TVALUE_NAME))
+    }
+
+    /// `System.TGUID` (`docs/spec/stdlib/System/TGUID.md`), when the part of `System` written in
+    /// Pascal that declares it was read.
+    pub fn tguid(&self) -> Option<Ty> {
+        self.defs
+            .iter()
+            .position(|d| {
+                matches!(d.kind, TypeKind::Record { .. })
+                    && d.full_name.as_deref() == Some(TGUID_NAME)
+            })
+            .map(|k| Ty::Record(TypeId(k as u32)))
+    }
+
+    /// Whether `ty` is `System.TGUID`.
+    pub fn is_tguid(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Record(id) if self.get(id).full_name.as_deref() == Some(TGUID_NAME))
+    }
+
+    /// The GUID written for the interface `id` (`docs/spec/objects.md` 7.1; `None` when none is
+    /// written, and for the other kinds).
+    pub fn intf_guid(&self, id: TypeId) -> Option<[u8; 16]> {
+        match &self.get(id).kind {
+            TypeKind::Interface { guid, .. } => *guid,
+            _ => None,
+        }
     }
 
     /// Whether `ty` is `TValue` or a record or array holding one (`docs/spec/rtti.md` 3.8).
@@ -2052,6 +2169,29 @@ impl TypeTable {
             kind: TypeKind::DynArray { elem, generic },
             span,
         }))
+    }
+
+    /// The dynamic array of an element type, made anonymous (`TArray<T>`) if no use made it
+    /// yet (the arrays the generated conversions read into; `sema/serial.rs`).
+    pub fn dyn_array_of(&mut self, elem: Ty) -> Ty {
+        self.dyn_array(
+            elem,
+            DynWritten::Anonymous {
+                generic: true,
+                span: TextRange::default(),
+            },
+        )
+    }
+
+    /// Whether a class is reference counted (`docs/spec/objects.md` 2.1).
+    pub fn is_ref_counted_class(&self, id: TypeId) -> bool {
+        matches!(
+            self.get(id).kind,
+            TypeKind::Class {
+                ref_counted: true,
+                ..
+            }
+        )
     }
 
     /// The set of a base type (whose ordinals are within 0..65535; the caller checks E0737). The
@@ -2442,8 +2582,25 @@ impl TypeTable {
     /// The fully qualified name in the type information (`docs/spec/rtti.md` 2.4): as
     /// [`TypeTable::full_name`], with the types of `System` qualified (`System.Integer`,
     /// `System.TObject`, `array of System.Integer`).
+    /// The type information's type of a member or element whose type is `erased` in the code
+    /// (`TypeTable::rtti_declared`).
+    pub fn rtti_declared_ty(&self, owner: TypeId, index: u32, erased: Ty) -> Ty {
+        self.rtti_declared
+            .get(&(owner, index))
+            .copied()
+            .unwrap_or(erased)
+    }
+
     pub fn rtti_name(&self, ty: Ty) -> String {
         self.name_with(ty, NameForm::Rtti)
+    }
+
+    /// The element type an array's name shows: the declared one in the type information.
+    fn form_elem(&self, id: TypeId, elem: Ty, form: NameForm) -> Ty {
+        match form {
+            NameForm::Rtti => self.rtti_declared_ty(id, DECLARED_ELEM, elem),
+            _ => elem,
+        }
     }
 
     fn name_with(&self, ty: Ty, form: NameForm) -> String {
@@ -2504,10 +2661,10 @@ impl TypeTable {
                 "array[{}..{}] of {}",
                 bound_text(*index, *low),
                 bound_text(*index, *high),
-                self.name_with(*elem, form)
+                self.name_with(self.form_elem(id, *elem, form), form)
             ),
             TypeKind::DynArray { elem, generic } => {
-                let e = self.name_with(*elem, form);
+                let e = self.name_with(self.form_elem(id, *elem, form), form);
                 if *generic {
                     format!("TArray<{e}>")
                 } else {

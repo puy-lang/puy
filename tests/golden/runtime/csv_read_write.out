@@ -1,0 +1,47 @@
+RFC 4180:
+  3: [aaa] [bbb] [ccc]
+  3: [zzz] [yyy] [xxx]
+  3: [aaa] [b\r\nbb] [ccc]
+  3: [zzz] [yyy] [xxx]
+  3: [aaa] [b"bb] [ccc]
+LF, CR LF, empty fields, blank lines:
+  2: [a] [b]
+  2: [c] [d]
+  2: [e] []
+  2: [] [f]
+  2: [] []
+  2: [a,b] []
+  2: [x"y] [ z ]
+  1: [q\nr]
+  2: [a\rb] [c]
+  empty text: 0
+header:
+  headers: name|age
+  line 2: ann is 30
+  line 3: bob, jr is 4
+  line after the end: 3
+no header:
+  headers: 0
+  name|age
+  ann|30
+another dialect:
+  3: [a] [b;c] [it's]
+  2: [1,5] [2]
+writer:
+  plain,"a,b","say ""hi""","two\nlines"," lead","trail	",\r\n""\r\n\r\nx,"cr\r"\r\n
+  a b	"c	d"\n
+round trip:
+  id,text\r\n1,"a ""quote"", and\r\na line"\r\n2,\r\n3," spaced "\r\n
+  2: [id] [text]
+  2: [1] [a "quote", and\r\na line]
+  2: [2] []
+  2: [3] [ spaced ]
+streams:
+  ToString of a stream writer: []
+  é,"x,y"\r\n
+  2: [a] [b]
+  2: [1] [2]
+  1: 4093/xxx
+  2: 4091/yyy 3/a"b
+  1: 1/z
+  1=é

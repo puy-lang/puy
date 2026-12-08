@@ -1,0 +1,18 @@
+WARN  warn
+ERROR error
+DEBUG server: debug
+INFO  server: info
+WARN  server: warn
+ERROR server: error
+TRACE server.db: trace
+DEBUG server.db: debug
+INFO  server.db: info
+WARN  server.db: warn
+ERROR server.db: error
+WARN  serverx: warn
+ERROR serverx: error
+TRACE server.db.pool: trace
+DEBUG server.db.pool: debug
+INFO  server.db.pool: info
+WARN  server.db.pool: warn
+ERROR server.db.pool: error

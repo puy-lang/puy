@@ -1,0 +1,39 @@
+error[E0796]: type `TFoo` cannot be serialized
+   --> serial_codegen_not_serializable.pas:40:26
+    |
+ 10 |     Callback: TProc;
+    |     -------- declared here
+...
+ 40 |   WriteLn(TJson.Serialize<TFoo>(F));
+    |                          ^^^^^^
+    |
+    = note: `Callback` has type `TProc`, which cannot be serialized
+    = note: via `TFoo.Inner.Callback`
+    = note: mark the member with [SerialIgnore] to skip it
+
+error[E0796]: type `TNoCtor` cannot be deserialized
+   --> serial_codegen_not_serializable.pas:42:20
+    |
+ 22 |   TNoCtor = class
+    |   ------- declared here
+...
+ 42 |   TJson.Deserialize<TNoCtor>('{}');
+    |                    ^^^^^^^^^
+    |
+    = note: `TNoCtor` has no visible constructor without parameters
+
+error[E0796]: type `TByPoint` cannot be serialized
+   --> serial_codegen_not_serializable.pas:44:26
+    |
+ 44 |   WriteLn(TJson.Serialize<TByPoint>(P));
+    |                          ^^^^^^^^^^
+    |
+    = note: the keys of `TDictionary<Double, string>` are not strings, integers or enumeration values
+
+error[E0796]: type `TObject` cannot be serialized
+   --> serial_codegen_not_serializable.pas:45:26
+    |
+ 45 |   WriteLn(TJson.Serialize<TObject>(nil));
+    |                          ^^^^^^^^^
+
+error: aborting due to 4 errors

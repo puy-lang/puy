@@ -1,0 +1,8 @@
+arg: '0f8fad5b-d9cb-469f-a165-70867728950e' -> {0F8FAD5B-D9CB-469F-A165-70867728950E} TRUE
+FromGUID: '0f8fad5b-d9cb-469f-a165-70867728950e' -> {0F8FAD5B-D9CB-469F-A165-70867728950E} TRUE
+braces: '{0F8FAD5B-D9CB-469F-A165-70867728950E}' -> {0F8FAD5B-D9CB-469F-A165-70867728950E} TRUE
+bad: 'not a guid' -> column 'id': cannot read the text 'not a guid' as `TGUID`
+blob: x'00' -> column 'id': cannot read a blob of 1 bytes as `TGUID`
+QueryOne: {0F8FAD5B-D9CB-469F-A165-70867728950E} braces
+QueryOne: column 'id': 'not a guid' is not a valid GUID
+count: 2

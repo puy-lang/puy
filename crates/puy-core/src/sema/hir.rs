@@ -62,6 +62,23 @@ pub struct Program {
     /// compiled. The module of a test unit has
     /// an empty `<main>` and the test table (`docs/spec/bytecode.md` 3.2, section 13).
     pub tests: Option<Vec<TestInfo>>,
+    /// The texts to translate of the files outside the standard library (`resourcestring`s and
+    /// the calls of `TrN`; `docs/spec/i18n.md` 2), in the order they were analyzed, for
+    /// `puy i18n extract`.
+    pub texts: Vec<TranslatableText>,
+}
+
+/// A text to translate (`docs/spec/i18n.md` 2): a `resourcestring` (its full name as the context,
+/// `plural` is `None`) or a call of `TrN` of `Puy.Translations` whose texts are string literals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranslatableText {
+    pub context: Option<String>,
+    pub msgid: String,
+    pub plural: Option<String>,
+    /// The name of the `resourcestring`, or the call.
+    pub span: crate::source::Span,
+    /// The name of the unit (or program) the text is written in, as declared.
+    pub unit: String,
 }
 
 /// A test collected from a test unit (`docs/spec/attributes.md` 5.2).
@@ -1083,8 +1100,12 @@ pub enum ExprKind {
     Supports {
         operand: Box<Expr>,
         intf: super::types::TypeId,
-        target: Option<Place>,
+        target: Option<Box<Place>>,
         class_ref: bool,
+        /// The `TGUID` asked for (`Supports(X, G[, V])`; 7.6): the interface found must have
+        /// this GUID and be `intf` or a descendant of it (`intf` is `V`'s interface, or
+        /// `IInterface` without `V`).
+        guid: Option<Box<Expr>>,
     },
     /// A routine or a static method as a procedural value (`docs/spec/objects.md` 9.2): the
     /// function index + 1.
@@ -1499,6 +1520,34 @@ pub enum Builtin {
     /// `PoolPut(Mode, V)` (2.26; `Puy.Isolates` only): in an isolate of the pool, copies the
     /// result of its chunk (`V`, of any type) to the isolate waiting for it (`I191`).
     PoolPut,
+    /// `LogThreshold(Logger)` (2.28; `Puy.Logging` only): the ordinal of the lowest level the
+    /// settings let through for the logger (`I209`).
+    LogThreshold,
+    /// `LogWrite(Level, Logger, Msg, Keys, Values, Shape)` (2.28; `Puy.Logging` only): writes a
+    /// record of the log with the fields laid out in the three arrays (`I210`).
+    LogWrite,
+    /// `LogScope(Op, Scope)` (2.28; `Puy.Logging` only): reads or replaces the running task's
+    /// fields of the scope (`I211`).
+    LogScope,
+    /// `LogEmit(Head, Texts, Keys, Values, Shape, Error)` (2.28; `Puy.Logging` only): the running
+    /// task's number, or writes a record a handler was given, or the warning of a handler that
+    /// failed (`I212`).
+    LogEmit,
+    /// `LogFormatJson(Head, Texts, Keys, Values, Shape, Error)` (2.28; `Puy.Logging` only):
+    /// formats a record as a JSON string using operation 4 of `LogEmit`.
+    LogFormatJson,
+    /// `TrRegister(Language, Path, Text, Parse)` (2.27; `Puy.Translations` only): registers a
+    /// translation file, or parses a text as one; the error (`''`: none; `I214`).
+    TrRegister,
+    /// `TrInfo(Op, Language)` (2.27; `Puy.Translations` only): a string about the translations
+    /// (`I215`).
+    TrInfo,
+    /// `TrSelect(Op, Language, Token)` (2.27; `Puy.Translations` only): chooses the default
+    /// language or the task's (`I216`).
+    TrSelect,
+    /// `TrPlural(Context, HasContext, Singular, Plural, N)` (2.27; `Puy.Translations` only): the
+    /// form of a message chosen by `N` in the current language (`I217`).
+    TrPlural,
     /// `FrozenFind(Table, Hash, Start)` (2.26; `Puy.Collections` only): the next entry with the
     /// hash in the table of a frozen dictionary or set, as `HashFind` (instruction 231). `Table`
     /// is a `TShared<…>` of the record of the table, passed as its field `FRoot`.
@@ -1641,6 +1690,11 @@ pub enum Builtin {
     /// is, not nested (`ValueArray`, `I128`; `docs/spec/rtti.md` 3.3, 3.6).
     ValueArrayValue,
     ValueArraySetValue,
+    /// `ValueMake(Mode, Info, Arg, V)` / `ValueTest(Mode, Info, Arg, V)` (the standard library
+    /// only): the values the typed conversion through RTTI makes and the questions it asks of a
+    /// `TValue` (`ValueMake`, `I146`; `docs/spec/rtti.md` 7.6).
+    ValueMake,
+    ValueTest,
     /// `Format(Fmt, Args)` with an `array of TValue` (`docs/spec/rtti.md` 4.2): the format and the
     /// array (`FormatValues`, `I121`).
     FormatValues,

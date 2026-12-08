@@ -1,10 +1,12 @@
-//! The Rust part of `Puy.Runtime`, which reads the host and isolate memory usage.
+//! The Rust part of `Puy.Runtime`, which reads the host and isolate memory usage and the runtime
+//! information (`docs/spec/stdlib/Puy.Runtime/README.md` 5).
 
 #[puy_ext::pascal_module(unit = "Puy.Runtime.Native")]
 pub mod native {
     use puy_ext::prelude::*;
 
-    use super::{available, bytes};
+    use super::available;
+    use puy_ext::byte_count as bytes;
 
     #[pascal_function]
     pub fn process_used(ctx: &mut CallCtx<'_>) -> i64 {
@@ -59,6 +61,55 @@ pub mod native {
         pub bytes: i64,
     }
 
+    /// A row of the table of the runtime settings. `Source` is the ordinal of
+    /// `TRuntimeSettingSource`.
+    #[pascal_record(name = "TNativeRuntimeSetting")]
+    pub struct RuntimeSetting {
+        pub name: String,
+        pub value: String,
+        pub source: i32,
+    }
+
+    /// The runtime information with its sections flattened; `Puy.Runtime` copies it into
+    /// `TRuntimeSnapshot`.
+    #[pascal_record(name = "TNativeRuntimeSnapshot")]
+    pub struct RuntimeSnapshot {
+        pub schema_version: i32,
+        pub version: String,
+        pub target: String,
+        pub build: String,
+        pub settings: Vec<RuntimeSetting>,
+        pub tls_available: bool,
+        pub tls_store: String,
+        pub tls_added: Vec<String>,
+        pub tls_excluded: Vec<String>,
+        pub tls_blocklist_version: String,
+        pub tls_blocklist_files: Vec<String>,
+        pub process_memory_used: i64,
+        pub process_memory_peak: i64,
+        pub process_memory_limit: i64,
+        pub process_isolates: i32,
+        pub isolate_id: i64,
+        pub isolate_memory_used: i64,
+        pub isolate_memory_peak: i64,
+        pub isolate_memory_limit: i64,
+        pub isolate_tasks: i32,
+        pub isolate_abandoned_operations: i64,
+        pub log_level: String,
+        pub log_format: String,
+        pub log_output: String,
+    }
+
+    #[pascal_function]
+    pub fn snapshot(ctx: &mut CallCtx<'_>) -> RuntimeSnapshot {
+        super::snapshot(ctx.runtime_info())
+    }
+
+    #[pascal_function]
+    pub fn snapshot_json(ctx: &mut CallCtx<'_>) -> String {
+        ctx.runtime_info_json()
+    }
+
     #[pascal_function]
     pub fn live_types(ctx: &mut CallCtx<'_>) -> Vec<MemoryTypeUsage> {
         let mut types = ctx.isolate_live_types();
@@ -74,11 +125,59 @@ pub mod native {
     }
 }
 
-fn bytes(value: Option<usize>) -> i64 {
-    value.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1)
+/// The ordinal of `source` in `TRuntimeSettingSource` (`rsDefault, rsConfig, rsEnvironment,
+/// rsArgument, rsApi`).
+fn source_ordinal(source: puy_ext::SettingSource) -> i32 {
+    match source {
+        puy_ext::SettingSource::Default => 0,
+        puy_ext::SettingSource::Environment => 2,
+        puy_ext::SettingSource::Argument => 3,
+        puy_ext::SettingSource::Api => 4,
+    }
+}
+
+fn snapshot(info: puy_ext::RuntimeInfo) -> native::RuntimeSnapshot {
+    let isolate = info
+        .isolate
+        .expect("the runtime information collected for a call has the isolate that called");
+    native::RuntimeSnapshot {
+        schema_version: puy_ext::RUNTIME_INFO_SCHEMA_VERSION,
+        version: info.runtime.version,
+        target: info.runtime.target,
+        build: info.runtime.build,
+        settings: info
+            .settings
+            .iter()
+            .map(|row| native::RuntimeSetting {
+                name: row.name.clone(),
+                value: row.value.clone(),
+                source: source_ordinal(row.source),
+            })
+            .collect(),
+        tls_available: info.tls.available,
+        tls_store: info.tls.store,
+        tls_added: info.tls.added,
+        tls_excluded: info.tls.excluded,
+        tls_blocklist_version: info.tls.blocklist_version,
+        tls_blocklist_files: info.tls.blocklist_files,
+        process_memory_used: info.process.memory_used,
+        process_memory_peak: info.process.memory_peak,
+        process_memory_limit: info.process.memory_limit,
+        process_isolates: info.process.isolates,
+        isolate_id: isolate.id,
+        isolate_memory_used: isolate.memory_used,
+        isolate_memory_peak: isolate.memory_peak,
+        isolate_memory_limit: isolate.memory_limit,
+        isolate_tasks: isolate.tasks,
+        isolate_abandoned_operations: isolate.abandoned_operations,
+        log_level: info.logging.level,
+        log_format: info.logging.format,
+        log_output: info.logging.output,
+    }
 }
 
 fn available(stats: &dyn puy_ext::MemoryStats) -> i64 {
+    let bytes = puy_ext::byte_count;
     let limit = bytes(stats.limit());
     let used = bytes(stats.current());
     if limit < 0 || used < 0 {

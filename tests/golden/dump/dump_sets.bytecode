@@ -44,74 +44,76 @@
   0012  Unique       r2, ty64
   0013  SetUnion     r2, r3
   0014  StoreGlobalRef r2, g1
+  0015  Release      r2
   .line 31
-  0015  LoadInt      r16, 200
-  0016  StoreGlobal  r16, g4
+  0016  LoadInt      r16, 200
+  0017  StoreGlobal  r16, g4
   .line 32
-  0017  Move         r17, r16
-  0018  LoadInt      r18, 256
-  0019  ChkRange     r17, r18, k1
-  001a  LoadGlobalRef r4, g2
-  001b  Unique       r4, ty65
-  001c  SetIncl      r4, r16, r16
-  001d  StoreGlobalRef r4, g2
+  0018  Move         r17, r16
+  0019  LoadInt      r18, 256
+  001a  ChkRange     r17, r18, k1
+  001b  LoadGlobalRef r4, g2
+  001c  Unique       r4, ty65
+  001d  SetIncl      r4, r16, r16
+  001e  StoreGlobalRef r4, g2
   .line 33
-  001e  LoadGlobalRef r5, g1
-  001f  LoadConst    r6, k0
-  0020  Unique       r5, ty64
-  0021  SetUnion     r5, r6
-  0022  StoreGlobalRef r5, g1
+  001f  LoadGlobalRef r5, g1
+  0020  LoadConst    r6, k0
+  0021  Unique       r5, ty64
+  0022  SetUnion     r5, r6
+  0023  StoreGlobalRef r5, g1
+  0024  Release      r5
   .line 34
-  0023  LoadGlobal   r16, g3
-  0024  LoadGlobal   r17, g0
-  0025  SetIn        r16, r16, r17
-  0026  JmpIfFalse   r16, -> 003d
-  0027  LoadInt      r16, 121
-  0028  LoadGlobalRef r7, g1
-  0029  SetInBig     r16, r16, r7
-  002a  JmpIfFalse   r16, -> 003d
-  002b  Release      r7
+  0025  LoadGlobal   r16, g3
+  0026  LoadGlobal   r17, g0
+  0027  SetIn        r16, r16, r17
+  0028  JmpIfFalse   r16, -> 003f
+  0029  LoadInt      r16, 121
+  002a  LoadGlobalRef r7, g1
+  002b  SetInBig     r16, r16, r7
+  002c  JmpIfFalse   r16, -> 003f
+  002d  Release      r7
   .line 35
-  002c  LoadGlobal   r0, g0
-  002d  LoadInt      r1, -1
-  002e  AddIntI      r16, r1, 1
-  002f  SetNext      r16, r0, r16
-  0030  LoadZero     r17
-  0031  JmpIfLtInt   r16, r17, -> 003a
-  0032  Move         r1, r16
-  0033  StoreGlobal  r1, g3
+  002e  LoadGlobal   r0, g0
+  002f  LoadInt      r1, -1
+  0030  AddIntI      r16, r1, 1
+  0031  SetNext      r16, r0, r16
+  0032  LoadZero     r17
+  0033  JmpIfLtInt   r16, r17, -> 003c
+  0034  Move         r1, r16
+  0035  StoreGlobal  r1, g3
   .line 36
-  0034  Move         r18, r1
-  0035  EnumToStr    r8, r18, ty66
-  0036  LoadConst    r9, k2
-  0037  ConcatStr    r8, r8, r9
-  0038  CallHost     r8, h0
+  0036  Move         r18, r1
+  0037  EnumToStr    r8, r18, ty66
+  0038  LoadConst    r9, k2
+  0039  ConcatStr    r8, r8, r9
+  003a  CallHost     r8, h0
   .line 35
-  0039  Jmp          -> 002e
-  003a  JmpIfLtInt   r1, r17, -> 003c
-  003b  StoreGlobal  r1, g3
+  003b  Jmp          -> 0030
+  003c  JmpIfLtInt   r1, r17, -> 003e
+  003d  StoreGlobal  r1, g3
   .line 34
-  003c  Jmp          -> 003e
-  003d  Release      r7
+  003e  Jmp          -> 0040
+  003f  Release      r7
   .line 37
-  003e  LoadGlobal   r16, g0
-  003f  LoadInt      r17, 7
-  0040  NotInt       r18, r17
-  0041  AndInt       r18, r16, r18
-  0042  LoadZero     r19
-  0043  EqInt        r16, r18, r19
-  0044  BoolToStr    r10, r16
-  0045  LoadConst    r11, k3
-  0046  ConcatStr    r10, r10, r11
-  0047  LoadGlobalRef r13, g1
-  0048  LoadConst    r14, k0
-  0049  SetEq        r17, r13, r14
-  004a  BoolToStr    r12, r17
-  004b  ConcatStr    r10, r10, r12
-  004c  LoadConst    r15, k2
-  004d  ConcatStr    r10, r10, r15
-  004e  CallHost     r10, h0
-  004f  Release      r13
+  0040  LoadGlobal   r16, g0
+  0041  LoadInt      r17, 7
+  0042  NotInt       r18, r17
+  0043  AndInt       r18, r16, r18
+  0044  LoadZero     r19
+  0045  EqInt        r16, r18, r19
+  0046  BoolToStr    r10, r16
+  0047  LoadConst    r11, k3
+  0048  ConcatStr    r10, r10, r11
+  0049  LoadGlobalRef r13, g1
+  004a  LoadConst    r14, k0
+  004b  SetEq        r17, r13, r14
+  004c  BoolToStr    r12, r17
+  004d  ConcatStr    r10, r10, r12
+  004e  LoadConst    r15, k2
+  004f  ConcatStr    r10, r10, r15
+  0050  CallHost     r10, h0
+  0051  Release      r13
   .line 38
-  0050  RetVoid
+  0052  RetVoid
 .finally r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="0" errors="0" skipped="0" time="0.000">
+  <testsuite name="Tasks_test" tests="2" failures="0" errors="0" skipped="0" time="0.000">
+    <testcase classname="Tasks_test" name="LeavesAFailure" file="src/Tasks_test.pas" line="13" time="0.000">
+      <system-err>before the warning
+WARN  puy.runtime: exception in task 1 was never retrieved: EInvalidOperation: lost code=W0030 name=unretrieved-task-exception task=1
+  at Tasks_test.LeavesAFailure.&lt;anon1&gt; (src/Tasks_test.pas:16)
+  task started at:
+  at Tasks_test.LeavesAFailure (src/Tasks_test.pas:16)
+  at Tasks_test.&lt;test:LeavesAFailure&gt; (src/Tasks_test.pas:13)
+after the warning
+</system-err>
+    </testcase>
+    <testcase classname="Tasks_test" name="ReadsTheFailure" file="src/Tasks_test.pas" line="24" time="0.000">
+    </testcase>
+  </testsuite>
+</testsuites>

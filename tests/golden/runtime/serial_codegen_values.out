@@ -1,0 +1,26 @@
+{"B":200,"S":-5,"C":4000000000,"I64":-9000000000,"U64":18000000000000000000,"Sg":1.5,"D":0.1,"Cy":12.3456,"Ok":true,"Ch":"z","Str":"hé\"llo","U8":"ü","Color":"light_green","Level":2,"Color2":2,"Digit":7,"Colors":["dark_red","blue"],"Digits":[1,3],"When":"2026-11-01T12:04:05.123","Day":"2026-01-02T00:00:00","At":"2023-11-14T22:13:20Z","Span":"PT1H30M","Data":"AQL/","Maybe":42,"Missing":null}
+TRUE
+-3 12
+"a" b
+"dark_red" 2
+null FALSE
+/B: 300 is out of range for `Byte` (and 5 more errors)
+  /B: 300 is out of range for `Byte`
+  /S: expected an integer but found 1.5
+  /Ch: expected a single character but found 2 characters
+  /Color: 'Purple' is not a value of `TColor`
+  /Level: 7 is out of range for `TLevel`
+  /Digit: 12 is out of range for `TDigit`
+/Colors/1: 'pink' is not a value of `TColor` (and 3 more errors)
+  /Colors/1: 'pink' is not a value of `TColor`
+  /Digits/1: 10 is out of range for `TDigit`
+  /When: 'x' is not a valid date and time
+  /Span: 'P1Y' is not a valid ISO 8601 duration
+/Data: invalid Base64: base64: invalid character at position 1 (and 4 more errors)
+  /Data: invalid Base64: base64: invalid character at position 1
+  /At: '2026' is not a valid RFC 3339 date and time
+  /Maybe: expected an integer but found a string
+  /Ok: expected a boolean but found a number
+  /Cy: 0.12345 cannot be represented as `Currency`
+(root): expected an object but found an array
+  (root): expected an object but found an array

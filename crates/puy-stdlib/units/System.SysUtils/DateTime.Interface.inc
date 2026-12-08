@@ -42,15 +42,15 @@ procedure ReplaceTime(var DateTime: TDateTime; const NewTime: TDateTime);
 // the time kept.
 function IncMonth(const DateTime: TDateTime; NumberOfMonths: Integer = 1): TDateTime;
 
-// yyyy-mm-dd, hh:nn:ss, and both with a space between them (the date alone when the time is
-// midnight).
+// yyyy-mm-dd, hh:nn:ss, and the ISO 8601 form of TDateTime.ToString
+// (yyyy-mm-ddThh:nn:ss[.zzz]; the format `c` of FormatDateTime is the same).
 function DateToStr(const DateTime: TDateTime): string;
 function TimeToStr(const DateTime: TDateTime): string;
 function DateTimeToStr(const DateTime: TDateTime): string;
 function FormatDateTime(const Format: string; const DateTime: TDateTime): string;
 
-// The forms DateToStr, TimeToStr and DateTimeToStr write (seconds and milliseconds optional);
-// EConvertError when S is not one.
+// The forms DateToStr, TimeToStr and DateTimeToStr write (seconds and milliseconds optional; a
+// `T` or spaces between the date and the time); EConvertError when S is not one.
 function StrToDate(const S: string): TDateTime;
 function StrToTime(const S: string): TDateTime;
 function StrToDateTime(const S: string): TDateTime;

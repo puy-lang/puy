@@ -1,0 +1,11 @@
+[package]
+name = "puy-markdown"
+description = "Parse CommonMark Markdown and render it to HTML"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

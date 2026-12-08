@@ -1,0 +1,25 @@
+error[E3022]: `Xml.XMLDoc.TXMLDocument.Active` is not supported in Puy
+  --> xml_dom_unavailable.pas:8:7
+   |
+ 8 |   Doc.Active := True;
+   |       ^^^^^^
+   |
+   = note: use `LoadFromXML`, `LoadFromFile`, or `NewXMLDocument` instead
+
+error[E3022]: `Xml.XMLDoc.TXMLDocument.Owner` is not supported in Puy
+  --> xml_dom_unavailable.pas:9:15
+   |
+ 9 |   WriteLn(Doc.Owner);
+   |               ^^^^^
+   |
+   = note: use reference counting instead
+
+error[E3022]: `Xml.XMLDoc.TXMLDocument.DOMVendor` is not supported in Puy
+   --> xml_dom_unavailable.pas:10:15
+    |
+ 10 |   WriteLn(Doc.DOMVendor);
+    |               ^^^^^^^^^
+    |
+    = note: use the built-in XML parser instead
+
+error: aborting due to 3 errors

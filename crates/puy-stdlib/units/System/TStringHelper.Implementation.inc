@@ -22,11 +22,12 @@ begin
 end;
 
 // The first Value in the range StartIndex..StartIndex + Count - 1 cut to the string, or -1.
+// The range is searched in place (System.Native), never copied: searching on from each match
+// (PosEx(SubStr, S, P + 1)) would otherwise copy the rest of S every time.
 function StrFind(const S, Value: string; StartIndex, Count: Integer): Integer;
 var
   Len: Integer;
   Last: Int64;
-  P: Integer;
 begin
   Len := Length(S);
   Last := Int64(StartIndex) + Count;
@@ -37,13 +38,9 @@ begin
   if (Value = '') or (StartIndex >= Last) then
     Exit(-1);
   if (StartIndex = 0) and (Last = Len) then
-    P := Pos(Value, S)
+    Result := Pos(Value, S) - 1
   else
-    P := Pos(Value, Copy(S, StartIndex + 1, Last - StartIndex));
-  if P = 0 then
-    Result := -1
-  else
-    Result := StartIndex + P - 1;
+    Result := System.Native.StrFindIn(S, Value, StartIndex, Last);
 end;
 
 // The last Value that ends at or before StartIndex, or -1.

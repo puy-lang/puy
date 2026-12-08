@@ -1,0 +1,18 @@
+commit: 2
+rollback: 2
+dropped: 2
+InTransaction: stop 2
+InTransaction: 3
+commit: ESqliteConstraintError 787 FOREIGN KEY constraint failed
+after: the transaction has already been rolled back
+children: 0
+read-only reads: 3
+read-only writes: 8 attempt to write a readonly database
+after read-only: 4
+0: ok
+1: SQLite does not support the isolation level ilReadCommitted
+2: SQLite does not support the isolation level ilRepeatableRead
+3: ok
+mode 0: ok
+mode 1: ok
+mode 2: ok

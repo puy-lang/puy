@@ -1,0 +1,2 @@
+warning: no plural rule is known for `tlh`; using `nplurals=2; plural=(n != 1);`
+created `locales/tlh.po` with 2 messages

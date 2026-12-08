@@ -1,0 +1,24 @@
+lookup3 "" 0: DEADBEEF
+lookup3 "" deadbeef: BD5B7DDE
+lookup3 0: 17770551
+lookup3 1: CD628161
+lookup3 string: 17770551
+lookup3 as string: 17770551
+lookup3 nothing: 0
+lookup3 one update: 17770551
+lookup3 chained: TRUE
+lookup3 Reset(1): cd628161
+lookup3 bytes: 205 98 129 97
+lookup3 default record: 17770551
+4012f87b 928128f9 2bb84ef8 a9ce8fb6 11347272 8938634e 1ceaf360 02a80e47 372707b2 dfa3b04b a9752892 4e25bfff 1b631fea 6c29c5e2 
+FNV-1a "": 811c9dc5
+FNV-1a a: e40c292c
+FNV-1a foobar: bf9cf968
+FNV-1a value: BF9CF968
+FNV-1a bytes: A9F37ED7
+FNV-1a nothing: 811c9dc5
+FNV-1a in pieces: bf9cf968
+FNV-1a copy: bf9cf968 TRUE
+FNV-1a Reset(0): 610098b3
+FNV-1a Reset: 811c9dc5
+EArgumentOutOfRangeException: length 7 is out of range 0..6

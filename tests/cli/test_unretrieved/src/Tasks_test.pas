@@ -1,5 +1,5 @@
 // Under `puy test`, the warning of an exception no one read from a task (W0030;
-// docs/spec/tasks.md 10.2) goes to the standard error of the test it happened in.
+// docs/spec/tasks.md 10.2) appears between the test's own writes to standard error.
 unit Tasks_test;
 
 interface
@@ -12,8 +12,12 @@ uses
 [Test]
 procedure LeavesAFailure;
 begin
+  WriteLn(ErrOutput, 'before the warning');
   var F := TTask.Future(procedure begin raise EInvalidOperation.Create('lost') end);
-  TTask.Yield;
+  while F.Status = TTaskStatus.Running do
+    TTask.Yield;
+  F := nil;
+  WriteLn(ErrOutput, 'after the warning');
 end;
 
 [Test]

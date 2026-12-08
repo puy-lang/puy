@@ -5,15 +5,20 @@ unit Puy.Json;
 //
 // Split as System.Math: Name.Interface.inc holds the declarations and Name.Implementation.inc
 // the bodies of one group, read only when a program names one of them.
+// TJsonDom's group is also read with the group of Puy.Serialization that declares
+// SerialRttiUseJson<T>, whose instantiation's body calls TJsonDom.UseInRtti
+// (docs/spec/collections.md 1.2).
 
 interface
 
 uses
-  System.SysUtils, System.JSON.Types, System.JSON.Readers, System.JSON.Writers,
-  Puy.Serialization;
+  System.SysUtils, System.Classes, System.Rtti, System.JSON, System.JSON.Types,
+  System.JSON.Readers, System.JSON.Writers, Puy.Serialization;
 
 {$I Puy.Json/TJsonSerialWriter.Interface.inc}
 {$I Puy.Json/TJsonSerialReader.Interface.inc}
+{$I Puy.Json/TJsonDom.Interface.inc}
+{$I Puy.Json/TJson.Interface.inc}
 
 implementation
 
@@ -22,5 +27,7 @@ uses
 
 {$I Puy.Json/TJsonSerialWriter.Implementation.inc}
 {$I Puy.Json/TJsonSerialReader.Implementation.inc}
+{$I Puy.Json/TJsonDom.Implementation.inc}
+{$I Puy.Json/TJson.Implementation.inc}
 
 end.

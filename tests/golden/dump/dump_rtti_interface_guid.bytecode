@@ -1,0 +1,49 @@
+; puyc format 0
+.const
+  0: str "\n"
+.type
+  64: interface DumpRttiInterfaceGuid.IZeroGuid parent=ty24 methods=0
+  65: interface DumpRttiInterfaceGuid.IWithoutGuid parent=ty24 methods=0
+.rtti
+  1: interface DumpRttiInterfaceGuid.IWithoutGuid name=IWithoutGuid ty=ty65 parent=ti3
+  2: interface DumpRttiInterfaceGuid.IZeroGuid name=IZeroGuid ty=ty64 parent=ti3 guid={00000000-0000-0000-0000-000000000000}
+  3: interface System.IInterface name=IInterface ty=ty24
+.global
+  0: obj Obj
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpRttiInterfaceGuid file="dump_rtti_interface_guid.pas" init=- fini=- entry=0
+.func 0 DumpRttiInterfaceGuid.<main> params=0 regs=10
+  .line 15
+  0000  LoadGlobal   r7, g0
+  0001  Move         r6, r7
+  0002  LoadInt      r8, 64
+  0003  IsIntf       r6, r8
+  0004  BoolToStr    r0, r6
+  0005  LoadGlobal   r8, g0
+  0006  Move         r7, r8
+  0007  LoadInt      r9, 65
+  0008  IsIntf       r7, r9
+  0009  BoolToStr    r1, r7
+  000a  ConcatStr    r0, r0, r1
+  000b  LoadConst    r2, k0
+  000c  ConcatStr    r0, r0, r2
+  000d  CallHost     r0, h0
+  .line 16
+  000e  LoadInt      r7, 2
+  000f  LoadZero     r8
+  0010  EqInt        r6, r7, r8
+  0011  NotBool      r6, r6
+  0012  BoolToStr    r3, r6
+  0013  LoadInt      r8, 1
+  0014  LoadZero     r9
+  0015  EqInt        r7, r8, r9
+  0016  NotBool      r7, r7
+  0017  BoolToStr    r4, r7
+  0018  ConcatStr    r3, r3, r4
+  0019  LoadConst    r5, k0
+  001a  ConcatStr    r3, r3, r5
+  001b  CallHost     r3, h0
+  .line 17
+  001c  RetVoid
+.finally r0, r1, r2, r3, r4, r5

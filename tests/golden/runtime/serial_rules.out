@@ -88,7 +88,59 @@ TTimeSpan:
   '+PT1S' -> invalid
   'PT-1S' -> invalid
   'P1DT1H1M1.25S' -> 900612500000
+TGUID:
+  {00000000-0000-0000-0000-000000000000} -> 00000000-0000-0000-0000-000000000000 -> TRUE TRUE
+  {0F8FAD5B-D9CB-469F-A165-70867728950E} -> 0f8fad5b-d9cb-469f-a165-70867728950e -> TRUE TRUE
+  {FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF} -> ffffffff-ffff-ffff-ffff-ffffffffffff -> TRUE TRUE
+  '0f8fad5b-d9cb-469f-a165-70867728950e' -> {0F8FAD5B-D9CB-469F-A165-70867728950E}
+  '0F8FAD5B-D9CB-469F-A165-70867728950E' -> {0F8FAD5B-D9CB-469F-A165-70867728950E}
+  '{0f8fad5b-d9cb-469f-a165-70867728950e}' -> {0F8FAD5B-D9CB-469F-A165-70867728950E}
+  '{0F8FAD5B-d9cb-469f-A165-70867728950E}' -> {0F8FAD5B-D9CB-469F-A165-70867728950E}
+  '0f8fad5bd9cb469fa16570867728950e' -> invalid
+  '{0f8fad5b-d9cb-469f-a165-70867728950e' -> invalid
+  '0f8fad5b-d9cb-469f-a165-70867728950e}' -> invalid
+  'urn:uuid:0f8fad5b-d9cb-469f-a165-70867728950e' -> invalid
+  '0f8fad5b-d9cb-469f-a165-70867728950' -> invalid
+  '0f8fad5b-d9cb-469f-a165-70867728950g' -> invalid
+  ' 0f8fad5b-d9cb-469f-a165-70867728950e' -> invalid
+  '{}' -> invalid
+  '' -> invalid
 IsDefault:
   TRUE FALSE TRUE FALSE TRUE FALSE TRUE
   TRUE FALSE TRUE FALSE TRUE FALSE
   TRUE FALSE TRUE FALSE TRUE TRUE
+OrdinalRoot:
+  TGrey -> TShade
+  TShade -> TShade
+  TCount -> Integer
+  TPositive -> Integer
+  TSmallCount -> Integer
+  Integer -> Integer
+  TPoint -> TPoint
+  TColors -> TColors
+TryDecimalToCurrency:
+  '0' 0 0
+  '-0' 0 0
+  '12.5' 12.5 12.5
+  '0.0001' 0.0001 0.0001
+  '-0.0001' -0.0001 -0.0001
+  '1.2345' 1.2345 1.2345
+  '1.23456' no no
+  '007.5' no 7.5
+  '-00' no 0
+  '0.5' 0.5 0.5
+  '922337203685477.5807' 922337203685477.5807 922337203685477.5807
+  '922337203685477.5808' no no
+  '-922337203685477.5808' -922337203685477.5808 -922337203685477.5808
+  '-922337203685477.5809' no no
+  '0922337203685477.5807' no 922337203685477.5807
+  '9223372036854775807' no no
+  '1e2' no no
+  '+1' no no
+  ' 1' no no
+  '1 ' no no
+  '1.' no no
+  '.5' no no
+  '-' no no
+  '' no no
+  '1,5' no no

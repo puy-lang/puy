@@ -22,6 +22,6 @@ uses
 
 finalization
 
-  TNetEncoding.FreeStandard;
+{$I System.NetEncoding/TNetEncoding.Finalization.inc}
 
 end.

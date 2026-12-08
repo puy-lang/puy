@@ -1,0 +1,13 @@
+error[E0700]: undeclared identifier `Foo`
+  --> undeclared_call_chain.pas:9:3
+   |
+ 9 |   Foo.Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x');
+   |   ^^^
+
+error[E0700]: undeclared identifier `Bar`
+   --> undeclared_call_chain.pas:10:8
+    |
+ 10 |   S := Bar.Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x').Append('x');
+    |        ^^^
+
+error: aborting due to 2 errors

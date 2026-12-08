@@ -1,0 +1,37 @@
+--- quotes, MaxNesting 3
+<blockquote>
+<blockquote>
+<blockquote>
+<p>&gt; &gt; deep</p>
+</blockquote>
+</blockquote>
+</blockquote>
+--- lists, MaxNesting 3
+<ul>
+<li>a
+<ul>
+<li>b
+<ul>
+<li>c
+- d</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+--- emphasis, MaxNesting 3
+<p><em>a <strong>b <em>c **d** c</em> b</strong> a</em></p>
+--- links, MaxNesting 1
+<p><a href="d">a ![b](c.png)</a></p>
+--- 70 quotes
+blockquotes: 64, text: TRUE
+blockquotes (default): 64
+--- references
+input: 8104, links: 19, as text: 981
+output below 20 times the input: TRUE
+--- table padding
+input: 16004, cells: 65968
+--- malformed
+<p>**a [b](c *d ` e ~~f &lt;g | h
+|---|</p>
+<pre><code></code></pre>

@@ -129,7 +129,7 @@ pub(crate) fn is_wide_at(code: &[u32], pos: usize) -> bool {
 
 /// Whether the instruction `opc` is followed by a type word (1.2): the last word of the
 /// instruction, after the extension word of a `Wide`, holding a type index (`RefFieldSet`,
-/// `RefFieldSetRef`, `AggLoad`, `AggStore`, `LendPlace`, `FrozenRoot`, `FrozenAgg`).
+/// `RefFieldSetRef`, `AggLoad`, `AggStore`, `AggCopy`, `LendPlace`, `FrozenRoot`, `FrozenAgg`).
 #[inline(always)]
 pub(crate) fn has_type_word(opc: u16) -> bool {
     matches!(
@@ -138,6 +138,7 @@ pub(crate) fn has_type_word(opc: u16) -> bool {
             | op::REF_FIELD_SET_REF
             | op::AGG_LOAD
             | op::AGG_STORE
+            | op::AGG_COPY
             | op::LEND_PLACE
             | op::FROZEN_ROOT
             | op::FROZEN_AGG
@@ -2932,8 +2933,8 @@ impl Module {
                     Ok(())
                 }
             };
-            // The type word of `AggLoad`, `AggStore` and `LendPlace` (2.8): a record or static
-            // array that fits a flat place
+            // The type word of `AggLoad`, `AggStore`, `AggCopy` and `LendPlace` (2.8): a record or
+            // static array that fits a flat place
             let flat_type = |t: u32| -> Result<(), LoadError> {
                 match self.type_entry(t) {
                     Some(e) => match e.flat_width() {
@@ -3199,6 +3200,11 @@ impl Module {
                 ACursorBType => {
                     reg(a + 1, "A+1")?;
                     reg(b, "B")?;
+                    flat_type(type_word_at(code, pc, len))?;
+                }
+                ACursorBCursorType => {
+                    reg(a + 1, "A+1")?;
+                    reg(b + 1, "B+1")?;
                     flat_type(type_word_at(code, pc, len))?;
                 }
                 AJumps => {
@@ -3830,7 +3836,7 @@ pub fn disassemble_one(code: &[u32], pc: usize) -> (String, usize) {
         ACursorBC => format!("r{a}, r{b}, r{c}"),
         ABCursorSlot => format!("r{a}, r{b}, {c}"),
         ACursorSlotC => format!("r{a}, {b}, r{c}"),
-        ABCursorType | ACursorBType => {
+        ABCursorType | ACursorBType | ACursorBCursorType => {
             format!("r{a}, r{b}, ty{}", type_word_at(code, pc, len))
         }
         ABk => format!("r{a}, r{b}, k{c}"),
@@ -4655,6 +4661,8 @@ mod tests {
             64,
             encode(op::AGG_STORE, 2, 0, 0),
             64,
+            encode(op::AGG_COPY, 2, 0, 0),
+            64,
             encode(op::LEND_PLACE, 0, 3, 1),
             64,
             ret,
@@ -4676,6 +4684,7 @@ mod tests {
                 "SlotSetRef   r2, 1, r1",
                 "AggLoad      r0, r2, ty64",
                 "AggStore     r2, r0, ty64",
+                "AggCopy      r2, r0, ty64",
                 "LendPlace    r0, r3, 1, ty64",
                 "RetVoid",
             ]
@@ -4684,7 +4693,8 @@ mod tests {
 
     #[test]
     // The verifier checks both registers of a cursor, and that the type word of `AggLoad`,
-    // `AggStore` and `LendPlace` names a record or static array of 16 slots at most (2.8, 3.3).
+    // `AggStore`, `AggCopy` and `LendPlace` names a record or static array of 16 slots at most
+    // (2.8, 3.3).
     fn verify_checks_flat_place_instructions() {
         let ret = encode(op::RET_VOID, 0, 0, 0);
         let bad = [
@@ -4712,6 +4722,21 @@ mod tests {
                 "AggStore of a record of 17 slots",
                 vec![encode(op::AGG_STORE, 2, 0, 0), 66, ret],
                 "type 66 is too wide at 0000",
+            ),
+            (
+                "AggCopy reading past the registers",
+                vec![encode(op::AGG_COPY, 0, 3, 0), 64, ret],
+                "register B+1=4 out of range at 0000",
+            ),
+            (
+                "AggCopy writing past the registers",
+                vec![encode(op::AGG_COPY, 3, 0, 0), 64, ret],
+                "register A+1=4 out of range at 0000",
+            ),
+            (
+                "AggCopy of a dynamic array",
+                vec![encode(op::AGG_COPY, 0, 2, 0), 65, ret],
+                "type 65 has the wrong kind at 0000",
             ),
             (
                 "LendPlace without a path",
@@ -4748,6 +4773,8 @@ mod tests {
             (op::SLOT_SET, 255, 0, 1, false),
             (op::AGG_LOAD, 0, 255, 0, true),
             (op::AGG_STORE, 255, 0, 0, true),
+            (op::AGG_COPY, 255, 0, 0, true),
+            (op::AGG_COPY, 0, 255, 0, true),
         ];
         for (opc, a, b, c, typed) in cases {
             let name = op::info(opc).unwrap().name;

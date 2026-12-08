@@ -1,0 +1,10 @@
+exists after close: TRUE
+journal: wal
+sum: 3
+ESqliteBusyError (5): database is locked
+read-only count: 4
+ESqliteError (8): attempt to write a readonly database
+ESqliteConnectionError (14): cannot open the database '<path>': unable to open database file
+created: FALSE
+ESqliteConnectionError (14): cannot open the database '<path>': unable to open database file
+ESqliteConnectionError (26): cannot open the database '<path>': file is not a database

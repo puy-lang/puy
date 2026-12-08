@@ -1,0 +1,18 @@
+max open: 1
+names: alpha,beta,delta
+exists: TRUE, journal: FALSE, size: 8192
+again: alpha,beta,delta
+big: 50 150000
+integrity: ok
+journal mode: delete, locking: exclusive
+pages: TRUE
+app.db: EDbError: the journal mode jmWal needs the file system of the OS, not the program's
+:memory:: ok
+file:app.db?vfs=unix: ENotSupportedException: the URI parameter vfs is not supported
+file:app.db?v%66s=unix: ENotSupportedException: the URI parameter vfs is not supported
+file:other.db?mode=rwc: ok
+other: TRUE
+missing.db: ESqliteConnectionError: cannot open the database 'missing.db': unable to open database file
+read-only: 3
+ESqliteError (8): attempt to write a readonly database
+app.db: ENotSupportedException: the file system is not permitted by the host

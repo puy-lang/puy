@@ -1,4 +1,4 @@
-// puy-test: test-fs, clock=1795178096000000000
+// puy-test: test-fs, clock=1795178096000000000, random=12345
 program HttpFileHandlerCache;
 
 // THttpFileHandler's conditional and range requests (RFC 9110 13, 14): If-None-Match (weak

@@ -1,0 +1,33 @@
+Copy files from one place to another. This description is long enough to be
+wrapped to the width of eighty columns.
+A line break starts a new line.
+
+Usage: commandline_help [OPTIONS] --user <USER> <SOURCE> [DIR]...
+
+Arguments:
+  <SOURCE>  Where to copy from.
+  [DIR]...  Where to copy to.
+
+Options:
+      --user <USER>        Who runs the copy.
+  -m, --mode <MODE>        How to copy. [default: Safe]
+      --ratio <RATIO>      The share of the files to copy; the text of this
+                           option is long and wraps under the column of the
+                           descriptions. [default: 0.5]
+      --skip <SKIP>        Patterns to skip. [default: *.tmp, *.bak]
+      --follow             [default: true]
+      --retries <RETRIES>  [default: 3]
+      --start <START>      [default: 2026-12-02T00:00:00]
+  -h, --help               Print help.
+--
+Usage: commandline_help [OPTIONS]
+
+Options:
+      --level <LEVEL>
+  -h, --help           Print help.
+--
+Usage: commandline_help [OPTIONS]
+
+Options:
+      --level <LEVEL>  [default: 4]
+  -h, --help           Print help.

@@ -1,0 +1,83 @@
+id Rule/Zone
+local 2026-01-15 12:00:00.000
+ type 0 (1)
+ standard True True (2)
+ daylight False False (2)
+ ambiguous invalid False False (2)
+ offset -18000 -18000 (2)
+ utc 2026-01-15 17:00:00.000 2026-01-15 17:00:00.000 (2)
+ abbreviation GMT-05 GMT-05 (2)
+ name Rule Time 2026-01-15 12:00:00.000 / Rule Daylight 2026-01-15 12:00:00.000 (2)
+local 2026-07-01 12:00:00.000
+ type 1 (1)
+ standard False False (2)
+ daylight True True (2)
+ ambiguous invalid False False (2)
+ offset -14400 -14400 (2)
+ utc 2026-07-01 16:00:00.000 2026-07-01 16:00:00.000 (2)
+ abbreviation GMT-04 GMT-04 (2)
+ name Rule Time 2026-07-01 12:00:00.000 / Rule Daylight 2026-07-01 12:00:00.000 (2)
+local 2026-03-08 01:59:59.999
+ type 0 (1)
+ standard True True (2)
+ daylight False False (2)
+ ambiguous invalid False False (2)
+ offset -18000 -18000 (2)
+ utc 2026-03-08 06:59:59.999 2026-03-08 06:59:59.999 (2)
+ abbreviation GMT-05 GMT-05 (2)
+ name Rule Time 2026-03-08 01:59:59.999 / Rule Daylight 2026-03-08 01:59:59.999 (2)
+local 2026-03-08 02:30:00.000
+ type 3 (1)
+ standard False False (2)
+ daylight False False (2)
+ ambiguous invalid False True (2)
+ offset raises ELocalTimeInvalid (1)
+ utc raises ELocalTimeInvalid (1)
+ abbreviation raises ELocalTimeInvalid (1)
+ name raises ELocalTimeInvalid (1)
+local 2026-03-08 03:00:00.000
+ type 1 (1)
+ standard False False (2)
+ daylight True True (2)
+ ambiguous invalid False False (2)
+ offset -14400 -14400 (2)
+ utc 2026-03-08 07:00:00.000 2026-03-08 07:00:00.000 (2)
+ abbreviation GMT-04 GMT-04 (2)
+ name Rule Time 2026-03-08 03:00:00.000 / Rule Daylight 2026-03-08 03:00:00.000 (2)
+local 2026-11-01 00:59:59.999
+ type 1 (1)
+ standard False False (2)
+ daylight True True (2)
+ ambiguous invalid False False (2)
+ offset -14400 -14400 (2)
+ utc 2026-11-01 04:59:59.999 2026-11-01 04:59:59.999 (2)
+ abbreviation GMT-04 GMT-04 (2)
+ name Rule Time 2026-11-01 00:59:59.999 / Rule Daylight 2026-11-01 00:59:59.999 (2)
+local 2026-11-01 01:30:00.000
+ type 2 (1)
+ standard True False (2)
+ daylight False True (2)
+ ambiguous invalid True False (2)
+ offset -18000 -14400 (2)
+ utc 2026-11-01 06:30:00.000 2026-11-01 05:30:00.000 (2)
+ abbreviation GMT-05 GMT-04 (2)
+ name Rule Time 2026-11-01 01:30:00.000 / Rule Daylight 2026-11-01 01:30:00.000 (2)
+local 2026-11-01 02:00:00.000
+ type 0 (1)
+ standard True True (2)
+ daylight False False (2)
+ ambiguous invalid False False (2)
+ offset -18000 -18000 (2)
+ utc 2026-11-01 07:00:00.000 2026-11-01 07:00:00.000 (2)
+ abbreviation GMT-05 GMT-05 (2)
+ name Rule Time 2026-11-01 02:00:00.000 / Rule Daylight 2026-11-01 02:00:00.000 (2)
+utc 2026-01-15 17:00:00.000 -> 2026-01-15 12:00:00.000 asked 2026-01-15 17:00:00.000 2026-01-15 12:00:00.000
+utc 2026-03-08 06:59:59.999 -> 2026-03-08 01:59:59.999 asked 2026-03-08 06:59:59.999 2026-03-08 01:59:59.999
+utc 2026-03-08 07:00:00.000 -> 2026-03-08 03:00:00.000 asked 2026-03-08 07:00:00.000 2026-03-08 02:00:00.000
+utc 2026-03-08 07:30:00.000 -> 2026-03-08 03:30:00.000 asked 2026-03-08 07:30:00.000 2026-03-08 02:30:00.000
+utc 2026-07-01 16:00:00.000 -> 2026-07-01 12:00:00.000 asked 2026-07-01 16:00:00.000 2026-07-01 11:00:00.000
+utc 2026-11-01 05:30:00.000 -> 2026-11-01 01:30:00.000 asked 2026-11-01 05:30:00.000 2026-11-01 00:30:00.000
+utc 2026-11-01 05:59:59.999 -> 2026-11-01 01:59:59.999 asked 2026-11-01 05:59:59.999 2026-11-01 00:59:59.999
+utc 2026-11-01 06:00:00.000 -> 2026-11-01 01:00:00.000 asked 2026-11-01 06:00:00.000 2026-11-01 01:00:00.000
+utc 2026-11-01 06:30:00.000 -> 2026-11-01 01:30:00.000 asked 2026-11-01 06:30:00.000 2026-11-01 01:30:00.000
+utc 2026-11-01 07:00:00.000 -> 2026-11-01 02:00:00.000 asked 2026-11-01 07:00:00.000 2026-11-01 02:00:00.000

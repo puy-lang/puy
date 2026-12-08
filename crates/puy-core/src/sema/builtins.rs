@@ -304,6 +304,15 @@ pub fn lookup_stdlib_only(lower: &str) -> Option<SystemName> {
         "poolop" => SystemName::Func(Builtin::PoolOp),
         "pooltake" => SystemName::Func(Builtin::PoolTake),
         "poolput" => SystemName::Func(Builtin::PoolPut),
+        "logthreshold" => SystemName::Func(Builtin::LogThreshold),
+        "logwrite" => SystemName::Func(Builtin::LogWrite),
+        "logscope" => SystemName::Func(Builtin::LogScope),
+        "logemit" => SystemName::Func(Builtin::LogEmit),
+        "logformatjson" => SystemName::Func(Builtin::LogFormatJson),
+        "trregister" => SystemName::Func(Builtin::TrRegister),
+        "trinfo" => SystemName::Func(Builtin::TrInfo),
+        "trselect" => SystemName::Func(Builtin::TrSelect),
+        "trplural" => SystemName::Func(Builtin::TrPlural),
         "frozenfind" => SystemName::Func(Builtin::FrozenFind),
         "frozenlookup" => SystemName::Func(Builtin::FrozenLookup),
         "isfrozenkey" => SystemName::Func(Builtin::IsFrozenKey),
@@ -349,6 +358,8 @@ pub fn lookup_stdlib_only(lower: &str) -> Option<SystemName> {
         "valuearrayvalue" => SystemName::Func(Builtin::ValueArrayValue),
         "valuearraysetvalue" => SystemName::Func(Builtin::ValueArraySetValue),
         "valuearrayset" => SystemName::Func(Builtin::ValueArraySet),
+        "valuemake" => SystemName::Func(Builtin::ValueMake),
+        "valuetest" => SystemName::Func(Builtin::ValueTest),
         _ => return None,
     })
 }
@@ -428,16 +439,7 @@ fn lookup_sysutils_func(lower: &str) -> Option<Builtin> {
 
 /// Names reserved for M3 or later (the table in chapter 5).
 fn reserved_milestone(lower: &str) -> Option<&'static str> {
-    const M5: &[&str] = &[
-        "random",
-        "randomize",
-        "randseed",
-        "tguid",
-        "isequalguid",
-        "guidtostring",
-        "stringtoguid",
-        "createguid",
-    ];
+    const M5: &[&str] = &["random", "randomize", "randseed"];
     M5.contains(&lower).then_some("M5")
 }
 
@@ -648,6 +650,72 @@ pub fn builtin_signature(func: Builtin) -> (&'static [(&'static str, Ty)], Ty) {
         ),
         Builtin::PoolAwait => (&[("Batch", Ty::Int64)], Ty::Int64),
         Builtin::PoolOp => (&[("Op", Ty::Integer), ("X", Ty::Int64)], Ty::Int64),
+        Builtin::LogThreshold => (&[("Logger", Ty::String)], Ty::Integer),
+        // The arrays are checked by `hash_table_call` (`Keys` of `string`, `Values` of `TValue`,
+        // `Shape` of `Integer`)
+        Builtin::LogWrite => (
+            &[
+                ("Level", Ty::Integer),
+                ("Logger", Ty::String),
+                ("Msg", Ty::String),
+                ("Keys", Ty::Error),
+                ("Values", Ty::Error),
+                ("Shape", Ty::Error),
+            ],
+            Ty::Integer,
+        ),
+        Builtin::LogScope => (
+            &[
+                ("Op", Ty::Integer),
+                ("Scope", Ty::Class(super::types::TOBJECT)),
+            ],
+            Ty::Class(super::types::TOBJECT),
+        ),
+        // The arrays are checked by `hash_table_call` (`Head` of `Int64`, `Texts` and `Keys` of
+        // `string`, `Values` of `TValue`, `Shape` of `Integer`)
+        Builtin::LogEmit | Builtin::LogFormatJson => (
+            &[
+                ("Head", Ty::Error),
+                ("Texts", Ty::Error),
+                ("Keys", Ty::Error),
+                ("Values", Ty::Error),
+                ("Shape", Ty::Error),
+                ("Error", Ty::Class(super::types::TOBJECT)),
+            ],
+            if func == Builtin::LogFormatJson {
+                Ty::String
+            } else {
+                Ty::Int64
+            },
+        ),
+        Builtin::TrRegister => (
+            &[
+                ("Language", Ty::String),
+                ("Path", Ty::String),
+                ("Text", Ty::String),
+                ("Parse", Ty::Boolean),
+            ],
+            Ty::String,
+        ),
+        Builtin::TrInfo => (&[("Op", Ty::Integer), ("Language", Ty::String)], Ty::String),
+        Builtin::TrSelect => (
+            &[
+                ("Op", Ty::Integer),
+                ("Language", Ty::String),
+                ("Token", Ty::Int64),
+            ],
+            Ty::Int64,
+        ),
+        Builtin::TrPlural => (
+            &[
+                ("Context", Ty::String),
+                ("HasContext", Ty::Boolean),
+                ("Singular", Ty::String),
+                ("Plural", Ty::String),
+                ("N", Ty::Int64),
+            ],
+            Ty::String,
+        ),
         // Of the type of `X`, which is not evaluated (`isolate_call`)
         Builtin::PoolTake => (
             &[
@@ -755,6 +823,15 @@ pub fn builtin_signature(func: Builtin) -> (&'static [(&'static str, Ty)], Ty) {
                 ("Index", Ty::Integer),
                 ("Instance", Ty::Error),
                 ("AValue", Ty::Error),
+            ],
+            Ty::Error,
+        ),
+        Builtin::ValueMake | Builtin::ValueTest => (
+            &[
+                ("Mode", Ty::Integer),
+                ("Info", Ty::TypeInfo),
+                ("Arg", Ty::Int64),
+                ("V", Ty::Error),
             ],
             Ty::Error,
         ),
@@ -1058,6 +1135,15 @@ pub fn builtin_name(func: Builtin) -> &'static str {
         Builtin::PoolOp => "PoolOp",
         Builtin::PoolTake => "PoolTake",
         Builtin::PoolPut => "PoolPut",
+        Builtin::LogThreshold => "LogThreshold",
+        Builtin::LogWrite => "LogWrite",
+        Builtin::LogScope => "LogScope",
+        Builtin::LogEmit => "LogEmit",
+        Builtin::LogFormatJson => "LogFormatJson",
+        Builtin::TrRegister => "TrRegister",
+        Builtin::TrInfo => "TrInfo",
+        Builtin::TrSelect => "TrSelect",
+        Builtin::TrPlural => "TrPlural",
         Builtin::FrozenFind => "FrozenFind",
         Builtin::FrozenLookup => "FrozenLookup",
         Builtin::IsFrozenKey => "IsFrozenKey",
@@ -1077,6 +1163,8 @@ pub fn builtin_name(func: Builtin) -> &'static str {
         Builtin::RttiFindType => "RttiFindType",
         Builtin::RttiTypeCount => "RttiTypeCount",
         Builtin::RttiFieldGet => "RttiFieldGet",
+        Builtin::ValueMake => "ValueMake",
+        Builtin::ValueTest => "ValueTest",
         Builtin::RttiFieldSet => "RttiFieldSet",
         Builtin::RttiClassType => "RttiClassType",
         Builtin::RttiClassOf => "RttiClassOf",
@@ -1197,13 +1285,30 @@ pub fn is_delphi_threading_unit(lower: &str) -> bool {
     matches!(lower, "system.syncobjs" | "system.threading" | "syncobjs")
 }
 
-/// The units that replace a Delphi unit of the HTTP client that Puy does not have (E3023;
-/// `docs/spec/diagnostics.md` 4.7, `docs/design/http.md` 2.2): the client is in
-/// `Puy.Net.HttpClient`, and `TURI` and the headers are in `Puy.Net.Http`.
-pub fn moved_delphi_unit(lower: &str) -> Option<&'static [&'static str]> {
+/// The units that replace a Delphi unit that Puy does not have, and the note saying where its
+/// contents are (E3023; `docs/spec/diagnostics.md` 4.7): the HTTP client (`docs/design/http.md`
+/// 2.2), the typed JSON conversion (`docs/spec/stdlib/Puy.Json/README.md` 6) and the database
+/// access (`docs/design/data.md`).
+pub fn moved_delphi_unit(lower: &str) -> Option<(&'static [&'static str], &'static str)> {
+    const HTTP: &str = "the HTTP client is in `Puy.Net.HttpClient`, `TURI` and `THttpHeaders` are in `Puy.Net.Http`, and the TLS settings are in `Puy.Net.Tls`";
     match lower {
-        "system.net.httpclient" | "system.net.httpclientcomponent" => Some(&["Puy.Net.HttpClient"]),
-        "system.net.urlclient" => Some(&["Puy.Net.HttpClient", "Puy.Net.Http"]),
+        "system.net.httpclient" | "system.net.httpclientcomponent" => {
+            Some((&["Puy.Net.HttpClient"], HTTP))
+        }
+        "system.net.urlclient" => Some((&["Puy.Net.HttpClient", "Puy.Net.Http"], HTTP)),
+        "rest.json" => Some((
+            &["Puy.Json"],
+            "typed JSON conversion is `TJson` in `Puy.Json`",
+        )),
+        "rest.json.types" => Some((
+            &["Puy.Serialization"],
+            "serialization attributes are in `Puy.Serialization`",
+        )),
+        "system.json.serializers" => Some((
+            &["Puy.Json", "Puy.Serialization"],
+            "typed JSON conversion is `TJson` in `Puy.Json`; attributes are in `Puy.Serialization`",
+        )),
+        "data.db" => Some((&["Puy.Data"], "database access is in `Puy.Data`")),
         _ => None,
     }
 }

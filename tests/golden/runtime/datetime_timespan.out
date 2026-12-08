@@ -1,0 +1,40 @@
+2027-01-01T00:00:00 (46388)
+2027-01-01T00:00:00 (46388)
+2026-12-31T23:59:59.999 (46387.999999988424)
+2026-12-31T23:59:59.999 (46387.999999988424)
+2027-01-02T02:03:04.004 (46389.08546300926)
+2027-01-01T23:59:59.999 (46388.999999988424)
+2026-12-31T23:59:59.999 (46387.999999988424)
+2026-12-31T23:59:59.999 (46387.999999988424)
+2027-01-01T00:00:00 (46388)
+2027-01-01T00:00:00.001 (46388.000000011576)
+2027-01-01T00:00:00.001 (46388.000000011576)
+2026-12-31T23:59:59.999 (46387.999999988424)
+2026-12-31T23:59:59.997 (46387.99999996528)
+2026-12-31T23:59:59.999 (46387.999999988424)
+2026-12-31T23:59:59.997 (46387.99999996528)
+1899-12-29T07:00:00 (-1.2916666666666667)
+1899-12-29T05:00:00 (-1.2083333333333333)
+1899-12-31T00:00:00 (1)
+1899-12-31T00:00:00 (1)
+1.00:00:00
+736.15:05:09.0450000 736.15:05:09.0450000
+-736.15:05:09.0450000 -736.15:05:09.0450000
+TRUE 00:00:00
+1
+0 10000 -10000
+TRUE
+3652058.23:59:59.9990000
+9999-12-31T23:59:59.999 (2958465.9999999884)
+past 9999: ERangeError: the resulting date is out of range (the years 1 to 9999)
+past 9999 by 0.5 ms: ERangeError: the resulting date is out of range (the years 1 to 9999)
+0001-01-01T00:00:00.001 (-693593.0000000115)
+0001-01-01T00:00:00 (-693593)
+before 1: ERangeError: the resulting date is out of range (the years 1 to 9999)
+before 1 by adding: ERangeError: the resulting date is out of range (the years 1 to 9999)
+MaxValue: ERangeError: the resulting date is out of range (the years 1 to 9999)
+MinValue: ERangeError: the resulting date is out of range (the years 1 to 9999)
+MinValue added: ERangeError: the resulting date is out of range (the years 1 to 9999)
+out of range: ERangeError: TDateTime value 3000000 is out of range (the years 1 to 9999)
+Between: ERangeError: TDateTime value -700000 is out of range (the years 1 to 9999)
+Subtract: ERangeError: TDateTime value -700000 is out of range (the years 1 to 9999)

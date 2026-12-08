@@ -21,7 +21,7 @@
   0: Console.Write params=1 ret=0
 .unit DumpUnreachable file="dump_unreachable.pas" init=- fini=- entry=0
 .func 0 DumpUnreachable.<main> params=0 regs=24
-  .try 002e..0031 finally 0031..0033 r8
+  .try 002f..0032 finally 0032..0034 r8
   .line 124
   0000  LoadZero     r20
   0001  New          r20, ty65
@@ -47,86 +47,89 @@
   0011  AddRefObj    r2
   0012  StoreGlobal  r2, g1
   0013  ReleaseObj   r20
+  0014  ReleaseObj   r2
   .line 129
-  0014  LoadGlobal   r22, g1
-  0015  AssignObj    r4, r22
-  0016  Move         r21, r4
-  0017  CallIntf     r21, ic0
-  0018  Move         r20, r21
-  0019  IntToStr     r3, r20
-  001a  LoadConst    r5, k0
-  001b  ConcatStr    r3, r3, r5
-  001c  CallHost     r3, h0
+  0015  LoadGlobal   r22, g1
+  0016  AssignObj    r4, r22
+  0017  Move         r21, r4
+  0018  CallIntf     r21, ic0
+  0019  Move         r20, r21
+  001a  IntToStr     r3, r20
+  001b  LoadConst    r5, k0
+  001c  ConcatStr    r3, r3, r5
+  001d  CallHost     r3, h0
   .line 130
-  001d  LoadInt      r20, 10
-  001e  StoreGlobal  r20, g2
+  001e  LoadInt      r20, 10
+  001f  StoreGlobal  r20, g2
   .line 131
-  001f  Move         r21, r20
-  0020  LoadInt      r23, 1
-  0021  Call         r23, f10
-  0022  Move         r22, r23
-  0023  CallIndirect r22, r21
-  0024  Move         r20, r22
-  0025  IntToStr     r6, r20
-  0026  LoadConst    r7, k0
-  0027  ConcatStr    r6, r6, r7
-  0028  CallHost     r6, h0
+  0020  Move         r21, r20
+  0021  LoadInt      r23, 1
+  0022  Call         r23, f10
+  0023  Move         r22, r23
+  0024  CallIndirect r22, r21
+  0025  Move         r20, r22
+  0026  IntToStr     r6, r20
+  0027  LoadConst    r7, k0
+  0028  ConcatStr    r6, r6, r7
+  0029  CallHost     r6, h0
   .line 132
-  0029  LoadInt      r20, 69
-  002a  StoreGlobal  r20, g3
+  002a  LoadInt      r20, 69
+  002b  StoreGlobal  r20, g3
   .line 133
-  002b  Move         r21, r20
-  002c  LoadZero     r22
-  002d  NewOf        r22, r21
-  002e  Move         r23, r22
-  002f  CallVirtual  r23, 1
-  0030  LoadZero     r8
-  0031  JmpIfNeIntI  r8, 1, -> 0033
-  0032  DestroyFailed r22
-  0033  EndFinally   r8, 0
-  0034  StoreGlobal  r22, g0
+  002c  Move         r21, r20
+  002d  LoadZero     r22
+  002e  NewOf        r22, r21
+  002f  Move         r23, r22
+  0030  CallVirtual  r23, 1
+  0031  LoadZero     r8
+  0032  JmpIfNeIntI  r8, 1, -> 0034
+  0033  DestroyFailed r22
+  0034  EndFinally   r8, 0
+  0035  StoreGlobal  r22, g0
   .line 134
-  0035  Move         r21, r22
-  0036  CallVirtual  r21, 6
-  0037  Move         r20, r21
-  0038  IntToStr     r10, r20
-  0039  LoadConst    r11, k0
-  003a  ConcatStr    r10, r10, r11
-  003b  CallHost     r10, h0
+  0036  Move         r21, r22
+  0037  CallVirtual  r21, 6
+  0038  Move         r20, r21
+  0039  IntToStr     r10, r20
+  003a  LoadConst    r11, k0
+  003b  ConcatStr    r10, r10, r11
+  003c  CallHost     r10, h0
   .line 135
-  003c  LoadGlobal   r20, g0
-  003d  Free         r20
+  003d  LoadGlobal   r20, g0
+  003e  Free         r20
   .line 136
-  003e  New          r12, ty67
-  003f  StoreGlobalRef r12, g4
+  003f  New          r12, ty67
+  0040  StoreGlobalRef r12, g4
+  0041  Release      r12
   .line 137
-  0040  LoadGlobal   r22, g4
-  0041  Move         r20, r22
-  0042  LoadInt      r21, 6
-  0043  MethodRef    r13, r20
-  0044  StoreGlobalRef r13, g5
+  0042  LoadGlobal   r22, g4
+  0043  Move         r20, r22
+  0044  LoadInt      r21, 6
+  0045  MethodRef    r13, r20
+  0046  StoreGlobalRef r13, g5
+  0047  Release      r13
   .line 138
-  0045  LoadGlobalRef r14, g5
-  0046  CallClosure  r20, r14
+  0048  LoadGlobalRef r14, g5
+  0049  CallClosure  r20, r14
   .line 139
-  0047  LoadGlobal   r21, g4
-  0048  ObjGet       r20, r21, 0
-  0049  IntToStr     r15, r20
-  004a  LoadConst    r16, k0
-  004b  ConcatStr    r15, r15, r16
-  004c  CallHost     r15, h0
+  004a  LoadGlobal   r21, g4
+  004b  ObjGet       r20, r21, 0
+  004c  IntToStr     r15, r20
+  004d  LoadConst    r16, k0
+  004e  ConcatStr    r15, r15, r16
+  004f  CallHost     r15, h0
   .line 140
-  004d  LoadInt      r21, 1
-  004e  Call         r21, f7
-  004f  MoveRef      r18, r21
-  0050  CallClosure  r21, r18
-  0051  Move         r20, r21
-  0052  IntToStr     r17, r20
-  0053  LoadConst    r19, k0
-  0054  ConcatStr    r17, r17, r19
-  0055  CallHost     r17, h0
+  0050  LoadInt      r21, 1
+  0051  Call         r21, f7
+  0052  MoveRef      r18, r21
+  0053  CallClosure  r21, r18
+  0054  Move         r20, r21
+  0055  IntToStr     r17, r20
+  0056  LoadConst    r19, k0
+  0057  ConcatStr    r17, r17, r19
+  0058  CallHost     r17, h0
   .line 141
-  0056  RetVoid
+  0059  RetVoid
 .finally r0, r1, r2:obj, r3, r4:obj, r5, r6, r7, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19
 .func 1 DumpUnreachable.TShape.Area params=1 regs=2
   .local r0 Self

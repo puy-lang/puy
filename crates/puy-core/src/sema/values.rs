@@ -805,9 +805,15 @@ impl Values<'_> {
                 self.place_write(target, cur);
             }
             ExprKind::Supports {
-                operand, target, ..
+                operand,
+                target,
+                guid,
+                ..
             } => {
                 self.expr(operand, cur);
+                if let Some(g) = guid {
+                    self.expr(g, cur);
+                }
                 if let Some(t) = target {
                     self.place_write(t, cur);
                 }

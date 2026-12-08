@@ -53,6 +53,28 @@ begin
     except
       on E: EArgumentException do WriteLn(E.ClassName, ': ', E.Message);
     end;
+  // The look-ups check the name only when no field has it: an invalid name still raises on
+  // headers that are not empty
+  H.Add('X-Foo', 'bar');
+  for var Name in NameList do
+  begin
+    try
+      H.Contains(Name);
+    except
+      on E: EArgumentException do WriteLn('Contains: ', E.ClassName, ': ', E.Message);
+    end;
+    try
+      H.Value(Name);
+    except
+      on E: EArgumentException do WriteLn('Value: ', E.ClassName, ': ', E.Message);
+    end;
+    try
+      H.Values(Name);
+    except
+      on E: EArgumentException do WriteLn('Values: ', E.ClassName, ': ', E.Message);
+    end;
+  end;
+  H.Clear;
   var VList: TArray<Char> := [#0, #13, #10];
   for var V in VList do
     try

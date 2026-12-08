@@ -1,0 +1,12 @@
+log-level = warn,server=debug (environment)
+random-seed = 7 (environment)
+shutdown-grace = 250 (environment)
+stdout-buffering = line (argument)
+logging: warn,server=debug text stderr
+TRUE
+log-level = warn,server=debug (environment)
+random-seed = 7 (environment)
+shutdown-grace = 500 (api)
+stdout-buffering = line (argument)
+logging: warn,server=debug text stderr
+TRUE

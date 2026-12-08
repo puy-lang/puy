@@ -1,0 +1,43 @@
+--- javascript:alert(1)
+<p><a href="">x</a> <img src="" alt="y" /></p>
+<p><a href="javascript:alert(1)">x</a> <img src="javascript:alert(1)" alt="y" /></p>
+--- JavaScript:alert(1)
+<p><a href="">x</a> <img src="" alt="y" /></p>
+<p><a href="JavaScript:alert(1)">x</a> <img src="JavaScript:alert(1)" alt="y" /></p>
+--- vbscript:msgbox
+<p><a href="">x</a> <img src="" alt="y" /></p>
+<p><a href="vbscript:msgbox">x</a> <img src="vbscript:msgbox" alt="y" /></p>
+--- file:///etc/passwd
+<p><a href="">x</a> <img src="" alt="y" /></p>
+<p><a href="file:///etc/passwd">x</a> <img src="file:///etc/passwd" alt="y" /></p>
+--- data:text/html;base64,PHNjcmlwdD4=
+<p><a href="">x</a> <img src="" alt="y" /></p>
+<p><a href="data:text/html;base64,PHNjcmlwdD4=">x</a> <img src="data:text/html;base64,PHNjcmlwdD4=" alt="y" /></p>
+--- data:image/png;base64,iVBOR
+<p><a href="data:image/png;base64,iVBOR">x</a> <img src="data:image/png;base64,iVBOR" alt="y" /></p>
+<p><a href="data:image/png;base64,iVBOR">x</a> <img src="data:image/png;base64,iVBOR" alt="y" /></p>
+--- data:image/gif;base64,R0lG
+<p><a href="data:image/gif;base64,R0lG">x</a> <img src="data:image/gif;base64,R0lG" alt="y" /></p>
+<p><a href="data:image/gif;base64,R0lG">x</a> <img src="data:image/gif;base64,R0lG" alt="y" /></p>
+--- data:image/jpeg;base64,/9j/
+<p><a href="data:image/jpeg;base64,/9j/">x</a> <img src="data:image/jpeg;base64,/9j/" alt="y" /></p>
+<p><a href="data:image/jpeg;base64,/9j/">x</a> <img src="data:image/jpeg;base64,/9j/" alt="y" /></p>
+--- data:image/webp;base64,UklG
+<p><a href="data:image/webp;base64,UklG">x</a> <img src="data:image/webp;base64,UklG" alt="y" /></p>
+<p><a href="data:image/webp;base64,UklG">x</a> <img src="data:image/webp;base64,UklG" alt="y" /></p>
+--- DATA:IMAGE/PNG;base64,iVBOR
+<p><a href="DATA:IMAGE/PNG;base64,iVBOR">x</a> <img src="DATA:IMAGE/PNG;base64,iVBOR" alt="y" /></p>
+<p><a href="DATA:IMAGE/PNG;base64,iVBOR">x</a> <img src="DATA:IMAGE/PNG;base64,iVBOR" alt="y" /></p>
+--- data:image/svg+xml;base64,PHN2Zz4=
+<p><a href="">x</a> <img src="" alt="y" /></p>
+<p><a href="data:image/svg+xml;base64,PHN2Zz4=">x</a> <img src="data:image/svg+xml;base64,PHN2Zz4=" alt="y" /></p>
+--- https://example.com/a b?q=ä&r="x"
+<p><a href="https://example.com/a%20b?q=%C3%A4&amp;r=%22x%22">x</a> <img src="https://example.com/a%20b?q=%C3%A4&amp;r=%22x%22" alt="y" /></p>
+<p><a href="https://example.com/a%20b?q=%C3%A4&amp;r=%22x%22">x</a> <img src="https://example.com/a%20b?q=%C3%A4&amp;r=%22x%22" alt="y" /></p>
+--- mailto:a@example.com
+<p><a href="mailto:a@example.com">x</a> <img src="mailto:a@example.com" alt="y" /></p>
+<p><a href="mailto:a@example.com">x</a> <img src="mailto:a@example.com" alt="y" /></p>
+--- autolinks
+<p><a href="">javascript:alert(1)</a> <a href="https://example.com">https://example.com</a> <a href="http://www.example.com">www.example.com</a></p>
+--- reference
+<p><a href="" title="t">x</a></p>

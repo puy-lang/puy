@@ -1,0 +1,8 @@
+200 [] /chunked a\n\r\n\r\n\r\n\r\n
+200 [] /first 
+200 [] /second \r\n\r\n
+200 [close] /partial 
+closed: TRUE
+200 [close] /partial 
+closed: TRUE
+Run returned

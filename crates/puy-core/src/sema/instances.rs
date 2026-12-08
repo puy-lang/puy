@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use super::RoutineInfo;
+use super::deferred::WorkReach;
 use super::hir::{Global, GlobalId, Routine, RoutineId};
 use super::hirwalk::{HirVisit, walk_expr, walk_routine};
 use super::types::{
@@ -68,6 +69,9 @@ pub(super) struct InstanceRoutines {
     pub method_bridges: HashMap<(TypeId, u32), RoutineId>,
     /// The function made for each attribute of the program, by its index (7.4).
     pub attr_funcs: HashMap<usize, RoutineId>,
+    /// The function telling whether a `TValue` holds the default value of each record and
+    /// static array type (`docs/spec/rtti.md` 7.6).
+    pub default_funcs: HashMap<Ty, RoutineId>,
     /// The instantiations of generic routines and methods (`docs/spec/generics.md` 4.1): by
     /// (the generic routine, the type arguments), and back. The generic routine of a method of
     /// an instantiated type is that type's routine of the method (`stubs`).
@@ -104,6 +108,14 @@ pub(super) struct InstanceRoutines {
     pub inst_globals: Vec<(GlobalId, u32)>,
     /// What the checks of the values passed between isolates keep (`transferable.rs`).
     pub isolate: super::transferable::IsolateState,
+    /// The declarations of `Puy.Serialization` the generated conversions use (`serial.rs`).
+    pub serial: Option<super::serial::SerialNames>,
+    /// `SerialRttiUseJson<T>` and `TJsonDom`, when the program has them (`serial.rs`).
+    pub serial_hooks: Option<super::serial::SerialHooks>,
+    /// The attributes of `Puy.Serialization` on the declarations (`serial.rs`).
+    pub serial_attrs: super::serial::SerialAttrs,
+    /// The instantiations of `SerialWrite<T>` / `SerialRead<T>` whose bodies were generated.
+    pub serial_bodies: std::collections::HashSet<RoutineId>,
 }
 
 /// An instantiation in the order of [`InstanceRoutines::asked`].
@@ -1277,7 +1289,11 @@ impl Inst<'_> {
     /// instantiations that are used (by the routines given, by the virtual method tables, and by
     /// the bodies made), copied from the generic bodies with the type parameters replaced, until
     /// none is left. A loop, not a recursion.
-    pub fn instantiate_bodies(&mut self, roots: &[&Routine]) {
+    ///
+    /// With `reach` (what the work list of the bodies put off reached; `docs/spec/units.md` 6.1),
+    /// only the routines it walked and the instantiations it reached are used: no entry of the
+    /// module reaches the others, so their bodies are not made.
+    pub(super) fn instantiate_bodies(&mut self, roots: &[&Routine], reach: Option<&WorkReach>) {
         // No instantiation has a method: nothing to copy
         if self.inst.stubs.is_empty() && self.inst.rinst.is_empty() {
             return;
@@ -1289,7 +1305,19 @@ impl Inst<'_> {
                 queue.push_back(r);
             }
         };
-        for id in self.concrete_instances(0) {
+        // The instantiations reached (all of them without `reach`)
+        let reached: Vec<TypeId> = self
+            .types
+            .instances
+            .iter()
+            .enumerate()
+            .filter(|(k, i)| {
+                reach.is_none_or(|w| w.instance(*k))
+                    && !i.args.iter().any(|a| self.types.has_param(*a))
+            })
+            .map(|(_, i)| i.id)
+            .collect();
+        for id in reached {
             for r in self.always_used(id) {
                 push(&mut queue, r);
             }
@@ -1298,7 +1326,8 @@ impl Inst<'_> {
         let mut found = Vec::new();
         for (i, info) in self.routines.iter().enumerate() {
             let Some(h) = &info.hir else { continue };
-            if self.is_generic_routine(RoutineId(i as u32)) {
+            let id = RoutineId(i as u32);
+            if self.is_generic_routine(id) || reach.is_some_and(|w| w.unwalked(id)) {
                 continue;
             }
             found.extend(self.referenced(h));
@@ -1526,6 +1555,16 @@ impl Inst<'_> {
     /// routines nested in it: copies of the definition's with the type parameters replaced.
     /// Returns the routines made (none for an instantiation with type parameters left in it).
     fn body(&mut self, stub: RoutineId) -> Vec<RoutineId> {
+        // The conversions generated from the rules (`serial.rs`)
+        if let Some(made) = self.serial_hooks_body(stub) {
+            return made;
+        }
+        if let Some((write, ty)) = self.serial_instance(stub) {
+            if self.types.has_param(ty) || self.inst.serial_bodies.contains(&stub) {
+                return Vec::new();
+            }
+            return self.serial_body(stub, write, ty);
+        }
         if let Some((base, args)) = self.inst.rinst.get(&stub).cloned() {
             if args.iter().any(|a| self.types.has_param(*a)) {
                 return Vec::new();

@@ -29,73 +29,6 @@ begin
   raise EDbError.Create(Msg);
 end;
 
-// Text of up to 4 decimals, with a sign only when negative, as Currency; False when the text
-// has another form or is out of range.
-function DbTryTextToCurrency(const S: string; out V: Currency): Boolean;
-var
-  I, Digits: Integer;
-  Negative: Boolean;
-  Whole, Fraction: Int64;
-  F: Currency;
-begin
-  V := 0;
-  I := 1;
-  Negative := (S <> '') and (S[1] = '-');
-  if Negative then
-    Inc(I);
-  Whole := 0;
-  Digits := 0;
-  while (I <= Length(S)) and (S[I] >= '0') and (S[I] <= '9') do
-  begin
-    if Whole > DbCurrencyWhole then
-      Exit(False);
-    Whole := Whole * 10 + (Ord(S[I]) - Ord('0'));
-    Inc(Digits);
-    Inc(I);
-  end;
-  if (Digits = 0) or (Whole > DbCurrencyWhole) then
-    Exit(False);
-  Fraction := 0;
-  if (I <= Length(S)) and (S[I] = '.') then
-  begin
-    Inc(I);
-    Digits := 0;
-    while (I <= Length(S)) and (S[I] >= '0') and (S[I] <= '9') do
-    begin
-      if Digits = 4 then
-        Exit(False);
-      Fraction := Fraction * 10 + (Ord(S[I]) - Ord('0'));
-      Inc(Digits);
-      Inc(I);
-    end;
-    if Digits = 0 then
-      Exit(False);
-    while Digits < 4 do
-    begin
-      Fraction := Fraction * 10;
-      Inc(Digits);
-    end;
-  end;
-  if I <= Length(S) then
-    Exit(False);
-  if (Whole = DbCurrencyWhole) and ((Fraction > 5808) or ((Fraction = 5808) and not Negative)) then
-    Exit(False);
-  // Built from Currency values only: a Double in between would lose the last digits
-  F := Fraction;
-  F := F / 10000;
-  if Negative then
-  begin
-    V := -Whole;
-    V := V - F;
-  end
-  else
-  begin
-    V := Whole;
-    V := V + F;
-  end;
-  Result := True;
-end;
-
 function DbReadInt64(const V: TDbValue; const Where: string): Int64;
 begin
   if V.FKind <> TDbValueKind.dvInteger then
@@ -150,7 +83,8 @@ begin
         Result := V.FInteger;
       end;
     TDbValueKind.dvText:
-      if not DbTryTextToCurrency(V.FText, Result) then
+      // The integer part may have leading zeros ('007.5'), unlike a JSON number
+      if not TSerialRules.TryDecimalToCurrency(V.FText, True, Result) then
         DbReadError(V, 'Currency', Where);
   else
     DbReadError(V, 'Currency', Where);
@@ -177,6 +111,13 @@ begin
   Result := TInstant.FromUnixNanos(0);
   if (V.FKind <> TDbValueKind.dvText) or not TInstant.TryParse(V.FText, Result) then
     DbReadError(V, 'TInstant', Where);
+end;
+
+function DbReadGuid(const V: TDbValue; const Where: string): TGUID;
+begin
+  Result := Default(TGUID);
+  if (V.FKind <> TDbValueKind.dvText) or not TSerialRules.TryStringToGuid(V.FText, Result) then
+    DbReadError(V, 'TGUID', Where);
 end;
 
 class function TDbValue.Null: TDbValue;
@@ -246,9 +187,14 @@ begin
   Result := FromText(V.ToString);
 end;
 
+class function TDbValue.FromGUID(const V: TGUID): TDbValue;
+begin
+  Result := FromText(TSerialRules.GuidToString(V));
+end;
+
 class function TDbValue.FromValue(const V: TValue): TDbValue;
 const
-  // The field of a type entry that holds its name (RttiTypeField; docs/spec/bytecode.md 2.24)
+  // Fields of a type entry (RttiTypeField; docs/spec/bytecode.md 2.24)
   FieldName = 2;
 begin
   case V.Kind of
@@ -266,6 +212,10 @@ begin
     TTypeKind.tkFloat:
       if V.TypeInfo = System.TypeInfo(Currency) then
         Exit(FromCurrency(V.AsCurrency))
+      // The distinct types of Double for dates and times are text, as FromDateTime makes them
+      else if (V.TypeInfo = System.TypeInfo(TDateTime)) or (V.TypeInfo = System.TypeInfo(TDate)) or
+        (V.TypeInfo = System.TypeInfo(TTime)) then
+        Exit(FromDateTime(V.AsExtended))
       else
         Exit(FromDouble(V.AsExtended));
     TTypeKind.tkWChar:
@@ -276,18 +226,33 @@ begin
       begin
         if V.TypeInfo = System.TypeInfo(Boolean) then
           Exit(FromBoolean(V.AsBoolean));
-        // The name of the value: the attributes of an enumerated type are not in its type
-        // information, so [SerialAsOrdinal] is not seen here
+        // Follow a subrange's base to the enumerated type with its attributes, as the conversion
+        // does.
+        var Ctx := Default(TRttiContext);
+        if Ctx.GetType(TSerialRules.OrdinalRoot(V.TypeInfo)).HasAttribute<SerialAsOrdinalAttribute> then
+          Exit(FromInt64(V.AsOrdinal));
         Exit(FromText(V.ToString));
       end;
     TTypeKind.tkDynArray:
       if V.IsType<TBytes> then
         Exit(FromBlob(V.AsType<TBytes>));
     TTypeKind.tkRecord:
-      if V.IsType<TDbValue> then
-        Exit(V.AsType<TDbValue>)
-      else if V.IsType<TInstant> then
-        Exit(FromInstant(V.AsType<TInstant>));
+      begin
+        if V.IsType<TDbValue> then
+          Exit(V.AsType<TDbValue>)
+        else if V.IsType<TInstant> then
+          Exit(FromInstant(V.AsType<TInstant>))
+        else if V.IsType<TGUID> then
+          Exit(FromGUID(V.AsType<TGUID>));
+        var Ctx := Default(TRttiContext);
+        var T := Ctx.GetType(V.TypeInfo);
+        if T.GenericDefinitionName = 'System.Nullable' then
+        begin
+          if not T.GetProperty('HasValue').GetValue(V).AsBoolean then
+            Exit(Null);
+          Exit(FromValue(T.GetProperty('Value').GetValue(V)));
+        end;
+      end;
   end;
   raise EDbError.Create('a value of type `' +
     RttiName(Integer(RttiTypeField(V.TypeInfo, FieldName, 0))) + '` cannot be given to a database');
@@ -336,6 +301,11 @@ end;
 function TDbValue.AsInstant: TInstant;
 begin
   Result := DbReadInstant(Self, '');
+end;
+
+function TDbValue.AsGUID: TGUID;
+begin
+  Result := DbReadGuid(Self, '');
 end;
 
 function TDbValue.ToString: string;

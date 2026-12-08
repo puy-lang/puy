@@ -1,0 +1,15 @@
+unterminated: ECsvParseError (2, 3): unterminated quoted field at line 2, column 3
+after the closing quote: ECsvParseError (1, 6): unexpected character after a closing quote at line 1, column 6
+CR after the closing quote: ECsvParseError (1, 6): unexpected character after a closing quote at line 1, column 6
+quoted then CR LF: 2 rows
+three fields: 1 rows
+four fields: ECsvParseError (2, 7): a row has more than 3 fields at line 2, column 7
+four characters: 1 rows
+five characters: ECsvParseError (1, 4): a field is longer than 4 characters at line 1, column 4
+five unquoted: ECsvParseError (1, 1): a field is longer than 4 characters at line 1, column 1
+3 fields: expected 2 fields but found 3 at line 2, column 1
+1 fields: expected 2 fields but found 1 at line 3, column 1
+EArgumentException: the CSV header has no column named 'b'
+EInvalidOperation: TCsvReader.Field has no current row
+EArgumentException: invalid CSV options: the delimiter and the quote must differ
+EArgumentException: invalid CSV options: the delimiter and the quote must not be #0, CR or LF

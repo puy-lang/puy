@@ -1,0 +1,4 @@
+Encrypt: ENotSupportedException: the source of random numbers is not permitted by the host
+Encrypt with data: ENotSupportedException: the source of random numbers is not permitted by the host
+GenerateKey: ENotSupportedException: the source of random numbers is not permitted by the host
+Decrypt: hello

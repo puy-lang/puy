@@ -231,7 +231,10 @@ pub mod native {
     impl<'a> Text<'a> {
         fn borrowed(s: PasStr<'a>, stop: usize) -> Text<'a> {
             match s {
-                PasStr::Ascii(a) => Text::new(Cow::Borrowed(a), None, stop),
+                PasStr::Ascii(_) => {
+                    let a = s.as_ascii().expect("the one-byte form");
+                    Text::new(Cow::Borrowed(a), None, stop)
+                }
                 PasStr::Utf16(u) => {
                     let utf8 = s.to_string();
                     Text::new(Cow::Owned(utf8), Some(Cow::Borrowed(u)), stop)
@@ -326,7 +329,10 @@ pub mod native {
     impl Text<'static> {
         fn owned(s: PasStr<'_>, stop: usize) -> Text<'static> {
             match s {
-                PasStr::Ascii(a) => Text::new(Cow::Owned(a.to_string()), None, stop),
+                PasStr::Ascii(_) => {
+                    let a = s.as_ascii().expect("the one-byte form");
+                    Text::new(Cow::Owned(a.to_string()), None, stop)
+                }
                 PasStr::Utf16(u) => {
                     let utf8 = s.to_string();
                     Text::new(Cow::Owned(utf8), Some(Cow::Owned(u.to_vec())), stop)

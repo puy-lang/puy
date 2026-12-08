@@ -1,0 +1,5 @@
+[] trace=FALSE debug=FALSE info=FALSE warn=TRUE
+[server] trace=FALSE debug=TRUE info=TRUE warn=TRUE
+[server.db] trace=TRUE debug=TRUE info=TRUE warn=TRUE
+[serverx] trace=FALSE debug=FALSE info=FALSE warn=TRUE
+[server.db.pool] trace=TRUE debug=TRUE info=TRUE warn=TRUE

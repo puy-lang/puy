@@ -66,6 +66,7 @@ type
     function GetItem(Index: Integer): string;
     function FindName(const Name: string): Integer;
     procedure AddField(const Name, Value: string);
+    procedure AssignParts(const Text: string; const Spans: TBytes; Span, Pos: Integer);
     procedure ChangeFields(const Name, Value: string; Replace: Boolean);
   public
     constructor Create;

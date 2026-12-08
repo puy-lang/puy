@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpServerTimeouts;
 
 // The timeouts of THttpServerOptions over the runner's loopback network: a head that does not

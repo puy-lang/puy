@@ -19,11 +19,16 @@ use puy_host::{
 
 mod fs;
 mod io_backend;
+mod log;
 mod os;
 mod pool;
 #[cfg(not(target_family = "wasm"))]
 mod reactor;
+mod runtime_info;
+mod settings;
 mod tz;
+#[cfg(not(target_family = "wasm"))]
+mod tzdata;
 
 // Keep the module, its Net method and the public availability flag on the same condition.
 macro_rules! tls_support {
@@ -33,20 +38,6 @@ macro_rules! tls_support {
 
         /// Whether this build provides native TLS certificate verification.
         pub const TLS_AVAILABLE: bool = cfg!($target);
-
-        /// Reads the TLS runtime settings (`PUY_TLS_*`, `docs/design/net.md` 12.5–12.7) through
-        /// `var`, reading the files they name, for the process's TLS host, which is created on
-        /// first use. A value that cannot be used is the message of F0006. Builds without TLS
-        /// ignore the settings.
-        pub fn configure_tls(
-            var: impl Fn(&str) -> Option<std::ffi::OsString>,
-        ) -> Result<(), String> {
-            #[cfg($target)]
-            tls::TlsSettings::from_env(var)?.install();
-            #[cfg(not($target))]
-            let _ = var;
-            Ok(())
-        }
 
         /// Supplies a simulated OS trust store for the TLS integration tests.
         #[cfg($target)]
@@ -69,22 +60,28 @@ macro_rules! tls_support {
     };
 }
 
-tls_support!(not(any(
-    target_family = "wasm",
-    all(windows, target_arch = "aarch64")
-)));
+tls_support!(not(target_family = "wasm"));
 
 #[cfg(not(target_family = "wasm"))]
 mod net;
 
 pub use fs::StdFs;
 pub use io_backend::{IO_BACKEND_VAR, IoBackendSetting, io_backend_setting, set_io_backend};
+pub use log::{LogOutput, LogWriter, ProcessLog, set_log_output};
 pub use os::StdOs;
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{IO_THREADS_VAR, io_threads, io_threads_setting, set_io_threads};
 pub use puy_host::alloc::ProcessMemory;
 #[cfg(not(target_family = "wasm"))]
 pub use reactor::{Interest, Reactor, Registration, Source};
+pub use runtime_info::{
+    RUNTIME_INFO_FILE_VAR, RUNTIME_INFO_VAR, RuntimeInfoOutput, RuntimeInfoWhen,
+};
+pub use settings::{
+    BufferingSetting, LOG_FORMAT_VAR, LOG_LEVEL_VAR, LOG_OUTPUT_VAR, LOG_TIME_VAR, LogArgs,
+    RANDOM_SEED_VAR, RuntimeInfoArg, SHUTDOWN_GRACE_VAR, STDOUT_BUFFERING_VAR, SettingsFor,
+    StartupSettings, read_settings, setting_name,
+};
 
 #[cfg(any(unix, windows))]
 mod endpoint;
@@ -286,6 +283,10 @@ impl puy_host::Clock for StdClock {
     fn local_offset(&mut self, utc_nanos: i64) -> Result<Option<i32>, HostError> {
         Ok(tz::local_offset(utc_nanos.div_euclid(1_000_000_000)))
     }
+
+    fn local_zone(&mut self) -> Result<puy_host::LocalZone, HostError> {
+        Ok(tz::local_zone())
+    }
 }
 
 /// Source of randomness (§8.9). On failure, returns a `HostError` instead of falling back to a
@@ -294,8 +295,7 @@ pub struct OsRandom;
 
 impl puy_host::Random for OsRandom {
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), HostError> {
-        getrandom::fill(buf)
-            .map_err(|e| HostError::new(HostErrorKind::Other, format!("random source failed: {e}")))
+        getrandom::fill(buf).map_err(|e| HostError::new(HostErrorKind::Other, e.to_string()))
     }
 }
 
@@ -402,7 +402,8 @@ fn out_of_memory(size: usize) -> ! {
 }
 
 /// The `HostSet` of the runtime: every capability (`Console`, `Env`, `Clock`, `Random`,
-/// `MemoryStats`, `Fs`, `Os`, `Process`, `Net`), and the isolates ([`isolate_host`]). Pass the reactor that
+/// `MemoryStats`, `Fs`, `Os`, `Process`, `Net`), the writer of the log ([`ProcessLog`]), and the
+/// isolates ([`isolate_host`]). Pass the reactor that
 /// drives the host, or `None` for capabilities that run without a reactor.
 pub fn host_set(reactor: Option<&Rc<Reactor>>) -> HostSet {
     HostSet {
@@ -440,6 +441,7 @@ fn capabilities(reactor: Option<&Rc<Reactor>>) -> HostSet {
         os: Some(Box::new(StdOs)),
         process: host_process(reactor),
         net: host_net(reactor, inline.clone()),
+        log: Some(Box::new(ProcessLog)),
         absent: AbsentSet::unsupported(),
         test: None,
         isolates: None,
@@ -518,9 +520,14 @@ pub fn set_parallel_threads(n: usize) {
 /// The configured parallelism, or the number of threads available to the process.
 pub fn parallel_threads() -> usize {
     match PARALLEL_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => default_parallel_threads(),
         n => n,
     }
+}
+
+/// The number of isolates that run at once when it is not set: the parallelism the system has.
+pub fn default_parallel_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
 /// The number of isolates the environment variable [`PARALLEL_THREADS_VAR`] asks for (`value`,
@@ -530,11 +537,46 @@ pub fn parallel_threads_setting(value: Option<&std::ffi::OsStr>) -> Result<Optio
     pool::count_setting(PARALLEL_THREADS_VAR, value)
 }
 
+/// Told how the isolates the program started wait, by their loops ([`isolate_host_watched`]).
+/// A runtime whose clock moves only when nothing runs (the stopped clock of tests) moves it to
+/// the earliest timer of all the isolates, and not while one of them waits for I/O.
+pub trait IsolateWaits: Send + Sync {
+    /// The isolate `number` is about to run.
+    fn running(&self, number: u64);
+    /// The isolate `number` waits: for its next timer (`Isolate::next_timer`), and while it
+    /// waits for I/O outside it, `io` is when it last did I/O
+    /// ([`Waiter::last_io_while_waiting`]).
+    fn waiting(&self, number: u64, next_timer: Option<u64>, io: Option<Instant>);
+    /// The isolate `number` has ended (or could not be made).
+    fn ended(&self, number: u64);
+}
+
+/// The longest an isolate watched by [`IsolateWaits`] waits before it looks at its timers
+/// again: the clock it reads may have moved without waking it.
+const WATCHED_WAIT: Duration = Duration::from_millis(10);
+
+/// Like [`isolate_host`], with each isolate's waits told to `waits`. On WASI the isolates run in
+/// turns on the thread of the root, which sees their waits itself: `waits` is not used there.
+pub fn isolate_host_watched(
+    make_host: Box<MakeHost>,
+    waits: Arc<dyn IsolateWaits>,
+) -> Arc<dyn puy_host::IsolateHost> {
+    #[cfg(not(target_family = "wasm"))]
+    return ThreadIsolates::watched(make_host, waits);
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = waits;
+        isolate_host(make_host)
+    }
+}
+
 /// Starts every isolate on an OS thread of its own, and runs it there to its end
 /// (`docs/design/isolates.md` 3.1 A; `docs/spec/isolates.md` 12.8).
 pub struct ThreadIsolates {
     /// The capabilities of a new isolate, made on its thread.
     make_host: Arc<MakeHost>,
+    /// Told how the isolates wait ([`isolate_host_watched`]).
+    waits: Option<Arc<dyn IsolateWaits>>,
 }
 
 impl ThreadIsolates {
@@ -542,6 +584,15 @@ impl ThreadIsolates {
     pub fn new(make_host: Box<MakeHost>) -> Arc<ThreadIsolates> {
         Arc::new(ThreadIsolates {
             make_host: Arc::from(make_host),
+            waits: None,
+        })
+    }
+
+    /// Isolates whose capabilities `make_host` makes, whose waits are told to `waits`.
+    pub fn watched(make_host: Box<MakeHost>, waits: Arc<dyn IsolateWaits>) -> Arc<ThreadIsolates> {
+        Arc::new(ThreadIsolates {
+            make_host: Arc::from(make_host),
+            waits: Some(waits),
         })
     }
 }
@@ -549,13 +600,31 @@ impl ThreadIsolates {
 impl puy_host::IsolateHost for ThreadIsolates {
     fn spawn(&self, start: puy_host::IsolateStart) -> Result<(), HostError> {
         let make_host = Arc::clone(&self.make_host);
+        let waits = self.waits.clone();
+        let number = start.number();
+        if let Some(waits) = &waits {
+            // Running until its loop says otherwise, so that the clock does not move before it
+            // has looked at its timers
+            waits.running(number);
+        }
+        let thread_waits = waits.clone();
         // Named for debuggers and profilers (`docs/spec/isolates.md` 12.7)
-        std::thread::Builder::new()
-            .name(format!("puy-isolate-{}", start.number()))
+        let spawned = std::thread::Builder::new()
+            .name(format!("puy-isolate-{number}"))
             .stack_size(ISOLATE_STACK)
-            .spawn(move || run_isolate(start, &*make_host))
-            .map(|_| ())
-            .map_err(|e| HostError::from_io(&e))
+            .spawn(move || {
+                run_isolate(start, &*make_host, thread_waits.as_deref());
+                if let Some(waits) = &thread_waits {
+                    waits.ended(number);
+                }
+            });
+        if spawned.is_err()
+            && let Some(waits) = &waits
+        {
+            // The thread never ran: it must not keep the clock from moving
+            waits.ended(number);
+        }
+        spawned.map(|_| ()).map_err(|e| HostError::from_io(&e))
     }
 
     fn host_set(&self) -> HostSet {
@@ -572,7 +641,12 @@ impl puy_host::IsolateHost for ThreadIsolates {
 /// The loop of an isolate the program started, on its thread (the loop of [`run_module`]): it
 /// places its result itself when its finishing stage ends, or when it cannot be made. An
 /// internal error ends the process, as in the main isolate.
-fn run_isolate(start: puy_host::IsolateStart, make_host: &MakeHost) {
+fn run_isolate(
+    start: puy_host::IsolateStart,
+    make_host: &MakeHost,
+    waits: Option<&dyn IsolateWaits>,
+) {
+    let number = start.number();
     let reactor = Reactor::new();
     let Ok(mut iso) = Isolate::from_start_with_host(start, |_| match &reactor {
         Ok(reactor) => Ok(make_host(Some(reactor))),
@@ -596,18 +670,27 @@ fn run_isolate(start: puy_host::IsolateStart, make_host: &MakeHost) {
             RunOutcome::Finished(_) => return,
             RunOutcome::BudgetExhausted => continue,
             RunOutcome::Waiting => {
-                if let Err(e) = waiter.wait(&mut iso, None) {
-                    fatal_runtime_error(&e.message);
+                let deadline = waits.map(|waits| {
+                    waits.waiting(number, iso.next_timer(), waiter.last_io_while_waiting());
+                    Instant::now() + WATCHED_WAIT
+                });
+                let waited = waiter.wait(&mut iso, deadline);
+                if let Some(waits) = waits {
+                    waits.running(number);
+                }
+                if let Err(e) = waited {
+                    fatal_runtime_error(&e.text());
                 }
             }
-            RunOutcome::Fatal(e) => fatal_runtime_error(&e.message),
+            RunOutcome::Fatal(e) => fatal_runtime_error(&e.text()),
         }
     }
 }
 
+/// Ends the process with F0001 and the text of the fatal error (`VmError::text`).
 fn fatal_runtime_error(message: &str) -> ! {
     let mut text = String::new();
-    let _ = write_fatal(&mut text, "F0001", &format!("internal error: {message}"));
+    let _ = write_fatal(&mut text, "F0001", message);
     let mut err = std::io::stderr().lock();
     let _ = err.write_all(text.as_bytes());
     let _ = err.flush();
@@ -734,6 +817,30 @@ impl Waiter {
         self.wait_for(limit)
     }
 
+    /// While a task of the isolate on this thread waits for I/O or work outside it (the
+    /// readiness of a socket or a pipe, a job on another thread, including an extension's
+    /// (`Offload`), a child process to start or end): when the isolate last did I/O (started an
+    /// operation or a wait, ended an operation, closed a source, or signaled a child), or now
+    /// while the work waited for is the runtime's own that ends of itself (starting a child, a
+    /// file or name operation). `None` while no task waits. A runtime whose clock moves only when nothing runs (the stopped
+    /// clock of tests) does not move it while that I/O is recent (`docs/design/testing.md`
+    /// 3.2). Call it on the isolate's thread. On WASI every call is done at once: nothing waits.
+    pub fn last_io_while_waiting(&self) -> Option<Instant> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (surely, maybe) = pool::pending();
+            // Work that ends of itself counts as I/O done now: it holds the clock however long
+            // it takes (a child starting on a slow machine)
+            if surely > 0 {
+                return Some(Instant::now());
+            }
+            if maybe > 0 || self.reactor.has_waits() {
+                return pool::last_io();
+            }
+        }
+        None
+    }
+
     // WASI has no threads to notify from: the wait is a sleep until the timer
     #[cfg(target_family = "wasm")]
     fn wait_for(&self, limit: Option<Duration>) -> Result<(), VmError> {
@@ -745,9 +852,9 @@ impl Waiter {
 
     #[cfg(not(target_family = "wasm"))]
     fn wait_for(&self, limit: Option<Duration>) -> Result<(), VmError> {
-        self.reactor.wait(limit).map_err(|e| VmError {
-            message: format!("I/O reactor wait failed: {e}"),
-        })
+        self.reactor
+            .wait(limit)
+            .map_err(|e| VmError::internal(format!("I/O reactor wait failed: {e}")))
     }
 }
 
@@ -764,7 +871,10 @@ pub enum RunResult {
 
 /// Runs a module to completion (the loop in `docs/design/host-interface.md` 3.6). `prepare`
 /// sees the isolate before it starts (for example, to install the default end of the program
-/// with its handle).
+/// with its handle). `info` writes the runtime information at the start, before the
+/// initialization of the units, and keeps the line of the end, made after the finishing stage
+/// (or without the isolate's section after a fatal error), for the caller to write after its
+/// reports (`docs/spec/stdlib/Puy.Runtime/README.md` 5.6).
 pub fn run_module(
     module: Arc<Module>,
     host: HostSet,
@@ -772,11 +882,21 @@ pub fn run_module(
     config: IsolateConfig,
     args: Vec<String>,
     prepare: impl FnOnce(&Isolate),
+    mut info: Option<&mut RuntimeInfoOutput>,
 ) -> Result<RunResult, puy_core::vm::IsolateError> {
     let budget = config.budget_default;
     set_running();
     let mut iso = Isolate::new(module, host, config)?;
     prepare(&iso);
+    if let Some(info) = info.as_deref_mut().filter(|i| i.at_startup()) {
+        info.write_startup(&puy_core::vm::runtime_info_json(&iso.runtime_info()));
+    }
+    let mut fatal = |iso: &mut Isolate, e: VmError| {
+        if let Some(info) = info.as_deref_mut().filter(|i| i.at_exit()) {
+            info.set_exit(puy_core::vm::runtime_info_json(&iso.process_runtime_info()));
+        }
+        Ok(RunResult::Fatal(e))
+    };
     iso.start_main(args)?;
     let waiter = Waiter::new(&iso, reactor);
     let mut program = None;
@@ -788,6 +908,9 @@ pub fn run_module(
             }
             RunOutcome::Finished(last) => {
                 let program = program.expect("checked by the arm above");
+                if let Some(info) = info.as_deref_mut().filter(|i| i.at_exit()) {
+                    info.set_exit(puy_core::vm::runtime_info_json(&iso.runtime_info()));
+                }
                 return Ok(RunResult::Exit {
                     program: Box::new(program),
                     last: Box::new(last),
@@ -796,10 +919,10 @@ pub fn run_module(
             RunOutcome::BudgetExhausted => continue,
             RunOutcome::Waiting => {
                 if let Err(e) = waiter.wait(&mut iso, None) {
-                    return Ok(RunResult::Fatal(e));
+                    return fatal(&mut iso, e);
                 }
             }
-            RunOutcome::Fatal(e) => return Ok(RunResult::Fatal(e)),
+            RunOutcome::Fatal(e) => return fatal(&mut iso, e),
         }
     }
 }

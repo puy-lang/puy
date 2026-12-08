@@ -1,0 +1,12 @@
+locales/de.po:4:1: error: the translation reads the `Format` arguments `0:d`, but the original reads `0:s`
+locales/de.po:13:1: error: expected `msgstr[0]`, `msgstr[1]` (`nplurals=2`), found `msgstr[0]`
+locales/de.po:17:1: error: the translation is not a valid `Format` string
+locales/de.po:25:1: warning: `msgstr[0]` reads the `Format` arguments none, but the original reads `0:d`
+de: 4 translated, 1 fuzzy, 1 untranslated, 1 obsolete
+locales/fr.po:1:1: warning: no `Plural-Forms` header; using `nplurals=2; plural=(n != 1);`
+fr: 1 translated, 0 fuzzy, 4 untranslated, 0 obsolete
+locales/ja.po:12:1: warning: `msgstr[0]` reads the `Format` arguments none, but the original reads `0:d`
+ja: 3 translated, 0 fuzzy, 2 untranslated, 0 obsolete
+locales/pl.po:3:1: error: invalid PO entry
+pl: 0 translated, 0 fuzzy, 0 untranslated, 0 obsolete
+checked 4 translations: 4 errors, 12 warnings

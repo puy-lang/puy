@@ -1,0 +1,19 @@
+B is abc: TRUE
+A is abx: TRUE
+C is abc: TRUE
+D is ab: TRUE
+default E is ab: TRUE
+default F is abc: TRUE
+element 0 is abc: TRUE
+element 1 is ab: TRUE
+field is abx: TRUE
+copy in the routine: TRUE
+G is ab: TRUE
+MD5 copy: TRUE TRUE
+SHA-1 copy: TRUE TRUE
+twice: TRUE
+EHashException: the hash was finished: call Reset before Update
+after Reset: TRUE
+nothing hashed: d41d8cd98f00b204e9800998ecf8427e
+EArgumentOutOfRangeException: length 4 is out of range 0..3
+K is ab: TRUE

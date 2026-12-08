@@ -38,7 +38,7 @@ pub(super) fn open_writer(
     let writer = reactor
         .register(Sender::from(fd), Interest::WRITABLE)
         .map_err(|err| HostError::from_io(&err))?;
-    Ok(Some(Box::new(PipeWriter(Endpoint::new(writer)))))
+    Ok(Some(Box::new(PipeWriter(Endpoint::new(writer), None))))
 }
 
 pub(super) fn open_reader(reactor: &Rc<Reactor>, path: &str) -> HostFuture<Box<dyn ByteStream>> {
@@ -66,7 +66,7 @@ pub(super) fn open_reader(reactor: &Rc<Reactor>, path: &str) -> HostFuture<Box<d
         written.await?;
         // From now on the end of the stream comes once the writers have closed.
         drop(holder);
-        Ok(Box::new(PipeReader(endpoint)) as Box<dyn ByteStream>)
+        Ok(Box::new(PipeReader(endpoint, None)) as Box<dyn ByteStream>)
     })
 }
 

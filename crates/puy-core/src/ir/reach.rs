@@ -108,6 +108,9 @@ fn renumber_rtti(rtti: &mut [super::RttiType], func: &impl Fn(u32) -> u32) {
         }
     };
     for t in rtti {
+        if let Some(f) = &mut t.default_func {
+            *f = func(*f);
+        }
         attrs(&mut t.attrs);
         for f in &mut t.fields {
             attrs(&mut f.attrs);
@@ -254,15 +257,27 @@ fn reachable(m: &Module, p: &crate::sema::hir::Program) -> (Vec<bool>, Vec<super
                 }
             }
         } else if let Some(c) = walk.class_work.pop() {
+            // The analysis reached every class of the type section and analyzed its tables'
+            // bodies (`sema/deferred.rs`; `docs/spec/units.md` 6.1)
+            let table_func = |r: crate::sema::hir::RoutineId| {
+                let f = m.func_index[r.0 as usize];
+                assert_ne!(
+                    f,
+                    DROPPED,
+                    "a method in the tables of `{}`, in the type section, has a function",
+                    m.types.full_name(Ty::Class(c))
+                );
+                f
+            };
             for e in m.types.class_vmt(c) {
                 if let VmtEntry::Func(r) = e {
-                    walk.func(m.func_index[r.0 as usize]);
+                    walk.func(table_func(*r));
                 }
             }
             for i in m.types.class_intfs(c) {
                 for e in &i.entries {
                     if let IntfEntry::Func(r) = e {
-                        walk.func(m.func_index[r.0 as usize]);
+                        walk.func(table_func(*r));
                     }
                 }
             }

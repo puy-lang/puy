@@ -1,0 +1,41 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+# Checked by the shop team.
+#: main.pas:1
+msgctxt "Shop.SWelcome"
+msgid "Welcome!"
+msgstr "ようこそ！"
+
+#: main.pas:2
+msgctxt "Shop.SCart"
+msgid "The cart is empty."
+msgstr "カートは空です。"
+
+msgctxt "Shop.SCheckout"
+msgid "Check out"
+msgstr "購入手続き"
+
+msgctxt "Shop.SRemoved"
+msgid "Removed"
+msgstr "削除しました"
+
+msgctxt "Shop.SUnused"
+msgid "Never translated"
+msgstr ""
+
+#, object-pascal-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] "%d 個の商品"
+
+# Kept from an earlier version.
+#~ msgctxt "Shop.SRestored"
+#~ msgid "Restored"
+#~ msgstr "元に戻しました"
+
+#~ msgid "Gone long ago"
+#~ msgstr "昔の訳"

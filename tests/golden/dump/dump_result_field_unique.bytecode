@@ -1,0 +1,238 @@
+; puyc format 0
+.const
+  0: str "m"
+  1: str " "
+  2: str "\n"
+  3: float 2
+  4: float 1.5
+.type
+  64: record DumpResultFieldUnique.TRec slots=4 refs=0
+.global
+  0: ref Saved
+  1: ref R
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpResultFieldUnique file="dump_result_field_unique.pas" init=- fini=- entry=0
+.func 0 DumpResultFieldUnique.<main> params=0 regs=33
+  .line 72
+  0000  LoadConst    r1, k0
+  0001  Move         r26, r1
+  0002  LoadInt      r27, 4
+  0003  Call         r26, f3
+  0004  MoveRef      r0, r26
+  0005  StoreGlobalRef r0, g1
+  0006  Release      r0
+  .line 73
+  0007  LoadGlobal   r26, g1
+  0008  FieldGetRef  r2, r26, 0
+  0009  LoadConst    r3, k1
+  000a  ConcatStr    r2, r2, r3
+  000b  LoadGlobal   r27, g1
+  000c  FieldGet     r26, r27, 1
+  000d  IntToStr     r4, r26
+  000e  ConcatStr    r2, r2, r4
+  000f  LoadConst    r5, k1
+  0010  ConcatStr    r2, r2, r5
+  0011  LoadGlobal   r28, g1
+  0012  FieldGet     r27, r28, 2
+  0013  IntToStr     r6, r27
+  0014  ConcatStr    r2, r2, r6
+  0015  LoadConst    r7, k1
+  0016  ConcatStr    r2, r2, r7
+  0017  LoadGlobal   r29, g1
+  0018  FieldGet     r28, r29, 3
+  0019  LoadInt      r29, 1
+  001a  Move         r30, r28
+  001b  Move         r31, r29
+  001c  F64ToFixed   r8, r30
+  001d  LoadZero     r32
+  001e  StrPadLeft   r8, r8, r32
+  001f  ConcatStr    r2, r2, r8
+  0020  LoadConst    r9, k2
+  0021  ConcatStr    r2, r2, r9
+  0022  CallHost     r2, h0
+  0023  Release      r2
+  .line 74
+  0024  LoadInt      r26, 7
+  0025  Call         r26, f4
+  0026  MoveRef      r10, r26
+  0027  StoreGlobalRef r10, g1
+  0028  Release      r10
+  .line 75
+  0029  LoadGlobal   r27, g1
+  002a  FieldGet     r26, r27, 1
+  002b  IntToStr     r11, r26
+  002c  LoadConst    r12, k1
+  002d  ConcatStr    r11, r11, r12
+  002e  LoadGlobal   r28, g1
+  002f  FieldGet     r27, r28, 2
+  0030  IntToStr     r13, r27
+  0031  ConcatStr    r11, r11, r13
+  0032  LoadConst    r14, k1
+  0033  ConcatStr    r11, r11, r14
+  0034  LoadGlobal   r29, g1
+  0035  FieldGet     r28, r29, 3
+  0036  LoadInt      r29, 1
+  0037  Move         r30, r28
+  0038  Move         r31, r29
+  0039  F64ToFixed   r15, r30
+  003a  LoadZero     r32
+  003b  StrPadLeft   r15, r15, r32
+  003c  ConcatStr    r11, r11, r15
+  003d  LoadConst    r16, k2
+  003e  ConcatStr    r11, r11, r16
+  003f  CallHost     r11, h0
+  .line 76
+  0040  LoadInt      r26, 1
+  0041  Call         r26, f5
+  0042  MoveRef      r17, r26
+  0043  StoreGlobalRef r17, g1
+  0044  Release      r17
+  .line 77
+  0045  LoadGlobal   r27, g0
+  0046  FieldGet     r26, r27, 1
+  0047  IntToStr     r18, r26
+  0048  LoadConst    r19, k1
+  0049  ConcatStr    r18, r18, r19
+  004a  LoadGlobal   r28, g0
+  004b  FieldGet     r27, r28, 2
+  004c  IntToStr     r20, r27
+  004d  ConcatStr    r18, r18, r20
+  004e  LoadConst    r21, k1
+  004f  ConcatStr    r18, r18, r21
+  0050  LoadGlobal   r29, g1
+  0051  FieldGet     r28, r29, 1
+  0052  IntToStr     r22, r28
+  0053  ConcatStr    r18, r18, r22
+  0054  LoadConst    r23, k1
+  0055  ConcatStr    r18, r18, r23
+  0056  LoadGlobal   r30, g1
+  0057  FieldGet     r29, r30, 2
+  0058  IntToStr     r24, r29
+  0059  ConcatStr    r18, r18, r24
+  005a  LoadConst    r25, k2
+  005b  ConcatStr    r18, r18, r25
+  005c  CallHost     r18, h0
+  .line 78
+  005d  Call         r26, f6
+  .line 79
+  005e  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25
+.func 1 DumpResultFieldUnique.Touch params=1 regs=2
+  .local r0 R
+  .local r1 Result
+  .line 20
+  0000  FieldGet     r1, r0, 1
+  .line 21
+  0001  Ret          r1
+.func 2 DumpResultFieldUnique.Bump params=1 regs=3
+  .local r0 R
+  .line 25
+  0000  RefFieldGet  r1, r0, 1
+  0001  AddIntI      r1, r1, 100
+  0002  NarrowOvf    r1, r1, 4
+  0003  RefFieldSet  r0, 1, r1, ty64
+  .line 26
+  0005  RetVoid
+.func 3 DumpResultFieldUnique.Make params=2 regs=5
+  .local r0 S
+  .local r1 N
+  .local r2 Result
+  .line 31
+  0000  Release      r2
+  .line 32
+  0001  Unique       r2, ty64
+  0002  FieldSetRef  r2, 0, r0
+  .line 33
+  0003  FieldSet     r2, 1, r1
+  .line 34
+  0004  FieldGet     r3, r2, 1
+  0005  AddIntI      r3, r3, 1
+  0006  NarrowOvf    r3, r3, 4
+  0007  FieldSet     r2, 2, r3
+  .line 35
+  0008  IntToF64     r3, r1
+  0009  LoadConst    r4, k3
+  000a  DivF64       r3, r3, r4
+  000b  FieldSet     r2, 3, r3
+  .line 36
+  000c  Ret          r2
+.finally r2
+.func 4 DumpResultFieldUnique.AfterCall params=1 regs=5
+  .local r0 N
+  .local r1 Result
+  .line 41
+  0000  Release      r1
+  .line 42
+  0001  Unique       r1, ty64
+  0002  FieldSet     r1, 1, r0
+  .inline f1 DumpResultFieldUnique.Touch line=43
+  .line 20
+  0003  FieldGet     r4, r1, 1
+  .endinline
+  .line 43
+  0004  Unique       r1, ty64
+  0005  FieldSet     r1, 2, r4
+  .line 44
+  0006  LoadConst    r2, k4
+  0007  FieldSet     r1, 3, r2
+  .line 45
+  0008  Ret          r1
+.finally r1
+.func 5 DumpResultFieldUnique.AfterCopy params=1 regs=4
+  .local r0 N
+  .local r1 Result
+  .line 50
+  0000  Release      r1
+  .line 51
+  0001  Unique       r1, ty64
+  0002  FieldSet     r1, 1, r0
+  .line 52
+  0003  StoreGlobalRef r1, g0
+  .line 53
+  0004  AddIntI      r2, r0, 1
+  0005  NarrowOvf    r2, r2, 4
+  0006  Unique       r1, ty64
+  0007  FieldSet     r1, 1, r2
+  .line 54
+  0008  AddIntI      r2, r0, 2
+  0009  NarrowOvf    r2, r2, 4
+  000a  FieldSet     r1, 2, r2
+  .line 55
+  000b  Ret          r1
+.finally r1
+.func 6 DumpResultFieldUnique.ByVar params=0 regs=8
+  .local r0 R
+  .line 62
+  0000  Release      r0
+  .line 63
+  0001  LoadInt      r5, 1
+  0002  Unique       r0, ty64
+  0003  FieldSet     r0, 1, r5
+  .line 64
+  0004  MakeRef      r5, r0
+  .inline f2 DumpResultFieldUnique.Bump line=64
+  .line 25
+  0005  RefFieldGet  r6, r5, 1
+  0006  AddIntI      r6, r6, 100
+  0007  NarrowOvf    r6, r6, 4
+  0008  RefFieldSet  r5, 1, r6, ty64
+  .endinline
+  .line 65
+  000a  LoadInt      r5, 2
+  000b  Unique       r0, ty64
+  000c  FieldSet     r0, 2, r5
+  .line 66
+  000d  FieldGet     r5, r0, 1
+  000e  IntToStr     r1, r5
+  000f  LoadConst    r2, k1
+  0010  ConcatStr    r1, r1, r2
+  0011  FieldGet     r6, r0, 2
+  0012  IntToStr     r3, r6
+  0013  ConcatStr    r1, r1, r3
+  0014  LoadConst    r4, k2
+  0015  ConcatStr    r1, r1, r4
+  0016  CallHost     r1, h0
+  .line 67
+  0017  RetVoid
+.finally r0, r1, r2, r3, r4

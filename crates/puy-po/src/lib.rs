@@ -44,28 +44,40 @@ pub enum PoErrorKind {
     InvalidPluralExpression,
 }
 
+impl PoErrorKind {
+    /// The text of the error, without its position.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::InputTooLarge => "PO input exceeds 16 MiB",
+            Self::TooManyEntries => "PO catalog exceeds 1,000,000 entries",
+            Self::StringTooLong => "PO string exceeds 1 MiB",
+            Self::InvalidEntry => "invalid PO entry",
+            Self::ExpectedString => "expected a quoted PO string",
+            Self::UnterminatedString => "unterminated PO string",
+            Self::InvalidEscape => "invalid PO string escape",
+            Self::DuplicateKey => "duplicate PO message key",
+            Self::UnsupportedCharset => "only UTF-8 PO catalogs are supported",
+            Self::InvalidPluralForms => "invalid Plural-Forms header",
+            Self::PluralExpressionTooLong => "plural expression exceeds 256 characters",
+            Self::PluralExpressionTooDeep => "plural expression nesting exceeds 32",
+            Self::InvalidPluralExpression => "invalid plural expression",
+        }
+    }
+}
+
 impl fmt::Display for PoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self.kind {
-            PoErrorKind::InputTooLarge => "PO input exceeds 16 MiB",
-            PoErrorKind::TooManyEntries => "PO catalog exceeds 1,000,000 entries",
-            PoErrorKind::StringTooLong => "PO string exceeds 1 MiB",
-            PoErrorKind::InvalidEntry => "invalid PO entry",
-            PoErrorKind::ExpectedString => "expected a quoted PO string",
-            PoErrorKind::UnterminatedString => "unterminated PO string",
-            PoErrorKind::InvalidEscape => "invalid PO string escape",
-            PoErrorKind::DuplicateKey => "duplicate PO message key",
-            PoErrorKind::UnsupportedCharset => "only UTF-8 PO catalogs are supported",
-            PoErrorKind::InvalidPluralForms => "invalid Plural-Forms header",
-            PoErrorKind::PluralExpressionTooLong => "plural expression exceeds 256 characters",
-            PoErrorKind::PluralExpressionTooDeep => "plural expression nesting exceeds 32",
-            PoErrorKind::InvalidPluralExpression => "invalid plural expression",
-        };
-        write!(f, "{}:{}: {message}", self.line, self.column)
+        write!(f, "{}:{}: {}", self.line, self.column, self.kind.message())
     }
 }
 
 impl std::error::Error for PoError {}
+
+/// A PO string literal for `text` (`"…"` with `\n`, `\t`, `\r`, `\"` and `\\` escaped), as
+/// written in a previous message comment (`#| msgid "…"`).
+pub fn quote(text: &str) -> String {
+    write::quote(text)
+}
 
 /// Comments attached to an entry, in source order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +104,26 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// An entry written by a tool (line 0). It is fuzzy when its flags include `fuzzy`.
+    pub fn new(
+        context: Option<String>,
+        msgid: String,
+        msgid_plural: Option<String>,
+        translations: Vec<Option<String>>,
+        comments: Vec<Comment>,
+    ) -> Self {
+        let fuzzy = has_fuzzy_flag(&comments);
+        Self {
+            context,
+            msgid,
+            msgid_plural,
+            translations,
+            comments,
+            line: 0,
+            fuzzy,
+        }
+    }
+
     pub fn is_fuzzy(&self) -> bool {
         self.fuzzy
     }
@@ -105,6 +137,12 @@ impl Entry {
             .as_deref()
             .filter(|text| !text.is_empty())
     }
+}
+
+fn has_fuzzy_flag(comments: &[Comment]) -> bool {
+    comments.iter().any(
+        |comment| matches!(comment, Comment::Flags(flags) if flags.iter().any(|flag| flag == "fuzzy")),
+    )
 }
 
 /// Metadata used by callers to select a language and a plural form.
@@ -146,6 +184,7 @@ impl Header {
 pub struct Catalog {
     header: Header,
     entries: Vec<Entry>,
+    obsolete: Vec<Entry>,
     trailing_comments: Vec<Comment>,
     messages: HashMap<String, usize>,
     contextual_messages: HashMap<String, HashMap<String, usize>>,
@@ -165,8 +204,26 @@ impl Catalog {
         &self.entries
     }
 
+    /// The obsolete entries (`#~`), in input order. Lookups never use them. An obsolete block
+    /// that cannot be read is left out, as the runtime skips obsolete entries.
+    pub fn obsolete(&self) -> &[Entry] {
+        &self.obsolete
+    }
+
     pub fn trailing_comments(&self) -> &[Comment] {
         &self.trailing_comments
+    }
+
+    /// Build a catalog from entries (the header is the entry with an empty ID and no context)
+    /// and obsolete entries, checked as if parsed from [`Catalog::to_po`] of them: the error
+    /// positions refer to that text.
+    pub fn from_entries(entries: Vec<Entry>, obsolete: Vec<Entry>) -> Result<Self, PoError> {
+        let draft = Self {
+            entries,
+            obsolete,
+            ..Self::default()
+        };
+        Self::parse(&draft.to_po())
     }
 
     /// Look up a singular translation with the given context and original message.
@@ -223,16 +280,20 @@ impl Catalog {
 
 impl PartialEq for Catalog {
     fn eq(&self, other: &Self) -> bool {
+        let same = |a: &[Entry], b: &[Entry]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| {
+                    a.context == b.context
+                        && a.msgid == b.msgid
+                        && a.msgid_plural == b.msgid_plural
+                        && a.translations == b.translations
+                        && a.comments == b.comments
+                })
+        };
         self.header == other.header
             && self.trailing_comments == other.trailing_comments
-            && self.entries.len() == other.entries.len()
-            && self.entries.iter().zip(&other.entries).all(|(a, b)| {
-                a.context == b.context
-                    && a.msgid == b.msgid
-                    && a.msgid_plural == b.msgid_plural
-                    && a.translations == b.translations
-                    && a.comments == b.comments
-            })
+            && same(&self.entries, &other.entries)
+            && same(&self.obsolete, &other.obsolete)
     }
 }
 

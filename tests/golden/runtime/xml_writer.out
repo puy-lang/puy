@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<?go now?>
+<root a="&quot;&amp;&lt;&#x9;&#xA;&#xD;">
+  <!--kept-->
+  <p:pretty xmlns:p="urn:p">
+    <leaf/>
+  </p:pretty>
+  <mixed><before/>hé🙂 &amp; &lt;&gt; &#xD;<![CDATA[a]]]]><![CDATA[>b]]></mixed>
+  <paired></paired>
+</root>
+lead byte: 60
+UTF-8: TRUE
+"--" is forbidden in XML comments

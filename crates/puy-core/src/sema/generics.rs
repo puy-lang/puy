@@ -103,6 +103,20 @@ pub(super) enum ParamOp<'n> {
     ClassMember(&'n str),
 }
 
+/// The number of type parameters written after the last name of a heading's name (`F<T>`,
+/// `TFoo.Bar<T, U>`; 0 for `TFoo<T>.Bar`).
+pub(super) fn own_type_param_count(qname: &ast::QualifiedName) -> usize {
+    let mut last = None;
+    for e in qname.syntax().children_with_tokens() {
+        if e.as_token().is_some_and(|t| t.kind() == SyntaxKind::IDENT) {
+            last = None;
+        } else if let Some(tp) = e.into_node().and_then(ast::TypeParams::cast) {
+            last = Some(param_names(&tp).len());
+        }
+    }
+    last.unwrap_or(0)
+}
+
 /// The names of the type parameters of a `TYPE_PARAMS` node, in order.
 fn param_names(tp: &ast::TypeParams) -> Vec<(String, TextRange)> {
     tp.groups()
@@ -1211,10 +1225,33 @@ impl<'a, 's> Sema<'a, 's> {
         r: super::RoutineId,
         class: Option<TypeId>,
     ) -> bool {
+        let Some((params, ret)) = self.heading_signature_as(header, tp, r, class) else {
+            return false;
+        };
+        let info = &self.routines[r.0 as usize];
+        info.ret == ret
+            && info.params.len() == params.len()
+            && info
+                .params
+                .iter()
+                .zip(&params)
+                .all(|(a, b)| a.ty == b.ty && a.mode == b.mode)
+    }
+
+    /// The parameters and result of a heading with the type parameters written in `tp` read as
+    /// the routine `r`'s by their positions; `None` when the numbers differ. `class`: the class
+    /// whose scope the heading of a method's body sees.
+    pub(super) fn heading_signature_as(
+        &mut self,
+        header: &ast::RoutineHeader,
+        tp: &ast::TypeParams,
+        r: super::RoutineId,
+        class: Option<TypeId>,
+    ) -> Option<(Vec<super::ParamInfo>, Option<Ty>)> {
         let written = param_names(tp);
         let declared = self.routines[r.0 as usize].type_params.clone();
         if written.len() != declared.len() {
-            return false;
+            return None;
         }
         let mark = self.routine_type_params.len();
         for ((n, _), p) in written.iter().zip(&declared) {
@@ -1227,19 +1264,12 @@ impl<'a, 's> Sema<'a, 's> {
                 names: Vec::new(),
             });
         }
-        let (params, ret) = self.dry_run(|s| s.heading_signature(header));
+        let sig = self.dry_run(|s| s.heading_signature(header));
         if class.is_some() {
             self.class_scopes.pop();
         }
         self.pop_routine_type_params(mark);
-        let info = &self.routines[r.0 as usize];
-        info.ret == ret
-            && info.params.len() == params.len()
-            && info
-                .params
-                .iter()
-                .zip(&params)
-                .all(|(a, b)| a.ty == b.ty && a.mode == b.mode)
+        Some(sig)
     }
 
     /// The generic type of a method's body (`procedure TStack<T>.Push`;
@@ -1970,7 +2000,7 @@ impl<'a, 's> Sema<'a, 's> {
                     .collect();
                 // The generic types of the part of `System` written in Pascal (`Nullable<T>`;
                 // `docs/spec/stdlib/System/README.md` 1), read when first named
-                if let Some(i) = self.system_pas_unit(lower) {
+                if let Some(i) = self.system_pas_unit(lower, None) {
                     found.extend(
                         self.units[i]
                             .generics

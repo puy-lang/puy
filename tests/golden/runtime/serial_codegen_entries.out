@@ -1,0 +1,21 @@
+{"userName":"a","id":1}
+/userName: expected a string but found a number (and 1 more error)
+23
+a 1
+(root): input exceeds the maximum of 10 bytes at line 1, column 11
+BeginObject TPerson
+WriteName Id
+WriteInt64 1
+WriteName Name
+WriteString a
+WriteName Address
+BeginObject TAddress
+WriteName Zip
+WriteString
+EndObject
+WriteName Tags
+BeginArray 1
+WriteString x
+EndArray
+EndObject
+{"Id":1,"Name":"a","Address":{"Zip":""},"Tags":["x"]}

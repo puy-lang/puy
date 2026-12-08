@@ -1,0 +1,13 @@
+{"Options":{"Level":1,"Tag":"default"},"Shapes":[{"kind":"circle","Name":"c","Radius":2},{"kind":"TSquare","Name":"","Side":4},null]}
+TSquare TCircle {"Options":{"Level":1,"Tag":"default"},"Shapes":[{"kind":"TSquare","Name":"","Side":5},{"kind":"circle","Name":"","Radius":1}]}
+1 default
+3 default
+TRUE
+(root): the actual class `TTriangle` is not listed in [SerialSubtypes] of `TShape`
+  (root): the actual class `TTriangle` is not listed in [SerialSubtypes] of `TShape`
+(root): unknown type name "hexagon" for `TShape`
+  (root): unknown type name "hexagon" for `TShape`
+(root): missing type key "kind" for abstract class `TShape`
+  (root): missing type key "kind" for abstract class `TShape`
+/Options/Level: expected an integer but found a string
+  /Options/Level: expected an integer but found a string

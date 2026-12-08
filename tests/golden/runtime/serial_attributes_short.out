@@ -1,0 +1,5 @@
+TUser: DenyUnknownKeysAttribute
+Name: SerialNameAttribute
+Id: RequiredAttribute
+Cache: SerialIgnoreAttribute
+Level: SerialAsOrdinalAttribute

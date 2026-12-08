@@ -55,6 +55,7 @@ bb0:
   CallExt      t1, x1(t1)
   MoveRef      t0, t1
   StoreGlobalRef t0, g0
+  Release      t0
   .line 14
   LoadGlobalRef t5, g0
   Move         t4, t5
@@ -99,6 +100,7 @@ bb0:
   CallExt      t28, x7(t28, t29)
   MoveRef      t27, t28
   StoreGlobalRef t27, g1
+  Release      t27
   Release      t30
   .line 21
   LoadGlobal   t33, g1

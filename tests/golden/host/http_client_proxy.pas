@@ -1,4 +1,4 @@
-// puy-test: test-net, clock=1795178096000000000
+// puy-test: test-net, clock=1795178096000000000, random=12345
 program HttpClientProxy;
 
 // THTTPClient through an http:// proxy (a THttpServer standing in for one): the proxy URLs it

@@ -17,6 +17,10 @@ Commands:
   fix <file>               Apply safe fixes to the file
   test [paths...]          Run the tests of the package (or the test files given)
   serve [directory]        Serve a directory over HTTP or HTTPS (default: the current directory)
+  i18n extract <files...>  Write the texts to translate to a template (`locales/messages.pot`)
+  i18n update <files...>   Extract and merge the template into each translation (`locales/*.po`)
+  i18n init <language>     Make a translation (`locales/<language>.po`) from the template
+  i18n check [files...]    Check the translations against the template
   explain <code>           Explain an error code
 
 Options:
@@ -24,6 +28,10 @@ Options:
   --color auto|always|never
   --define NAME            Define a conditional symbol (repeatable)
   --stdout-buffering auto|line|full|none
+  --log-level LEVELS       Lowest level of the log (`info`, or `warn,server=debug`)
+  --log-format text|json   Form of the records of the log (default: text, json with --format json)
+  --log-output OUTPUT      Where the log goes: stderr (default), stdout or a file to append to
+  --runtime-info=WHEN      `run`: write the runtime information at startup, exit or both
   --keep-line-endings      `fix`: keep the file's line endings
   --filter TEXT            `test`: run the tests whose names contain TEXT (repeatable)
   --exact                  `test`: `--filter` matches whole names
@@ -39,6 +47,8 @@ Options:
   --no-listing             `serve`: answer 404 for a directory without index.html
   --tls-cert FILE          `serve`: serve HTTPS with the certificate chain in FILE (PEM)
   --tls-key FILE           `serve`: the private key of `--tls-cert` (PEM)
+  -o, --output FILE        `i18n extract`: the template to write (default locales/messages.pot)
+  --dir DIRECTORY          `i18n update|init|check`: the translations (default locales)
   -V, --version            Print the version
   -h, --help               Print this help
 ";
@@ -56,27 +66,8 @@ pub enum Color {
     Never,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Buffering {
-    Auto,
-    Line,
-    Full,
-    None,
-}
-
-impl Buffering {
-    /// `auto` / `line` / `full` / `none` (same for `--stdout-buffering` and
-    /// `PUY_STDOUT_BUFFERING`).
-    pub fn parse(v: &str) -> Option<Buffering> {
-        Some(match v {
-            "auto" => Buffering::Auto,
-            "line" => Buffering::Line,
-            "full" => Buffering::Full,
-            "none" => Buffering::None,
-            _ => return None,
-        })
-    }
-}
+/// The value of `--stdout-buffering` (the same as `PUY_STDOUT_BUFFERING`).
+pub use crate::runtime::BufferingSetting as Buffering;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dump {
@@ -95,6 +86,12 @@ pub struct Options {
     /// `--stdout-buffering`. `None` means unspecified (env var `PUY_STDOUT_BUFFERING`, else
     /// `auto`).
     pub stdout_buffering: Option<Buffering>,
+    /// `--log-level`, `--log-format`, `--log-output` (over `PUY_LOG_LEVEL`, …).
+    pub log_level: Option<puy_core::log::LogLevels>,
+    pub log_format: Option<puy_core::log::LogFormat>,
+    pub log_output: Option<String>,
+    /// `--runtime-info` of `run` (over `PUY_RUNTIME_INFO`).
+    pub runtime_info: Option<crate::runtime::RuntimeInfoWhen>,
     pub keep_line_endings: bool,
 }
 
@@ -105,6 +102,10 @@ impl Default for Options {
             color: Color::Auto,
             defines: Vec::new(),
             stdout_buffering: None,
+            log_level: None,
+            log_format: None,
+            log_output: None,
+            runtime_info: None,
             keep_line_endings: false,
         }
     }
@@ -129,6 +130,7 @@ pub enum Command {
     },
     Test(TestArgs),
     Serve(ServeArgs),
+    I18n(I18nArgs),
     /// Subcommands for M5 and later.
     Unavailable(String),
 }
@@ -161,9 +163,39 @@ pub struct ServeArgs {
     pub tls: Option<(String, String)>,
 }
 
+/// A subcommand of `puy i18n` (`docs/spec/i18n.md` 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum I18nCommand {
+    Extract,
+    Update,
+    Init,
+    Check,
+}
+
+/// The arguments of `puy i18n` (`docs/spec/i18n.md` 1).
+#[derive(Debug, Clone)]
+pub struct I18nArgs {
+    pub command: I18nCommand,
+    /// The programs (or units) to extract from; the language tag of `init`.
+    pub operands: Vec<String>,
+    /// `-o` of `extract`.
+    pub output: String,
+    /// `--dir` of `update`, `init` and `check`.
+    pub dir: String,
+}
+
 pub struct Parsed {
     pub command: Command,
     pub options: Options,
+}
+
+/// The value of `--runtime-info` (the same as `PUY_RUNTIME_INFO`).
+fn runtime_info_when(v: &str) -> Result<crate::runtime::RuntimeInfoWhen, String> {
+    crate::runtime::RuntimeInfoWhen::parse(v).ok_or_else(|| {
+        usage_error(&format!(
+            "invalid value `{v}` for `--runtime-info`: expected `startup`, `exit` or `both`"
+        ))
+    })
 }
 
 fn usage_error(msg: &str) -> String {
@@ -207,6 +239,9 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
     let mut serve_option: Option<&'static str> = None;
     let mut tls_cert: Option<String> = None;
     let mut tls_key: Option<String> = None;
+    // `-o` and `--dir` of `i18n`
+    let mut i18n_output: Option<String> = None;
+    let mut i18n_dir: Option<String> = None;
     while i < argv.len() {
         let a = to_str(&argv[i])?;
         i += 1;
@@ -267,6 +302,45 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                         )));
                     }
                 };
+            }
+            "--log-level" => {
+                let v = next_value(argv, &mut i, "--log-level")?;
+                opts.log_level = match puy_core::log::LogLevels::parse(&v) {
+                    Some(l) => Some(l),
+                    None => {
+                        return Err(usage_error(&format!(
+                            "invalid value `{v}` for `--log-level`: {}",
+                            puy_core::log::LOG_LEVELS_EXPECTED
+                        )));
+                    }
+                };
+            }
+            "--log-format" => {
+                let v = next_value(argv, &mut i, "--log-format")?;
+                opts.log_format = match puy_core::log::LogFormat::parse(&v) {
+                    Some(f) => Some(f),
+                    None => {
+                        return Err(usage_error(&format!(
+                            "invalid value `{v}` for `--log-format`: expected `text` or `json`"
+                        )));
+                    }
+                };
+            }
+            "--log-output" => {
+                let v = next_value(argv, &mut i, "--log-output")?;
+                if v.is_empty() {
+                    return Err(usage_error(
+                        "invalid value `` for `--log-output`: expected `stderr`, `stdout` or a file",
+                    ));
+                }
+                opts.log_output = Some(v);
+            }
+            "--runtime-info" => {
+                let v = next_value(argv, &mut i, "--runtime-info")?;
+                opts.runtime_info = Some(runtime_info_when(&v)?);
+            }
+            s if s.starts_with("--runtime-info=") => {
+                opts.runtime_info = Some(runtime_info_when(&s["--runtime-info=".len()..])?);
             }
             "--keep-line-endings" => opts.keep_line_endings = true,
             "--filter" => {
@@ -354,6 +428,12 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 tls_key = Some(next_value(argv, &mut i, "--tls-key")?);
                 serve_option.get_or_insert("--tls-key");
             }
+            "-o" | "--output" => {
+                i18n_output = Some(next_value(argv, &mut i, "--output")?);
+            }
+            "--dir" => {
+                i18n_dir = Some(next_value(argv, &mut i, "--dir")?);
+            }
             "--dump" => {
                 let v = next_value(argv, &mut i, "--dump")?;
                 dump = Some(match v.as_str() {
@@ -407,6 +487,7 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                             | "toolchain"
                             | "bench"
                             | "serve"
+                            | "i18n"
                     )
                 {
                     command = Some(s.to_string());
@@ -436,6 +517,25 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
         return Err(usage_error(&format!(
             "`{o}` is only available with `serve`"
         )));
+    }
+    if cmd != "run" && opts.runtime_info.is_some() {
+        return Err(usage_error("`--runtime-info` is only available with `run`"));
+    }
+    // The WASI runtime does not write the runtime information
+    if cfg!(target_os = "wasi") && opts.runtime_info.is_some() {
+        return Err(usage_error(
+            "`--runtime-info` is not available on this target",
+        ));
+    }
+    if cmd != "i18n" {
+        if i18n_output.is_some() {
+            return Err(usage_error(
+                "`--output` is only available with `i18n extract`",
+            ));
+        }
+        if i18n_dir.is_some() {
+            return Err(usage_error("`--dir` is only available with `i18n`"));
+        }
     }
     if let Some(stmts) = eval {
         if command.is_some() || !positional.is_empty() {
@@ -565,11 +665,89 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 options: opts,
             })
         }
+        "i18n" => {
+            if dump.is_some() {
+                return Err(usage_error("`--dump` cannot be used with `i18n`"));
+            }
+            let mut operands = positional.into_iter().chain(rest);
+            let command = match operands.next().as_deref() {
+                Some("extract") => I18nCommand::Extract,
+                Some("update") => I18nCommand::Update,
+                Some("init") => I18nCommand::Init,
+                Some("check") => I18nCommand::Check,
+                Some(other) => {
+                    return Err(usage_error(&format!(
+                        "unknown `i18n` command `{other}`: expected `extract`, `update`, `init` or `check`"
+                    )));
+                }
+                None => {
+                    return Err(usage_error(
+                        "`i18n` needs a command: `extract`, `update`, `init` or `check`",
+                    ));
+                }
+            };
+            let operands: Vec<String> = operands.collect();
+            let name = match command {
+                I18nCommand::Extract => "extract",
+                I18nCommand::Update => "update",
+                I18nCommand::Init => "init",
+                I18nCommand::Check => "check",
+            };
+            if command != I18nCommand::Extract && i18n_output.is_some() {
+                return Err(usage_error(
+                    "`--output` is only available with `i18n extract`",
+                ));
+            }
+            if command == I18nCommand::Extract && i18n_dir.is_some() {
+                return Err(usage_error(
+                    "`--dir` is not available with `i18n extract`; use `--output`",
+                ));
+            }
+            if operands.iter().any(|o| o == "-") {
+                return Err(usage_error("`i18n` cannot read from stdin"));
+            }
+            match command {
+                I18nCommand::Extract | I18nCommand::Update if operands.is_empty() => {
+                    return Err(usage_error(&format!(
+                        "`i18n {name}` needs at least one program file"
+                    )));
+                }
+                I18nCommand::Init => {
+                    let [tag] = operands.as_slice() else {
+                        return Err(usage_error("`i18n init` takes exactly one language tag"));
+                    };
+                    if !is_language_tag(tag) {
+                        return Err(usage_error(&format!(
+                            "invalid language tag `{tag}`: expected letters, digits, `-` and `_`"
+                        )));
+                    }
+                }
+                _ => {}
+            }
+            Ok(Parsed {
+                command: Command::I18n(I18nArgs {
+                    command,
+                    operands,
+                    output: i18n_output.unwrap_or_else(|| "locales/messages.pot".to_string()),
+                    dir: i18n_dir.unwrap_or_else(|| "locales".to_string()),
+                }),
+                options: opts,
+            })
+        }
         other => Ok(Parsed {
             command: Command::Unavailable(other.to_string()),
             options: opts,
         }),
     }
+}
+
+/// A language tag of `puy i18n init`: ASCII letters, digits, `-` and `_`, starting with a letter
+/// (the name of the `.po` file; `docs/spec/i18n.md` 4).
+fn is_language_tag(tag: &str) -> bool {
+    tag.starts_with(|c: char| c.is_ascii_alphabetic())
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// A port: decimal digits only, 0 to 65535, no leading zero (the rule of `TIPEndPoint.Parse`;

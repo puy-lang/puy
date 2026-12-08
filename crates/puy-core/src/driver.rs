@@ -6,7 +6,8 @@
 //! depth-first order and analyzed dependencies first (`docs/spec/units.md`,
 //! `docs/design/compiler-pipeline.md` 3.8).
 
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::diagnostics::{Code, Diagnostic, DiagnosticSink, Fix, Severity, Stage, TextEdit, codes};
 use crate::directives::{self, BuildConfig, DirectiveOutput, WarnState};
@@ -17,6 +18,7 @@ use crate::source::{
     FileId, MAX_SOURCE_SIZE, Piece, SourceFile, SourceMap, SourceProvider, Span, TOO_LARGE_MESSAGE,
     TextRange, TextSize,
 };
+use crate::syntax::ast::{self, AstNode};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
 /// Compilation options.
@@ -79,6 +81,16 @@ pub struct Stages {
     pub ir: Option<crate::ir::Module>,
     pub module: Option<crate::bytecode::Module>,
 }
+
+/// The part of `Puy.Serialization` declaring `SerialRttiUseJson<T>` and the part of `Puy.Json`
+/// declaring `TJsonDom`, as (unit, a name the part declares): when a program reads the first and
+/// has `Puy.Json`, it reads the second, whose `UseInRtti` the body of the routine's instantiation
+/// calls (`sema/serial.rs`). No name written leads there, as `Puy.Serialization` does not use
+/// `Puy.Json` (`docs/spec/collections.md` 1.2).
+const SERIAL_HOOKS_PART: ((&str, &str), (&str, &str)) = (
+    ("Puy.Serialization", "SerialRttiUseJson"),
+    ("Puy.Json", "TJsonDom"),
+);
 
 /// One file after lexing, directives and parsing.
 pub(crate) struct Front {
@@ -695,6 +707,7 @@ impl Units<'_> {
     fn read_parts(
         &mut self,
         roots: &[&SyntaxNode],
+        all: bool,
         sources: &mut SourceMap,
         sink: &mut DiagnosticSink,
     ) {
@@ -726,31 +739,47 @@ impl Units<'_> {
                 add_identifiers(&fr.root, &mut user);
             }
         }
-        let uses = |units: &Self, j: usize, idx: usize| {
-            units.entries[j].front.as_ref().is_some_and(|fr| {
-                units.found.get(&fr.file).is_some_and(|items| {
-                    items
-                        .iter()
-                        .any(|(_, f)| matches!(f, Found::Unit(i) if *i == idx))
-                })
-            })
-        };
         let mut written: Vec<HashSet<String>> = Vec::new();
         for &idx in &lexical {
             let mut set = user.clone();
             for (j, e) in self.entries.iter().enumerate() {
                 if let Some(fr) = &e.front
                     && (e.stdlib.is_some() || e.ext.is_some())
-                    && (j == idx || uses(self, j, idx))
+                    && (j == idx || self.unit_uses(j, idx))
                 {
                     add_identifiers(&fr.root, &mut set);
                 }
             }
             written.push(set);
         }
+        // The part of a unit declaring `name`, as (the index in `lexical`, the part's index)
+        let part_named = |units: &Self, unit: &str, name: &str| {
+            lexical.iter().enumerate().find_map(|(n, &idx)| {
+                let u = units.entries[idx].stdlib?;
+                if !u.name.eq_ignore_ascii_case(unit) {
+                    return None;
+                }
+                // The unit is there but no part declares the name: the standard library changed
+                let k = u
+                    .parts
+                    .iter()
+                    .position(|p| p.names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+                    .unwrap_or_else(|| panic!("a part of {unit} declares {name}"));
+                Some((n, k))
+            })
+        };
+        if all {
+            for &idx in &lexical {
+                self.entries[idx].parts.fill(true);
+            }
+        }
+        let (hooks, dom) = SERIAL_HOOKS_PART;
+        let hooks = part_named(self, hooks.0, hooks.1);
+        let dom = part_named(self, dom.0, dom.1);
         loop {
             let mut changed = false;
             for (n, &idx) in lexical.iter().enumerate() {
+                add_system_refs(&mut written[n]);
                 let unit = self.entries[idx]
                     .stdlib
                     .expect("a unit of the standard library");
@@ -760,15 +789,17 @@ impl Units<'_> {
                     {
                         continue;
                     }
-                    self.entries[idx].parts[k] = true;
+                    self.mark_part(&lexical, &mut written, n, k);
                     changed = true;
-                    // The part writes names of its own unit and of the units it uses
-                    for (m, &other) in lexical.iter().enumerate() {
-                        if other == idx || uses(self, idx, other) {
-                            written[m].extend(part.refs.iter().map(|r| r.to_string()));
-                        }
-                    }
                 }
+            }
+            // The part of the hooks brings that of `TJsonDom` (see `SERIAL_HOOKS_PART`)
+            if let (Some((hn, hk)), Some((dn, dk))) = (hooks, dom)
+                && self.entries[lexical[hn]].parts[hk]
+                && !self.entries[lexical[dn]].parts[dk]
+            {
+                self.mark_part(&lexical, &mut written, dn, dk);
+                changed = true;
             }
             if !changed {
                 break;
@@ -777,6 +808,38 @@ impl Units<'_> {
         for idx in lexical {
             self.read_again(idx, sources, sink);
         }
+    }
+
+    /// Reads the part `k` of the unit `lexical[n]`: the names it writes are written in its own
+    /// unit and in the units it uses (`written` is by unit of `lexical`).
+    fn mark_part(
+        &mut self,
+        lexical: &[usize],
+        written: &mut [HashSet<String>],
+        n: usize,
+        k: usize,
+    ) {
+        let idx = lexical[n];
+        let unit = self.entries[idx]
+            .stdlib
+            .expect("a unit of the standard library");
+        self.entries[idx].parts[k] = true;
+        for (m, &other) in lexical.iter().enumerate() {
+            if other == idx || self.unit_uses(idx, other) {
+                written[m].extend(unit.parts[k].refs.iter().map(|r| r.to_string()));
+            }
+        }
+    }
+
+    /// Whether the unit `j` names the unit `idx` in a `uses` clause.
+    fn unit_uses(&self, j: usize, idx: usize) -> bool {
+        self.entries[j].front.as_ref().is_some_and(|fr| {
+            self.found.get(&fr.file).is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|(_, f)| matches!(f, Found::Unit(i) if *i == idx))
+            })
+        })
     }
 
     /// Reads the unit of the standard library `idx` again with the parts it now reads, in place
@@ -829,6 +892,63 @@ impl Units<'_> {
         });
         first.push(system);
         post.splice(..0, first);
+    }
+
+    /// Reads `System` (its part written in Pascal) with the parts `wanted` too, or reads it again
+    /// with them, before its users (`docs/spec/stdlib/System/README.md` 2), and returns the names
+    /// the analysis is given for the parts read (`sema::ModuleState::set_system_helpers`).
+    fn read_system(
+        &mut self,
+        idx: usize,
+        wanted: &[u32],
+        post: &mut Vec<usize>,
+        sources: &mut SourceMap,
+        sink: &mut DiagnosticSink,
+    ) -> Vec<String> {
+        for &k in wanted {
+            self.entries[idx].parts[k as usize] = true;
+        }
+        if matches!(self.entries[idx].visit, Visit::NotRead) {
+            self.read(idx, sources, sink);
+        } else {
+            self.read_again(idx, sources, sink);
+        }
+        self.order_system(idx, post);
+        let parts = &self.entries[idx].parts;
+        puy_stdlib::SYSTEM_HELPER_MEMBERS
+            .iter()
+            .filter(|h| parts[h.part as usize])
+            .map(|h| h.helper.to_ascii_lowercase())
+            .chain(
+                puy_stdlib::SYSTEM_EXPORTS
+                    .iter()
+                    .filter(|(_, k)| parts[*k as usize])
+                    .map(|(n, _)| n.to_string()),
+            )
+            .collect()
+    }
+
+    /// The parts of `System` that the parts read of the units of the standard library (and
+    /// their own files) use ([`puy_stdlib::SystemUses`]), with the parts of `System` those use.
+    fn system_parts_used(&self) -> Vec<u32> {
+        let mut used: Vec<u32> = Vec::new();
+        for e in &self.entries {
+            let Some(u) = e.stdlib else { continue };
+            if e.front.is_none() || u.name.eq_ignore_ascii_case("System") {
+                continue;
+            }
+            let read = (0..e.parts.len())
+                .filter(|&k| e.parts[k])
+                .map(|k| u32::try_from(k).expect("a unit has fewer than 2^32 parts"));
+            for k in std::iter::once(puy_stdlib::NO_PART).chain(read) {
+                for &s in puy_stdlib::system_parts_used(&u, k) {
+                    if !used.contains(&s) {
+                        used.push(s);
+                    }
+                }
+            }
+        }
+        with_referenced_system_parts(used)
     }
 
     /// Reports each unit that cannot be used once, at its first item in file order (the order
@@ -1082,7 +1202,19 @@ struct TestSet<'a> {
     prefix: Option<String>,
     /// The path of the passed file from the root, for the unit section of the module.
     main_rel: Option<String>,
+    /// Makes the table of the parts of `System` the parts of the standard library use
+    /// (`puy_stdlib::SystemUses`): every part of the units of the standard library read and of
+    /// `System` is read, every body put off is analyzed, and what each part asks for is added
+    /// here, by the part (`System.JSON/TJSONNumber`, or the unit for its own file).
+    system_uses: Option<&'a RefCell<SystemUsesTable>>,
+    /// Counts the runs of the analysis of all the files again to read parts of `System` (not
+    /// those for the closure plan; for the tests).
+    system_reruns: Option<&'a Cell<u32>>,
 }
+
+/// The table of the parts of `System` the parts of the standard library use, by the part (see
+/// [`TestSet::system_uses`]): the parts of `System` named without the directory.
+type SystemUsesTable = BTreeMap<String, BTreeSet<String>>;
 
 /// The name of a test unit at `rel` (from the package root), the name of its paired unit and
 /// the directory it is under (`docs/spec/units.md` 2.4, 2.5): a test unit under `tests/` has no
@@ -1146,6 +1278,8 @@ pub fn compile_tests(
         others: &sources,
         prefix,
         main_rel: main.rel.clone(),
+        system_uses: None,
+        system_reruns: None,
     };
     Some(compile_inner(
         &main.path,
@@ -1339,7 +1473,12 @@ fn compile_inner(
         .filter(|f| !f.invalid_utf8)
         .map(|f| &f.root)
         .collect();
-    units.read_parts(&roots, &mut sources, &mut sink);
+    units.read_parts(
+        &roots,
+        test_set.system_uses.is_some(),
+        &mut sources,
+        &mut sink,
+    );
     if opts.run
         && let Some(unit) = &main_unit
     {
@@ -1374,11 +1513,31 @@ fn compile_inner(
     // Whether a nested routine is compiled as a closure is known only once the routine it is
     // nested in is analyzed: when the analysis finds closure-form routines it was not given, it
     // runs again with them, its first diagnostics dropped (`docs/spec/objects.md` 9.13)
+    // The parts of `System` the parts of the standard library read use are read from the start,
+    // so that the analysis need not run again for them (`puy_stdlib::SystemUses`)
+    let first_system_parts = match test_set.system_uses {
+        Some(_) => puy_stdlib::find("System").map_or_else(Vec::new, |u| {
+            (0..u.parts.len())
+                .map(|k| u32::try_from(k).expect("System has fewer than 2^32 parts"))
+                .collect()
+        }),
+        None => units.system_parts_used(),
+    };
+    if !first_system_parts.is_empty()
+        && let Some(idx) = units.stdlib_unit("system")
+    {
+        system_helpers =
+            units.read_system(idx, &first_system_parts, &mut post, &mut sources, &mut sink);
+    }
     let mut sema_from = sink.len();
     let mut plan = sema::ClosurePlan::default();
     let state = loop {
         let mut state = sema::ModuleState::with_plan(std::mem::take(&mut plan));
         state.set_system_helpers(system_helpers.clone());
+        if test_set.system_uses.is_some() {
+            state.record_system_asks();
+            state.analyze_all_put_off();
+        }
         for &idx in &post {
             let e = &units.entries[idx];
             let resolutions = resolutions_for(&units, e.file());
@@ -1463,27 +1622,10 @@ fn compile_inner(
                 .any(|&k| !units.entries[idx].parts[k as usize])
         {
             sink.truncate(sema_from);
-            for k in wanted {
-                units.entries[idx].parts[k as usize] = true;
+            system_helpers = units.read_system(idx, &wanted, &mut post, &mut sources, &mut sink);
+            if let Some(n) = test_set.system_reruns {
+                n.set(n.get() + 1);
             }
-            if matches!(units.entries[idx].visit, Visit::NotRead) {
-                units.read(idx, &mut sources, &mut sink);
-            } else {
-                units.read_again(idx, &mut sources, &mut sink);
-            }
-            units.order_system(idx, &mut post);
-            let parts = &units.entries[idx].parts;
-            system_helpers = puy_stdlib::SYSTEM_HELPER_MEMBERS
-                .iter()
-                .filter(|h| parts[h.part as usize])
-                .map(|h| h.helper.to_ascii_lowercase())
-                .chain(
-                    puy_stdlib::SYSTEM_EXPORTS
-                        .iter()
-                        .filter(|(_, k)| parts[*k as usize])
-                        .map(|(n, _)| n.to_string()),
-                )
-                .collect();
             sema_from = sink.len();
             plan = sema::ClosurePlan::default();
             continue;
@@ -1502,6 +1644,9 @@ fn compile_inner(
         sink.truncate(sema_from);
         plan = found;
     };
+    if let Some(table) = test_set.system_uses {
+        add_system_uses(&units, state.system_asks(), &mut table.borrow_mut());
+    }
     let program = if main.invalid_utf8 {
         None
     } else {
@@ -1625,9 +1770,69 @@ fn unit_input<'a>(
     }
 }
 
+/// Adds to `table` the parts of `System` the parts of the standard library ask for in `asks`
+/// (see [`TestSet::system_uses`]): an ask in the body of a routine counts for the part that
+/// declares the routine, and one in the declarations of a file for its own file.
+fn add_system_uses(units: &Units<'_>, asks: &[sema::SystemAsk], table: &mut SystemUsesTable) {
+    let Some(system) = puy_stdlib::find("System") else {
+        return;
+    };
+    for ask in asks {
+        let Some(e) = units
+            .entries
+            .iter()
+            .find(|e| e.front.as_ref().is_some_and(|f| f.file == ask.file))
+        else {
+            continue;
+        };
+        let Some(u) = e.stdlib else { continue };
+        let part = ask.at.and_then(|at| {
+            let mut end = 0u32;
+            u.pieces_with(|k| e.parts[k as usize])
+                .find(|p| {
+                    end += p.end - p.start;
+                    u32::from(at.start()) < end
+                })
+                .map(|p| p.part)
+        });
+        let name = match part {
+            Some(k) if k != puy_stdlib::NO_PART => u.parts[k as usize].name.to_string(),
+            _ => u.name.to_string(),
+        };
+        let Some(k) = puy_stdlib::system_part(&ask.name) else {
+            continue;
+        };
+        let used = system.parts[k as usize].name;
+        let used = used.strip_prefix("System/").unwrap_or(used);
+        if name == system.parts[k as usize].name {
+            continue;
+        }
+        table.entry(name).or_default().insert(used.to_string());
+    }
+}
+
 /// The parts of `System` in `parts` and the parts whose names they write (`TInstant` writes
 /// `TTimeSpan`): `System` is analysed as one file, so a part it reads must come with the parts
 /// it names, as the parts of the other units do.
+/// Adds to the names `written` the names the parts of `System` that `written` names (and the
+/// parts those write) write: every file sees `System`, so a type of it written in a file brings
+/// the names of its declarations (`TInstant.ToDateTime` writes `TDateTime`, whose helper is in a
+/// part of `System.SysUtils`; `docs/spec/collections.md` 1.2).
+fn add_system_refs(written: &mut HashSet<String>) {
+    let Some(system) = puy_stdlib::find("System") else {
+        return;
+    };
+    let named: Vec<u32> = (0..system.parts.len())
+        .filter(|&k| system.parts[k].names.iter().any(|n| written.contains(*n)))
+        .map(|k| u32::try_from(k).expect("System has fewer than 2^32 parts"))
+        .collect();
+    for k in with_referenced_system_parts(named) {
+        written.extend(system.parts[k as usize].refs.iter().map(|r| r.to_string()));
+    }
+}
+
+/// With the parts of `System` the parts in `parts` use besides the names they write
+/// ([`puy_stdlib::SystemUses`]).
 fn with_referenced_system_parts(mut parts: Vec<u32>) -> Vec<u32> {
     let Some(system) = puy_stdlib::find("System") else {
         return parts;
@@ -1638,6 +1843,11 @@ fn with_referenced_system_parts(mut parts: Vec<u32>) -> Vec<u32> {
         for (k, part) in system.parts.iter().enumerate() {
             let k = u32::try_from(k).expect("System has fewer than 2^32 parts");
             if !parts.contains(&k) && part.names.iter().any(|n| refs.contains(n)) {
+                parts.push(k);
+            }
+        }
+        for &k in puy_stdlib::system_parts_used(system, parts[i]) {
+            if !parts.contains(&k) {
                 parts.push(k);
             }
         }
@@ -1681,11 +1891,34 @@ fn ext_path(unit: &str) -> String {
 
 /// Adds the identifiers written in a file to `out`, as [`puy_stdlib::Part::names`] writes them:
 /// lowercase, with `<` after one followed by `<` (`TArray<Byte>`). Words that are keywords are
-/// added too (`docs/spec/collections.md` 1.2).
+/// added too (`docs/spec/collections.md` 1.2). The name of an attribute is added with
+/// `Attribute` appended as well (the last part of a qualified name), as it may name the class
+/// `XAttribute` (`docs/spec/attributes.md` 2).
 fn add_identifiers(root: &SyntaxNode, out: &mut HashSet<String>) {
     each_identifier(root, |key, _| {
         out.insert(key);
     });
+    for attr in root.descendants().filter_map(ast::Attribute::cast) {
+        let last = attr.name().and_then(|q| {
+            q.syntax()
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == SyntaxKind::IDENT)
+                .last()
+        });
+        if let Some(key) = last.and_then(|t| identifier_key(t.text())) {
+            out.insert(key + "attribute");
+        }
+    }
+}
+
+/// The key of an identifier token as parts are looked up by (`docs/spec/collections.md` 1.2):
+/// lowercase, without a leading `&`. `None` if the token is not an identifier.
+fn identifier_key(text: &str) -> Option<String> {
+    let text = text.strip_prefix('&').unwrap_or(text);
+    (text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    .then(|| text.to_ascii_lowercase())
 }
 
 /// Calls `f` with the key of each identifier written in a file ([`add_identifiers`]) and the
@@ -1705,12 +1938,8 @@ fn each_identifier(root: &SyntaxNode, mut f: impl FnMut(String, TextSize)) {
             }
             f(name, at);
         }
-        let text = t.text();
-        let text = text.strip_prefix('&').unwrap_or(text);
-        if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            last = Some((text.to_ascii_lowercase(), t.text_range().start()));
+        if let Some(key) = identifier_key(t.text()) {
+            last = Some((key, t.text_range().start()));
         }
     }
     if let Some((name, at)) = last {
@@ -2074,15 +2303,40 @@ end.
     }
 
     // The body of a method of a standard library type no analyzed body uses is not analyzed, nor
-    // has it a function (`docs/spec/units.md` 6.1): its error does not show, while the virtual
-    // method of a class is analyzed through the class's table.
+    // has it a function (`docs/spec/units.md` 6.1): its error does not show, nor does that of the
+    // virtual method of a class the program does not reach.
     #[test]
     fn unused_stdlib_method_bodies_are_not_analyzed() {
         let src = "program P;\nuses D;\nvar R: TR;\nbegin\n  R.X := 1;\n  WriteLn(R.Good);\nend.\n";
+        assert_eq!(put_off_errors(src), Vec::<String>::new());
+    }
+
+    // The virtual methods of a standard library class the program makes an instance of are
+    // analyzed through its table, and not its static methods (`docs/spec/units.md` 6.1).
+    #[test]
+    fn virtual_method_bodies_of_a_created_stdlib_class_are_analyzed() {
+        let src = "program P;\nuses D;\nvar C: TC;\nbegin\n  C := TC.Create;\nend.\n";
         assert_eq!(
             put_off_errors(src),
             vec!["39: type mismatch: expected `Integer`, found `string`".to_string()]
         );
+    }
+
+    // A class named only as a class reference or in `is` is reached too: an instance may be made
+    // from the reference (`docs/spec/units.md` 6.1).
+    #[test]
+    fn virtual_method_bodies_of_a_named_stdlib_class_are_analyzed() {
+        for (idx, stmt) in ["WriteLn(TC.ClassName)", "WriteLn(TObject.Create is TC)"]
+            .iter()
+            .enumerate()
+        {
+            let src = format!("program P;\nuses D;\nbegin\n  {stmt};\nend.\n");
+            assert_eq!(
+                put_off_errors(&src),
+                vec!["39: type mismatch: expected `Integer`, found `string`".to_string()],
+                "{idx}"
+            );
+        }
     }
 
     // A body analyzed late analyzes the bodies it uses in turn (`Calls` → `Chain` → `BadLate`);
@@ -2092,10 +2346,7 @@ end.
         let src = "program P;\nuses D;\nvar R: TR;\nbegin\n  WriteLn(R.Calls);\nend.\n";
         assert_eq!(
             put_off_errors(src),
-            vec![
-                "35: type mismatch: expected `Integer`, found `string`".to_string(),
-                "39: type mismatch: expected `Integer`, found `string`".to_string(),
-            ]
+            vec!["35: type mismatch: expected `Integer`, found `string`".to_string()]
         );
     }
 
@@ -2111,7 +2362,6 @@ end.
             vec![
                 "23: type mismatch: expected `Integer`, found `string`".to_string(),
                 "35: type mismatch: expected `Integer`, found `string`".to_string(),
-                "39: type mismatch: expected `Integer`, found `string`".to_string(),
             ]
         );
     }
@@ -2225,6 +2475,13 @@ end.
                 "WriteLn(TInstant.FromUnixSeconds(1).ToString);".to_string(),
                 &["System/TInstant", "System/TTimeSpan"],
             ),
+            // The distinct types of dates are built into the compiler: naming them reads no
+            // part of `System` (`docs/spec/types.md` 8.4)
+            (
+                "var D: TDateTime := 1.5;\nvar E: System.TDate := D;\nWriteLn(D + E:0:1);"
+                    .to_string(),
+                &[],
+            ),
             (
                 "WriteLn(TTimeSpan.FromSeconds(1).ToString);".to_string(),
                 &["System/TTimeSpan"],
@@ -2266,14 +2523,118 @@ end.
         }
     }
 
+    // A program whose units of the standard library ask for parts of `System` (`TInstant`,
+    // `Int64.TryParse` in `System.JSON`, `C.IsDigit` in `System.Character`) is not analyzed
+    // again for them: the table reads those parts from the start
+    // (`docs/spec/stdlib/System/README.md` 2).
+    #[test]
+    fn stdlib_system_parts_read_before_the_analysis() {
+        let src = "program P;\nuses Puy.Json;\ntype\n  TP = record\n    X: Integer;\n  end;\n\
+                   var\n  P: TP;\nbegin\n  P.X := 1;\n  WriteLn(TJson.Serialize<TP>(P));\nend.\n";
+        let reruns = Cell::new(0);
+        let out = compile_inner(
+            "p.pas",
+            src.as_bytes().to_vec(),
+            &mut crate::source::MemorySourceProvider::new(),
+            &test_options(),
+            &[],
+            &TestSet {
+                system_reruns: Some(&reruns),
+                ..TestSet::default()
+            },
+        );
+        assert!(out.module.is_some(), "{:?}", out.diagnostics);
+        assert_eq!(reruns.get(), 0);
+        let read = parts_read(&out);
+        for part in [
+            "System/IntegerHelpers",
+            "System/TCharHelper",
+            "System/TInstant",
+        ] {
+            assert!(read.iter().any(|p| p == part), "{part}");
+        }
+    }
+
+    // The table of the parts of `System` each part of the standard library uses
+    // (`puy-stdlib/system-uses.txt`) is what the analysis of all of them asks for, every body
+    // analyzed (`docs/spec/stdlib/System/README.md` 2). `PUY_UPDATE_GOLDEN=1` writes it again.
+    #[test]
+    fn system_uses_table() {
+        let names: Vec<&str> = puy_stdlib::UNITS
+            .iter()
+            .map(|u| u.name)
+            .filter(|n| !n.eq_ignore_ascii_case("System"))
+            .collect();
+        let src = format!("program P;\nuses {};\nbegin\nend.\n", names.join(", "));
+        let table = RefCell::new(SystemUsesTable::new());
+        let out = compile_inner(
+            "p.pas",
+            src.into_bytes(),
+            &mut crate::source::MemorySourceProvider::new(),
+            &test_options(),
+            &[],
+            &TestSet {
+                system_uses: Some(&table),
+                ..TestSet::default()
+            },
+        );
+        let errors: Vec<String> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| format!("{:?} {}", d.code, d.message))
+            .collect();
+        assert_eq!(errors, Vec::<String>::new());
+        // Embedded, as the tests also run where files cannot be read (`wasm32-wasip2`)
+        // The line ends are compared as `\n` (a checkout on Windows may write `\r\n`)
+        let old = include_str!("../../puy-stdlib/system-uses.txt").replace("\r\n", "\n");
+        let head: String = old
+            .lines()
+            .take_while(|l| l.starts_with("//"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let mut new = head;
+        for (part, used) in table.into_inner() {
+            let used: Vec<String> = used.into_iter().collect();
+            new.push_str(&format!("{part}: {}\n", used.join(" ")));
+        }
+        if std::env::var_os("PUY_UPDATE_GOLDEN").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../puy-stdlib/system-uses.txt");
+            std::fs::write(path, &new).expect("the table can be written");
+        } else {
+            assert_eq!(
+                old, new,
+                "system-uses.txt is not what the analysis asks for: run \
+                 `PUY_UPDATE_GOLDEN=1 cargo test -p puy-core system_uses_table`"
+            );
+        }
+    }
+
     // A unit of the standard library reads only the parts whose names the program writes, and
     // the parts those write (`docs/spec/collections.md` 1.2): not for a name of the built-in
     // table (`IntToStr`), a name the unit's extension declares too (`CreateDir` in
-    // `System.SysUtils.Native`), or `TArray<T>` (the dynamic array, not the class `TArray`).
+    // `System.SysUtils.Native`), or `TArray<T>` (the dynamic array, not the class `TArray`). The
+    // routines of dates read neither the helper of `TDateTime` nor `TTimeSpan`, though their part
+    // writes `TDateTime`; a program that writes `TDateTime` reads the helper and with it
+    // `TTimeSpan`.
     #[test]
     fn stdlib_parts_read_only_for_names_used() {
         for (idx, (uses, body, read)) in [
             ("System.SysUtils", "WriteLn(IntToStr(1));", &[][..]),
+            (
+                "System.SysUtils",
+                "WriteLn(DateToStr(EncodeDate(2026, 1, 2)));",
+                &["System.SysUtils/DateTime"],
+            ),
+            (
+                "System.SysUtils",
+                "var D: TDateTime; begin D := 1; WriteLn(D);",
+                &[
+                    "System.SysUtils/DateTime",
+                    "System.SysUtils/TDateTimeHelper",
+                    "System/TTimeSpan",
+                ],
+            ),
             (
                 "System.SysUtils",
                 "WriteLn(Length(TEncoding.UTF8.GetBytes('a')));",
@@ -2394,21 +2755,61 @@ end.
                 .filter(|t| t.kind() == IDENT)
                 .map(|t| t.text().to_ascii_lowercase())
         }
-        for unit in puy_stdlib::UNITS {
-            let mut sources = SourceMap::new();
-            let file = sources.add(SourceFile::new(
-                unit.name,
-                unit.source().into_owned().into_bytes(),
-            ));
-            let mut sink = DiagnosticSink::new();
-            let fr = front(
-                file,
-                &mut sources,
-                &mut crate::source::MemorySourceProvider::new(),
-                &BuildConfig::default(),
-                &mut sink,
-            );
-            assert!(!sink.has_errors(), "{}", unit.name);
+        // The first identifier after the keyword `for` (the type a helper is for)
+        fn helper_target(helper: &SyntaxNode) -> Option<String> {
+            helper
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .skip_while(|t| t.kind() != FOR_KW)
+                .find(|t| t.kind() == IDENT)
+                .map(|t| t.text().to_ascii_lowercase())
+        }
+        let fronts: Vec<_> = puy_stdlib::UNITS
+            .iter()
+            .map(|unit| {
+                let mut sources = SourceMap::new();
+                let file = sources.add(SourceFile::new(
+                    unit.name,
+                    unit.source().into_owned().into_bytes(),
+                ));
+                let mut sink = DiagnosticSink::new();
+                let fr = front(
+                    file,
+                    &mut sources,
+                    &mut crate::source::MemorySourceProvider::new(),
+                    &BuildConfig::default(),
+                    &mut sink,
+                );
+                assert!(!sink.has_errors(), "{}", unit.name);
+                fr
+            })
+            .collect();
+        // The distinct types of all units, `(name, the type it is declared from)`: a part that
+        // declares a helper outside `System` is read for the names of the type the helper is for
+        // and of the distinct types declared from it (`docs/spec/collections.md` 1.2); the
+        // compiler declares `TDate` and `TTime` from `TDateTime` (`docs/spec/types.md` 8.4)
+        let [date, others @ ..] = puy_stdlib::DATE_TYPE_NAMES;
+        let mut distinct: Vec<(String, String)> = others
+            .iter()
+            .map(|n| (n.to_ascii_lowercase(), date.to_ascii_lowercase()))
+            .collect();
+        for fr in &fronts {
+            for t in fr.root.descendants().filter(|n| n.kind() == TYPE_DECL) {
+                let Some(d) = t.children().find(|n| n.kind() == DISTINCT_TYPE) else {
+                    continue;
+                };
+                let base = d
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == IDENT)
+                    .expect("a base type");
+                distinct.push((
+                    idents(&t).next().expect("a type name"),
+                    base.text().to_ascii_lowercase(),
+                ));
+            }
+        }
+        for (unit, fr) in puy_stdlib::UNITS.iter().zip(&fronts) {
             // The part of each byte of the joined source
             let mut ends: Vec<(u32, u32)> = Vec::new();
             let mut at = 0;
@@ -2423,6 +2824,9 @@ end.
                     .expect("a position in the source")
             };
             let mut found: Vec<Vec<String>> = vec![Vec::new(); unit.parts.len()];
+            // The types of the helpers each part declares, which the other parts of the unit do
+            // not read it by (`docs/spec/collections.md` 1.2)
+            let mut helper_types: Vec<Vec<String>> = vec![Vec::new(); unit.parts.len()];
             let mut public = std::collections::BTreeSet::new();
             let sections = fr
                 .root
@@ -2432,6 +2836,7 @@ end.
                 let is_public = s.kind() == INTERFACE_SECTION;
                 s.children().map(move |decl| (is_public, decl))
             }) {
+                let mut targets_here: Vec<String> = Vec::new();
                 let mut keys: Vec<String> = Vec::new();
                 let both = |n: String, keys: &mut Vec<String>| {
                     keys.push(format!("{n}<"));
@@ -2454,6 +2859,25 @@ end.
                                 both(name, &mut keys);
                             } else {
                                 keys.push(name);
+                            }
+                            let target = t
+                                .children()
+                                .find(|n| n.kind() == HELPER_TYPE)
+                                .and_then(|h| helper_target(&h))
+                                .filter(|_| !unit.name.eq_ignore_ascii_case("System"));
+                            if let Some(target) = target {
+                                let mut targets = vec![target];
+                                let mut i = 0;
+                                while i < targets.len() {
+                                    for (name, base) in &distinct {
+                                        if *base == targets[i] && !targets.contains(name) {
+                                            targets.push(name.clone());
+                                        }
+                                    }
+                                    i += 1;
+                                }
+                                targets_here.extend(targets.iter().cloned());
+                                keys.extend(targets);
                             }
                             for e in t.children().filter(|n| n.kind() == ENUM_TYPE) {
                                 for v in e.children().filter(|n| n.kind() == ENUM_VALUE) {
@@ -2514,6 +2938,7 @@ end.
                         found[k as usize].push(key);
                     }
                 }
+                helper_types[k as usize].extend(targets_here);
             }
             let exports: std::collections::BTreeSet<_> = puy_stdlib::PUBLIC_EXPORTS
                 .iter()
@@ -2523,6 +2948,12 @@ end.
             assert_eq!(public, exports, "{}: public names", unit.name);
             if unit.parts.is_empty() {
                 continue;
+            }
+            // A helper's type the part also declares itself is not left out of the refs
+            for (k, types) in helper_types.iter_mut().enumerate() {
+                let declared: Vec<&String> =
+                    found[k].iter().filter(|n| !types.contains(n)).collect();
+                types.retain(|t| !declared.contains(&t));
             }
             for (part, mut found) in unit.parts.iter().zip(found) {
                 let mut table: Vec<String> = part.names.iter().map(|n| n.to_string()).collect();
@@ -2539,11 +2970,29 @@ end.
                     written[k as usize].insert(key);
                 }
             });
+            // The refs do not add `Attribute` to an attribute's name as the driver does, so an
+            // attribute in a part is written with it (`docs/spec/collections.md` 1.2)
+            for attr in fr.root.descendants().filter_map(ast::Attribute::cast) {
+                let Some(q) = attr.name() else { continue };
+                let at: u32 = q.syntax().text_range().start().into();
+                if part_at(at) != puy_stdlib::NO_PART {
+                    let text = q.text();
+                    assert!(
+                        text.to_ascii_lowercase().ends_with("attribute"),
+                        "{}: attribute `{text}` in a part is written with `Attribute`",
+                        unit.name
+                    );
+                }
+            }
             for (k, part) in unit.parts.iter().enumerate() {
                 let mut expected: Vec<&str> = Vec::new();
                 for other in puy_stdlib::UNITS.iter().flat_map(|u| u.parts) {
                     let own = std::ptr::eq(other, part);
+                    let sibling = unit.parts.iter().position(|p| std::ptr::eq(p, other));
                     for &n in other.names {
+                        if sibling.is_some_and(|l| helper_types[l].iter().any(|t| t == n)) {
+                            continue;
+                        }
                         if !own && written[k].contains(n) && !expected.contains(&n) {
                             expected.push(n);
                         }

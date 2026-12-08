@@ -43,10 +43,54 @@ type
     class function Dump: string; static;
   end;
 
-  // The runtime itself (docs/spec/stdlib/Puy.Runtime/README.md 4).
+  // Where the value of a runtime setting came from, lowest priority first
+  // (docs/spec/stdlib/Puy.Runtime/README.md 5.1).
+  TRuntimeSettingSource = (rsDefault, rsConfig, rsEnvironment, rsArgument, rsApi);
+
+  TRuntimeSetting = record
+    Name: string;
+    Value: string;
+    Source: TRuntimeSettingSource;
+  end;
+
+  // The runtime information at one time (docs/spec/stdlib/Puy.Runtime/README.md 5).
+  TRuntimeSnapshot = record
+    SchemaVersion: Integer;
+    Runtime: record
+      Version: string;
+      Target: string;
+      Build: string;
+    end;
+    Settings: TArray<TRuntimeSetting>;
+    Tls: record
+      Available: Boolean;
+      Store: string;
+      Added: TArray<string>;
+      Excluded: TArray<string>;
+      BlocklistVersion: string;
+      BlocklistFiles: TArray<string>;
+    end;
+    Process: record
+      MemoryUsed, MemoryPeak, MemoryLimit: Int64;
+      Isolates: Integer;
+    end;
+    Isolate: record
+      Id: Int64;
+      MemoryUsed, MemoryPeak, MemoryLimit: Int64;
+      Tasks: Integer;
+      AbandonedOperations: Int64;
+    end;
+    Logging: record
+      Level, Format, Output: string;
+    end;
+  end;
+
+  // The runtime itself (docs/spec/stdlib/Puy.Runtime/README.md 4, 5).
   TRuntime = record
   public
     class function Version: string; static;
+    class function Snapshot: TRuntimeSnapshot; static;
+    class function SnapshotJson: string; static;
   end;
 
 implementation
@@ -56,6 +100,47 @@ uses System.SysUtils, Puy.Runtime.Native;
 class function TRuntime.Version: string;
 begin
   Result := Puy.Runtime.Native.Version;
+end;
+
+class function TRuntime.Snapshot: TRuntimeSnapshot;
+begin
+  var Info := Puy.Runtime.Native.Snapshot;
+  Result := Default(TRuntimeSnapshot);
+  Result.SchemaVersion := Info.SchemaVersion;
+  Result.Runtime.Version := Info.Version;
+  Result.Runtime.Target := Info.Target;
+  Result.Runtime.Build := Info.Build;
+  SetLength(Result.Settings, Length(Info.Settings));
+  for var I := 0 to High(Info.Settings) do
+  begin
+    Result.Settings[I].Name := Info.Settings[I].Name;
+    Result.Settings[I].Value := Info.Settings[I].Value;
+    Result.Settings[I].Source := TRuntimeSettingSource(Info.Settings[I].Source);
+  end;
+  Result.Tls.Available := Info.TlsAvailable;
+  Result.Tls.Store := Info.TlsStore;
+  Result.Tls.Added := Info.TlsAdded;
+  Result.Tls.Excluded := Info.TlsExcluded;
+  Result.Tls.BlocklistVersion := Info.TlsBlocklistVersion;
+  Result.Tls.BlocklistFiles := Info.TlsBlocklistFiles;
+  Result.Process.MemoryUsed := Info.ProcessMemoryUsed;
+  Result.Process.MemoryPeak := Info.ProcessMemoryPeak;
+  Result.Process.MemoryLimit := Info.ProcessMemoryLimit;
+  Result.Process.Isolates := Info.ProcessIsolates;
+  Result.Isolate.Id := Info.IsolateId;
+  Result.Isolate.MemoryUsed := Info.IsolateMemoryUsed;
+  Result.Isolate.MemoryPeak := Info.IsolateMemoryPeak;
+  Result.Isolate.MemoryLimit := Info.IsolateMemoryLimit;
+  Result.Isolate.Tasks := Info.IsolateTasks;
+  Result.Isolate.AbandonedOperations := Info.IsolateAbandonedOperations;
+  Result.Logging.Level := Info.LogLevel;
+  Result.Logging.Format := Info.LogFormat;
+  Result.Logging.Output := Info.LogOutput;
+end;
+
+class function TRuntime.SnapshotJson: string;
+begin
+  Result := Puy.Runtime.Native.SnapshotJson;
 end;
 
 class function TTaskStats.GetAbandonedOperations: Int64;

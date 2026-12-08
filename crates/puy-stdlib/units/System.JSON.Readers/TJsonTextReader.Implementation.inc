@@ -50,20 +50,12 @@ begin
   InitStream(Stream, Options);
 end;
 
-destructor TJsonTextReader.Destroy;
-begin
-  // Objects still open after a partial read or an exception own manual-lifetime key sets.
-  for var I := 0 to FCount - 1 do
-    FFrames[I].Keys.Free;
-  inherited Destroy;
-end;
-
 procedure TJsonTextReader.Init(const Options: TJSONParseOptions);
 begin
   FOptions := Options;
-  FPosition.Line := 1;
-  FPosition.Column := 1;
-  FSourceIndex := 1;
+  FScanner := TJsonScanner.Create(Options.MaxDepth,
+    Options.DuplicateKeys = TJSONDuplicateKeys.dkError, Options.StrictUnicode, Options.MaxBytes);
+  FStatus := JsonScanNeedInput;
 end;
 
 procedure TJsonTextReader.InitTextReader(const TextReader: TTextReader;
@@ -73,6 +65,7 @@ begin
     raise EArgumentException.Create('the text reader of a TJsonTextReader is nil');
   Init(Options);
   FTextReader := TextReader;
+  SetLength(FChars, 4096);
 end;
 
 procedure TJsonTextReader.InitStream(const Stream: TStream; const Options: TJSONParseOptions);
@@ -84,334 +77,59 @@ begin
   SetLength(FBytes, 4096);
 end;
 
-function TJsonTextReader.ReadByte: Integer;
+// Gives the scanner the next chunk of a stream or a text reader (none at the end). A stream is
+// read at most one byte past MaxBytes, so that an input exactly at the limit is accepted.
+procedure TJsonTextReader.Feed;
 begin
-  var Limit := FOptions.MaxBytes;
-  if FByteIndex = FByteCount then
-  begin
-    var Count := Length(FBytes);
-    // Read at most one byte past the limit so an input exactly at the limit is accepted.
-    if (Limit > 0) and (Limit - FBytesRead < Count) then
-      Count := Integer(Limit - FBytesRead) + 1;
-    FByteCount := FStream.Read(FBytes, Count);
-    FByteIndex := 0;
-    if FByteCount = 0 then
-      Exit(-1);
-  end;
-  if Limit > 0 then
-  begin
-    if FBytesRead = Limit then
-      Fail('input exceeds the maximum of ' + IntToStr(Limit) + ' bytes');
-    Inc(FBytesRead);
-  end;
-  Result := FBytes[FByteIndex];
-  Inc(FByteIndex);
-end;
-
-function TJsonTextReader.ReadUtf8: Integer;
-begin
-  const Invalid = 'invalid UTF-8 byte sequence';
-  if FPendingLow <> 0 then
-  begin
-    Result := FPendingLow;
-    FPendingLow := 0;
-    Exit;
-  end;
-  var Lead := ReadByte;
-  if Lead < $80 then
-    Exit(Lead);
-  var Needed: Integer;
-  var CodePoint: Integer;
-  var Minimum: Integer;
-  case Lead of
-    $C2..$DF:
-      begin
-        Needed := 1;
-        CodePoint := Lead and $1F;
-        Minimum := $80;
-      end;
-    $E0..$EF:
-      begin
-        Needed := 2;
-        CodePoint := Lead and $0F;
-        Minimum := $800;
-      end;
-    $F0..$F4:
-      begin
-        Needed := 3;
-        CodePoint := Lead and $07;
-        Minimum := $10000;
-      end;
-    else
-      begin
-        Fail(Invalid);
-        Exit(-1);
-      end;
-  end;
-  for var I := 1 to Needed do
-  begin
-    var Next := ReadByte;
-    if (Next < $80) or (Next > $BF) then
-      Fail(Invalid);
-    CodePoint := (CodePoint shl 6) or (Next and $3F);
-  end;
-  if (CodePoint < Minimum) or (CodePoint > $10FFFF) or
-    ((CodePoint >= $D800) and (CodePoint <= $DFFF)) then
-    Fail(Invalid);
-  if CodePoint < $10000 then
-    Exit(CodePoint);
-  Dec(CodePoint, $10000);
-  FPendingLow := $DC00 + (CodePoint and $3FF);
-  Result := $D800 + (CodePoint shr 10);
-end;
-
-function TJsonTextReader.ReadUnit: Integer;
-begin
-  if FStream <> nil then
-    Exit(ReadUtf8);
   if FTextReader <> nil then
-    Exit(FTextReader.Read);
-  if FSourceIndex > Length(FSource) then
-    Exit(-1);
-  Result := Ord(FSource[FSourceIndex]);
-  Inc(FSourceIndex);
-end;
-
-function TJsonTextReader.Peek: Integer;
-begin
-  if not FPeeked then
   begin
-    FNext := ReadUnit;
-    if not FStarted then
-    begin
-      FStarted := True;
-      if FNext = $FEFF then
-        FNext := ReadUnit;
-    end;
-    FPeeked := True;
-  end;
-  Result := FNext;
-end;
-
-procedure TJsonTextReader.Consume;
-begin
-  Inc(FPosition.Offset);
-  case FNext of
-    13:
-      begin
-        Inc(FPosition.Line);
-        FPosition.Column := 1;
-      end;
-    10:
-      begin
-        if not FAfterCR then
-          Inc(FPosition.Line);
-        FPosition.Column := 1;
-      end;
-    else Inc(FPosition.Column);
-  end;
-  FAfterCR := FNext = 13;
-  FPeeked := False;
-end;
-
-function TJsonTextReader.SkipSpace: Integer;
-begin
-  Result := Peek;
-  while Result in [9, 10, 13, 32] do
-  begin
-    Consume;
-    Result := Peek;
-  end;
-end;
-
-function TJsonTextReader.BuildPath(Depth: Integer; const Segment: string): string;
-begin
-  Result := '';
-  for var I := 0 to Depth - 1 do
-    Result := Result + FFrames[I].Segment;
-  Result := Result + Segment;
-end;
-
-procedure TJsonTextReader.Fail(const Reason: string);
-begin
-  FailAt(Reason, FPosition);
-end;
-
-procedure TJsonTextReader.FailAt(const Reason: string; const Position: TPosition);
-begin
-  TJsonParseErrorAccess.RaiseError(Reason, BuildPath(FCount, FErrorSegment), Position.Line,
-    Position.Column, Position.Offset);
-end;
-
-procedure TJsonTextReader.SetToken(Kind: TJsonToken; const Position: TPosition);
-begin
-  FTokenType := Kind;
-  FTokenPosition := Position;
-  FTokenDepth := FCount;
-  FTokenSegment := FErrorSegment;
-end;
-
-procedure TJsonTextReader.Push(IsObject: Boolean);
-begin
-  var Limit := JsonDepthLimit(FOptions.MaxDepth);
-  if FCount >= Limit then
-    Fail(JsonDepthError(Limit));
-  if FCount = Length(FFrames) then
-    SetLength(FFrames, FCount + 1);
-  FFrames[FCount].IsObject := IsObject;
-  FFrames[FCount].Segment := FErrorSegment;
-  if IsObject and (FOptions.DuplicateKeys = TJSONDuplicateKeys.dkError) then
-    FFrames[FCount].Keys := THashSet<string>.Create;
-  Inc(FCount);
-end;
-
-procedure TJsonTextReader.Pop;
-begin
-  var Pos := FPosition;
-  Dec(FCount);
-  FErrorSegment := FFrames[FCount].Segment;
-  if FFrames[FCount].IsObject then
-    SetToken(TJsonToken.EndObject, Pos)
-  else
-    SetToken(TJsonToken.EndArray, Pos);
-  FFrames[FCount].Keys.Free;
-  FFrames[FCount] := Default(TFrame);
-  Consume;
-end;
-
-function TJsonTextReader.Read: Boolean;
-begin
-  if FDone then
-    Exit(False);
-  FText := '';
-  FErrorSegment := '';
-  if FCount > 0 then
-    ReadInContainer
-  else if not FRootStarted then
-  begin
-    FRootStarted := True;
-    ReadValue;
-  end
-  else
-  begin
-    if SkipSpace >= 0 then
-      Fail('unexpected data after the top-level value');
-    FDone := True;
-    SetToken(TJsonToken.None, FPosition);
-  end;
-  Result := not FDone;
-end;
-
-procedure TJsonTextReader.ReadInContainer;
-begin
-  const UnexpectedEnd = 'unexpected end of input';
-  var Top := FCount - 1;
-  if FFrames[Top].Phase = TPhase.PropertyValue then
-  begin
-    FFrames[Top].Phase := TPhase.AfterValue;
-    FErrorSegment := FFrames[Top].PropertySegment;
-    FFrames[Top].PropertySegment := '';
-    ReadValue;
+    FScanner.FeedChars(FChars, FTextReader.Read(FChars, 0, Length(FChars)));
     Exit;
   end;
-
-  var IsObject := FFrames[Top].IsObject;
-  var CloseUnit := Ord(']');
-  if IsObject then
-    CloseUnit := Ord('}')
-  else if FFrames[Top].Phase = TPhase.FirstItem then
-    FErrorSegment := '/' + IntToStr(FFrames[Top].NextIndex);
-  var C := SkipSpace;
-  if C = CloseUnit then
-  begin
-    Pop;
-    Exit;
-  end;
-
-  if FFrames[Top].Phase = TPhase.AfterValue then
-  begin
-    if C < 0 then
-      Fail(UnexpectedEnd);
-    if C = Ord('/') then
-      Fail('comments are not allowed');
-    if C <> Ord(',') then
-    begin
-      if IsObject then
-        Fail('expected '','' or ''}''');
-      Fail('expected '','' or '']''');
-    end;
-    var Comma := FPosition;
-    Consume;
-    if not IsObject then
-      FErrorSegment := '/' + IntToStr(FFrames[Top].NextIndex);
-    C := SkipSpace;
-    if C = CloseUnit then
-    begin
-      FErrorSegment := '';
-      FailAt('trailing comma is not allowed', Comma);
-    end;
-  end;
-
-  if IsObject then
-    ReadProperty
-  else
-  begin
-    Inc(FFrames[Top].NextIndex);
-    FFrames[Top].Phase := TPhase.AfterValue;
-    ReadValue;
-  end;
+  var Count := Length(FBytes);
+  var Limit := FOptions.MaxBytes;
+  if (Limit > 0) and (Limit + 1 - FBytesFed < Count) then
+    Count := Integer(Limit + 1 - FBytesFed);
+  var Got := 0;
+  if Count > 0 then
+    Got := FStream.Read(FBytes, Count);
+  Inc(FBytesFed, Got);
+  FScanner.FeedBytes(FBytes, Got);
 end;
 
-function JsonPointerSegment(const Name: string): string;
+// Moves to the next batch: False at the end of the input; raises the error that ends it.
+function TJsonTextReader.Fill: Boolean;
 begin
-  Result := '/' + StringReplace(StringReplace(Name, '~', '~0', [TReplaceFlag.rfReplaceAll]),
-    '/', '~1', [TReplaceFlag.rfReplaceAll]);
-end;
-
-function JsonQuoteForError(const Name: string): string;
-begin
-  Result := '"';
-  var Index := 1;
-  while Index <= Length(Name) do
+  Result := False;
+  while True do
   begin
-    var At := Index;
-    var Escaped := JsonEscapeAt(Name, Index, False);
-    if Escaped = '' then
-      Result := Result + Copy(Name, At, Index - At)
+    var Batch: TJsonScanBatch;
+    if (FTextReader = nil) and (FStream = nil) then
+      Batch := FScanner.ScanText(FSource)
     else
-      Result := Result + Escaped;
+    begin
+      if FStatus = JsonScanNeedInput then
+        Feed;
+      Batch := FScanner.Scan;
+    end;
+    FStatus := Batch.Status;
+    FKinds := Batch.Kinds;
+    FTexts := Batch.Texts;
+    FKindCount := Length(FKinds);
+    FIndex := 0;
+    FTextIndex := 0;
+    if FKindCount > 0 then
+      Exit(True);
+    case FStatus of
+      JsonScanNeedInput: ;
+      JsonScanEnd:
+        begin
+          FDone := True;
+          Exit(False);
+        end;
+      else RaiseError;
+    end;
   end;
-  Result := Result + '"';
-end;
-
-procedure TJsonTextReader.ReadProperty;
-begin
-  var C := Peek;
-  if C < 0 then
-    Fail('unexpected end of input');
-  if C = Ord('/') then
-    Fail('comments are not allowed');
-  if C <> Ord('"') then
-    Fail('property name must be a string in double quotes');
-  var Pos := FPosition;
-  FText := ReadString;
-  C := SkipSpace;
-  if C < 0 then
-    Fail('unexpected end of input');
-  if C = Ord('/') then
-    Fail('comments are not allowed');
-  if C <> Ord(':') then
-    Fail('expected '':'' after the property name');
-
-  var Top := FCount - 1;
-  var Keys := FFrames[Top].Keys as THashSet<string>;
-  if (Keys <> nil) and (not Keys.Add(FText)) then
-    FailAt('duplicate key ' + JsonQuoteForError(FText), Pos);
-  FErrorSegment := JsonPointerSegment(FText);
-  FFrames[Top].PropertySegment := FErrorSegment;
-  FFrames[Top].Phase := TPhase.PropertyValue;
-  SetToken(TJsonToken.PropertyName, Pos);
-  Consume;
 end;
 
 function JsonCharacterName(C: Integer): string;
@@ -421,188 +139,124 @@ begin
   Result := 'U+' + IntToHex(C, 4);
 end;
 
-procedure TJsonTextReader.ReadValue;
+procedure TJsonTextReader.RaiseError;
 begin
-  var C := SkipSpace;
-  SetToken(TJsonToken.None, FPosition);
-  case C of
-    -1: Fail('unexpected end of input');
-    34:
+  var E := FScanner.Error;
+  var Reason: string;
+  case E.Code of
+    JsonErrorUnexpectedEnd: Reason := 'unexpected end of input';
+    JsonErrorUnterminatedString: Reason := 'unterminated string';
+    JsonErrorDataAfterTop: Reason := 'unexpected data after the top-level value';
+    JsonErrorUnexpectedCharacter: Reason := 'unexpected character ' + JsonCharacterName(E.CodeUnit);
+    JsonErrorInvalidLiteral: Reason := 'invalid literal ''' + E.Text + '''';
+    JsonErrorSingleQuotes: Reason := 'strings must be enclosed in double quotes';
+    JsonErrorComment: Reason := 'comments are not allowed';
+    JsonErrorTrailingComma: Reason := 'trailing comma is not allowed';
+    JsonErrorPropertyNotString: Reason := 'property name must be a string in double quotes';
+    JsonErrorExpectedColon: Reason := 'expected '':'' after the property name';
+    JsonErrorExpectedArrayDelimiter: Reason := 'expected '','' or '']''';
+    JsonErrorExpectedObjectDelimiter: Reason := 'expected '','' or ''}''';
+    JsonErrorInvalidNumber: Reason := 'invalid number';
+    JsonErrorControlCharacter: Reason := 'control character U+' + IntToHex(E.CodeUnit, 4) + ' must be escaped';
+    JsonErrorInvalidEscape:
       begin
-        FTokenType := TJsonToken.&String;
-        FText := ReadString;
+        Reason := 'invalid escape sequence';
+        if E.CodeUnit >= 0 then
+          Reason := Reason + ' ''\' + string(Char(E.CodeUnit)) + '''';
       end;
-    39: Fail('strings must be enclosed in double quotes');
-    47: Fail('comments are not allowed');
-    45, 48..57: ReadNumber;
-    65..90, 97..122: ReadLiteral;
-    91, 123:
-      begin
-        var IsObject := C = 123;
-        Push(IsObject);
-        if IsObject then
-          FTokenType := TJsonToken.StartObject
-        else
-          FTokenType := TJsonToken.StartArray;
-        Consume;
-      end;
-    else Fail('unexpected character ' + JsonCharacterName(C));
+    JsonErrorInvalidUnicodeEscape: Reason := 'invalid unicode escape';
+    JsonErrorUnpairedSurrogate: Reason := 'unpaired surrogate U+' + IntToHex(E.CodeUnit, 4);
+    JsonErrorTooDeep: Reason := JsonDepthError(JsonDepthLimit(FOptions.MaxDepth));
+    JsonErrorDuplicateKey: Reason := 'duplicate key ' + JsonQuote(E.Text, False, False, False);
+    JsonErrorInvalidUtf8: Reason := 'invalid UTF-8 byte sequence';
+    JsonErrorTooManyBytes: Reason := 'input exceeds the maximum of ' + IntToStr(FOptions.MaxBytes) + ' bytes';
+    else Reason := 'invalid JSON text';
   end;
+  FKind := 0;
+  FTokenType := TJsonToken.None;
+  TJsonParseErrorAccess.RaiseError(Reason, E.Path, E.Line, E.Column, E.Offset);
 end;
 
-function TJsonTextReader.ReadEscape(const EscapePosition: TPosition): Integer;
+// Makes the token Index of the batch the current one. It only updates integer fields (the text
+// is looked up when Text is read), so that Read can be inlined into its callers.
+{$IFOPT Q+}{$DEFINE READ_Q_ON}{$Q-}{$ENDIF}
+{$IFOPT R+}{$DEFINE READ_R_ON}{$R-}{$ENDIF}
+procedure TJsonTextReader.Take(Index: Integer);
 begin
-  var C := Peek;
-  Consume;
-  case C of
-    34, 47, 92: Exit(C);
-    98: Exit(8);
-    102: Exit(12);
-    110: Exit(10);
-    114: Exit(13);
-    116: Exit(9);
-    117:
-      begin
-        Result := 0;
-        for var I := 1 to 4 do
-        begin
-          C := Peek;
-          case C of
-            48..57: C := C - 48;
-            65..70: C := C - 65 + 10;
-            97..102: C := C - 97 + 10;
-            else FailAt('invalid unicode escape', EscapePosition);
-          end;
-          Result := (Result shl 4) or C;
-          Consume;
-        end;
-      end;
-    else
-      begin
-        var Reason := 'invalid escape sequence';
-        if (C >= 32) and (C <= 126) then
-          Reason := Reason + ' ''\' + string(Char(C)) + '''';
-        FailAt(Reason, EscapePosition);
-        Result := 0;
-      end;
-  end;
-end;
-
-function TJsonTextReader.ReadString: string;
-begin
-  var Opening := FPosition;
-  Consume;
-  Result := '';
-  var HighUnit := 0;
-  var HighEscaped := False;
-  var HighPosition := Default(TPosition);
-  while True do
+  FIndex := Index;
+  var Kind := FKinds[Index];
+  FKind := Kind;
+  if Kind = JsonKindTrue then
+    FTokenType := TJsonToken.Boolean
+  else
+    FTokenType := TJsonToken(Kind);
+  // The nesting is limited and the texts are fewer than the tokens, so none of these overflows
+  if Kind <= JsonKindStartArray then
   begin
-    var Pos := FPosition;
-    var C := Peek;
-    var Escaped := C = 92;
-    if Escaped then
+    FTokenDepth := FOpen;
+    Inc(FOpen);
+  end
+  else if Kind >= JsonKindEndObject then
+  begin
+    if Kind <> JsonKindTrue then
+      Dec(FOpen);
+    FTokenDepth := FOpen;
+  end
+  else
+  begin
+    FTokenDepth := FOpen;
+    if Kind <= JsonKindString then
     begin
-      Consume;
-      if Peek < 0 then
-        FailAt('unterminated string', Opening);
-      C := ReadEscape(Pos);
+      FTextOf := FTextIndex;
+      Inc(FTextIndex);
     end;
-    if HighUnit <> 0 then
-    begin
-      if (C >= $DC00) and (C <= $DFFF) and (Escaped = HighEscaped) then
-      begin
-        Result := Result + string(Char(HighUnit));
-        Result := Result + string(Char(C));
-        HighUnit := 0;
-        if not Escaped then
-          Consume;
-        Continue;
-      end;
-      if FOptions.StrictUnicode then
-        FailAt('unpaired surrogate U+' + IntToHex(HighUnit, 4), HighPosition);
-      Result := Result + #$FFFD;
-      HighUnit := 0;
-    end;
-    if not Escaped then
-    begin
-      if C < 0 then
-        FailAt('unterminated string', Opening);
-      if C = Ord('"') then
-      begin
-        Consume;
-        Exit;
-      end;
-      if C < 32 then
-        Fail('control character U+' + IntToHex(C, 4) + ' must be escaped');
-      Consume;
-    end;
-    if (C >= $D800) and (C <= $DBFF) then
-    begin
-      HighUnit := C;
-      HighEscaped := Escaped;
-      HighPosition := Pos;
-    end
-    else if (C >= $DC00) and (C <= $DFFF) then
-    begin
-      if FOptions.StrictUnicode then
-        FailAt('unpaired surrogate U+' + IntToHex(C, 4), Pos);
-      Result := Result + #$FFFD;
-    end
-    else
-      Result := Result + string(Char(C));
   end;
 end;
 
-procedure TJsonTextReader.ReadNumber;
+function TJsonTextReader.Read: Boolean;
 begin
-  var Number := Default(TJsonNumberSyntax);
-  var Lexeme := '';
-  var C := Peek;
-  while Number.Scan(C) do
+  // FIndex < FKindCount <= MaxInt
+  var Index := FIndex + 1;
+  if Index >= FKindCount then
+    Exit(NextBatch);
+  Take(Index);
+  Result := True;
+end;
+{$IFDEF READ_Q_ON}{$Q+}{$UNDEF READ_Q_ON}{$ENDIF}
+{$IFDEF READ_R_ON}{$R+}{$UNDEF READ_R_ON}{$ENDIF}
+
+// Read at the end of a batch: the first token of the next one, or False at the end.
+function TJsonTextReader.NextBatch: Boolean;
+begin
+  if FDone or not Fill then
   begin
-    Lexeme := Lexeme + string(Char(C));
-    Consume;
-    C := Peek;
+    FKind := 0;
+    FTokenType := TJsonToken.None;
+    FTokenDepth := 0;
+    Exit(False);
   end;
-  FTokenType := Number.Token;
-  if FTokenType = TJsonToken.None then
-    FailAt('invalid number', FTokenPosition);
-  FText := Lexeme;
+  Take(0);
+  Result := True;
 end;
 
-procedure TJsonTextReader.ReadLiteral;
+function TJsonTextReader.GetText: string;
 begin
-  var WordText := '';
-  var C := Peek;
-  while ((C >= 65) and (C <= 90)) or ((C >= 97) and (C <= 122)) or
-    ((C >= 48) and (C <= 57)) or (C = 95) or (C = 36) do
-  begin
-    WordText := WordText + string(Char(C));
-    Consume;
-    C := Peek;
+  case FKind of
+    JsonKindPropertyName..JsonKindString: Result := FTexts[FTextOf];
+    JsonKindBoolean: Result := 'false';
+    JsonKindNull: Result := 'null';
+    JsonKindTrue: Result := 'true';
+  else
+    Result := '';
   end;
-  case WordText of
-    'true', 'false': FTokenType := TJsonToken.Boolean;
-    'null': FTokenType := TJsonToken.Null;
-    else
-      begin
-        if (C < 0) and ((WordText = Copy('true', 1, Length(WordText))) or
-          (WordText = Copy('false', 1, Length(WordText))) or
-          (WordText = Copy('null', 1, Length(WordText)))) then
-          Fail('unexpected end of input');
-        FailAt('invalid literal ''' + WordText + '''', FTokenPosition);
-      end;
-  end;
-  FText := WordText;
 end;
 
 procedure TJsonTextReader.Skip;
 begin
-  if FTokenType = TJsonToken.PropertyName then
+  if TokenType = TJsonToken.PropertyName then
     Read;
   var EndToken: TJsonToken;
-  case FTokenType of
+  case TokenType of
     TJsonToken.StartObject: EndToken := TJsonToken.EndObject;
     TJsonToken.StartArray: EndToken := TJsonToken.EndArray;
     else Exit;
@@ -610,7 +264,7 @@ begin
   var StartDepth := FTokenDepth;
   repeat
     Read;
-  until (FTokenType = EndToken) and (FTokenDepth = StartDepth);
+  until (TokenType = EndToken) and (FTokenDepth = StartDepth);
 end;
 
 function JsonIntegerValue(const Text: string): TValue;
@@ -646,16 +300,16 @@ end;
 
 function TJsonTextReader.GetValue: TValue;
 begin
-  case FTokenType of
-    TJsonToken.PropertyName, TJsonToken.&String: Result := TValue.From<string>(FText);
-    TJsonToken.Boolean: Result := TValue.From<Boolean>(FText = 'true');
-    TJsonToken.Integer: Result := JsonIntegerValue(FText);
+  case TokenType of
+    TJsonToken.PropertyName, TJsonToken.&String: Result := TValue.From<string>(Text);
+    TJsonToken.Boolean: Result := TValue.From<Boolean>(Text = 'true');
+    TJsonToken.Integer: Result := JsonIntegerValue(Text);
     TJsonToken.Float:
       begin
-        var Number := StrToFloat(FText);
+        var Number := StrToFloat(Text);
         // Infinity is the only nonfinite result permitted by the number grammar.
         if IsInfinite(Number) then
-          raise EJSONException.Create('JSON number ' + FText + ' is out of range for `Double`');
+          raise EJSONException.Create('JSON number ' + Text + ' is out of range for `Double`');
         Result := TValue.From<Double>(Number);
       end;
     else Result := TValue.Empty;
@@ -664,26 +318,28 @@ end;
 
 function TJsonTextReader.GetPath: string;
 begin
-  Result := BuildPath(FTokenDepth, FTokenSegment);
+  if FKind = 0 then
+    Exit('');
+  Result := FScanner.TokenPath(FIndex);
 end;
 
 function TJsonTextReader.GetLine: Integer;
 begin
-  if FTokenType = TJsonToken.None then
-    Exit(FPosition.Line);
-  Result := FTokenPosition.Line;
+  if FKind = 0 then
+    Exit(FScanner.Line);
+  Result := FScanner.TokenLine(FIndex);
 end;
 
 function TJsonTextReader.GetColumn: Integer;
 begin
-  if FTokenType = TJsonToken.None then
-    Exit(FPosition.Column);
-  Result := FTokenPosition.Column;
+  if FKind = 0 then
+    Exit(FScanner.Column);
+  Result := FScanner.TokenColumn(FIndex);
 end;
 
 function TJsonTextReader.GetOffset: Int64;
 begin
-  if FTokenType = TJsonToken.None then
-    Exit(FPosition.Offset);
-  Result := FTokenPosition.Offset;
+  if FKind = 0 then
+    Exit(FScanner.Offset);
+  Result := FScanner.TokenOffset(FIndex);
 end;

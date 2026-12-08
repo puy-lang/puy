@@ -74,7 +74,7 @@ pub mod native {
     /// `TSignals.ShutdownGrace` in milliseconds; past `High(Integer)` (no limit), `High(Integer)`.
     #[pascal_function]
     pub fn get_shutdown_grace(ctx: &mut CallCtx<'_>) -> i32 {
-        i32::try_from(ctx.shutdown_grace().as_millis()).unwrap_or(i32::MAX)
+        puy_ext::grace_millis(ctx.shutdown_grace())
     }
 
     /// Sets `TSignals.ShutdownGrace`: milliseconds the caller checked (0 or more, in the root).

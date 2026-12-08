@@ -12,7 +12,7 @@ unit Puy.Serialization;
 interface
 
 uses
-  System.SysUtils;
+  System.SysUtils, System.Rtti;
 
 type
   TSerialFormat = (sfJson, sfToml, sfCsv, sfEnv, sfXml, sfData, sfCommandLine, sfOther);
@@ -47,6 +47,9 @@ type
 {$I Puy.Serialization/TSerialRecorder.Interface.inc}
 {$I Puy.Serialization/TSerialRules.Interface.inc}
 {$I Puy.Serialization/Attributes.Interface.inc}
+{$I Puy.Serialization/TSerialHooks.Interface.inc}
+{$I Puy.Serialization/TSerialGen.Interface.inc}
+{$I Puy.Serialization/TSerialRtti.Interface.inc}
 
 implementation
 
@@ -64,5 +67,8 @@ end;
 {$I Puy.Serialization/TSerialReader.Implementation.inc}
 {$I Puy.Serialization/TSerialRecorder.Implementation.inc}
 {$I Puy.Serialization/Attributes.Implementation.inc}
+{$I Puy.Serialization/TSerialHooks.Implementation.inc}
+{$I Puy.Serialization/TSerialGen.Implementation.inc}
+{$I Puy.Serialization/TSerialRtti.Implementation.inc}
 
 end.

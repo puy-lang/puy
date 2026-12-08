@@ -1,0 +1,25 @@
+error[E0702]: type mismatch: expected a dynamic array, a class, a class reference or an interface, found `nil`
+  --> untyped_set_const_nil.pas:8:8
+   |
+ 8 |   C = [nil];
+   |        ^^^
+   |
+   = note: `nil` takes its type from the variable or the operand it is used with
+
+error[E0702]: type mismatch: expected a dynamic array, a class, a class reference or an interface, found `nil`
+  --> untyped_set_const_nil.pas:9:8
+   |
+ 9 |   D = [nil, 1];
+   |        ^^^
+   |
+   = note: `nil` takes its type from the variable or the operand it is used with
+
+error[E0702]: type mismatch: expected a dynamic array, a class, a class reference or an interface, found `nil`
+   --> untyped_set_const_nil.pas:10:9
+    |
+ 10 |   E = [[nil]];
+    |         ^^^
+    |
+    = note: `nil` takes its type from the variable or the operand it is used with
+
+error: aborting due to 3 errors

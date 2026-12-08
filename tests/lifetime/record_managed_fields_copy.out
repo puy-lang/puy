@@ -1,0 +1,16 @@
+item3 3 3
+item4 4 4
+item5 5 5
+copies: first second
+replaced: second
+in the box: item4 second 0
+through G: an object field is passed to a var parameter of a call in progress
+other field: 7
+renamed: item4+ 5
+grown: box! 8
+again: again2 2
+destroy freed with the box
+freed: EAccessViolation
+destroy first
+destroy second
+done

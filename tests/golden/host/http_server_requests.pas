@@ -1,4 +1,4 @@
-// puy-test: clock=1795178096000000000
+// puy-test: clock=1795178096000000000, random=12345
 program HttpServerRequests;
 
 // ServeConnection on a connection in memory: the parts of a request the handler sees,

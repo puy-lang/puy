@@ -22,8 +22,10 @@ pub(super) enum Pick {
 enum ArgKind {
     /// The type of the expression by itself, and whether it is a constant.
     Typed(Ty, bool),
-    /// `nil` or `[…]`: the type comes from the parameter (stage 0 when it fits).
+    /// `nil` or a routine name: the type comes from the parameter (stage 0 when it fits).
     Contextual(&'static str),
+    /// `[…]`: the constructor and its elements are checked against the parameter type.
+    Constructor,
     /// An anonymous method written as the argument: it fits an anonymous method type with its
     /// parameters and return type (stage 0; `docs/spec/objects.md` 9.6): its parameters and
     /// return type.
@@ -179,6 +181,7 @@ impl<'a, 's> Sema<'a, 's> {
         &self,
         lower: &str,
         params: &[ParamInfo],
+        arity: usize,
         has_forward: bool,
         has_overload: bool,
     ) -> Option<RoutineId> {
@@ -192,9 +195,11 @@ impl<'a, 's> Sema<'a, 's> {
         {
             return None;
         }
+        // Only a declaration with the same number of type parameters is completed
+        // (`docs/spec/generics.md` 2.3)
         let open = |id: &RoutineId| {
             let r = &self.routines[id.0 as usize];
-            !r.has_body && r.forward_span.is_some()
+            !r.has_body && r.forward_span.is_some() && r.type_params.len() == arity
         };
         if let Some(id) = set
             .iter()
@@ -268,11 +273,13 @@ impl<'a, 's> Sema<'a, 's> {
 
     /// Whether a new routine heading cannot be declared (reports E0701): the name is declared as
     /// something else, or as routines and not every declaration has `overload`, or an overload
-    /// with the same parameter list exists (`docs/spec/semantics.md` 4.7).
+    /// with the same number of type parameters and the same parameter list exists
+    /// (`docs/spec/semantics.md` 4.7, `docs/spec/generics.md` 2.3).
     pub(super) fn check_routine_redeclared(
         &mut self,
         lower: &str,
         name_range: TextRange,
+        header: &ast::RoutineHeader,
         params: &[ParamInfo],
         has_overload: bool,
         own_fix_at: Option<TextSize>,
@@ -289,10 +296,11 @@ impl<'a, 's> Sema<'a, 's> {
             return self.check_duplicate(lower, name_range);
         }
         let name = self.name_src(name_range);
+        let tp = header.type_params();
         let same = set
             .iter()
             .copied()
-            .find(|id| same_params(&self.routines[id.0 as usize].params, params));
+            .find(|id| self.same_overload_as(header, tp.as_ref(), params, *id, same_params));
         let all_overload =
             has_overload && set.iter().all(|id| self.routines[id.0 as usize].overload);
         if !all_overload {
@@ -333,6 +341,29 @@ impl<'a, 's> Sema<'a, 's> {
             return true;
         }
         false
+    }
+
+    /// Whether a heading has the parameters of the routine `r` as an overload
+    /// (`docs/spec/semantics.md` 4.7, `docs/spec/generics.md` 2.3): the same number of type
+    /// parameters, and the same parameters by `same`, those of two generic routines compared with
+    /// the type parameters read by their positions. `params`: the heading's parameters as
+    /// declared; `tp`: its type parameters.
+    pub(super) fn same_overload_as(
+        &mut self,
+        header: &ast::RoutineHeader,
+        tp: Option<&ast::TypeParams>,
+        params: &[ParamInfo],
+        r: RoutineId,
+        same: fn(&[ParamInfo], &[ParamInfo]) -> bool,
+    ) -> bool {
+        let arity = self.routines[r.0 as usize].type_params.len();
+        match tp {
+            None => arity == 0 && same(&self.routines[r.0 as usize].params, params),
+            Some(_) if arity == 0 => false,
+            Some(tp) => self
+                .heading_signature_as(header, tp, r, None)
+                .is_some_and(|(read, _)| same(&self.routines[r.0 as usize].params, &read)),
+        }
     }
 
     /// Resolves a call of the routine `id` among the overloads of its name
@@ -628,6 +659,7 @@ impl<'a, 's> Sema<'a, 's> {
                 .map(|k| match k {
                     ArgKind::Typed(t, _) => format!("`{}`", self.tn(*t)),
                     ArgKind::Contextual(s) => format!("`{s}`"),
+                    ArgKind::Constructor => "`[…]`".to_string(),
                     ArgKind::Anon(_, Some(_)) => "`function(…)`".to_string(),
                     ArgKind::Anon(_, None) => "`procedure(…)`".to_string(),
                     ArgKind::ProcValue(t, _) => format!("`{}`", self.tn(*t)),
@@ -686,13 +718,13 @@ impl<'a, 's> Sema<'a, 's> {
             ast::Expr::ArrayCtor(ac) => {
                 let n = self.sink.len();
                 let failed = self.dry_run(|s| {
-                    s.lower_ctor_elements_quietly(&ac);
+                    s.lower_ctor_elements(&ac, true);
                     s.sink.iter().skip(n).any(|d| d.is_error())
                 });
                 if failed {
                     ArgKind::Error
                 } else {
-                    ArgKind::Contextual("[…]")
+                    ArgKind::Constructor
                 }
             }
             _ => {
@@ -776,6 +808,9 @@ impl<'a, 's> Sema<'a, 's> {
                 // Without a candidate it has no type: it is analyzed with the type of its own
                 // signature (no E0729), so its body is checked and its captures count as read
                 Some(ast::Expr::Anon(an)) => self.lower_anon_own_type(&an),
+                Some(v) if let ast::Expr::ArrayCtor(ac) = strip_parens(&v) => {
+                    self.lower_ctor_elements(&ac, true);
+                }
                 // A procedural value is read as a value, not called (no E0705 on top)
                 Some(v) if self.dry_run(|s| s.lower_value(&v)).ty.is_procedural() => {
                     self.lower_value(&v);
@@ -822,9 +857,13 @@ impl<'a, 's> Sema<'a, 's> {
                     out.push(0);
                 }
                 ParamMode::Value | ParamMode::Const => {
+                    let ctor = matches!(k, ArgKind::Constructor);
                     let fits = self.dry_run(|s| {
+                        let n = s.sink.len();
                         let e = s.lower_expected(&v, p.ty);
-                        !e.ty.is_error() && !s.coerce_with(e, p.ty, true, None, false).ty.is_error()
+                        !e.ty.is_error()
+                            && !s.coerce_with(e, p.ty, true, None, false).ty.is_error()
+                            && (!ctor || !s.sink.iter().skip(n).any(|d| d.is_error()))
                     });
                     if fits {
                         out.push(match k {
@@ -841,20 +880,19 @@ impl<'a, 's> Sema<'a, 's> {
                         });
                         continue;
                     }
-                    // Stage 3 (6 on the scale of `conversion_stage`): through a user's `Implicit`
-                    // (`docs/spec/objects.md` 11.4)
-                    let implicit = self.dry_run(|s| {
-                        let e = s.lower_expr(&v);
-                        matches!(
-                            s.conversion_for(&e, p.ty, &["Implicit"]),
-                            super::operators::ConvPick::One(_)
-                        )
-                    });
-                    if !implicit {
+                    if ctor {
+                        // A constructor has no type of its own for an `Implicit` conversion.
                         return None;
                     }
+                    // Stage 3 (6, or 7 through the root type of a distinct type, on the scale
+                    // of `conversion_stage`): through a user's `Implicit`
+                    // (`docs/spec/objects.md` 11.4)
+                    let stage = self.dry_run(|s| {
+                        let e = s.lower_expr(&v);
+                        s.implicit_stage(&e, p.ty)
+                    })?;
                     let called = matches!(k, ArgKind::ProcValue(..)) && !p.ty.is_procedural();
-                    out.push(if called { CALLED + 6 } else { 6 });
+                    out.push(if called { CALLED + stage } else { stage });
                 }
             }
         }

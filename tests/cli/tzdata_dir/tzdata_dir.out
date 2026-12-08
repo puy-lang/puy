@@ -1,0 +1,13 @@
+Puy/Test 1999-12-31 12:00 offset 1800 LMT
+Puy/Test 2026-01-15 12:00 offset 3600 PST
+Puy/Test 2026-07-01 12:00 offset 7200 PDT
+Fixed 2026-07-01 12:00 offset 32400 JST
+ETimeZoneNotFound: no time zone is named 'Asia/Tokyo'
+ETimeZoneNotFound: time zone `Broken` in PUY_TZDATA is not a valid TZif file
+ETimeZoneNotFound: time zone `README` in PUY_TZDATA is not a valid TZif file
+ETimeZoneNotFound: no time zone is named '../zones/Fixed'
+ETimeZoneNotFound: no time zone is named 'puy/test'; did you mean 'Puy/Test'?
+FALSE FALSE TRUE
+Broken,Fixed,Puy/Test
+2099z
+Puy/Test TRUE

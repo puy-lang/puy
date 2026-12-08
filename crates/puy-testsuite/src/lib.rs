@@ -89,6 +89,15 @@ pub struct CaseConfig {
     pub memory_limit: Option<usize>,
     /// `stdout-buffering=line|full|none` (`IsolateConfig.stdout_buffering`; `full` if not given).
     pub stdout_buffering: Option<String>,
+    /// `log-level=SPEC`: the levels of the log (`PUY_LOG_LEVEL`, the items separated by `;`
+    /// rather than `,`, which separates the settings of the case; `info` if not given).
+    pub log_level: Option<String>,
+    /// `log-format=text|json`: the form of the records of the log (`PUY_LOG_FORMAT`; `text` if not
+    /// given).
+    pub log_format: Option<String>,
+    /// `log-time=utc|none`: how the time of the records is written (`PUY_LOG_TIME`; `none` if not
+    /// given). `local` is not taken: its offset is that of the machine.
+    pub log_time: Option<String>,
     /// `long-host-operation=MILLISECONDS`: the time a call of the host may wait before the
     /// warning of a long operation (W0029; `IsolateConfig.long_host_operation`). Without it the
     /// warning is off: the runner moves the fixed clock to the time to warn at whenever the
@@ -133,6 +142,15 @@ pub struct CaseConfig {
     /// `clock=NANOS`: the `HostSet` has a clock stopped at `NANOS` nanoseconds since the UNIX
     /// epoch ([`FixedClock`]); without it the clock is `None`.
     pub clock: Option<i64>,
+    /// `tz=NAME`: the fixed clock names the current time zone (`Clock::local_zone`) and takes
+    /// its offsets from the bundled data, as a runtime does (`docs/design/apps.md` 4.4). A name
+    /// the data lacks leaves the offsets to `tz-offset=` and `tz-change=`, as the OS's.
+    pub tz: Option<String>,
+    /// `tz-posix=RULE`: the fixed clock gives the current time zone as a POSIX TZ rule
+    /// (`LocalZone::Posix`, as a runtime does for `TZ=JST-9`) and takes its offsets from the
+    /// rule. The rule cannot hold a comma (the settings are separated by commas), so only the
+    /// forms without a rule of the dates (`JST-9`, `EST5EDT`).
+    pub tz_posix: Option<String>,
     /// `tz-offset=SECONDS`: the offset of the local time from UTC the fixed clock reports
     /// (east positive); without it the clock cannot tell (`None`, so UTC).
     pub tz_offset: Option<i32>,
@@ -234,6 +252,12 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
                     cfg.mono = v.parse().map_err(|_| format!("invalid mono `{v}`"))?;
                 } else if let Some(v) = item.strip_prefix("mono-step=") {
                     cfg.mono_step = v.parse().map_err(|_| format!("invalid mono-step `{v}`"))?;
+                } else if let Some(v) = item.strip_prefix("tz=") {
+                    cfg.tz = Some(v.to_string());
+                } else if let Some(v) = item.strip_prefix("tz-posix=") {
+                    puy_stdlib_ext::tz::Zone::from_posix(v)
+                        .map_err(|_| format!("invalid tz-posix `{v}`"))?;
+                    cfg.tz_posix = Some(v.to_string());
                 } else if let Some(v) = item.strip_prefix("tz-offset=") {
                     cfg.tz_offset =
                         Some(v.parse().map_err(|_| format!("invalid tz-offset `{v}`"))?);
@@ -259,6 +283,22 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
                     );
                 } else if let Some(v) = item.strip_prefix("memory-limit=") {
                     cfg.memory_limit = Some(parse_size(v)?);
+                } else if let Some(v) = item.strip_prefix("log-level=") {
+                    let spec = v.replace(';', ",");
+                    if puy_core::log::LogLevels::parse(&spec).is_none() {
+                        return Err(format!("invalid log-level `{v}`"));
+                    }
+                    cfg.log_level = Some(spec);
+                } else if let Some(v) = item.strip_prefix("log-format=") {
+                    if puy_core::log::LogFormat::parse(v).is_none() {
+                        return Err(format!("invalid log-format `{v}`"));
+                    }
+                    cfg.log_format = Some(v.to_string());
+                } else if let Some(v) = item.strip_prefix("log-time=") {
+                    if !matches!(v, "utc" | "none") {
+                        return Err(format!("invalid log-time `{v}`"));
+                    }
+                    cfg.log_time = Some(v.to_string());
                 } else if let Some(v) = item.strip_prefix("stdout-buffering=") {
                     if !matches!(v, "line" | "full" | "none") {
                         return Err(format!("invalid stdout-buffering `{v}`"));
@@ -274,25 +314,52 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
         return Err("tls needs test-ext and test-net=native".into());
     }
     // The settings of the fixed clock mean nothing without it: a slip of the case, not a choice
-    let clock_settings = cfg.tz_offset.is_some()
+    let clock_settings = cfg.tz.is_some()
+        || cfg.tz_posix.is_some()
+        || cfg.tz_offset.is_some()
         || !cfg.tz_changes.is_empty()
         || cfg.mono != 0
         || cfg.mono_step != 0;
     if clock_settings && cfg.clock.is_none() {
-        return Err("tz-offset, tz-change, mono and mono-step need clock=".into());
+        return Err("tz, tz-posix, tz-offset, tz-change, mono and mono-step need clock=".into());
+    }
+    if cfg.tz_posix.is_some() && cfg.tz.is_some() {
+        return Err("tz= and tz-posix= name the current time zone twice".into());
+    }
+    // The offsets of a zone the data has are the zone's: tz-offset and tz-change would go unused
+    let offsets = cfg.tz_offset.is_some() || !cfg.tz_changes.is_empty();
+    if offsets && let Some(rule) = &cfg.tz_posix {
+        return Err(format!(
+            "tz-offset and tz-change are unused with tz-posix={rule}, which gives the offsets"
+        ));
+    }
+    if offsets
+        && let Some(name) = &cfg.tz
+        && puy_stdlib_ext::tz::Zone::named(name).is_some()
+    {
+        return Err(format!(
+            "tz-offset and tz-change are unused with tz={name}, which the bundled data has"
+        ));
     }
     Ok(cfg)
 }
 
-/// A clock stopped at one instant (`clock=NANOS`, `tz-offset=SECONDS`, `tz-change=NANOS:SECONDS`,
-/// `mono=NANOS`, `mono-step=NANOS`; `docs/design/testing.md` 3.2): every read of the wall clock
-/// gives the same time, and the monotonic clock moves by a fixed step at each read, so that a case
-/// that prints the time is deterministic. The runner waits for the isolate's timers by moving it
-/// on ([`FixedTime::reach`]), so that a case that sleeps on the real clock is quick.
+/// A clock stopped at one instant (`clock=NANOS`, `tz=NAME`, `tz-offset=SECONDS`,
+/// `tz-change=NANOS:SECONDS`, `mono=NANOS`, `mono-step=NANOS`; `docs/design/testing.md` 3.2):
+/// every read of the wall clock gives the same time, and the monotonic clock moves by a fixed
+/// step at each read, so that a case that prints the time is deterministic. The runner waits for the isolates' timers by moving it
+/// on ([`FixedTime::reach`]), so that a case that sleeps on the real clock is quick. The isolates
+/// a case starts share its time.
 pub struct FixedClock {
-    /// The wall clock and the monotonic clock, shared with the runner
-    pub time: std::rc::Rc<FixedTime>,
-    /// The offset before the first change (`None`: the clock cannot tell)
+    /// The wall clock and the monotonic clock, shared with the runner and the other isolates
+    pub time: std::sync::Arc<FixedTime>,
+    /// The name of the current time zone (`tz=`), or its POSIX TZ rule (`tz-posix=`)
+    pub zone_name: Option<String>,
+    /// Whether `zone_name` is a POSIX TZ rule (`LocalZone::Posix`) rather than a name
+    pub zone_is_posix: bool,
+    /// Its zone in the bundled data, which gives the offsets when there is one
+    pub zone: Option<puy_stdlib_ext::tz::Zone>,
+    /// The offset before the first change, without a zone (`None`: the clock cannot tell)
     pub offset: Option<i32>,
     /// The instants (UNIX nanoseconds) from which the offset is another
     pub changes: Vec<(i64, i32)>,
@@ -303,49 +370,72 @@ pub struct FixedClock {
 /// The time of a [`FixedClock`].
 pub struct FixedTime {
     /// The wall clock (UNIX nanoseconds)
-    pub nanos: std::cell::Cell<i64>,
+    pub nanos: std::sync::atomic::AtomicI64,
     /// The next reading of the monotonic clock
-    pub mono: std::cell::Cell<u64>,
+    pub mono: std::sync::atomic::AtomicU64,
 }
 
 impl FixedTime {
-    pub fn new(nanos: i64, mono: u64) -> std::rc::Rc<FixedTime> {
-        std::rc::Rc::new(FixedTime {
-            nanos: std::cell::Cell::new(nanos),
-            mono: std::cell::Cell::new(mono),
+    pub fn new(nanos: i64, mono: u64) -> std::sync::Arc<FixedTime> {
+        std::sync::Arc::new(FixedTime {
+            nanos: std::sync::atomic::AtomicI64::new(nanos),
+            mono: std::sync::atomic::AtomicU64::new(mono),
         })
     }
 
-    /// Waits for the isolate's next timer (`Isolate::next_timer`) without waiting: both clocks
-    /// move on until the monotonic one reads `at`, as if that time had passed.
+    /// The next reading of the monotonic clock, without moving it.
+    pub fn mono(&self) -> u64 {
+        self.mono.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits for a timer at `at` (`Isolate::next_timer`) without waiting: both clocks move on
+    /// until the monotonic one reads `at`, as if that time had passed.
     pub fn reach(&self, at: u64) {
-        let now = self.mono.get();
-        if at > now {
-            self.nanos
-                .set(self.nanos.get().wrapping_add((at - now) as i64));
-            self.mono.set(at);
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut now = self.mono.load(SeqCst);
+        while at > now {
+            match self.mono.compare_exchange(now, at, SeqCst, SeqCst) {
+                Ok(_) => {
+                    self.nanos.fetch_add((at - now) as i64, SeqCst);
+                    return;
+                }
+                Err(read) => now = read,
+            }
         }
     }
 }
 
 impl puy_host::Clock for FixedClock {
     fn wall_nanos(&mut self) -> Result<i64, puy_host::HostError> {
-        Ok(self.time.nanos.get())
+        Ok(self.time.nanos.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     fn monotonic_nanos(&mut self) -> Result<u64, puy_host::HostError> {
-        let now = self.time.mono.get();
-        self.time.mono.set(now.wrapping_add(self.mono_step));
-        Ok(now)
+        Ok(self
+            .time
+            .mono
+            .fetch_add(self.mono_step, std::sync::atomic::Ordering::SeqCst))
     }
 
     fn local_offset(&mut self, utc_nanos: i64) -> Result<Option<i32>, puy_host::HostError> {
+        if let Some(zone) = &self.zone {
+            let secs = utc_nanos.div_euclid(1_000_000_000);
+            return Ok(Some(zone.local_type_at(secs).utc_offset));
+        }
         Ok(self
             .changes
             .iter()
             .rev()
             .find(|(at, _)| *at <= utc_nanos)
             .map_or(self.offset, |(_, offset)| Some(*offset)))
+    }
+
+    fn local_zone(&mut self) -> Result<puy_host::LocalZone, puy_host::HostError> {
+        Ok(match self.zone_name.clone() {
+            None => puy_host::LocalZone::Unknown,
+            Some(rule) if self.zone_is_posix => puy_host::LocalZone::Posix(rule),
+            Some(name) => puy_host::LocalZone::Name(name),
+        })
     }
 }
 
@@ -445,7 +535,46 @@ mod tests {
     fn clock_settings_need_a_clock() {
         let c = parse_config(b"// puy-test: clock=0, mono=5, mono-step=7\n").unwrap();
         assert_eq!((c.mono, c.mono_step), (5, 7));
-        for bad in ["tz-offset=3600", "tz-change=1:0", "mono=5", "mono-step=7"] {
+        for bad in [
+            "tz=Asia/Tokyo",
+            "tz-offset=3600",
+            "tz-change=1:0",
+            "mono=5",
+            "mono-step=7",
+        ] {
+            let src = format!("// puy-test: {bad}\n");
+            assert!(parse_config(src.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    // `tz=` with a name the bundled data has takes its offsets from the data, so `tz-offset=` and
+    // `tz-change=` beside it are a slip of the case; with a name the data lacks they are the
+    // fallback.
+    #[test]
+    fn tz_offsets_only_with_unknown_zone() {
+        let c = parse_config(b"// puy-test: clock=0, tz=Not/AZone, tz-offset=3600\n").unwrap();
+        assert_eq!(
+            (c.tz.as_deref(), c.tz_offset),
+            (Some("Not/AZone"), Some(3600))
+        );
+        for bad in ["tz-offset=3600", "tz-change=1:0"] {
+            let src = format!("// puy-test: clock=0, tz=Asia/Tokyo, {bad}\n");
+            assert!(parse_config(src.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    // `tz-posix=` gives a POSIX TZ rule that parses, not beside `tz=` or the offsets of the
+    // clock.
+    #[test]
+    fn tz_posix_settings() {
+        let c = parse_config(b"// puy-test: clock=0, tz-posix=EST5EDT\n").unwrap();
+        assert_eq!(c.tz_posix.as_deref(), Some("EST5EDT"));
+        for bad in [
+            "clock=0, tz-posix=5",
+            "tz-posix=EST5EDT",
+            "clock=0, tz-posix=EST5EDT, tz=Asia/Tokyo",
+            "clock=0, tz-posix=EST5EDT, tz-offset=3600",
+        ] {
             let src = format!("// puy-test: {bad}\n");
             assert!(parse_config(src.as_bytes()).is_err(), "{bad}");
         }
@@ -474,6 +603,20 @@ mod tests {
         assert!(c.merge_stderr);
         assert_eq!(c.stdout_buffering.as_deref(), Some("line"));
         assert!(parse_config(b"// puy-test: stdout-buffering=auto\n").is_err());
+    }
+
+    #[test]
+    fn log_config_items() {
+        // `log-level=` separates its items by `;` (the case's settings are separated by `,`)
+        let c =
+            parse_config(b"// puy-test: log-level=warn;server=debug, log-format=json\n").unwrap();
+        assert_eq!(c.log_level.as_deref(), Some("warn,server=debug"));
+        assert_eq!(c.log_format.as_deref(), Some("json"));
+        assert!(parse_config(b"// puy-test: log-level=loud\n").is_err());
+        assert!(parse_config(b"// puy-test: log-format=xml\n").is_err());
+        let c = parse_config(b"// puy-test: log-time=utc\n").unwrap();
+        assert_eq!(c.log_time.as_deref(), Some("utc"));
+        assert!(parse_config(b"// puy-test: log-time=local\n").is_err());
     }
 
     #[test]

@@ -1,0 +1,18 @@
+Bytes: 0 1 1000
+Fill: 16
+Fill empty: 0
+Token: 43 TRUE
+Token(1): 2
+Token(16): 22 TRUE
+Token(100): 134
+Range(0, 1): TRUE
+Range(0, 10): TRUE
+Range(-5, 5): TRUE
+Range(9223372036854775806, 9223372036854775807): TRUE
+Range(-9223372036854775808, 9223372036854775807): TRUE
+Range(-9223372036854775808, -9223372036854775805): TRUE
+Bytes(-1): EArgumentOutOfRangeException: Count must not be negative, found -1
+Range(5, 5): EArgumentOutOfRangeException: MaxValue must be greater than MinValue, found 5 and 5
+Range(6, 5): EArgumentOutOfRangeException: MaxValue must be greater than MinValue, found 6 and 5
+Token(0): EArgumentOutOfRangeException: ByteCount must be positive, found 0
+Token(-1): EArgumentOutOfRangeException: ByteCount must be positive, found -1

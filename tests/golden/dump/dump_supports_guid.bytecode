@@ -1,0 +1,130 @@
+; puyc format 0
+.const
+  0: int 261074267
+  1: int 55755
+  2: int 18079
+  3: int 161
+  4: int 101
+  5: int 112
+  6: int 134
+  7: int 119
+  8: int 40
+  9: int 149
+  10: int 14
+  11: agg ty66 (k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10)
+  12: str "\n"
+.type
+  64: interface DumpSupportsGuid.IShape parent=ty24 methods=1 guid={0F8FAD5B-D9CB-469F-A165-70867728950E}
+  65: class DumpSupportsGuid.TSquare ref slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4 intf=ty24:;ty64:f2
+  66: record System.TGUID slots=11
+  67: class System.Classes.Native.TFileHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  68: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  69: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  70: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  71: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+.intfcall
+  0: ty64 #0
+.global
+  0: obj O
+  1: obj S
+  2: ref G
+.host
+  0: Console.Write params=1 ret=0
+.extunit
+  0: System.Native fingerprint=c664726f233ed0ac classes=[]
+  1: System.Classes.Native fingerprint=a1c19121964b4c35 classes=[TFileHandle=ty67]
+  2: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
+  3: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
+  4: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
+.unit System.Native file="<ext>/System.Native.pas" init=- fini=- entry=-
+.unit System file="<stdlib>/System.pas" init=- fini=- entry=-
+.unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils.Native file="<ext>/System.SysUtils.Native.pas" init=- fini=- entry=-
+.unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
+.unit System.FileSystem.Native file="<ext>/System.FileSystem.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils file="<stdlib>/System.SysUtils.pas" init=- fini=0 entry=-
+.unit DumpSupportsGuid file="dump_supports_guid.pas" init=- fini=- entry=1
+.file 8 "<stdlib>/System/TGUID.Interface.inc"
+.file 9 "<stdlib>/System/TGUID.Implementation.inc"
+.func 0 System.SysUtils.<fini> params=0 regs=1
+  .line 76
+  0000  RetVoid
+.func 1 DumpSupportsGuid.<main> params=0 regs=21
+  .line 32
+  0000  New          r0, ty65
+  0001  LoadGlobal   r12, g0
+  0002  AddRefObj    r0
+  0003  StoreGlobal  r0, g0
+  0004  ReleaseObj   r12
+  0005  ReleaseObj   r0
+  .line 33
+  0006  LoadConst    r1, k11
+  0007  StoreGlobalRef r1, g2
+  .line 34
+  0008  LoadGlobal   r13, g0
+  0009  AssignObj    r3, r13
+  000a  LoadGlobal   r17, g2
+  000b  Move         r15, r17
+  000c  Move         r13, r3
+  000d  LoadZero     r14
+  000e  LoadInt      r16, 24
+  000f  SupportsGuid r18, r13
+  0010  Move         r12, r18
+  0011  BoolToStr    r2, r12
+  0012  LoadConst    r4, k12
+  0013  ConcatStr    r2, r2, r4
+  0014  CallHost     r2, h0
+  .line 35
+  0015  LoadGlobal   r13, g0
+  0016  AssignObj    r5, r13
+  0017  LoadGlobal   r17, g2
+  0018  Move         r15, r17
+  0019  Move         r13, r5
+  001a  LoadZero     r14
+  001b  LoadInt      r16, 64
+  001c  SupportsGuid r18, r13
+  001d  JmpIfFalse   r18, -> 0023
+  001e  LoadGlobal   r19, g1
+  001f  AddRefObj    r5
+  0020  StoreGlobal  r5, g1
+  0021  ReleaseObj   r19
+  0022  Jmp          -> 0029
+  0023  LoadZero     r6
+  0024  LoadGlobal   r20, g1
+  0025  AddRefObj    r6
+  0026  StoreGlobal  r6, g1
+  0027  ReleaseObj   r20
+  0028  Jmp          -> 0032
+  .line 36
+  0029  LoadGlobal   r14, g1
+  002a  AssignObj    r8, r14
+  002b  Move         r13, r8
+  002c  CallIntf     r13, ic0
+  002d  Move         r12, r13
+  002e  IntToStr     r7, r12
+  002f  LoadConst    r9, k12
+  0030  ConcatStr    r7, r7, r9
+  0031  CallHost     r7, h0
+  .line 37
+  0032  LoadInt      r13, 66
+  0033  LoadGlobal   r18, g2
+  0034  Move         r16, r18
+  0035  Move         r14, r13
+  0036  LoadInt      r15, 1
+  0037  LoadInt      r17, 24
+  0038  SupportsGuid r19, r14
+  0039  Move         r12, r19
+  003a  BoolToStr    r10, r12
+  003b  LoadConst    r11, k12
+  003c  ConcatStr    r10, r10, r11
+  003d  CallHost     r10, h0
+  .line 38
+  003e  RetVoid
+.finally r0:obj, r1, r2, r3:obj, r4, r5:obj, r6:obj, r7, r8:obj, r9, r10, r11
+.func 2 DumpSupportsGuid.TSquare.Area params=1 regs=2
+  .local r0 Self
+  .local r1 Result
+  .line 24
+  0000  LoadInt      r1, 4
+  .line 25
+  0001  Ret          r1
