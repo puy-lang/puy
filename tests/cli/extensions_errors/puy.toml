@@ -1,0 +1,15 @@
+# The rows of `[extensions]` are E2513 when their name, keys or sources are wrong
+[package]
+name = "app"
+edition = "2027"
+
+[extensions]
+"9zip" = "1.0"
+tar = ["1.0"]
+csv = { version = 1 }
+yaml = { pth = "native/yaml" }
+both = { path = "native/both", git = "https://example.com/both.git" }
+tagged = { path = "native/tagged", tag = "v1" }
+bare = { features = ["fast"] }
+url = { git = "native/url" }
+feat = { path = "native/feat", features = ["a", 2] }

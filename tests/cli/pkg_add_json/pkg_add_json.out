@@ -1,0 +1,1 @@
+{"schema":"puy.add/1","ok":true,"changes":[{"name":"@acme/text","from":"1.0.0","to":"2.0.0"}],"packages":[{"name":"@acme/text","version":"2.0.0","source":"local+repo","fetched":true}],"warnings":[],"conflict":null,"diagnostics":{"schema":"puy.diagnostics/1","diagnostics":[],"summary":{"errors":0,"warnings":0,"notes":0}}}

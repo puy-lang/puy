@@ -1,0 +1,12 @@
+# `[warnings]` sets the state of the warnings at the start of each file of the package:
+# off, on (for one that is off by default) and error. `{$WARN}` in a file wins over it, and
+# `{$WARN … DEFAULT}` goes back to it. The name of a runtime warning is taken and changes nothing.
+[package]
+name = "warnings"
+edition = "2027"
+
+[warnings]
+unused-variable = "off"
+unused-parameter = "on"
+unreachable-code = "error"
+long-host-operation = "off"

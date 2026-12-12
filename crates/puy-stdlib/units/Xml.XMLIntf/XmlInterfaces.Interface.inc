@@ -10,7 +10,21 @@ type
     property Column: Integer read FColumn;
   end;
 
-  TNodeType = (ntReserved, ntElement, ntAttribute, ntText, ntCData, ntEntityRef, ntEntity, ntProcessingInstr, ntComment, ntDocument, ntDocType, ntDocFragment, ntNotation);
+  TNodeType = (
+    ntReserved,
+    ntElement,
+    ntAttribute,
+    ntText,
+    ntCData,
+    ntEntityRef,
+    ntEntity,
+    ntProcessingInstr,
+    ntComment,
+    ntDocument,
+    ntDocType,
+    ntDocFragment,
+    ntNotation
+  );
   TXMLDocOption = (doNodeAutoIndent);
   TXMLDocOptions = set of TXMLDocOption;
 
@@ -32,8 +46,11 @@ type
     function AddChild(const TagName: DOMString): IXMLNode; overload;
     function AddChild(const TagName, NamespaceURI: DOMString): IXMLNode; overload;
     function CreateElement(const TagName, NamespaceURI: DOMString): IXMLNode;
-    function CreateNode(const NameOrData: DOMString; NodeType: TNodeType = TNodeType.ntElement;
-      const AddlData: DOMString = ''): IXMLNode;
+    function CreateNode(
+      const NameOrData: DOMString;
+      NodeType: TNodeType = TNodeType.ntElement;
+      const AddlData: DOMString = ''
+    ): IXMLNode;
     procedure LoadFromFile(const FileName: DOMString);
     procedure LoadFromXML(const XML: DOMString);
     procedure LoadFromStream(const Stream: TStream);
@@ -68,8 +85,11 @@ type
     function HasAttribute(const AttrName, NamespaceURI: DOMString): Boolean; overload;
     procedure SetAttributeNS(const AttrName, NamespaceURI: DOMString; const Value: TValue);
     function AddChild(const TagName: DOMString; Index: Integer = -1): IXMLNode; overload;
-    function AddChild(const TagName, NamespaceURI: DOMString;
-      GenPrefix: Boolean = False; Index: Integer = -1): IXMLNode; overload;
+    function AddChild(
+      const TagName, NamespaceURI: DOMString;
+      GenPrefix: Boolean = False;
+      Index: Integer = -1
+    ): IXMLNode; overload;
     function GetParentNode: IXMLNode;
     function GetOwnerDocument: IXMLDocument;
     function GetXML: DOMString;

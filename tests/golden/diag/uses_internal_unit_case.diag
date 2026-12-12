@@ -1,0 +1,9 @@
+error[E2508]: unit `System.JSON.Internal` is internal to the standard library
+  --> uses_internal_unit_case.pas:3:6
+   |
+ 3 | uses system.json.internal;
+   |      ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: use `System.JSON` instead
+
+error: aborting due to 1 error

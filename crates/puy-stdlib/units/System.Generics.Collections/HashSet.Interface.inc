@@ -1,4 +1,4 @@
-  // ===== THashSet<T> (chapter 8) =====
+// ===== THashSet<T> (chapter 8) =====
 type
   // A set that keeps its items in insertion order (chapter 8). The items are the keys of a
   // dictionary the set owns, so the set shares the dictionary's hash table: the same order,

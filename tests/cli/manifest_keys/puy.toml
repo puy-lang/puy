@@ -1,0 +1,15 @@
+# The contents of `[package]` and the top-level keys are E2513; a row of `[extensions]` is a
+# version or a table, and `workspace = true` needs a workspace
+[package]
+version = "1.0"
+edition = "2026"
+toolchain = 1
+licence = "MIT"
+authors = ["a", 1]
+resources = ["data/"]
+description = { workspace = true }
+
+[extensions]
+native = ["acme"]
+
+[depenencies]

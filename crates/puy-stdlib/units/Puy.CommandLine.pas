@@ -12,7 +12,9 @@ unit Puy.CommandLine;
 interface
 
 uses
-  System.SysUtils, System.Rtti, Puy.Serialization;
+  Puy.Serialization,
+  System.Rtti,
+  System.SysUtils;
 
 {$I Puy.CommandLine/Attributes.Interface.inc}
 {$I Puy.CommandLine/TCommandLine.Interface.inc}

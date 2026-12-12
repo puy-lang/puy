@@ -58,7 +58,8 @@ const
 implementation
 
 uses
-  System.DateUtils.Native, System.SysUtils.Native;
+  System.DateUtils.Native,
+  System.SysUtils.Native;
 
 const
   // The milliseconds from 1899-12-30 of 0001-01-01 and of 10000-01-01
@@ -162,6 +163,5 @@ end;
 
 finalization
 
-{$I System.DateUtils/TimeZone.Finalization.inc}
-
+  {$I System.DateUtils/TimeZone.Finalization.inc}
 end.

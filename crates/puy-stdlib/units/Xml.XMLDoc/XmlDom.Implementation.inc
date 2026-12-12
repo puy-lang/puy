@@ -13,8 +13,12 @@ type
     function SelectPrefix(const NamespaceURI: DOMString): DOMString;
     function AttributeNamespace(const AttrName: DOMString): DOMString;
   public
-    constructor Create(const Doc: IXMLDocument; Kind: TNodeType; const Name, URI: DOMString;
-      const Value: TValue);
+    constructor Create(
+      const Doc: IXMLDocument;
+      Kind: TNodeType;
+      const Name, URI: DOMString;
+      const Value: TValue
+    );
     function GetNodeName: DOMString;
     function GetLocalName: DOMString;
     function GetPrefix: DOMString;
@@ -34,8 +38,11 @@ type
     function HasAttribute(const AttrName, NamespaceURI: DOMString): Boolean; overload;
     procedure SetAttributeNS(const AttrName, NamespaceURI: DOMString; const Value: TValue);
     function AddChild(const TagName: DOMString; Index: Integer = -1): IXMLNode; overload;
-    function AddChild(const TagName, NamespaceURI: DOMString;
-      GenPrefix: Boolean = False; Index: Integer = -1): IXMLNode; overload;
+    function AddChild(
+      const TagName, NamespaceURI: DOMString;
+      GenPrefix: Boolean = False;
+      Index: Integer = -1
+    ): IXMLNode; overload;
     function GetParentNode: IXMLNode;
     function GetOwnerDocument: IXMLDocument;
     function GetXML: DOMString;

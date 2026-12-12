@@ -1,0 +1,9 @@
+error[E2514]: toolchain `0.0.1` is older than this puy (`<version>`)
+  --> meta_toolchain_older.pas:3:13
+   |
+ 3 | toolchain = "0.0.1"
+   |             ^^^^^^^
+   |
+   = note: this script needs puy `0.0.1`
+
+error: aborting due to 1 error

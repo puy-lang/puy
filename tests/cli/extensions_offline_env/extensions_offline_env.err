@@ -1,0 +1,4 @@
+building the custom puy with the extension crates of this project (the first build takes a few minutes)
+fake cargo: --offline
+error[E2515]: cannot build the custom puy with the extension crates of this project
+  = note: Cargo's output is above

@@ -586,6 +586,9 @@ fn run_case_inner(case: &Case) -> Result<(), String> {
         package: case.package.then(|| puy_core::driver::PackageRoot {
             levels: path.matches('/').count() as u32,
             file: Some(path.clone()),
+            // The runner does not read `puy.toml`: E2509 is checked through `puy` (`tests/cli/`)
+            unit_prefix: None,
+            ..Default::default()
         }),
         extensions: test_extensions(&cfg),
         ..Default::default()
@@ -951,6 +954,7 @@ fn execute(
         parallel_tests: false,
         random_seed: Some(0),
         settings: Default::default(),
+        resources: None,
     };
     let mut iso = Isolate::new(module, host, config).expect("isolate");
     #[cfg(not(target_arch = "wasm32"))]

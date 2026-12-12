@@ -43,8 +43,10 @@ type
     // The key equality and key hash of T (KeyEquals / KeyHash).
     class function Default: IEqualityComparer<T>;
     // A comparer that calls EqualityComparison and Hasher.
-    class function Construct(const EqualityComparison: TEqualityComparison<T>;
-      const Hasher: THasher<T>): IEqualityComparer<T>;
+    class function Construct(
+      const EqualityComparison: TEqualityComparison<T>;
+      const Hasher: THasher<T>
+    ): IEqualityComparer<T>;
     // These overload TObject.Equals(Obj) and TObject.GetHashCode with other parameters.
     function Equals(const Left, Right: T): Boolean; reintroduce; overload; virtual; abstract;
     function GetHashCode(const Value: T): Int64; reintroduce; overload; virtual; abstract;
@@ -88,8 +90,10 @@ type
     FEquals: TEqualityComparison<T>;
     FHasher: THasher<T>;
   public
-    constructor Create(const EqualityComparison: TEqualityComparison<T>;
-      const Hasher: THasher<T>);
+    constructor Create(
+      const EqualityComparison: TEqualityComparison<T>;
+      const Hasher: THasher<T>
+    );
     function Equals(const Left, Right: T): Boolean; override;
     function GetHashCode(const Value: T): Int64; override;
   end;
@@ -135,8 +139,10 @@ begin
   Result := TDefaultEqualityComparer<T>.Create;
 end;
 
-class function TEqualityComparer<T>.Construct(const EqualityComparison: TEqualityComparison<T>;
-  const Hasher: THasher<T>): IEqualityComparer<T>;
+class function TEqualityComparer<T>.Construct(
+  const EqualityComparison: TEqualityComparison<T>;
+  const Hasher: THasher<T>
+): IEqualityComparer<T>;
 begin
   Result := TDelegatedEqualityComparer<T>.Create(EqualityComparison, Hasher);
 end;
@@ -152,7 +158,9 @@ begin
 end;
 
 constructor TDelegatedEqualityComparer<T>.Create(
-  const EqualityComparison: TEqualityComparison<T>; const Hasher: THasher<T>);
+  const EqualityComparison: TEqualityComparison<T>;
+  const Hasher: THasher<T>
+);
 begin
   inherited Create;
   FEquals := EqualityComparison;

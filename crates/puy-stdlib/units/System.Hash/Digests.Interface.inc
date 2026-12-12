@@ -70,13 +70,40 @@ type
     function GetHashSize: Integer;
     function HashAsBytes: TBytes;
     function HashAsString: string;
-    class function GetHashBytes(const AData: string; AHashVersion: TSHA2Version = TSHA2Version.SHA256): TBytes; overload; static;
-    class function GetHashBytes(const AStream: TStream; AHashVersion: TSHA2Version = TSHA2Version.SHA256): TBytes; overload; static;
-    class function GetHashString(const AString: string; AHashVersion: TSHA2Version = TSHA2Version.SHA256): string; overload; static;
-    class function GetHashString(const AStream: TStream; AHashVersion: TSHA2Version = TSHA2Version.SHA256): string; overload; static;
-    class function GetHashBytesFromFile(const AFileName: string; AHashVersion: TSHA2Version = TSHA2Version.SHA256): TBytes; static;
-    class function GetHashStringFromFile(const AFileName: string; AHashVersion: TSHA2Version = TSHA2Version.SHA256): string; static;
-    class function GetHMAC(const AData, AKey: string; AHashVersion: TSHA2Version = TSHA2Version.SHA256): string; static;
-    class function GetHMACAsBytes(const AData, AKey: string; AHashVersion: TSHA2Version = TSHA2Version.SHA256): TBytes; overload; static;
-    class function GetHMACAsBytes(const AData, AKey: TBytes; AHashVersion: TSHA2Version = TSHA2Version.SHA256): TBytes; overload; static;
+    class function GetHashBytes(
+      const AData: string;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): TBytes; overload; static;
+    class function GetHashBytes(
+      const AStream: TStream;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): TBytes; overload; static;
+    class function GetHashString(
+      const AString: string;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): string; overload; static;
+    class function GetHashString(
+      const AStream: TStream;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): string; overload; static;
+    class function GetHashBytesFromFile(
+      const AFileName: string;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): TBytes; static;
+    class function GetHashStringFromFile(
+      const AFileName: string;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): string; static;
+    class function GetHMAC(
+      const AData, AKey: string;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): string; static;
+    class function GetHMACAsBytes(
+      const AData, AKey: string;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): TBytes; overload; static;
+    class function GetHMACAsBytes(
+      const AData, AKey: TBytes;
+      AHashVersion: TSHA2Version = TSHA2Version.SHA256
+    ): TBytes; overload; static;
   end;

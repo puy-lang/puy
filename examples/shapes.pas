@@ -13,7 +13,8 @@ type
   TShape = class abstract
   private
     FName: string;
-    class var FCount: Integer;
+    class var
+      FCount: Integer;
   public
     constructor Create(const AName: string); virtual;
     destructor Destroy; override;

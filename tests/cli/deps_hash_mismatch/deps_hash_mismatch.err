@@ -1,0 +1,11 @@
+error[E2512]: the archive of `@acme/json` 1.2.0 does not match its SHA-256
+   --> puy.toml:11:1
+    |
+ 11 | "@acme/json" = "^1.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: `index.json` says `0000000000000000000000000000000000000000000000000000000000000000`
+    = note: `repo/packages/@acme/json/1.2.0.tar.gz` has `add6c760a2d002212284ffb1a91dfe52a9ef2004fce16d98d698144b1517ded8`
+    = note: the source is `local+repo`
+
+error: aborting due to 1 error

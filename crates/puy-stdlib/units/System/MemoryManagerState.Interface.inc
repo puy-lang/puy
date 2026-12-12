@@ -1,4 +1,5 @@
-const NumSmallBlockTypes = 46;
+const
+  NumSmallBlockTypes = 46;
 
 type
   TSmallBlockTypeState = record

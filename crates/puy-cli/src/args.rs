@@ -3,55 +3,823 @@
 //! For `run`, shebang, and `-e`, `puy`'s own options go before the file, `-`, or `-e`; everything
 //! after that is program arguments.
 //! For `check` / `fix` / `explain`, options may also follow the operands.
+//!
+//! The commands and the options are one table ([`COMMANDS`], [`OPTIONS`]): the help of `puy`, the
+//! help of each command and the check that an option belongs to the command all come from it.
 
 use std::ffi::OsString;
 
-pub const USAGE: &str = "\
-Usage: puy <command> [options] [args]
-       puy [options] <file> [args...]        (same as `puy run`)
-       puy [options] -e '<statements>' [args...]
+use crate::manifest::ExecutableSource;
 
-Commands:
-  run <file|-> [args...]   Compile and run a program (`-` reads the source from stdin)
-  check <file|->           Type-check only (`--dump tokens|cst|hir|ir|bytecode` prints a stage)
-  fix <file>               Apply safe fixes to the file
-  test [paths...]          Run the tests of the package (or the test files given)
-  serve [directory]        Serve a directory over HTTP or HTTPS (default: the current directory)
-  i18n extract <files...>  Write the texts to translate to a template (`locales/messages.pot`)
-  i18n update <files...>   Extract and merge the template into each translation (`locales/*.po`)
-  i18n init <language>     Make a translation (`locales/<language>.po`) from the template
-  i18n check [files...]    Check the translations against the template
-  explain <code>           Explain an error code
+/// A command of `puy`, or a command of a command (`i18n extract`).
+pub struct CommandSpec {
+    /// The name: one word, or two for a command of `i18n` or `cache`
+    pub name: &'static str,
+    /// What follows the name in the usage line of its help
+    pub operands: &'static str,
+    /// The line in the list of commands
+    pub summary: &'static str,
+    /// The description in its help (one or two lines)
+    pub about: &'static str,
+}
 
-Options:
-  --format text|json       Output format for diagnostics and test reports (default: text)
-  --color auto|always|never
-  --define NAME            Define a conditional symbol (repeatable)
-  --stdout-buffering auto|line|full|none
-  --log-level LEVELS       Lowest level of the log (`info`, or `warn,server=debug`)
-  --log-format text|json   Form of the records of the log (default: text, json with --format json)
-  --log-output OUTPUT      Where the log goes: stderr (default), stdout or a file to append to
-  --runtime-info=WHEN      `run`: write the runtime information at startup, exit or both
-  --keep-line-endings      `fix`: keep the file's line endings
-  --filter TEXT            `test`: run the tests whose names contain TEXT (repeatable)
-  --exact                  `test`: `--filter` matches whole names
-  --seed N                 `test`: the seed of the run (an Int64)
-  --timeout SECONDS        `test`: time limit of each test (default 60; 0 for none)
-  -j, --jobs N             `test`: number of test workers (default: available parallelism)
-  --shuffle                `test`: shuffle execution order using the run seed
-  --show-output            `test`: print the output of every test
-  --junit FILE             `test`: write a JUnit XML report to FILE
-  --update                 `test`: write the snapshots that differ or are missing
-  --port N                 `serve`: the port to listen on (default 8000; 0 lets the OS choose)
-  --bind ADDRESS           `serve`: the IP address to bind (default 127.0.0.1; 0.0.0.0 or :: for all)
-  --no-listing             `serve`: answer 404 for a directory without index.html
-  --tls-cert FILE          `serve`: serve HTTPS with the certificate chain in FILE (PEM)
-  --tls-key FILE           `serve`: the private key of `--tls-cert` (PEM)
-  -o, --output FILE        `i18n extract`: the template to write (default locales/messages.pot)
-  --dir DIRECTORY          `i18n update|init|check`: the translations (default locales)
-  -V, --version            Print the version
-  -h, --help               Print this help
-";
+const fn command(
+    name: &'static str,
+    operands: &'static str,
+    summary: &'static str,
+    about: &'static str,
+) -> CommandSpec {
+    CommandSpec {
+        name,
+        operands,
+        summary,
+        about,
+    }
+}
+
+/// The commands, in the order of the help.
+pub const COMMANDS: &[CommandSpec] = &[
+    command(
+        "run",
+        "[options] <file|-> [args...]",
+        "Compile and run a program",
+        "Compile and run a program (`-` reads the source from stdin).\n\
+         The arguments after the file go to the program, `--help` among them.",
+    ),
+    command(
+        "build",
+        "[options] [name|file]",
+        "Build programs into executables",
+        "Build the programs of `bin/` (or the one named, or a file) into executables.",
+    ),
+    command(
+        "check",
+        "[options] <file|->",
+        "Type-check a file without running it",
+        "Type-check a file without running it (`-` reads the source from stdin).",
+    ),
+    command(
+        "fix",
+        "[options] <file>",
+        "Apply the safe fixes to a file",
+        "Apply the safe fixes of the diagnostics to the file.",
+    ),
+    command(
+        "fmt",
+        "[options] [paths...]",
+        "Format the sources",
+        "Format the sources of the package (or the files and folders given; `-` formats stdin to\n\
+         stdout).",
+    ),
+    command(
+        "test",
+        "[options] [paths...]",
+        "Run the tests",
+        "Run the tests of the package (or the test files and folders given).",
+    ),
+    command(
+        "serve",
+        "[options] [directory]",
+        "Serve a directory over HTTP or HTTPS",
+        "Serve a directory over HTTP or HTTPS (default: the current directory).",
+    ),
+    command(
+        "i18n",
+        "<command> [options]",
+        "Extract and check the texts to translate",
+        "Extract the texts to translate, and make, update and check the translations.",
+    ),
+    command(
+        "i18n extract",
+        "[options] <files...>",
+        "Write the texts to translate to a template",
+        "Write the texts to translate of the programs to a template (`locales/messages.pot`).",
+    ),
+    command(
+        "i18n update",
+        "[options] <files...>",
+        "Extract and merge the template into each translation",
+        "Extract the texts to translate and merge the template into each translation\n\
+         (`locales/*.po`).",
+    ),
+    command(
+        "i18n init",
+        "[options] <language>",
+        "Make a translation from the template",
+        "Make a translation (`locales/<language>.po`) from the template.",
+    ),
+    command(
+        "i18n check",
+        "[options] [files...]",
+        "Check the translations against the template",
+        "Check the translations against the template.",
+    ),
+    command(
+        "sync",
+        "[options]",
+        "Resolve the dependencies, write `puy.lock` and fetch them",
+        "Resolve the dependencies, write `puy.lock` and fetch them.",
+    ),
+    command(
+        "lock",
+        "[options] [<script> | --upgrade [names...]]",
+        "Resolve the dependencies and write the lock file only",
+        "Resolve the dependencies and write `puy.lock` only.\n\
+         With a script, resolve the dependencies of its inline metadata into `<script>.lock`.",
+    ),
+    command(
+        "add",
+        "[options] <name>[@<range>]",
+        "Add a dependency",
+        "Add a dependency to `puy.toml`, resolve and fetch it.",
+    ),
+    command(
+        "remove",
+        "[options] <name>",
+        "Remove a dependency",
+        "Remove a dependency from `puy.toml` and resolve again.",
+    ),
+    command(
+        "task",
+        "[options] [name] [-- args...]",
+        "Run a task of `[tasks]`",
+        "Run a task of `[tasks]` with the arguments after `--` (without a name, list the tasks).",
+    ),
+    command(
+        "init",
+        "[options] [directory]",
+        "Make a package",
+        "Make a package in the directory (default: the current directory).",
+    ),
+    command(
+        "publish",
+        "--to <repository> [options]",
+        "Write the package to a local repository",
+        "Write the package to a local repository, or mark a published version as yanked.",
+    ),
+    command(
+        "cache",
+        "<command> [options]",
+        "Clean up the cache or show its size",
+        "Remove what is in the cache, or show its size.",
+    ),
+    command(
+        "cache clean",
+        "[options]",
+        "Remove everything in the cache",
+        "Remove everything in the cache.",
+    ),
+    command(
+        "cache prune",
+        "[options]",
+        "Remove what has not been used for a while",
+        "Remove what has not been used for a while from the cache.",
+    ),
+    command(
+        "cache info",
+        "[options]",
+        "Show the size of each kind",
+        "Show the size of each kind of thing in the cache.",
+    ),
+    command(
+        "licenses",
+        "[options]",
+        "List the licenses of the package and its dependencies",
+        "List the licenses of the package and its dependencies.",
+    ),
+    command(
+        "extensions",
+        "[options]",
+        "List the extension units of this puy",
+        "List the extension units of this puy (with `[extensions]`, of the custom puy).",
+    ),
+    command(
+        "explain",
+        "<code>",
+        "Explain an error code",
+        "Explain an error code.",
+    ),
+];
+
+/// The commands planned for later releases: known, but not available.
+const UNAVAILABLE: &[&str] = &["toolchain", "bench"];
+
+/// Which commands an option belongs to.
+#[derive(Clone, Copy)]
+pub enum Scope {
+    /// Every command (and none)
+    Common,
+    /// Only without a command (`--version`)
+    Alone,
+    /// The commands named (a command of `i18n` or `cache` with its two words)
+    Only(&'static [&'static str]),
+}
+
+/// An option of `puy`. One option may have a row for each command with a help of its own
+/// (`--output`).
+pub struct OptionSpec {
+    pub long: &'static str,
+    pub short: Option<&'static str>,
+    /// The form of the value (empty for a flag)
+    pub value: &'static str,
+    pub help: &'static str,
+    pub scope: Scope,
+}
+
+const fn opt(
+    long: &'static str,
+    value: &'static str,
+    help: &'static str,
+    scope: Scope,
+) -> OptionSpec {
+    OptionSpec {
+        long,
+        short: None,
+        value,
+        help,
+        scope,
+    }
+}
+
+const fn short(s: &'static str, o: OptionSpec) -> OptionSpec {
+    OptionSpec {
+        short: Some(s),
+        ..o
+    }
+}
+
+const COMPILE: &[&str] = &["run", "check", "fix", "test", "build"];
+const BUILD: &[&str] = &["build"];
+const TEST: &[&str] = &["test"];
+const SERVE: &[&str] = &["serve"];
+const ADD: &[&str] = &["add"];
+const INIT: &[&str] = &["init"];
+const PUBLISH: &[&str] = &["publish"];
+
+/// The options, in the order of the help.
+pub const OPTIONS: &[OptionSpec] = &[
+    opt(
+        "--format",
+        "text|json",
+        "Output format for diagnostics and reports (default: text)",
+        Scope::Common,
+    ),
+    opt(
+        "--color",
+        "auto|always|never",
+        "When to color the diagnostics (default: auto)",
+        Scope::Common,
+    ),
+    opt(
+        "--define",
+        "NAME",
+        "Define a conditional symbol (repeatable)",
+        Scope::Common,
+    ),
+    opt(
+        "--stdout-buffering",
+        "auto|line|full|none",
+        "How the program's stdout is buffered",
+        Scope::Common,
+    ),
+    opt(
+        "--log-level",
+        "LEVELS",
+        "Lowest level of the log (`info`, or `warn,server=debug`)",
+        Scope::Common,
+    ),
+    opt(
+        "--log-format",
+        "text|json",
+        "Form of the records of the log (default: text, json with --format json)",
+        Scope::Common,
+    ),
+    opt(
+        "--log-output",
+        "OUTPUT",
+        "Where the log goes: stderr (default), stdout or a file to append to",
+        Scope::Common,
+    ),
+    opt(
+        "--runtime-info",
+        "startup|exit|both",
+        "Write the runtime information at startup, at exit or both",
+        Scope::Only(&["run"]),
+    ),
+    opt(
+        "--dump",
+        "tokens|cst|hir|ir|bytecode",
+        "Print a stage of the compiler",
+        Scope::Only(&["check"]),
+    ),
+    opt(
+        "--keep-line-endings",
+        "",
+        "Keep the file's line endings",
+        Scope::Only(&["fix"]),
+    ),
+    opt(
+        "--debug",
+        "",
+        "A debug build (default: release)",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--emit",
+        "bytecode",
+        "Write the bytecode (`.puyc`) instead of an executable",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--target",
+        "TARGET",
+        "The target of the executable (default: this computer's)",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--compress",
+        "",
+        "Compress the executable, which unpacks itself when it starts",
+        Scope::Only(BUILD),
+    ),
+    short(
+        "-o",
+        opt(
+            "--output",
+            "FILE",
+            "The file to write (one program only)",
+            Scope::Only(BUILD),
+        ),
+    ),
+    opt(
+        "--icon",
+        "FILE",
+        "The icon of a Windows executable (PNG or ICO)",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--product-name",
+        "TEXT",
+        "The product name of a Windows executable",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--company",
+        "TEXT",
+        "The company of a Windows executable",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--copyright",
+        "TEXT",
+        "The copyright of a Windows executable",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--dpi-aware",
+        "true|false",
+        "Whether a Windows executable is DPI aware",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--require-admin",
+        "true|false",
+        "Whether a Windows executable runs as administrator",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--subsystem",
+        "console",
+        "The subsystem of a Windows executable (`gui` is planned for M7)",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--check",
+        "",
+        "Write nothing; show what would change and fail if anything would",
+        Scope::Only(&["fmt"]),
+    ),
+    opt(
+        "--stdin-path",
+        "PATH",
+        "With `-`: the path of the source read from stdin (for `puy.toml` and `[fmt]`)",
+        Scope::Only(&["fmt"]),
+    ),
+    opt(
+        "--filter",
+        "TEXT",
+        "Run the tests whose names contain TEXT (repeatable)",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--exact",
+        "",
+        "`--filter` matches whole names",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--seed",
+        "N",
+        "The seed of the run (an Int64)",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--timeout",
+        "SECONDS",
+        "Time limit of each test (default 60; 0 for none)",
+        Scope::Only(TEST),
+    ),
+    short(
+        "-j",
+        opt(
+            "--jobs",
+            "N",
+            "Number of test workers (default: available parallelism)",
+            Scope::Only(TEST),
+        ),
+    ),
+    opt(
+        "--shuffle",
+        "",
+        "Shuffle execution order using the run seed",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--show-output",
+        "",
+        "Print the output of every test",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--junit",
+        "FILE",
+        "Write a JUnit XML report to FILE",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--update",
+        "",
+        "Write the snapshots that differ or are missing",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--port",
+        "N",
+        "The port to listen on (default 8000; 0 lets the OS choose)",
+        Scope::Only(SERVE),
+    ),
+    opt(
+        "--bind",
+        "ADDRESS",
+        "The IP address to bind (default 127.0.0.1; 0.0.0.0 or :: for all)",
+        Scope::Only(SERVE),
+    ),
+    opt(
+        "--no-listing",
+        "",
+        "Answer 404 for a directory without index.html",
+        Scope::Only(SERVE),
+    ),
+    opt(
+        "--tls-cert",
+        "FILE",
+        "Serve HTTPS with the certificate chain in FILE (PEM)",
+        Scope::Only(SERVE),
+    ),
+    opt(
+        "--tls-key",
+        "FILE",
+        "The private key of `--tls-cert` (PEM)",
+        Scope::Only(SERVE),
+    ),
+    short(
+        "-o",
+        opt(
+            "--output",
+            "FILE",
+            "The template to write (default locales/messages.pot)",
+            Scope::Only(&["i18n extract"]),
+        ),
+    ),
+    opt(
+        "--dir",
+        "DIRECTORY",
+        "The translations (default locales)",
+        Scope::Only(&["i18n update", "i18n init", "i18n check"]),
+    ),
+    opt(
+        "--upgrade",
+        "",
+        "Choose the newest versions again (of the packages named, or all)",
+        Scope::Only(&["lock"]),
+    ),
+    opt(
+        "--path",
+        "PATH",
+        "A path dependency (the directory of its `puy.toml`)",
+        Scope::Only(ADD),
+    ),
+    opt(
+        "--source",
+        "NAME",
+        "A dependency from the source NAME of `[sources]`",
+        Scope::Only(ADD),
+    ),
+    opt(
+        "--git",
+        "URL",
+        "A dependency from a Git repository",
+        Scope::Only(ADD),
+    ),
+    opt(
+        "--tag",
+        "TAG",
+        "With `--git`: the tag to take",
+        Scope::Only(ADD),
+    ),
+    opt(
+        "--rev",
+        "REVISION",
+        "With `--git`: the commit to take",
+        Scope::Only(ADD),
+    ),
+    opt(
+        "--branch",
+        "BRANCH",
+        "With `--git`: the branch to take",
+        Scope::Only(ADD),
+    ),
+    opt(
+        "--member",
+        "FOLDER",
+        "The member of the workspace whose `puy.toml` to change",
+        Scope::Only(&["add", "remove"]),
+    ),
+    opt(
+        "--name",
+        "NAME",
+        "The package name (default: from the directory name)",
+        Scope::Only(INIT),
+    ),
+    opt(
+        "--template",
+        "NAME",
+        "cli (default), lib or web",
+        Scope::Only(INIT),
+    ),
+    opt(
+        "--from",
+        "FILE",
+        "Make the package from a script and its inline metadata",
+        Scope::Only(INIT),
+    ),
+    opt(
+        "--to",
+        "SOURCE",
+        "The local repository (a name in `[sources]` or a directory)",
+        Scope::Only(PUBLISH),
+    ),
+    opt(
+        "--dry-run",
+        "",
+        "List the files of the archive and write nothing",
+        Scope::Only(PUBLISH),
+    ),
+    opt(
+        "--yank",
+        "VERSION",
+        "Mark a published version as yanked",
+        Scope::Only(PUBLISH),
+    ),
+    opt("--unyank", "VERSION", "Undo `--yank`", Scope::Only(PUBLISH)),
+    opt(
+        "--with-text",
+        "",
+        "Write the license files of the packages instead of the list",
+        Scope::Only(&["licenses"]),
+    ),
+    opt(
+        "--max-age",
+        "DAYS",
+        "Remove what has not been used for DAYS days (default: `cache.max-age`, else 90)",
+        Scope::Only(&["cache prune"]),
+    ),
+    opt(
+        "--locked",
+        "",
+        "Fail instead of changing the lock file",
+        Scope::Only(&[
+            "run",
+            "check",
+            "fix",
+            "test",
+            "build",
+            "sync",
+            "lock",
+            "licenses",
+            "extensions",
+        ]),
+    ),
+    opt(
+        "--offline",
+        "",
+        "Use only the cache, never the network, for the dependencies (also `PUY_OFFLINE=1`)",
+        Scope::Only(&[
+            "run",
+            "check",
+            "fix",
+            "test",
+            "build",
+            "sync",
+            "lock",
+            "add",
+            "remove",
+            "licenses",
+            "extensions",
+        ]),
+    ),
+    opt(
+        "--dependency-warnings",
+        "",
+        "Show the warnings of the dependency packages",
+        Scope::Only(COMPILE),
+    ),
+    opt(
+        "--no-cache",
+        "",
+        "Compile even when the cache holds the module, and keep nothing",
+        Scope::Only(&["run", "test"]),
+    ),
+    opt(
+        "--rebuild-extensions",
+        "",
+        "Build the custom puy of `[extensions]` with Cargo even when it is up to date",
+        Scope::Only(&["run", "check", "fix", "test", "build", "extensions"]),
+    ),
+    short(
+        "-V",
+        opt("--version", "", "Print the version", Scope::Alone),
+    ),
+    short("-h", opt("--help", "", "Print the help", Scope::Common)),
+];
+
+/// The width of the first column of the help.
+const COLUMN: usize = 26;
+
+fn command_spec(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|c| c.name == name)
+}
+
+/// The commands of a command with commands (`i18n`, `cache`).
+fn subcommands(family: &str) -> impl Iterator<Item = &'static CommandSpec> + '_ {
+    COMMANDS.iter().filter(move |c| {
+        c.name
+            .strip_prefix(family)
+            .is_some_and(|rest| rest.starts_with(' '))
+    })
+}
+
+/// The option of the table spelled `arg` (its long or short name; `--runtime-info=WHEN` too).
+fn option_spec(arg: &str) -> Option<&'static OptionSpec> {
+    let long = arg.split_once('=').map_or(arg, |(name, _)| name);
+    OPTIONS
+        .iter()
+        .find(|o| o.long == long || o.short == Some(arg))
+}
+
+/// Whether the option belongs to `command` (a command of `i18n` or `cache` with its two words; a
+/// command with commands takes the options of each of them).
+fn belongs(o: &OptionSpec, command: &str) -> bool {
+    match o.scope {
+        Scope::Common => true,
+        Scope::Alone => false,
+        Scope::Only(names) => names.iter().any(|n| {
+            *n == command
+                || n.strip_prefix(command)
+                    .is_some_and(|rest| rest.starts_with(' '))
+        }),
+    }
+}
+
+/// Refuses the first option of `given` (long names) that does not belong to `command`. For a
+/// command of `i18n` or `cache`, the message names the commands of the same family only.
+fn check_options(given: &[&str], command: &str) -> Result<(), String> {
+    for long in given {
+        let rows = OPTIONS.iter().filter(|o| o.long == *long);
+        if rows.clone().any(|o| belongs(o, command)) {
+            continue;
+        }
+        let family = command.split_once(' ').map(|(f, _)| f);
+        let mut owners: Vec<&str> = Vec::new();
+        for o in rows {
+            if let Scope::Only(names) = o.scope {
+                for n in names {
+                    let same_family =
+                        family.is_none_or(|f| n.split_once(' ').is_some_and(|(g, _)| g == f));
+                    if same_family && !owners.contains(n) {
+                        owners.push(n);
+                    }
+                }
+            }
+        }
+        let owners: Vec<String> = owners.iter().map(|n| format!("`{n}`")).collect();
+        let list = match owners.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            // `--version`, which belongs to no command
+            None => return Err(format!("`{long}` cannot be used with a command")),
+        };
+        return Err(format!("`{long}` is only available with {list}"));
+    }
+    Ok(())
+}
+
+/// The rows of a table of the help: the first column, padded, then the text (on the next line
+/// when the first column is too wide).
+fn push_row(out: &mut String, first: &str, text: &str) {
+    if first.len() + 4 <= COLUMN {
+        out.push_str(&format!("  {first:<width$}{text}\n", width = COLUMN - 2));
+    } else {
+        out.push_str(&format!("  {first}\n{:COLUMN$}{text}\n", ""));
+    }
+}
+
+fn push_options(out: &mut String, rows: impl Iterator<Item = &'static OptionSpec>) {
+    for o in rows {
+        let mut first = match o.short {
+            Some(s) => format!("{s}, {}", o.long),
+            None => o.long.to_string(),
+        };
+        if !o.value.is_empty() {
+            first.push(' ');
+            first.push_str(o.value);
+        }
+        push_row(out, &first, o.help);
+    }
+}
+
+/// The help of `puy` (`topic` `None`) or of a command (`docs/spec/diagnostics.md` 10.1).
+pub fn help(topic: Option<&CommandSpec>) -> String {
+    let mut out = String::new();
+    let Some(c) = topic else {
+        out.push_str(
+            "Usage: puy <command> [options] [args]\n       \
+             puy [options] <file> [args...]        (same as `puy run`)\n       \
+             puy [options] -e '<statements>' [args...]\n       \
+             puy help [command]\n\nCommands:\n",
+        );
+        for c in COMMANDS.iter().filter(|c| !c.name.contains(' ')) {
+            push_row(&mut out, c.name, c.summary);
+        }
+        out.push_str("\nOptions:\n");
+        push_options(
+            &mut out,
+            OPTIONS
+                .iter()
+                .filter(|o| matches!(o.scope, Scope::Common | Scope::Alone)),
+        );
+        out.push_str("\nRun `puy help <command>` for the options of a command.\n");
+        return out;
+    };
+    out.push_str(&format!(
+        "Usage: puy {} {}\n\n{}\n",
+        c.name, c.operands, c.about
+    ));
+    let mut subs = subcommands(c.name).peekable();
+    if subs.peek().is_some() {
+        out.push_str("\nCommands:\n");
+        for s in subs {
+            let short = s.name.split_once(' ').map_or(s.name, |(_, n)| n);
+            push_row(&mut out, short, s.summary);
+        }
+        out.push_str(&format!(
+            "\nRun `puy help {} <command>` for the options of a command.\n",
+            c.name
+        ));
+        return out;
+    }
+    let mut own = OPTIONS
+        .iter()
+        .filter(|o| matches!(o.scope, Scope::Only(names) if names.contains(&c.name)))
+        .peekable();
+    if own.peek().is_some() {
+        out.push_str("\nOptions:\n");
+        push_options(&mut out, own);
+    }
+    out.push_str("\nRun `puy --help` for the options common to every command.\n");
+    out
+}
+
+/// The text of a usage error (`docs/spec/diagnostics.md` 10.1): the message and where to find the
+/// help (`command`: the command it is about, `None` before one is known). The caller ends it with a
+/// line break.
+pub fn usage_text(command: Option<&str>, message: &str) -> String {
+    let help = match command {
+        Some(c) => format!("puy {c} --help"),
+        None => "puy --help".to_string(),
+    };
+    format!("error: {message}\nTry `{help}` for more information.")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -93,6 +861,19 @@ pub struct Options {
     /// `--runtime-info` of `run` (over `PUY_RUNTIME_INFO`).
     pub runtime_info: Option<crate::runtime::RuntimeInfoWhen>,
     pub keep_line_endings: bool,
+    /// `--locked`: the lock file must not change (`docs/spec/packages.md` 7.2).
+    pub locked: bool,
+    /// `--dependency-warnings` (`docs/spec/packages.md` 6.5).
+    pub dependency_warnings: bool,
+    /// `--offline` or `PUY_OFFLINE`: the dependencies come from the cache only
+    /// (`docs/spec/packages.md` 6.8).
+    pub offline: bool,
+    /// `--no-cache` of `run` and `test`: the compiled module is neither taken from the cache nor
+    /// kept in it (`docs/spec/packages.md` 13).
+    pub no_cache: bool,
+    /// `--rebuild-extensions`: Cargo builds the custom `puy` and runtime even when they are up to
+    /// date (`docs/spec/build.md` 6.5).
+    pub rebuild_extensions: bool,
 }
 
 impl Default for Options {
@@ -107,12 +888,18 @@ impl Default for Options {
             log_output: None,
             runtime_info: None,
             keep_line_endings: false,
+            locked: false,
+            dependency_warnings: false,
+            offline: false,
+            no_cache: false,
+            rebuild_extensions: false,
         }
     }
 }
 
 pub enum Command {
-    Help,
+    /// The help of `puy` or of a command, to print as it is
+    Help(String),
     Version,
     Run {
         source: super::Source,
@@ -125,14 +912,168 @@ pub enum Command {
     Fix {
         file: String,
     },
+    /// `puy fmt` (`docs/spec/fmt.md` 6).
+    Fmt(FmtArgs),
     Explain {
         code: String,
     },
     Test(TestArgs),
     Serve(ServeArgs),
     I18n(I18nArgs),
+    /// `puy sync` (`docs/spec/packages.md` 9.2).
+    Sync,
+    /// `puy lock`, with the packages of `--upgrade` and the script whose dependencies are
+    /// resolved (`docs/spec/packages.md` 9.3).
+    Lock {
+        upgrade: crate::deps::Upgrade,
+        script: Option<String>,
+    },
+    /// `puy add` (`docs/spec/packages.md` 9.5).
+    Add(AddArgs),
+    /// `puy remove` (`docs/spec/packages.md` 9.5).
+    Remove {
+        name: String,
+        /// `--member` (`docs/spec/packages.md` 8.3)
+        member: Option<String>,
+    },
+    /// `puy task` (`docs/spec/packages.md` 8.4): the task to run (`None`: list them) and the
+    /// arguments after `--`.
+    Task {
+        name: Option<String>,
+        args: Vec<String>,
+    },
+    /// `puy init` (`docs/spec/packages.md` 9.6).
+    Init(InitArgs),
+    /// `puy publish` (`docs/spec/packages.md` 9.7).
+    Publish(PublishArgs),
+    /// `puy cache` (`docs/spec/packages.md` 9.9).
+    Cache(CacheCommand),
+    /// `puy licenses [--with-text]` (`docs/spec/packages.md` 11.3).
+    Licenses {
+        with_text: bool,
+    },
+    /// `puy build` (`docs/spec/build.md` 2).
+    Build(Box<BuildArgs>),
+    /// `puy extensions` (`docs/spec/build.md` 6.6).
+    Extensions,
     /// Subcommands for M5 and later.
     Unavailable(String),
+    /// The hidden command that runs the embedded program fetching over HTTP, with its arguments
+    /// (`http`; `docs/spec/packages.md` 6.4). Not in the usage: only puy runs it.
+    Fetch(Vec<String>),
+}
+
+/// The target names of `--target` (requirements §9.5; `docs/spec/build.md` 2.4).
+pub const TARGETS: &[&str] = &[
+    "linux-x64",
+    "linux-arm64",
+    "linux-x64-gnu",
+    "linux-arm64-gnu",
+    "macos-x64",
+    "macos-arm64",
+    "windows-x64",
+    "windows-arm64",
+    "wasi",
+    "web",
+];
+
+/// The arguments of `puy build` (`docs/spec/build.md` 2.1).
+#[derive(Debug, Clone, Default)]
+pub struct BuildArgs {
+    /// The program's name or file (`None`: every program of `bin/`)
+    pub what: Option<String>,
+    /// `--debug`
+    pub debug: bool,
+    /// `--emit bytecode`
+    pub bytecode: bool,
+    /// `--target`
+    pub target: Option<String>,
+    /// `--compress` (`docs/spec/build.md` 7)
+    pub compress: bool,
+    /// `-o` / `--output`
+    pub output: Option<String>,
+    /// The keys of `[executable]` given as options (`--icon` and the others; `docs/spec/build.md`
+    /// 2.6): over those of `puy.toml` and inline metadata. `--icon` is a path from the working
+    /// directory.
+    pub executable: crate::manifest::ExecutableKeys,
+}
+
+/// The arguments of `puy fmt` (`docs/spec/fmt.md` 6).
+#[derive(Debug, Clone, Default)]
+pub struct FmtArgs {
+    /// The files and folders (empty for the package; `-` alone for stdin).
+    pub paths: Vec<String>,
+    /// `--check`
+    pub check: bool,
+    /// `--stdin-path` of `puy fmt -`
+    pub stdin_path: Option<String>,
+}
+
+/// What `puy cache` does (`docs/spec/packages.md` 9.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheCommand {
+    /// Removes everything
+    Clean,
+    /// Removes what has not been used for the days of `--max-age` (`None`: of `config.toml`)
+    Prune { max_age: Option<u64> },
+    /// Shows the size of each kind
+    Info,
+}
+
+/// The arguments of `puy add` (`docs/spec/packages.md` 9.5).
+#[derive(Debug, Clone)]
+pub struct AddArgs {
+    pub name: String,
+    /// The range after `@`, as written
+    pub range: Option<String>,
+    pub source: AddSource,
+    /// `--member`: the member of the workspace (`docs/spec/packages.md` 8.3)
+    pub member: Option<String>,
+}
+
+/// Where `puy add` takes the dependency from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddSource {
+    /// The default source (`sources.default`)
+    Default,
+    /// `--path`
+    Path(String),
+    /// `--source`
+    Named(String),
+    /// `--git`, with `--tag`, `--rev` or `--branch` and its value
+    Git {
+        url: String,
+        reference: Option<(&'static str, String)>,
+    },
+}
+
+/// The template of `puy init` (`docs/spec/packages.md` 9.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Template {
+    Cli,
+    Lib,
+    Web,
+}
+
+/// The arguments of `puy init` (`docs/spec/packages.md` 9.6).
+#[derive(Debug, Clone)]
+pub struct InitArgs {
+    /// The directory (default: the working directory)
+    pub dir: Option<String>,
+    pub name: Option<String>,
+    pub template: Template,
+    /// `--from`: the script to make the package from
+    pub from: Option<String>,
+}
+
+/// The arguments of `puy publish` (`docs/spec/packages.md` 9.7).
+#[derive(Debug, Clone)]
+pub struct PublishArgs {
+    /// `--to`: a name in `[sources]` or a directory
+    pub to: String,
+    pub dry_run: bool,
+    /// `--yank` (`true`) or `--unyank` (`false`) and the version
+    pub yank: Option<(String, bool)>,
 }
 
 /// The arguments of `puy test` (`docs/spec/test.md` 1).
@@ -198,8 +1139,9 @@ fn runtime_info_when(v: &str) -> Result<crate::runtime::RuntimeInfoWhen, String>
     })
 }
 
+/// The message of a usage error; [`parse`] adds where to find the help ([`usage_text`]).
 fn usage_error(msg: &str) -> String {
-    format!("error: {msg}\n\n{USAGE}")
+    msg.to_string()
 }
 
 /// Program arguments (`ParamStr`). Invalid parts of OS strings become U+FFFD (`semantics.md` 6.2).
@@ -213,8 +1155,72 @@ fn to_str(a: &OsString) -> Result<String, String> {
         .ok_or_else(|| usage_error("argument is not valid Unicode"))
 }
 
+/// Parses the arguments. An error is the text of a usage error ([`usage_text`]).
 pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
+    // The command a usage error is about (two words for a command of `i18n` or `cache`)
+    let mut topic: Option<String> = None;
+    parse_with(argv, &mut topic).map_err(|message| usage_text(topic.as_deref(), &message))
+}
+
+/// The usage error for an unknown command of `family` (`i18n`, `cache`), listing the commands of
+/// the table.
+fn unknown_subcommand(family: &str, sub: &str) -> String {
+    let names: Vec<String> = subcommands(family)
+        .map(|s| format!("`{}`", s.name.split_once(' ').map_or(s.name, |(_, n)| n)))
+        .collect();
+    let (last, rest) = names.split_last().expect("a command with commands");
+    format!(
+        "unknown `{family}` command `{sub}`: expected {} or {last}",
+        rest.join(", ")
+    )
+}
+
+/// `puy help [command [command]]`, or `--help` after a command with `names` its name (and the
+/// first operand, which names the command of `i18n` or `cache`).
+fn help_for(names: &[String], topic: &mut Option<String>) -> Result<Command, String> {
+    // `puy help --help` is the help of `puy`, as `puy help`
+    let Some(first) = names
+        .first()
+        .filter(|n| !matches!(n.as_str(), "-h" | "--help"))
+    else {
+        return Ok(Command::Help(help(None)));
+    };
+    if UNAVAILABLE.contains(&first.as_str()) {
+        return Ok(Command::Unavailable(first.clone()));
+    }
+    let Some(spec) = command_spec(first).filter(|c| !c.name.contains(' ')) else {
+        return Err(format!("unknown command `{first}`"));
+    };
+    *topic = Some(spec.name.to_string());
+    let spec = match names.get(1) {
+        None => spec,
+        Some(sub) => {
+            if subcommands(spec.name).next().is_none() {
+                return Err(format!("`{}` has no commands", spec.name));
+            }
+            match command_spec(&format!("{} {sub}", spec.name)) {
+                Some(s) => s,
+                None => return Err(unknown_subcommand(spec.name, sub)),
+            }
+        }
+    };
+    if names.len() > 2 {
+        return Err(
+            "`help` takes a command and, for `i18n` and `cache`, one of its commands".into(),
+        );
+    }
+    Ok(Command::Help(help(Some(spec))))
+}
+
+fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, String> {
     let mut opts = Options::default();
+    if argv.first().is_some_and(|a| a == crate::http::COMMAND) {
+        let args = argv[1..].iter().map(prog_arg).collect();
+        return Ok(Parsed {
+            options: opts,
+            command: Command::Fetch(args),
+        });
+    }
     let mut i = 0;
     let mut dump: Option<Dump> = None;
     let mut eval: Option<String> = None;
@@ -226,8 +1232,8 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
         timeout: 60,
         ..Default::default()
     };
-    // The options of `test`, to refuse them with another command
-    let mut test_option: Option<&'static str> = None;
+    // The options given (long names), to refuse those of another command
+    let mut given: Vec<&'static str> = Vec::new();
     let mut serve = ServeArgs {
         directory: ".".to_string(),
         bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
@@ -235,28 +1241,67 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
         listing: true,
         tls: None,
     };
-    // The options of `serve`, likewise
-    let mut serve_option: Option<&'static str> = None;
     let mut tls_cert: Option<String> = None;
     let mut tls_key: Option<String> = None;
     // `-o` and `--dir` of `i18n`
     let mut i18n_output: Option<String> = None;
     let mut i18n_dir: Option<String> = None;
+    let mut upgrade = false;
+    let mut add_path: Option<String> = None;
+    // `--member` of `add` and `remove`
+    let mut member: Option<String> = None;
+    let mut add_source: Option<String> = None;
+    let mut add_git: Option<String> = None;
+    let mut add_ref: Option<(&'static str, String)> = None;
+    let mut init_name: Option<String> = None;
+    let mut init_template: Option<Template> = None;
+    let mut init_from: Option<String> = None;
+    let mut publish_to: Option<String> = None;
+    let mut dry_run = false;
+    let mut max_age = None;
+    let mut with_text = false;
+    let mut yank: Option<(String, bool)> = None;
+    let mut build = BuildArgs::default();
+    let mut fmt = FmtArgs::default();
     while i < argv.len() {
         let a = to_str(&argv[i])?;
         i += 1;
+        if let Some(o) = option_spec(&a) {
+            given.push(o.long);
+        }
         match a.as_str() {
-            "-h" | "--help" | "help" if command.is_none() && positional.is_empty() => {
+            // After a command, the help of the command (of `i18n extract` when the operand names
+            // one of the commands of `i18n`)
+            "-h" | "--help" => {
+                let mut names: Vec<String> = command.iter().cloned().collect();
+                if let (Some(c), Some(sub)) = (&command, positional.first())
+                    && command_spec(&format!("{c} {sub}")).is_some()
+                {
+                    names.push(sub.clone());
+                }
                 return Ok(Parsed {
-                    command: Command::Help,
+                    command: help_for(&names, topic)?,
                     options: opts,
                 });
             }
-            "-V" | "--version" if command.is_none() && positional.is_empty() => {
+            "help" if command.is_none() && positional.is_empty() => {
+                let names = argv[i..]
+                    .iter()
+                    .map(to_str)
+                    .collect::<Result<Vec<_>, _>>()?;
                 return Ok(Parsed {
-                    command: Command::Version,
+                    command: help_for(&names, topic)?,
                     options: opts,
                 });
+            }
+            "-V" | "--version" => {
+                // After a command, refused with the options of other commands (`check_options`)
+                if command.is_none() {
+                    return Ok(Parsed {
+                        command: Command::Version,
+                        options: opts,
+                    });
+                }
             }
             "--format" => {
                 let v = next_value(argv, &mut i, "--format")?;
@@ -342,22 +1387,169 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             s if s.starts_with("--runtime-info=") => {
                 opts.runtime_info = Some(runtime_info_when(&s["--runtime-info=".len()..])?);
             }
+            "--debug" => {
+                build.debug = true;
+            }
+            "--compress" => {
+                build.compress = true;
+            }
+            "--emit" => {
+                let v = next_value(argv, &mut i, "--emit")?;
+                if v != "bytecode" {
+                    return Err(usage_error(&format!(
+                        "invalid value `{v}` for `--emit`: expected `bytecode`"
+                    )));
+                }
+                build.bytecode = true;
+            }
+            "--target" => {
+                let v = next_value(argv, &mut i, "--target")?;
+                if !TARGETS.contains(&v.as_str()) {
+                    return Err(usage_error(&format!(
+                        "invalid value `{v}` for `--target`: expected {}",
+                        TARGETS
+                            .iter()
+                            .map(|t| format!("`{t}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                }
+                build.target = Some(v);
+            }
+            "--icon" | "--product-name" | "--company" | "--copyright" => {
+                let v = next_value(argv, &mut i, &a)?;
+                let e = &mut build.executable;
+                *match a.as_str() {
+                    "--icon" => &mut e.icon,
+                    "--product-name" => &mut e.product_name,
+                    "--company" => &mut e.company,
+                    _ => &mut e.copyright,
+                } = Some(ExecutableSource::Argument.setting(v));
+            }
+            "--dpi-aware" | "--require-admin" => {
+                let v = next_value(argv, &mut i, &a)?;
+                let flag = match v.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => {
+                        return Err(usage_error(&format!(
+                            "invalid value `{v}` for `{a}`: expected `true` or `false`"
+                        )));
+                    }
+                };
+                *if a == "--dpi-aware" {
+                    &mut build.executable.dpi_aware
+                } else {
+                    &mut build.executable.require_admin
+                } = Some(ExecutableSource::Argument.setting(flag));
+            }
+            "--subsystem" => {
+                let v = next_value(argv, &mut i, "--subsystem")?;
+                match v.as_str() {
+                    "console" => {
+                        build.executable.subsystem = Some(ExecutableSource::Argument.setting(v))
+                    }
+                    // As `subsystem = "gui"` in `[executable]` (`docs/spec/build.md` 2.6)
+                    "gui" => {
+                        return Err(usage_error(
+                            "`--subsystem gui` is not supported yet (planned for M7)",
+                        ));
+                    }
+                    _ => {
+                        return Err(usage_error(&format!(
+                            "invalid value `{v}` for `--subsystem`: expected `console` or `gui`"
+                        )));
+                    }
+                }
+            }
             "--keep-line-endings" => opts.keep_line_endings = true,
+            "--locked" => opts.locked = true,
+            "--offline" => opts.offline = true,
+            "--dependency-warnings" => opts.dependency_warnings = true,
+            "--no-cache" => opts.no_cache = true,
+            "--rebuild-extensions" => opts.rebuild_extensions = true,
+            "--upgrade" => upgrade = true,
+            "--with-text" => {
+                with_text = true;
+            }
+            "--max-age" => {
+                max_age = Some(next_value(argv, &mut i, "--max-age")?);
+            }
+            "--member" => {
+                member = Some(next_value(argv, &mut i, "--member")?);
+            }
+            "--path" => {
+                add_path = Some(next_value(argv, &mut i, "--path")?);
+            }
+            "--source" => {
+                add_source = Some(next_value(argv, &mut i, "--source")?);
+            }
+            "--git" => {
+                add_git = Some(next_value(argv, &mut i, "--git")?);
+            }
+            "--tag" | "--rev" | "--branch" => {
+                let name = match a.as_str() {
+                    "--tag" => "--tag",
+                    "--rev" => "--rev",
+                    _ => "--branch",
+                };
+                let value = next_value(argv, &mut i, name)?;
+                if let Some((first, _)) = add_ref.replace((name, value)) {
+                    return Err(usage_error(&format!(
+                        "`{first}` and `{name}` cannot be combined"
+                    )));
+                }
+            }
+            "--name" => {
+                init_name = Some(next_value(argv, &mut i, "--name")?);
+            }
+            "--template" => {
+                let v = next_value(argv, &mut i, "--template")?;
+                init_template = Some(match v.as_str() {
+                    "cli" => Template::Cli,
+                    "lib" => Template::Lib,
+                    "web" => Template::Web,
+                    _ => {
+                        return Err(usage_error(&format!(
+                            "invalid value `{v}` for `--template`: expected `cli`, `lib` or `web`"
+                        )));
+                    }
+                });
+            }
+            "--from" => {
+                init_from = Some(next_value(argv, &mut i, "--from")?);
+            }
+            "--to" => {
+                publish_to = Some(next_value(argv, &mut i, "--to")?);
+            }
+            "--dry-run" => {
+                dry_run = true;
+            }
+            "--yank" | "--unyank" => {
+                let on = a == "--yank";
+                let name = if on { "--yank" } else { "--unyank" };
+                if yank.is_some() {
+                    return Err(usage_error("`--yank` and `--unyank` cannot be combined"));
+                }
+                yank = Some((next_value(argv, &mut i, name)?, on));
+            }
+            "--check" => {
+                fmt.check = true;
+            }
+            "--stdin-path" => {
+                fmt.stdin_path = Some(next_value(argv, &mut i, "--stdin-path")?);
+            }
             "--filter" => {
                 test.filters.push(next_value(argv, &mut i, "--filter")?);
-                test_option.get_or_insert("--filter");
             }
             "--exact" => {
                 test.exact = true;
-                test_option.get_or_insert("--exact");
             }
             "--show-output" => {
                 test.show_output = true;
-                test_option.get_or_insert("--show-output");
             }
             "--update" => {
                 test.update = true;
-                test_option.get_or_insert("--update");
             }
             "--junit" => {
                 let path = next_value(argv, &mut i, "--junit")?;
@@ -365,7 +1557,6 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                     return Err(usage_error("`--junit` needs a file name"));
                 }
                 test.junit = Some(path);
-                test_option.get_or_insert("--junit");
             }
             "--seed" => {
                 let v = next_value(argv, &mut i, "--seed")?;
@@ -376,7 +1567,6 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                         i64::MAX
                     ))
                 })?);
-                test_option.get_or_insert("--seed");
             }
             "--timeout" => {
                 let v = next_value(argv, &mut i, "--timeout")?;
@@ -385,18 +1575,15 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                         "invalid value `{v}` for `--timeout`: expected a number of seconds (0 for no limit)"
                     ))
                 })?;
-                test_option.get_or_insert("--timeout");
             }
             "--jobs" | "-j" => {
                 let v = next_value(argv, &mut i, "--jobs")?;
                 test.jobs = Some(v.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
                     usage_error(&format!("`--jobs` expects a positive integer, found `{v}`"))
                 })?);
-                test_option.get_or_insert("--jobs");
             }
             "--shuffle" => {
                 test.shuffle = true;
-                test_option.get_or_insert("--shuffle");
             }
             "--port" => {
                 let v = next_value(argv, &mut i, "--port")?;
@@ -405,7 +1592,6 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                         "invalid value `{v}` for `--port`: expected a number from 0 to 65535"
                     ))
                 })?;
-                serve_option.get_or_insert("--port");
             }
             "--bind" => {
                 let v = next_value(argv, &mut i, "--bind")?;
@@ -414,19 +1600,15 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                         "invalid value `{v}` for `--bind`: expected an IPv4 or IPv6 address"
                     ))
                 })?;
-                serve_option.get_or_insert("--bind");
             }
             "--no-listing" => {
                 serve.listing = false;
-                serve_option.get_or_insert("--no-listing");
             }
             "--tls-cert" => {
                 tls_cert = Some(next_value(argv, &mut i, "--tls-cert")?);
-                serve_option.get_or_insert("--tls-cert");
             }
             "--tls-key" => {
                 tls_key = Some(next_value(argv, &mut i, "--tls-key")?);
-                serve_option.get_or_insert("--tls-key");
             }
             "-o" | "--output" => {
                 i18n_output = Some(next_value(argv, &mut i, "--output")?);
@@ -470,27 +1652,15 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 return Err(usage_error(&format!("unknown option `{s}`")));
             }
             s => {
+                if command.is_none() && UNAVAILABLE.contains(&s) {
+                    command = Some(s.to_string());
+                    continue;
+                }
                 if command.is_none()
-                    && matches!(
-                        s,
-                        "run"
-                            | "check"
-                            | "fix"
-                            | "explain"
-                            | "build"
-                            | "test"
-                            | "fmt"
-                            | "init"
-                            | "add"
-                            | "remove"
-                            | "sync"
-                            | "toolchain"
-                            | "bench"
-                            | "serve"
-                            | "i18n"
-                    )
+                    && let Some(c) = command_spec(s).filter(|c| !c.name.contains(' '))
                 {
                     command = Some(s.to_string());
+                    *topic = Some(c.name.to_string());
                     continue;
                 }
                 positional.push(s.to_string());
@@ -506,45 +1676,21 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
         }
     }
     let cmd = command.as_deref().unwrap_or("run");
-    if cmd != "test"
-        && let Some(o) = test_option
-    {
-        return Err(usage_error(&format!("`{o}` is only available with `test`")));
-    }
-    if cmd != "serve"
-        && let Some(o) = serve_option
-    {
-        return Err(usage_error(&format!(
-            "`{o}` is only available with `serve`"
-        )));
-    }
-    if cmd != "run" && opts.runtime_info.is_some() {
-        return Err(usage_error("`--runtime-info` is only available with `run`"));
-    }
+    check_options(&given, cmd)?;
     // The WASI runtime does not write the runtime information
     if cfg!(target_os = "wasi") && opts.runtime_info.is_some() {
         return Err(usage_error(
             "`--runtime-info` is not available on this target",
         ));
     }
-    if cmd != "i18n" {
-        if i18n_output.is_some() {
-            return Err(usage_error(
-                "`--output` is only available with `i18n extract`",
-            ));
-        }
-        if i18n_dir.is_some() {
-            return Err(usage_error("`--dir` is only available with `i18n`"));
-        }
+    if cmd == "build" {
+        build.output = i18n_output.take();
     }
     if let Some(stmts) = eval {
         if command.is_some() || !positional.is_empty() {
             return Err(usage_error(
                 "`-e` cannot be combined with a command or a file",
             ));
-        }
-        if dump.is_some() {
-            return Err(usage_error("`--dump` cannot be used with `-e`"));
         }
         let mut args = rest;
         if args.first().is_some_and(|a| a == "--") {
@@ -563,9 +1709,6 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             let Some(target) = positional.first().cloned() else {
                 return Err(usage_error("`run` needs a file"));
             };
-            if dump.is_some() {
-                return Err(usage_error("`--dump` is only available with `check`"));
-            }
             let mut args = rest;
             if args.first().is_some_and(|a| a == "--") {
                 args.remove(0);
@@ -612,11 +1755,83 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             if target == "-" {
                 return Err(usage_error("`fix` cannot read from stdin"));
             }
-            if dump.is_some() {
-                return Err(usage_error("`--dump` cannot be used with `fix`"));
-            }
             Ok(Parsed {
                 command: Command::Fix { file: target },
+                options: opts,
+            })
+        }
+        "fmt" => {
+            fmt.paths = positional.into_iter().chain(rest).collect();
+            let stdin = fmt.paths.iter().any(|p| p == "-");
+            if stdin && fmt.paths.len() > 1 {
+                return Err(usage_error(
+                    "`fmt -` formats stdin alone; it takes no other path",
+                ));
+            }
+            if !stdin && fmt.stdin_path.is_some() {
+                return Err(usage_error("`--stdin-path` is only available with `fmt -`"));
+            }
+            // The formatted text goes to stdout, where the JSON would go
+            if stdin && !fmt.check && opts.format == Format::Json {
+                return Err(usage_error(
+                    "`fmt -` writes the formatted text to stdout; `--format json` needs `--check`",
+                ));
+            }
+            Ok(Parsed {
+                command: Command::Fmt(fmt),
+                options: opts,
+            })
+        }
+        "sync" | "lock" => {
+            let mut names: Vec<String> = positional.into_iter().chain(rest).collect();
+            // A script comes first: no package name ends with `.pas` (`docs/spec/packages.md` 9.3)
+            let script = (cmd == "lock" && names.first().is_some_and(|n| n.ends_with(".pas")))
+                .then(|| names.remove(0));
+            if cmd == "sync" {
+                if !names.is_empty() {
+                    return Err(usage_error("`sync` takes no arguments"));
+                }
+                return Ok(Parsed {
+                    command: Command::Sync,
+                    options: opts,
+                });
+            }
+            let upgrade = match (upgrade, names.is_empty()) {
+                (false, true) => crate::deps::Upgrade::None,
+                (false, false) => {
+                    return Err(usage_error(
+                        "`lock` takes package names only with `--upgrade`",
+                    ));
+                }
+                (true, true) => crate::deps::Upgrade::All,
+                (true, false) => crate::deps::Upgrade::Only(names.into_iter().collect()),
+            };
+            Ok(Parsed {
+                command: Command::Lock { upgrade, script },
+                options: opts,
+            })
+        }
+        "add" | "remove" | "init" | "publish" => {
+            let operands: Vec<String> = positional.into_iter().chain(rest).collect();
+            package_command(
+                cmd,
+                operands,
+                PackageOptions {
+                    member,
+                    add_path,
+                    add_source,
+                    add_git,
+                    add_ref,
+                    init_name,
+                    init_template,
+                    init_from,
+                    publish_to,
+                    dry_run,
+                    yank,
+                },
+            )
+            .map(|command| Parsed {
+                command,
                 options: opts,
             })
         }
@@ -634,9 +1849,6 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             })
         }
         "test" => {
-            if dump.is_some() {
-                return Err(usage_error("`--dump` cannot be used with `test`"));
-            }
             test.paths = positional.into_iter().chain(rest).collect();
             Ok(Parsed {
                 command: Command::Test(test),
@@ -644,9 +1856,6 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             })
         }
         "serve" => {
-            if dump.is_some() {
-                return Err(usage_error("`--dump` cannot be used with `serve`"));
-            }
             let mut dirs = positional.into_iter().chain(rest);
             if let Some(dir) = dirs.next() {
                 serve.directory = dir;
@@ -666,20 +1875,13 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             })
         }
         "i18n" => {
-            if dump.is_some() {
-                return Err(usage_error("`--dump` cannot be used with `i18n`"));
-            }
             let mut operands = positional.into_iter().chain(rest);
             let command = match operands.next().as_deref() {
                 Some("extract") => I18nCommand::Extract,
                 Some("update") => I18nCommand::Update,
                 Some("init") => I18nCommand::Init,
                 Some("check") => I18nCommand::Check,
-                Some(other) => {
-                    return Err(usage_error(&format!(
-                        "unknown `i18n` command `{other}`: expected `extract`, `update`, `init` or `check`"
-                    )));
-                }
+                Some(other) => return Err(unknown_subcommand("i18n", other)),
                 None => {
                     return Err(usage_error(
                         "`i18n` needs a command: `extract`, `update`, `init` or `check`",
@@ -693,16 +1895,13 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 I18nCommand::Init => "init",
                 I18nCommand::Check => "check",
             };
-            if command != I18nCommand::Extract && i18n_output.is_some() {
-                return Err(usage_error(
-                    "`--output` is only available with `i18n extract`",
-                ));
-            }
+            *topic = Some(format!("i18n {name}"));
             if command == I18nCommand::Extract && i18n_dir.is_some() {
                 return Err(usage_error(
                     "`--dir` is not available with `i18n extract`; use `--output`",
                 ));
             }
+            check_options(&given, &format!("i18n {name}"))?;
             if operands.iter().any(|o| o == "-") {
                 return Err(usage_error("`i18n` cannot read from stdin"));
             }
@@ -728,9 +1927,77 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
                 command: Command::I18n(I18nArgs {
                     command,
                     operands,
-                    output: i18n_output.unwrap_or_else(|| "locales/messages.pot".to_string()),
-                    dir: i18n_dir.unwrap_or_else(|| "locales".to_string()),
+                    output: i18n_output.unwrap_or_else(|| {
+                        format!("{}/messages.pot", crate::manifest::translations_dir_here())
+                    }),
+                    dir: i18n_dir.unwrap_or_else(crate::manifest::translations_dir_here),
                 }),
+                options: opts,
+            })
+        }
+        "build" => {
+            let mut operands = positional.into_iter().chain(rest);
+            build.what = operands.next();
+            if operands.next().is_some() {
+                return Err(usage_error("`build` takes at most one program"));
+            }
+            if build.what.as_deref() == Some("-") {
+                return Err(usage_error("`build` cannot read from stdin"));
+            }
+            // The bytecode is one for every target (`docs/spec/build.md` 2.4)
+            if build.bytecode && build.target.is_some() {
+                return Err(usage_error(
+                    "`--target` cannot be used with `--emit bytecode`",
+                ));
+            }
+            // The bytecode is not an executable to compress (`docs/spec/build.md` 7.1)
+            if build.bytecode && build.compress {
+                return Err(usage_error(
+                    "`--compress` cannot be used with `--emit bytecode`",
+                ));
+            }
+            Ok(Parsed {
+                command: Command::Build(Box::new(build)),
+                options: opts,
+            })
+        }
+        "licenses" => {
+            if !positional.is_empty() || !rest.is_empty() {
+                return Err(usage_error("`licenses` takes no arguments"));
+            }
+            Ok(Parsed {
+                command: Command::Licenses { with_text },
+                options: opts,
+            })
+        }
+        "extensions" => {
+            if !positional.is_empty() || !rest.is_empty() {
+                return Err(usage_error("`extensions` takes no arguments"));
+            }
+            Ok(Parsed {
+                command: Command::Extensions,
+                options: opts,
+            })
+        }
+        "task" => {
+            if positional.len() > 1 {
+                return Err(usage_error(
+                    "`task` takes one task; pass its arguments after `--`",
+                ));
+            }
+            let name = positional.into_iter().next();
+            if name.is_none() && !rest.is_empty() {
+                return Err(usage_error("the arguments after `--` need a task"));
+            }
+            Ok(Parsed {
+                command: Command::Task { name, args: rest },
+                options: opts,
+            })
+        }
+        "cache" => {
+            let operands: Vec<String> = positional.into_iter().chain(rest).collect();
+            Ok(Parsed {
+                command: Command::Cache(cache_command(&operands, max_age, &given, topic)?),
                 options: opts,
             })
         }
@@ -738,6 +2005,168 @@ pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
             command: Command::Unavailable(other.to_string()),
             options: opts,
         }),
+    }
+}
+
+/// The options of the package commands, gathered while parsing.
+struct PackageOptions {
+    member: Option<String>,
+    add_path: Option<String>,
+    add_source: Option<String>,
+    add_git: Option<String>,
+    add_ref: Option<(&'static str, String)>,
+    init_name: Option<String>,
+    init_template: Option<Template>,
+    init_from: Option<String>,
+    publish_to: Option<String>,
+    dry_run: bool,
+    yank: Option<(String, bool)>,
+}
+
+/// `puy add` / `remove` / `init` / `publish` with their operands (`docs/spec/packages.md` 9.5 to
+/// 9.7).
+fn package_command(cmd: &str, operands: Vec<String>, o: PackageOptions) -> Result<Command, String> {
+    match cmd {
+        "add" => {
+            let [spec] = operands.as_slice() else {
+                return Err(usage_error("`add` takes exactly one package"));
+            };
+            // The `@` of a range: not the first character, which starts `@owner/name`
+            let (name, range) = match spec[1.min(spec.len())..].find('@') {
+                Some(at) => (&spec[..at + 1], Some(spec[at + 2..].to_string())),
+                None => (spec.as_str(), None),
+            };
+            if let Some(why) = crate::manifest::package_name_problem(name) {
+                return Err(usage_error(&format!(
+                    "invalid package name `{name}`: {why}"
+                )));
+            }
+            if let Some(r) = &range
+                && let Err(e) = crate::semver::parse_range(r)
+            {
+                return Err(usage_error(&format!(
+                    "invalid version range `{r}`: {}",
+                    e.message
+                )));
+            }
+            let given: Vec<&str> = [
+                o.add_path.as_ref().map(|_| "--path"),
+                o.add_source.as_ref().map(|_| "--source"),
+                o.add_git.as_ref().map(|_| "--git"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if let [first, second, ..] = given[..] {
+                return Err(usage_error(&format!(
+                    "`{first}` and `{second}` cannot be combined"
+                )));
+            }
+            if let (Some((r, _)), None) = (&o.add_ref, &o.add_git) {
+                return Err(usage_error(&format!("`{r}` needs `--git`")));
+            }
+            let source = match (o.add_path, o.add_source, o.add_git) {
+                (Some(p), _, _) => AddSource::Path(p),
+                (_, Some(s), _) => AddSource::Named(s),
+                (_, _, Some(url)) => AddSource::Git {
+                    url,
+                    reference: o.add_ref,
+                },
+                _ => AddSource::Default,
+            };
+            Ok(Command::Add(AddArgs {
+                name: name.to_string(),
+                range,
+                source,
+                member: o.member,
+            }))
+        }
+        "remove" => {
+            let [name] = operands.as_slice() else {
+                return Err(usage_error("`remove` takes exactly one package"));
+            };
+            Ok(Command::Remove {
+                name: name.clone(),
+                member: o.member,
+            })
+        }
+        "init" => {
+            if operands.len() > 1 {
+                return Err(usage_error("`init` takes at most one directory"));
+            }
+            if o.init_from.is_some() && o.init_template.is_some() {
+                return Err(usage_error("`--from` and `--template` cannot be combined"));
+            }
+            if let Some(n) = &o.init_name
+                && let Some(why) = crate::manifest::package_name_problem(n)
+            {
+                return Err(usage_error(&format!("invalid package name `{n}`: {why}")));
+            }
+            Ok(Command::Init(InitArgs {
+                dir: operands.into_iter().next(),
+                name: o.init_name,
+                template: o.init_template.unwrap_or(Template::Cli),
+                from: o.init_from,
+            }))
+        }
+        _ => {
+            if !operands.is_empty() {
+                return Err(usage_error("`publish` takes no arguments"));
+            }
+            let Some(to) = o.publish_to else {
+                return Err(usage_error("`publish` needs `--to <repository>`"));
+            };
+            if o.dry_run && o.yank.is_some() {
+                return Err(usage_error(
+                    "`--dry-run` cannot be combined with `--yank` or `--unyank`",
+                ));
+            }
+            Ok(Command::Publish(PublishArgs {
+                to,
+                dry_run: o.dry_run,
+                yank: o.yank,
+            }))
+        }
+    }
+}
+
+/// `puy cache clean` / `prune [--max-age <days>]` / `info` (`docs/spec/packages.md` 9.9).
+fn cache_command(
+    operands: &[String],
+    max_age: Option<String>,
+    given: &[&str],
+    topic: &mut Option<String>,
+) -> Result<CacheCommand, String> {
+    let (name, rest) = match operands {
+        [] => {
+            return Err(usage_error("`cache` needs `clean`, `prune` or `info`"));
+        }
+        [name, rest @ ..] => (name.as_str(), rest),
+    };
+    let command = match name {
+        "clean" => CacheCommand::Clean,
+        "prune" => CacheCommand::Prune { max_age: None },
+        "info" => CacheCommand::Info,
+        _ => return Err(unknown_subcommand("cache", name)),
+    };
+    *topic = Some(format!("cache {name}"));
+    check_options(given, &format!("cache {name}"))?;
+    if !rest.is_empty() {
+        return Err(usage_error(&format!("`cache {name}` takes no arguments")));
+    }
+    match (command, max_age) {
+        (_, None) => Ok(command),
+        (CacheCommand::Prune { .. }, Some(v)) => match v.parse::<u64>() {
+            Ok(days) if days > 0 && v.bytes().all(|b| b.is_ascii_digit()) => {
+                Ok(CacheCommand::Prune {
+                    max_age: Some(days),
+                })
+            }
+            _ => Err(usage_error(&format!(
+                "invalid value `{v}` for `--max-age`: expected a whole number of days, 1 or more"
+            ))),
+        },
+        (_, Some(_)) => unreachable!("`--max-age` belongs to `cache prune` only"),
     }
 }
 
@@ -767,4 +2196,37 @@ fn next_value(argv: &[OsString], i: &mut usize, name: &str) -> Result<String, St
     let v = to_str(&argv[*i])?;
     *i += 1;
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every command an option names is in the table: otherwise no help would list the option and
+    // no command would accept it.
+    #[test]
+    fn option_commands_are_in_the_table() {
+        for o in OPTIONS {
+            if let Scope::Only(names) = o.scope {
+                for n in names {
+                    assert!(command_spec(n).is_some(), "{} names `{n}`", o.long);
+                }
+            }
+        }
+    }
+
+    // An option given twice in one help would be ambiguous: each command lists a long name once.
+    #[test]
+    fn each_help_lists_an_option_once() {
+        for c in COMMANDS {
+            let text = help(Some(c));
+            for o in OPTIONS {
+                let row = format!("  {} ", o.long);
+                let with_short = o.short.map(|s| format!("  {s}, {} ", o.long));
+                let count =
+                    text.matches(&row).count() + with_short.map_or(0, |r| text.matches(&r).count());
+                assert!(count <= 1, "{} in the help of `{}`", o.long, c.name);
+            }
+        }
+    }
 }

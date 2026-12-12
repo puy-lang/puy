@@ -1,0 +1,14 @@
+# `puy build` embeds the files of the dependency packages (a path dependency's from the disk,
+# one from a repository from its archive), with the files of `overrides/` in place
+[package]
+name = "@acme/app"
+edition = "2027"
+resources = ["static/*"]
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/tz" = "^1.0"
+"@acme/ui" = { path = "ui" }

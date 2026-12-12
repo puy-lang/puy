@@ -1,0 +1,2 @@
+error: `--version` cannot be used with a command
+Try `puy build --help` for more information.

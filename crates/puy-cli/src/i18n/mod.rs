@@ -2,7 +2,7 @@
 //! calls of `TrN`) from the analysis of programs into a gettext template, merges the template
 //! into the translations, makes a translation from the template, and checks the translations.
 
-mod check;
+pub(crate) mod check;
 mod format;
 mod merge;
 mod plurals;
@@ -16,7 +16,7 @@ use puy_core::sema::hir::TranslatableText;
 use puy_po::{Catalog, Comment, Entry};
 
 use crate::args::{Format, I18nArgs, I18nCommand, Options};
-use crate::{Source, compile_options, output, read_source, runtime};
+use crate::{Source, compile_options, output, read_source};
 
 /// The flag of an entry whose original text has `Format` specifiers (`docs/spec/i18n.md` 2.3).
 const FORMAT_FLAG: &str = "object-pascal-format";
@@ -364,8 +364,10 @@ fn extract(programs: &[String], opts: &Options, warnings: &mut Vec<String>) -> R
         let source = Source::File(program.clone());
         let (path, bytes, script_name) =
             read_source(&source, opts, false).map_err(Stop::Reported)?;
-        let co = compile_options(&path, &bytes, script_name, opts);
-        let mut provider = runtime::FileSourceProvider;
+        let (co, mut provider) = match compile_options(&path, &bytes, script_name, opts) {
+            Ok(x) => x,
+            Err(u) => return Err(Stop::Reported(u.emit(&path, &bytes, opts, false))),
+        };
         let out = compile(&path, bytes, &mut provider, &co);
         let has_errors = out.diagnostics.iter().any(|d| d.is_error());
         if !out.diagnostics.is_empty() {

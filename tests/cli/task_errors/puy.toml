@@ -1,0 +1,16 @@
+# The errors of `[tasks]`, a cycle of `depends` among them
+[package]
+name = "tasks"
+edition = "2027"
+
+[tasks]
+empty = []
+number = 3
+both = { cmd = ["a"], commands = [["b"]] }
+none = { dir = "." }
+typo = { cmd = ["a"], depend = ["x"] }
+unknown = { cmd = ["a"], depends = ["helo"] }
+hello = ["puy", "--version"]
+# A task with an error of its own is still a name that `depends` can write
+lint = { cmd = ["puy", "check"], env = { X = 1 } }
+release = { cmd = ["puy", "test"], depends = ["lint"] }

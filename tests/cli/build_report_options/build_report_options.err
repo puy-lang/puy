@@ -1,0 +1,5 @@
+building release bytecode (defines: ZED, ALPHA)
+built `dist/app.puyc`
+  executable keys not used for bytecode: company
+  runtime: log-level = "warn"
+  resources: 1 files, 3 bytes

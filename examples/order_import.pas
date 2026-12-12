@@ -1,8 +1,12 @@
 program OrderImport;
 
 uses
-  System.SysUtils, System.Generics.Collections, System.JSON,
-  Puy.Csv, Puy.Json, Puy.Serialization;
+  Puy.Csv,
+  Puy.Json,
+  Puy.Serialization,
+  System.Generics.Collections,
+  System.JSON,
+  System.SysUtils;
 
 // Import an order export in CSV, total the orders per product and publish the
 // totals as JSON, then read the JSON back to check the grand total.
@@ -35,14 +39,14 @@ type
 
 const
   Export =
-    'order id,customer,product,quantity,unit price,note'#13#10 +
-    '1001,"Smith, Anna",Notebook,3,3.20,'#13#10 +
-    '1002,Kenji Sato,Pencil set,2,4.75,gift wrap'#13#10 +
-    '1003,"Smith, Anna",Pencil set,1,4.75,""'#13#10 +
-    '1004,Lee & Co.,Notebook,10,3.00,"bulk price, invoice later"'#13#10 +
-    '1005,Marta Ruiz,Desk lamp,1,24.90,'#13#10 +
-    '1006,Kenji Sato,Notebook,2,3.20,"says ""rush"""'#13#10 +
-    '1007,Lee & Co.,Desk lamp,2,22.50,'#13#10;
+      'order id,customer,product,quantity,unit price,note'#13#10 +
+      '1001,"Smith, Anna",Notebook,3,3.20,'#13#10 +
+      '1002,Kenji Sato,Pencil set,2,4.75,gift wrap'#13#10 +
+      '1003,"Smith, Anna",Pencil set,1,4.75,""'#13#10 +
+      '1004,Lee & Co.,Notebook,10,3.00,"bulk price, invoice later"'#13#10 +
+      '1005,Marta Ruiz,Desk lamp,1,24.90,'#13#10 +
+      '1006,Kenji Sato,Notebook,2,3.20,"says ""rush"""'#13#10 +
+      '1007,Lee & Co.,Desk lamp,2,22.50,'#13#10;
 
 function Summarize(const Lines: TArray<TOrderLine>): TSummary;
 begin
@@ -85,8 +89,12 @@ begin
     var Note: string := '-';
     if Line.Note.HasValue then
       Note := '"' + Line.Note.Value + '"';
-    WriteLn(Format('  #%d %-12s %-10s %2d x %6.2f  note: %s',
-      [Line.OrderId, Line.Customer, Line.Product, Line.Quantity, Line.UnitPrice, Note]));
+    WriteLn(
+      Format(
+        '  #%d %-12s %-10s %2d x %6.2f  note: %s',
+        [Line.OrderId, Line.Customer, Line.Product, Line.Quantity, Line.UnitPrice, Note]
+      )
+    );
   end;
 
   var Summary := Summarize(Lines);

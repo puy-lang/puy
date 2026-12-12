@@ -1,0 +1,6 @@
+error[E0403]: expected an expression
+  --> <stdin>:3:7
+   |
+ 3 |   X := ;
+   |       ^
+   |        - found here

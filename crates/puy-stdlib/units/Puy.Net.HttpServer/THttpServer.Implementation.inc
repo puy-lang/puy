@@ -67,7 +67,11 @@ type
   protected
     function GetCanSeek: Boolean; override;
   public
-    constructor Create(const Inner: TStream; const Connection: TServerStream; ExpectContinue: Boolean);
+    constructor Create(
+      const Inner: TStream;
+      const Connection: TServerStream;
+      ExpectContinue: Boolean
+    );
     function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
     function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
@@ -105,18 +109,33 @@ type
     FClosing: Boolean;
     FDiscarding: Boolean;
     FBody: TServerResponseBody;
-    function OpenBody(const Head: THttpResponseHead; BodyLength: Int64; const Method: string): TStream;
+    function OpenBody(
+      const Head: THttpResponseHead;
+      BodyLength: Int64;
+      const Method: string
+    ): TStream;
     procedure Notify(const Request: THttpServerRequest; Status: Integer; const Clock: TStopwatch);
     procedure Reject(Version: THttpVersion; Status: Integer; const Text: string);
     procedure ReadLocalEndPoint(const Client: TTcpClient);
     function Handshake: Boolean;
     function ServeRequest: Boolean;
-    function HandleRequest(const Request: THttpServerRequest; const Body: TServerRequestBody): Boolean;
-    function Answer(const Request: THttpServerRequest; const Response: THttpServerResponse;
-      KeepOpen: Boolean; out HeadWritten: Boolean): Boolean;
+    function HandleRequest(
+      const Request: THttpServerRequest;
+      const Body: TServerRequestBody
+    ): Boolean;
+    function Answer(
+      const Request: THttpServerRequest;
+      const Response: THttpServerResponse;
+      KeepOpen: Boolean;
+      out HeadWritten: Boolean
+    ): Boolean;
   public
-    constructor Create(const Server: THttpServer; const Connection: TStream; const Remote: TIPEndPoint;
-      Managed: Boolean);
+    constructor Create(
+      const Server: THttpServer;
+      const Connection: TStream;
+      const Remote: TIPEndPoint;
+      Managed: Boolean
+    );
     procedure Serve;
   end;
 
@@ -134,10 +153,17 @@ type
     FClock: TStopwatch;
     procedure ConnectionEnded(const Connection: TServerConnection);
     procedure ReleaseClient(const Client: TTcpClient);
-    function StartConnection(const Server: THttpServer; const Group: TTaskGroup;
-      const Accepted: TAcceptedClient): Boolean;
-    procedure StartAcceptor(const Group: TTaskGroup; const Listener: TTcpListener; IsTls: Boolean;
-      const Tls: TTlsServerOptions);
+    function StartConnection(
+      const Server: THttpServer;
+      const Group: TTaskGroup;
+      const Accepted: TAcceptedClient
+    ): Boolean;
+    procedure StartAcceptor(
+      const Group: TTaskGroup;
+      const Listener: TTcpListener;
+      IsTls: Boolean;
+      const Tls: TTlsServerOptions
+    );
     procedure AcceptConnections(const Server: THttpServer; const Group: TTaskGroup);
     procedure CancelConnections;
     procedure WatchSignals(const Server: THttpServer; const Watcher: TSignalWatcher);
@@ -146,7 +172,11 @@ type
     constructor Create(const Options: THttpServerOptions);
     destructor Destroy; override;
     procedure StartShutdown(const Server: THttpServer);
-    procedure Run(const Server: THttpServer; const Group: TTaskGroup; const Watcher: TSignalWatcher);
+    procedure Run(
+      const Server: THttpServer;
+      const Group: TTaskGroup;
+      const Watcher: TSignalWatcher
+    );
   end;
 
 // Whether one of the Connection lines lists Option.
@@ -176,8 +206,20 @@ end;
 
 function HttpMonthName(Month: Integer): string;
 const
-  Names: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug',
-    'Sep', 'Oct', 'Nov', 'Dec');
+  Names: array[1..12] of string = (
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec'
+  );
 begin
   Result := Names[Month];
 end;
@@ -194,14 +236,16 @@ begin
   DecodeDate(Moment, Year, Month, Day);
   var Seconds := Integer(((Whole.ToUnixSeconds mod 86400) + 86400) mod 86400);
   Result := HttpDayName(DayOfWeek(Moment)) + ', ' + TwoDigits(Day) + ' ' +
-    HttpMonthName(Month) + ' ' + IntToStr(Year) + ' ' + TwoDigits(Seconds div 3600) + ':' +
-    TwoDigits(Seconds div 60 mod 60) + ':' + TwoDigits(Seconds mod 60) + ' GMT';
+      HttpMonthName(Month) + ' ' + IntToStr(Year) + ' ' + TwoDigits(Seconds div 3600) + ':' +
+      TwoDigits(Seconds div 60 mod 60) + ':' + TwoDigits(Seconds mod 60) + ' GMT';
 end;
 
 procedure CheckTimeout(const Field: string; Value: Integer);
 begin
   if Value < -1 then
-    raise EArgumentOutOfRangeException.Create('THttpServerOptions.' + Field + ' must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'THttpServerOptions.' + Field + ' must be -1 or more'
+    );
 end;
 
 { THttpServerOptions }
@@ -227,8 +271,11 @@ end;
 
 { TServerStream }
 
-constructor TServerStream.Create(const Inner: TStream; const Options: THttpServerOptions;
-  Managed: Boolean);
+constructor TServerStream.Create(
+  const Inner: TStream;
+  const Options: THttpServerOptions;
+  Managed: Boolean
+);
 begin
   inherited Create;
   FInner := Inner;
@@ -293,11 +340,13 @@ begin
   if Limit < 0 then
     Exit(FInner.Read(FScratch, 0, Count));
   try
-    Result := TTask.WithTimeout<Integer>(Limit,
+    Result := TTask.WithTimeout<Integer>(
+      Limit,
       function: Integer
       begin
         Result := FInner.Read(FScratch, 0, Count);
-      end);
+      end
+    );
   except
     on ETimeoutError do
     begin
@@ -412,11 +461,13 @@ begin
     if FOptions.WriteTimeout < 0 then
       FInner.WriteBuffer(Buffer, Offset, Count)
     else
-      TTask.WithTimeout(FOptions.WriteTimeout,
+      TTask.WithTimeout(
+        FOptions.WriteTimeout,
         procedure
         begin
           FInner.WriteBuffer(Buffer, Offset, Count);
-        end);
+        end
+      );
   except
     FWriteFailed := True;
     raise;
@@ -425,8 +476,11 @@ end;
 
 { TServerRequestBody }
 
-constructor TServerRequestBody.Create(const Inner: TStream; const Connection: TServerStream;
-  ExpectContinue: Boolean);
+constructor TServerRequestBody.Create(
+  const Inner: TStream;
+  const Connection: TServerStream;
+  ExpectContinue: Boolean
+);
 begin
   inherited Create;
   FInner := Inner;
@@ -524,8 +578,12 @@ end;
 
 { TServerConnection }
 
-constructor TServerConnection.Create(const Server: THttpServer; const Connection: TStream;
-  const Remote: TIPEndPoint; Managed: Boolean);
+constructor TServerConnection.Create(
+  const Server: THttpServer;
+  const Connection: TStream;
+  const Remote: TIPEndPoint;
+  Managed: Boolean
+);
 begin
   inherited Create;
   FServer := Server;
@@ -563,11 +621,13 @@ begin
     if Limit < 0 then
       Tls.Handshake
     else
-      TTask.WithTimeout(Limit,
+      TTask.WithTimeout(
+        Limit,
         procedure
         begin
           Tls.Handshake;
-        end);
+        end
+      );
   except
     on Exception do
     begin
@@ -578,8 +638,11 @@ begin
 end;
 
 // Writes the head of a response and returns its body, which counts the bytes for OnResponse.
-function TServerConnection.OpenBody(const Head: THttpResponseHead; BodyLength: Int64;
-  const Method: string): TStream;
+function TServerConnection.OpenBody(
+  const Head: THttpResponseHead;
+  BodyLength: Int64;
+  const Method: string
+): TStream;
 begin
   FBody := TServerResponseBody.Create(FWriter.WriteResponseHead(Head, BodyLength, Method));
   Result := FBody;
@@ -588,8 +651,11 @@ end;
 // Tells OnResponse about the answer to Request, if its head was written. A failure of
 // OnResponse is reported like a failure of the handler (a cancellation is not); the
 // connection carries on.
-procedure TServerConnection.Notify(const Request: THttpServerRequest; Status: Integer;
-  const Clock: TStopwatch);
+procedure TServerConnection.Notify(
+  const Request: THttpServerRequest;
+  Status: Integer;
+  const Clock: TStopwatch
+);
 begin
   var Body := FBody;
   FBody := nil;
@@ -634,8 +700,12 @@ begin
 end;
 
 // Writes the response; returns whether the connection may carry another request.
-function TServerConnection.Answer(const Request: THttpServerRequest;
-  const Response: THttpServerResponse; KeepOpen: Boolean; out HeadWritten: Boolean): Boolean;
+function TServerConnection.Answer(
+  const Request: THttpServerRequest;
+  const Response: THttpServerResponse;
+  KeepOpen: Boolean;
+  out HeadWritten: Boolean
+): Boolean;
 begin
   HeadWritten := False;
   var Method := Request.Method;
@@ -677,13 +747,14 @@ begin
     Head.Headers.Add('Connection', 'keep-alive');
   // Empty(304) does not know the length that a 200 response would send (RFC 9110 8.6).
   // Pass the unknown length after deciding keep-alive: a 304 has no body to delimit.
-  if (Response.FKind = THttpServerResponse.TBodyKind.Empty) and (Head.StatusCode = THttpStatus.NotModified) then
+  if (Response.FKind = THttpServerResponse.TBodyKind.Empty) and
+      (Head.StatusCode = THttpStatus.NotModified) then
     BodyLength := -1;
   // The head and a small body in memory go out in one write (a large one is not copied); a
   // held head that is not followed by its body (a failure) still goes out, as it did when it
   // was written at once.
   var Held := (Response.FKind = THttpServerResponse.TBodyKind.Bytes) and
-    (Length(Response.FBytes) <= ServerBufferSize);
+      (Length(Response.FBytes) <= ServerBufferSize);
   if Held then
     FStream.Hold;
   try
@@ -691,21 +762,21 @@ begin
     HeadWritten := True;
     // HEAD, 204 and 304 carry no body (RFC 9110 9.3.2, 15.3.5, 15.4.5).
     if (Method <> 'HEAD') and (Response.Status <> THttpStatus.NoContent) and
-      (Response.Status <> THttpStatus.NotModified) then
+        (Response.Status <> THttpStatus.NotModified) then
       case Response.FKind of
         THttpServerResponse.TBodyKind.Bytes:
           Body.WriteBuffer(Response.FBytes, Length(Response.FBytes));
         THttpServerResponse.TBodyKind.Stream:
+        begin
+          var Chunk: TBytes;
+          SetLength(Chunk, ServerBufferSize);
+          var N := Response.FStream.Read(Chunk, 0, Length(Chunk));
+          while N > 0 do
           begin
-            var Chunk: TBytes;
-            SetLength(Chunk, ServerBufferSize);
-            var N := Response.FStream.Read(Chunk, 0, Length(Chunk));
-            while N > 0 do
-            begin
-              Body.WriteBuffer(Chunk, N);
-              N := Response.FStream.Read(Chunk, 0, Length(Chunk));
-            end;
+            Body.WriteBuffer(Chunk, N);
+            N := Response.FStream.Read(Chunk, 0, Length(Chunk));
           end;
+        end;
         THttpServerResponse.TBodyKind.Writer:
           Response.FWriter(Body);
       end;
@@ -795,9 +866,12 @@ begin
       TTask.CheckCanceled;
       // A connection that stays quiet between requests closes without an answer.
       if FStream.FPhase = TConnectionPhase.Head then
-        Reject(THttpVersion.Http11, THttpStatus.RequestTimeout,
+        Reject(
+          THttpVersion.Http11,
+          THttpStatus.RequestTimeout,
           'the HTTP request head did not arrive within ' +
-          IntToStr(FServer.FOptions.ReadHeaderTimeout) + ' ms');
+              IntToStr(FServer.FOptions.ReadHeaderTimeout) + ' ms'
+        );
       Exit;
     end;
     on Exception do
@@ -820,8 +894,12 @@ begin
   var Query: string;
   if not TargetParts(Head, Path, Query) then
   begin
-    Reject(Version, THttpStatus.BadRequest, 'the HTTP request target `' + Head.Target +
-      '` is not supported');
+    Reject(
+      Version,
+      THttpStatus.BadRequest,
+      'the HTTP request target `' + Head.Target +
+          '` is not supported'
+    );
     Exit;
   end;
   var ExpectContinue := False;
@@ -830,13 +908,19 @@ begin
   begin
     if (Length(Expect) > 1) or not SameText(Trim(Expect[0]), '100-continue') then
     begin
-      Reject(Version, THttpStatus.ExpectationFailed, 'the expectation `' +
-        string.Join(', ', Expect) + '` is not supported');
+      Reject(
+        Version,
+        THttpStatus.ExpectationFailed,
+        'the expectation `' +
+            string.Join(', ', Expect) + '` is not supported'
+      );
       Exit;
     end;
     // Only a body that has bytes to send waits for 100 Continue.
-    ExpectContinue := (Version = THttpVersion.Http11) and (Head.Headers.Contains('Transfer-Encoding') or
-      (Head.Headers.Contains('Content-Length') and (Head.Headers.Value('Content-Length') <> '0')));
+    ExpectContinue := (Version = THttpVersion.Http11) and
+        (Head.Headers.Contains('Transfer-Encoding') or
+        (Head.Headers.Contains('Content-Length') and
+        (Head.Headers.Value('Content-Length') <> '0')));
   end;
   var RawBody: TStream;
   try
@@ -849,14 +933,24 @@ begin
     end;
   end;
   var Body := TServerRequestBody.Create(RawBody, FStream, ExpectContinue);
-  var Request := THttpServerRequest.Create(Head, Path, Query, Body, FRemote, FLocal, FIsTls,
-    FServer.RequestId(Head.Headers));
+  var Request := THttpServerRequest.Create(
+    Head,
+    Path,
+    Query,
+    Body,
+    FRemote,
+    FLocal,
+    FIsTls,
+    FServer.RequestId(Head.Headers)
+  );
   var KeepOpen := False;
-  TLog.WithFields(['request_id', Request.Id],
+  TLog.WithFields(
+    ['request_id', Request.Id],
     procedure
     begin
       KeepOpen := HandleRequest(Request, Body);
-    end);
+    end
+  );
   if not KeepOpen or FClosing then
     Exit;
   FDiscarding := True;
@@ -873,8 +967,10 @@ begin
 end;
 
 // Runs the handler, writes the response, and reports failures in the request's log scope.
-function TServerConnection.HandleRequest(const Request: THttpServerRequest;
-  const Body: TServerRequestBody): Boolean;
+function TServerConnection.HandleRequest(
+  const Request: THttpServerRequest;
+  const Body: TServerRequestBody
+): Boolean;
 begin
   Result := False;
   var Version := Request.Version;
@@ -898,8 +994,12 @@ begin
     begin
       // The client sent a body the server refuses, or stopped sending it.
       if Body.FFailureStatus = THttpStatus.RequestTimeout then
-        Reject(Version, THttpStatus.RequestTimeout, 'a read of the HTTP request body took longer than ' +
-          IntToStr(FServer.FOptions.ReadTimeout) + ' ms')
+        Reject(
+          Version,
+          THttpStatus.RequestTimeout,
+          'a read of the HTTP request body took longer than ' +
+              IntToStr(FServer.FOptions.ReadTimeout) + ' ms'
+        )
       else if Body.FFailureStatus <> 0 then
         Reject(Version, Body.FFailureStatus, Failure.Message);
       Notify(Request, Body.FFailureStatus, Clock);
@@ -973,7 +1073,9 @@ begin
   CheckTimeout('WriteTimeout', Options.WriteTimeout);
   CheckTimeout('IdleTimeout', Options.IdleTimeout);
   if Options.MaxConnections < 1 then
-    raise EArgumentOutOfRangeException.Create('THttpServerOptions.MaxConnections must be 1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'THttpServerOptions.MaxConnections must be 1 or more'
+    );
   CheckTimeout('ShutdownTimeout', Options.ShutdownTimeout);
   FHandler := Handler;
   FOptions := Options;
@@ -1024,8 +1126,11 @@ begin
   Server.Run;
 end;
 
-procedure THttpServer.AddListener(const Listener: TTcpListener; IsTls: Boolean;
-  const Tls: TTlsServerOptions);
+procedure THttpServer.AddListener(
+  const Listener: TTcpListener;
+  IsTls: Boolean;
+  const Tls: TTlsServerOptions
+);
 begin
   FListeners := FListeners + [Listener];
   FListenerTls := FListenerTls + [IsTls];
@@ -1055,7 +1160,8 @@ begin
   for var Name in Tls.Alpn do
     if Name <> 'http/1.1' then
       raise EArgumentException.Create(
-        'THttpServer.ListenTls: TTlsServerOptions.Alpn may hold only http/1.1');
+        'THttpServer.ListenTls: TTlsServerOptions.Alpn may hold only http/1.1'
+      );
   Result := Tls;
   Result.Alpn := ['http/1.1'];
   TTlsStream.CreateServer(TBytesStream.Create, Result).Close;
@@ -1086,15 +1192,30 @@ begin
   FListenerTlsOptions := nil;
 end;
 
-procedure WriteDefaultReport(const Request: THttpServerRequest; const E: Exception;
-  const Msg: string);
+procedure WriteDefaultReport(
+  const Request: THttpServerRequest;
+  const E: Exception;
+  const Msg: string
+);
 begin
-  TLog.Logger(HttpLoggerName).Error(Msg, ['method', Request.Method, 'target', Request.Target,
-    'error', E]);
+  TLog.Logger(HttpLoggerName).Error(
+    Msg,
+    [
+      'method',
+      Request.Method,
+      'target',
+      Request.Target,
+      'error',
+      E
+    ]
+  );
 end;
 
-procedure THttpServer.Report(const Request: THttpServerRequest; const E: Exception;
-  const Msg: string);
+procedure THttpServer.Report(
+  const Request: THttpServerRequest;
+  const E: Exception;
+  const Msg: string
+);
 begin
   if not Assigned(FOnError) then
   begin
@@ -1170,8 +1291,11 @@ end;
 
 // Starts the task of an accepted connection; returns False, leaving the client to the caller,
 // when the TLS settings no longer hold.
-function TServerRun.StartConnection(const Server: THttpServer; const Group: TTaskGroup;
-  const Accepted: TAcceptedClient): Boolean;
+function TServerRun.StartConnection(
+  const Server: THttpServer;
+  const Group: TTaskGroup;
+  const Accepted: TAcceptedClient
+): Boolean;
 begin
   Result := False;
   var Client := Accepted.Client;
@@ -1218,13 +1342,18 @@ begin
       finally
         ConnectionEnded(Connection);
       end;
-    end);
+    end
+  );
   Connection.FIndex := FConnections.Add(Connection);
   Result := True;
 end;
 
-procedure TServerRun.StartAcceptor(const Group: TTaskGroup; const Listener: TTcpListener;
-  IsTls: Boolean; const Tls: TTlsServerOptions);
+procedure TServerRun.StartAcceptor(
+  const Group: TTaskGroup;
+  const Listener: TTcpListener;
+  IsTls: Boolean;
+  const Tls: TTlsServerOptions
+);
 begin
   var Task := Group.Future(
     procedure
@@ -1254,8 +1383,10 @@ begin
                 RetryDelay := 5
               else
                 RetryDelay := Min(RetryDelay * 2, 1000);
-              TLog.Logger(HttpLoggerName).Warn('accept failed; retrying',
-                ['error', E, 'retry_ms', RetryDelay]);
+              TLog.Logger(HttpLoggerName).Warn(
+                'accept failed; retrying',
+                ['error', E, 'retry_ms', RetryDelay]
+              );
               Continue;
             end;
           end;
@@ -1274,7 +1405,8 @@ begin
             ReleaseClient(Client);
         end;
       end;
-    end);
+    end
+  );
   FAcceptors := FAcceptors + [Task];
 end;
 
@@ -1357,8 +1489,11 @@ begin
     end;
 end;
 
-procedure TServerRun.Run(const Server: THttpServer; const Group: TTaskGroup;
-  const Watcher: TSignalWatcher);
+procedure TServerRun.Run(
+  const Server: THttpServer;
+  const Group: TTaskGroup;
+  const Watcher: TSignalWatcher
+);
 begin
   var Signals: ITask := nil;
   try
@@ -1367,9 +1502,15 @@ begin
         procedure
         begin
           WatchSignals(Server, Watcher);
-        end);
+        end
+      );
     for var I := 0 to High(Server.FListeners) do
-      StartAcceptor(Group, Server.FListeners[I], Server.FListenerTls[I], Server.FListenerTlsOptions[I]);
+      StartAcceptor(
+        Group,
+        Server.FListeners[I],
+        Server.FListenerTls[I],
+        Server.FListenerTlsOptions[I]
+      );
     AcceptConnections(Server, Group);
     WaitForShutdown;
   finally
@@ -1390,7 +1531,9 @@ begin
   if FRun <> nil then
     raise EInvalidOperation.Create('THttpServer.Run: the server is already running');
   if Length(FListeners) = 0 then
-    raise EInvalidOperation.Create('THttpServer.Run: the server has no listener; call Listen first');
+    raise EInvalidOperation.Create(
+      'THttpServer.Run: the server has no listener; call Listen first'
+    );
   var State := TServerRun.Create(FOptions);
   var Watcher: TSignalWatcher := nil;
   FRun := State;
@@ -1402,7 +1545,8 @@ begin
         procedure(Group: TTaskGroup)
         begin
           State.Run(Self, Group, Watcher);
-        end);
+        end
+      );
     except
       // The caller's cancellation or deadline also reaches the children, which may fail first.
       TTask.CheckCanceled;

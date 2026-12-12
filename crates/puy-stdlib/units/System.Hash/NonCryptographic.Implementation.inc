@@ -17,8 +17,8 @@ end;
 // The little-endian 32-bit word at Data[I..I+3]
 function LoadLE32(const Data: TBytes; I: Integer): Cardinal; inline;
 begin
-  Result := Cardinal(Data[I]) or (Cardinal(Data[I + 1]) shl 8) or (Cardinal(Data[I + 2]) shl 16)
-    or (Cardinal(Data[I + 3]) shl 24);
+  Result := Cardinal(Data[I]) or (Cardinal(Data[I + 1]) shl 8) or (Cardinal(Data[I + 2]) shl 16) or
+      (Cardinal(Data[I + 3]) shl 24);
 end;
 
 function BigEndianBytes(X: Cardinal): TBytes;
@@ -49,12 +49,24 @@ begin
     B := B + LoadLE32(Data, I + 4);
     C := C + LoadLE32(Data, I + 8);
     // mix
-    A := A - C;  A := A xor RotL32(C, 4);  C := C + B;
-    B := B - A;  B := B xor RotL32(A, 6);  A := A + C;
-    C := C - B;  C := C xor RotL32(B, 8);  B := B + A;
-    A := A - C;  A := A xor RotL32(C, 16); C := C + B;
-    B := B - A;  B := B xor RotL32(A, 19); A := A + C;
-    C := C - B;  C := C xor RotL32(B, 4);  B := B + A;
+    A := A - C;
+    A := A xor RotL32(C, 4);
+    C := C + B;
+    B := B - A;
+    B := B xor RotL32(A, 6);
+    A := A + C;
+    C := C - B;
+    C := C xor RotL32(B, 8);
+    B := B + A;
+    A := A - C;
+    A := A xor RotL32(C, 16);
+    C := C + B;
+    B := B - A;
+    B := B xor RotL32(A, 19);
+    A := A + C;
+    C := C - B;
+    C := C xor RotL32(B, 4);
+    B := B + A;
     Inc(I, 12);
     Dec(N, 12);
   end;
@@ -71,13 +83,20 @@ begin
     end;
   end;
   // final
-  C := C xor B;  C := C - RotL32(B, 14);
-  A := A xor C;  A := A - RotL32(C, 11);
-  B := B xor A;  B := B - RotL32(A, 25);
-  C := C xor B;  C := C - RotL32(B, 16);
-  A := A xor C;  A := A - RotL32(C, 4);
-  B := B xor A;  B := B - RotL32(A, 14);
-  C := C xor B;  C := C - RotL32(B, 24);
+  C := C xor B;
+  C := C - RotL32(B, 14);
+  A := A xor C;
+  A := A - RotL32(C, 11);
+  B := B xor A;
+  B := B - RotL32(A, 25);
+  C := C xor B;
+  C := C - RotL32(B, 16);
+  A := A xor C;
+  A := A - RotL32(C, 4);
+  B := B xor A;
+  B := B - RotL32(A, 14);
+  C := C xor B;
+  C := C - RotL32(B, 24);
   Result := C;
 end;
 
@@ -148,8 +167,11 @@ begin
   Result := Integer(Lookup3(Data, Length(Data), 0));
 end;
 
-class function THashBobJenkins.GetHashValue(const AData: TBytes; ALength: Integer;
-  AInitialValue: Integer): Integer;
+class function THashBobJenkins.GetHashValue(
+  const AData: TBytes;
+  ALength: Integer;
+  AInitialValue: Integer
+): Integer;
 begin
   CheckLength(AData, ALength);
   Result := Integer(Lookup3(AData, ALength, Cardinal(AInitialValue)));

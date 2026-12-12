@@ -21,8 +21,8 @@ error[E0707]: cannot assign to `S.Chars[0]`
     |
  26 |   S.Chars[0] := 'x';                 // E0707
     |   ^^^^^^^^^^ a read-only property
-   ::: <stdlib>/System/TStringHelper.Interface.inc:58:14
- 58 |     property Chars[Index: Integer]: Char read GetChars;
+   ::: <stdlib>/System/TStringHelper.Interface.inc:59:14
+ 59 |     property Chars[Index: Integer]: Char read GetChars;
     |              ----- declared here
 
 error[E0707]: cannot assign to `S.IndexOf`
@@ -45,12 +45,12 @@ error[E0735]: no overload of `TStringHelper.IndexOf` matches these arguments
     |
  29 |   WriteLn(S.IndexOf(1));             // E0735
     |           ^^^^^^^^^^^^
-   ::: <stdlib>/System/TStringHelper.Interface.inc:20:14
- 20 |     function IndexOf(const Value: string): Integer; overload;
+   ::: <stdlib>/System/TStringHelper.Interface.inc:21:14
+ 21 |     function IndexOf(const Value: string): Integer; overload;
     |              ------- candidate
- 21 |     function IndexOf(const Value: string; StartIndex: Integer): Integer; overload;
+ 22 |     function IndexOf(const Value: string; StartIndex: Integer): Integer; overload;
     |              ------- candidate
- 22 |     function IndexOf(const Value: string; StartIndex, Count: Integer): Integer; overload;
+ 23 |     function IndexOf(const Value: string; StartIndex, Count: Integer): Integer; overload;
     |              ------- candidate
     |
     = note: the arguments have types `Integer`
@@ -60,10 +60,10 @@ error[E0735]: no overload of `TStringHelper.Substring` matches these arguments
     |
  30 |   WriteLn(S.Substring(1, 2, 3));     // E0735
     |           ^^^^^^^^^^^^^^^^^^^^
-   ::: <stdlib>/System/TStringHelper.Interface.inc:43:14
- 43 |     function Substring(StartIndex: Integer): string; overload;
+   ::: <stdlib>/System/TStringHelper.Interface.inc:44:14
+ 44 |     function Substring(StartIndex: Integer): string; overload;
     |              --------- candidate
- 44 |     function Substring(StartIndex, Length: Integer): string; overload;
+ 45 |     function Substring(StartIndex, Length: Integer): string; overload;
     |              --------- candidate
     |
     = note: the arguments have types `Integer`, `Integer`, `Integer`
@@ -76,8 +76,8 @@ error[E0754]: `Trim` is ambiguous: it is declared in helpers `TStringHelper` and
 ...
  31 |   WriteLn(S.Trim);                   // E0754
     |             ^^^^
-   ::: <stdlib>/System/TStringHelper.Interface.inc:51:14
- 51 |     function Trim: string; overload;
+   ::: <stdlib>/System/TStringHelper.Interface.inc:52:14
+ 52 |     function Trim: string; overload;
     |              ---- candidate
     |
     = note: name the helper to call, as in `TStringHelper.Trim(X)`

@@ -1,0 +1,7 @@
+error[E2513]: invalid folder `src/locales` in `translations.dir`: the files under `src/` are the sources of the units
+  --> puy.toml:7:7
+   |
+ 7 | dir = "src/locales"
+   |       ^^^^^^^^^^^^^
+
+error: aborting due to 1 error

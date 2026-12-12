@@ -1,0 +1,2 @@
+added `"@acme/core" = { workspace = true }` in `cli/puy.toml`
+resolved 2 packages in `puy.lock`

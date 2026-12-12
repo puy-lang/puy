@@ -1,0 +1,8 @@
+# The errors of `config.toml` in `PUY_HOME` stop the resolution
+[package]
+name = "my-app"
+edition = "2027"
+
+
+[dependencies]
+"@acme/json" = "^1.0"

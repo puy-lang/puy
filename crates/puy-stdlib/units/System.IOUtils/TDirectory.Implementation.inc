@@ -75,8 +75,13 @@ end;
 
 // Adds the entries of Path that are Kinds and match Pattern to Paths (Count of them so far);
 // with All, those of the subdirectories too (not through links).
-procedure Collect(const Path, Pattern: string; Kinds: TEntryKinds; All: Boolean;
-  var Paths: TArray<string>; var Count: Integer);
+procedure Collect(
+  const Path, Pattern: string;
+  Kinds: TEntryKinds;
+  All: Boolean;
+  var Paths: TArray<string>;
+  var Count: Integer
+);
 begin
   var Entries := ListEntries(Path, 'list directory');
   var Subdirs: TArray<string> := nil;
@@ -102,8 +107,11 @@ begin
     Collect(D, Pattern, Kinds, All, Paths, Count);
 end;
 
-function List(const Path, Pattern: string; Kinds: TEntryKinds;
-  SearchOption: TSearchOption): TArray<string>;
+function List(
+  const Path, Pattern: string;
+  Kinds: TEntryKinds;
+  SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := nil;
   var Count := 0;
@@ -189,9 +197,11 @@ begin
       var Resolved := FS.Canonicalize(Candidate);
       if Resolved = SourcePath then
         Exit(True);
-      Exit((Length(Resolved) > SourceLength) and Resolved.StartsWith(SourcePath) and
-        ((SourcePath[SourceLength] in ['/', '\']) or
-          (Resolved[SourceLength + 1] in ['/', '\'])));
+      Exit(
+        (Length(Resolved) > SourceLength) and Resolved.StartsWith(SourcePath) and
+            ((SourcePath[SourceLength] in ['/', '\']) or
+            (Resolved[SourceLength + 1] in ['/', '\']))
+      );
     except
       on E: EInOutError do
         if E.ErrorKind <> TIOErrorKind.ekNotFound then
@@ -236,8 +246,10 @@ begin
   CheckPath(DestDirName);
   // Copying a directory into itself would never end
   if IsWithin(DestDirName, SourceDirName) then
-    raise EArgumentException.Create('cannot copy directory ' + QuotedStr(SourceDirName) +
-      ' into itself (' + QuotedStr(DestDirName) + ')');
+    raise EArgumentException.Create(
+      'cannot copy directory ' + QuotedStr(SourceDirName) +
+          ' into itself (' + QuotedStr(DestDirName) + ')'
+    );
   FsMakeDir(DestDirName);
   for var E in Entries do
   begin
@@ -261,8 +273,10 @@ begin
   Result := List(Path, '*', TEntryKinds.ekFiles, TSearchOption.soTopDirectoryOnly);
 end;
 
-class function TDirectory.GetFiles(const Path: string;
-  const SearchOption: TSearchOption): TArray<string>;
+class function TDirectory.GetFiles(
+  const Path: string;
+  const SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := List(Path, '*', TEntryKinds.ekFiles, SearchOption);
 end;
@@ -272,8 +286,10 @@ begin
   Result := List(Path, SearchPattern, TEntryKinds.ekFiles, TSearchOption.soTopDirectoryOnly);
 end;
 
-class function TDirectory.GetFiles(const Path, SearchPattern: string;
-  const SearchOption: TSearchOption): TArray<string>;
+class function TDirectory.GetFiles(
+  const Path, SearchPattern: string;
+  const SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := List(Path, SearchPattern, TEntryKinds.ekFiles, SearchOption);
 end;
@@ -283,20 +299,28 @@ begin
   Result := List(Path, '*', TEntryKinds.ekDirectories, TSearchOption.soTopDirectoryOnly);
 end;
 
-class function TDirectory.GetDirectories(const Path: string;
-  const SearchOption: TSearchOption): TArray<string>;
+class function TDirectory.GetDirectories(
+  const Path: string;
+  const SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := List(Path, '*', TEntryKinds.ekDirectories, SearchOption);
 end;
 
 class function TDirectory.GetDirectories(const Path, SearchPattern: string): TArray<string>;
 begin
-  Result := List(Path, SearchPattern, TEntryKinds.ekDirectories,
-    TSearchOption.soTopDirectoryOnly);
+  Result := List(
+    Path,
+    SearchPattern,
+    TEntryKinds.ekDirectories,
+    TSearchOption.soTopDirectoryOnly
+  );
 end;
 
-class function TDirectory.GetDirectories(const Path, SearchPattern: string;
-  const SearchOption: TSearchOption): TArray<string>;
+class function TDirectory.GetDirectories(
+  const Path, SearchPattern: string;
+  const SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := List(Path, SearchPattern, TEntryKinds.ekDirectories, SearchOption);
 end;
@@ -306,8 +330,10 @@ begin
   Result := List(Path, '*', TEntryKinds.ekBoth, TSearchOption.soTopDirectoryOnly);
 end;
 
-class function TDirectory.GetFileSystemEntries(const Path: string;
-  const SearchOption: TSearchOption): TArray<string>;
+class function TDirectory.GetFileSystemEntries(
+  const Path: string;
+  const SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := List(Path, '*', TEntryKinds.ekBoth, SearchOption);
 end;
@@ -317,8 +343,10 @@ begin
   Result := List(Path, SearchPattern, TEntryKinds.ekBoth, TSearchOption.soTopDirectoryOnly);
 end;
 
-class function TDirectory.GetFileSystemEntries(const Path, SearchPattern: string;
-  const SearchOption: TSearchOption): TArray<string>;
+class function TDirectory.GetFileSystemEntries(
+  const Path, SearchPattern: string;
+  const SearchOption: TSearchOption
+): TArray<string>;
 begin
   Result := List(Path, SearchPattern, TEntryKinds.ekBoth, SearchOption);
 end;

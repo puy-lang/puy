@@ -1,0 +1,9 @@
+error[E0408]: a unit cannot be run as a program
+  --> u.pas:1:1
+   |
+ 1 | unit U;
+   | ^^^^
+   |
+   = note: run a program that uses this unit, or check it with `puy check`
+
+error: aborting due to 1 error

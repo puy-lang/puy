@@ -46,16 +46,26 @@ type
     procedure CloseCore; override;
     function PollSourceCore: TPollSource; override;
   public
-    constructor Create(const Inner: TStream; const Options: TTlsClientOptions;
-      OwnsInner: Boolean = True);
-    constructor CreateServer(const Inner: TStream; const Options: TTlsServerOptions;
-      OwnsInner: Boolean = True);
+    constructor Create(
+      const Inner: TStream;
+      const Options: TTlsClientOptions;
+      OwnsInner: Boolean = True
+    );
+    constructor CreateServer(
+      const Inner: TStream;
+      const Options: TTlsServerOptions;
+      OwnsInner: Boolean = True
+    );
     procedure Handshake;
     function PollPending(Events: TPollEvents): TPollEvents; override;
     class function Connect(const Host: string; Port: Word; Timeout: Integer = -1): TTlsStream;
-      overload; static;
-    class function Connect(const Host: string; Port: Word; const Options: TTlsClientOptions;
-      Timeout: Integer = -1): TTlsStream; overload; static;
+        overload; static;
+    class function Connect(
+      const Host: string;
+      Port: Word;
+      const Options: TTlsClientOptions;
+      Timeout: Integer = -1
+    ): TTlsStream; overload; static;
     property ProtocolVersion: TTlsVersion read GetProtocolVersion;
     property CipherSuite: string read GetCipherSuite;
     property NegotiatedAlpn: string read GetNegotiatedAlpn;

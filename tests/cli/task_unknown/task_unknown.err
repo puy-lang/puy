@@ -1,0 +1,2 @@
+error: there is no task `helo` in `[tasks]`; a task with a similar name is `hello`
+Try `puy task --help` for more information.

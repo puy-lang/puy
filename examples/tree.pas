@@ -13,7 +13,8 @@ type
   TNode = class(TRefObject)
   private
     FName: string;
-    [weak] FParent: TNode;
+    [weak]
+    FParent: TNode;
     FChildren: TArray<TNode>;
   public
     constructor Create(const AName: string);

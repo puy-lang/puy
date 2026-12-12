@@ -345,19 +345,31 @@ fn best_of_three(source: &str) -> Duration {
 
 // The time grows about linearly with the input on shapes that are quadratic in a naive
 // parser (docs/design/apps.md 3.6): sixteen times the input takes at most twice sixteen times
-// as long, far from the 256 times of a quadratic algorithm (the margin absorbs the noise of
-// tests running in parallel; the ratios are 15 to 21 alone).
+// as long, far from the 256 times of a quadratic algorithm (the ratios alone are 15 to 21 on
+// x86_64 and 13 to 18 on linux-arm64).
+// A shape over the bound is measured again, up to five attempts: on a busy machine (the
+// 2-CPU linux-arm64 runner) a single measurement jumps 4 to 7 times at random, but a
+// quadratic path stays far over the bound on every attempt.
 #[test]
 fn pathological_inputs_take_linear_time() {
     let small = pathological(2_000);
     let large = pathological(32_000);
+    let within =
+        |(small, large): (Duration, Duration)| large.as_secs_f64() / small.as_secs_f64() < 32.0;
     for ((name, small), (_, large)) in small.iter().zip(&large) {
-        let t_small = best_of_three(small).max(Duration::from_micros(200));
-        let t_large = best_of_three(large);
-        let ratio = t_large.as_secs_f64() / t_small.as_secs_f64();
+        let mut attempts = Vec::new();
+        for _ in 0..5 {
+            let t_small = best_of_three(small).max(Duration::from_micros(200));
+            let t_large = best_of_three(large);
+            attempts.push((t_small, t_large));
+            if within((t_small, t_large)) {
+                break;
+            }
+        }
+        let (t_small, t_large) = *attempts.last().expect("at least one attempt");
         assert!(
-            ratio < 32.0,
-            "{name}: {t_small:?} for {} bytes, {t_large:?} for {} bytes",
+            within((t_small, t_large)),
+            "{name}: {t_small:?} for {} bytes, {t_large:?} for {} bytes (attempts: {attempts:?})",
             small.len(),
             large.len()
         );
@@ -617,4 +629,21 @@ fn extended_autolink_urls() {
         html("*www.a.com*"),
         "<p><em><a href=\"http://www.a.com\">www.a.com</a></em></p>\n"
     );
+}
+
+// The named character references are found in the packed table (one string and offsets):
+// the first and the last entry, an entry of two characters, a prefix of a name and a name
+// that is not one are left as text.
+#[test]
+fn named_references_from_the_packed_table() {
+    for (source, expected) in [
+        ("&AElig;", "<p>\u{c6}</p>\n"),
+        ("&zwnj;", "<p>\u{200c}</p>\n"),
+        ("&ngE;", "<p>\u{2267}\u{338}</p>\n"),
+        ("&amp;", "<p>&amp;</p>\n"),
+        ("&AEli;", "<p>&amp;AEli;</p>\n"),
+        ("&zzz;", "<p>&amp;zzz;</p>\n"),
+    ] {
+        assert_eq!(html(source), expected, "{source}");
+    }
 }

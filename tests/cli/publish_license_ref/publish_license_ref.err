@@ -1,0 +1,9 @@
+error[E2513]: `LicenseRef-acme-eula` needs the text of the license in `license-file`
+  --> puy.toml:6:1
+   |
+ 6 | license = "MIT OR LicenseRef-acme-eula"
+   | ^^^^^^^
+   |
+   = note: add `license-file = "…"` with the path of the file that has the text of the license
+
+error: aborting due to 1 error

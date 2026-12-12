@@ -7,7 +7,9 @@ unit Puy.Data.Sqlite;
 interface
 
 uses
-  System.SysUtils, System.TimeSpan, Puy.Data;
+  Puy.Data,
+  System.SysUtils,
+  System.TimeSpan;
 
 {$I Puy.Data.Sqlite/Errors.Interface.inc}
 {$I Puy.Data.Sqlite/TSqliteDriver.Interface.inc}
@@ -15,7 +17,8 @@ uses
 implementation
 
 uses
-  Puy.Tasks, Puy.Data.Sqlite.Native;
+  Puy.Data.Sqlite.Native,
+  Puy.Tasks;
 
 {$I Puy.Data.Sqlite/Errors.Implementation.inc}
 {$I Puy.Data.Sqlite/TSqliteDriver.Implementation.inc}

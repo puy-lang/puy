@@ -6,7 +6,10 @@ program Multicore;
 // same isolate can count primes.
 
 uses
-  System.SysUtils, Puy.Platform, Puy.Tasks, Puy.Isolates;
+  Puy.Isolates,
+  Puy.Platform,
+  Puy.Tasks,
+  System.SysUtils;
 
 const
   JobCount = 48;
@@ -62,12 +65,17 @@ begin
               var R := Default(TJobResult);
               R.JobNumber := Job.Number;
               R.IsolateNumber := TIsolate.Number;
+              // CountPrimes never waits, so no other task in this isolate runs until it
+              // returns. Put CPU-bound work in separate isolates as this example does; a task
+              // that runs a long loop itself should call TTask.Yield between chunks.
               R.Primes := CountPrimes(Job);
               Sleep(2);
               Results.Send(R);
             end;
-          end);
-    end);
+          end
+        );
+    end
+  );
 end;
 
 procedure RunMulticore;
@@ -85,7 +93,8 @@ begin
       procedure
       begin
         RunWorkers(Jobs, Results);
-      end);
+      end
+    );
 
   // Produce jobs in a separate task so the main task can keep receiving results.
   var Producer := TTask.Future(
@@ -100,7 +109,8 @@ begin
         Jobs.Send(Job);
       end;
       Jobs.Close;
-    end);
+    end
+  );
 
   var JobsPerIsolate: TArray<Integer>;
   SetLength(JobsPerIsolate, IsolateCount);

@@ -1,0 +1,6 @@
+[package]
+name = "@acme/text-kit"
+version = "0.1.0"
+edition = "2027"
+toolchain = "<version>"
+# license = "…"  # an SPDX expression such as "MIT"; `puy publish` needs it

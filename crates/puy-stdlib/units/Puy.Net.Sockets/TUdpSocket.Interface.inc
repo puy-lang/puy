@@ -10,8 +10,12 @@ type
     procedure CheckConnected;
     function ReceiveDatagram(MaxSize: Integer; const Caller: string): TNativeDatagram;
     procedure SendDatagram(const Data: TBytes; const EndPoint: TIPEndPoint; ToPeer: Boolean);
-    procedure ChangeGroup(const Group: TIPAddress; InterfaceIndex: Integer; Join: Boolean;
-      const Caller: string);
+    procedure ChangeGroup(
+      const Group: TIPAddress;
+      InterfaceIndex: Integer;
+      Join: Boolean;
+      const Caller: string
+    );
     function GetLocalEndPoint: TIPEndPoint;
     function GetOption(Which: Integer): Integer;
     procedure SetOption(Which, Value: Integer);
@@ -30,7 +34,7 @@ type
   public
     class function Bind(const EndPoint: TIPEndPoint): TUdpSocket; overload; static;
     class function Bind(Port: Word; Family: TAddressFamily = TAddressFamily.IPv6): TUdpSocket;
-      overload; static;
+        overload; static;
     procedure Connect(const EndPoint: TIPEndPoint);
     procedure SendTo(const Data: TBytes; const EndPoint: TIPEndPoint);
     function ReceiveFrom(out From: TIPEndPoint; MaxSize: Integer = 65536): TBytes;

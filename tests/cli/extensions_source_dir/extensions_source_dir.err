@@ -1,0 +1,2 @@
+error[E2515]: `PUY_SOURCE_DIR` names `/nonexistent-puy-sources`, which has no sources of puy
+  = note: it is the folder of the repository of puy, with `crates/puy-cli/Cargo.toml`

@@ -1,15 +1,16 @@
 type
   TJSONObject = class(TJSONValue)
-  public type
-    TEnumerator = record
-    private
-      FObject: TJSONObject;
-      FIndex: Integer;
-      function GetCurrent: TJSONPair;
-    public
-      function MoveNext: Boolean;
-      property Current: TJSONPair read GetCurrent;
-    end;
+  public
+    type
+      TEnumerator = record
+      private
+        FObject: TJSONObject;
+        FIndex: Integer;
+        function GetCurrent: TJSONPair;
+      public
+        function MoveNext: Boolean;
+        property Current: TJSONPair read GetCurrent;
+      end;
   private
     // The pairs are FPairs[0..FCount - 1] (a dynamic array, not a TList: releasing a tree then
     // costs no notification per pair)
@@ -29,10 +30,17 @@ type
     constructor Create; overload;
     constructor Create(const Pair: TJSONPair); overload;
     destructor Destroy; override;
-    class function ParseJSONValue(const Data: string; UseBool: Boolean = False;
-      RaiseExc: Boolean = False): TJSONValue; overload; static;
-    class function ParseJSONValue(const Data: TBytes; Offset: Integer = 0;
-      UseBool: Boolean = False; RaiseExc: Boolean = False): TJSONValue; overload; static;
+    class function ParseJSONValue(
+      const Data: string;
+      UseBool: Boolean = False;
+      RaiseExc: Boolean = False
+    ): TJSONValue; overload; static;
+    class function ParseJSONValue(
+      const Data: TBytes;
+      Offset: Integer = 0;
+      UseBool: Boolean = False;
+      RaiseExc: Boolean = False
+    ): TJSONValue; overload; static;
     function AddPair(const Pair: TJSONPair): TJSONObject; overload;
     function AddPair(const Str: string; const Val: TJSONValue): TJSONObject; overload;
     function AddPair(const Str: TJSONString; const Val: TJSONValue): TJSONObject; overload;

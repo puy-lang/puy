@@ -1,0 +1,9 @@
+warning[W0017]: unused parameter `A` (unused-parameter)
+   --> src/Calc_test.pas:10:18
+    |
+ 10 | procedure Unused(A: Integer);
+    |                  ^ declared here
+    |
+    = note: disable with `{$WARN unused-parameter OFF}`
+
+warning: 1 warning emitted

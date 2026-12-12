@@ -1,0 +1,7 @@
+error[E2513]: `executable.resources` is not allowed in inline metadata: write `resources` at the top
+  --> app.pas:3:1
+   |
+ 3 | resources = ["data/*.txt"]
+   | ^^^^^^^^^
+
+error: aborting due to 1 error

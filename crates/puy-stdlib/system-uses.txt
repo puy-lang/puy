@@ -22,6 +22,7 @@ Puy.Net.HttpClient/TCookieManager: TInstant TStringHelper
 Puy.Net.HttpClient/THTTPClient: TStringHelper
 Puy.Net.HttpServer/THttpFileHandler: TInstant
 Puy.Net.HttpServer/THttpServer: TInstant TStringHelper TTimeSpan TValue
+Puy.Resources: TStringHelper
 Puy.Serialization/TSerialGen: TGUID TTimeSpan
 Puy.Serialization/TSerialReader: TInstant
 Puy.Serialization/TSerialRecorder: TInstant

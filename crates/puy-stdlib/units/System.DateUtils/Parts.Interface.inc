@@ -9,13 +9,18 @@ function HourOf(const AValue: TDateTime): Word;
 function MinuteOf(const AValue: TDateTime): Word;
 function SecondOf(const AValue: TDateTime): Word;
 function MilliSecondOf(const AValue: TDateTime): Word;
-procedure DecodeDateTime(const AValue: TDateTime; out AYear, AMonth, ADay, AHour, AMinute,
-  ASecond, AMilliSecond: Word);
+procedure DecodeDateTime(
+  const AValue: TDateTime;
+  out AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word
+);
 // EConvertError when a part is not valid (as EncodeDate and EncodeTime).
-function EncodeDateTime(const AYear, AMonth, ADay, AHour, AMinute, ASecond,
-  AMilliSecond: Word): TDateTime;
-function TryEncodeDateTime(const AYear, AMonth, ADay, AHour, AMinute, ASecond,
-  AMilliSecond: Word; out AValue: TDateTime): Boolean;
+function EncodeDateTime(
+  const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word
+): TDateTime;
+function TryEncodeDateTime(
+  const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word;
+  out AValue: TDateTime
+): Boolean;
 
 // The day of the year (1 to 366), and the day of the week by ISO 8601 (1, Monday, to 7).
 function DayOfTheYear(const AValue: TDateTime): Word;
@@ -38,8 +43,9 @@ function IsPM(const AValue: TDateTime): Boolean;
 
 function IsValidDate(const AYear, AMonth, ADay: Word): Boolean;
 function IsValidTime(const AHour, AMinute, ASecond, AMilliSecond: Word): Boolean;
-function IsValidDateTime(const AYear, AMonth, ADay, AHour, AMinute, ASecond,
-  AMilliSecond: Word): Boolean;
+function IsValidDateTime(
+  const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word
+): Boolean;
 
 // The date at midnight, and the time with the date 1899-12-30.
 function DateOf(const AValue: TDateTime): TDateTime;

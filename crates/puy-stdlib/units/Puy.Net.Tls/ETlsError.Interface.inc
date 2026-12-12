@@ -1,5 +1,19 @@
 type
-  TTlsErrorReason = (HandshakeFailed, CertificateExpired, CertificateNotYetValid, UnknownIssuer, NameMismatch, Blocked, Excluded, Revoked, BadCertificate, ProtocolError, Truncated, EmptyStore, Other);
+  TTlsErrorReason = (
+    HandshakeFailed,
+    CertificateExpired,
+    CertificateNotYetValid,
+    UnknownIssuer,
+    NameMismatch,
+    Blocked,
+    Excluded,
+    Revoked,
+    BadCertificate,
+    ProtocolError,
+    Truncated,
+    EmptyStore,
+    Other
+  );
 
   ETlsError = class(ESocketError)
   private

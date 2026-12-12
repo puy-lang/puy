@@ -1,0 +1,9 @@
+error[E2513]: `[extensions]` is not allowed in inline metadata
+  --> extensions_inline.pas:2:2
+   |
+ 2 | [extensions]
+   |  ^^^^^^^^^^
+   |
+   = note: make a package (`puy init --from`) and write them in its `puy.toml`
+
+error: aborting due to 1 error

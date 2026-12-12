@@ -1,10 +1,10 @@
 ; puyc format 0
 .const
-  0: str "gamma"
-  1: str "init Gamma "
-  2: str "\n"
-  3: str "fini Gamma "
-  4: str "fini Delta\n"
+  0: str "fini Delta\n"
+  1: str "gamma"
+  2: str "init Gamma "
+  3: str "\n"
+  4: str "fini Gamma "
   5: str "init Alpha\n"
   6: str "fini Alpha\n"
   7: str "init Beta\n"
@@ -14,46 +14,46 @@
   0: ref Gamma.Tag
 .host
   0: Console.Write params=1 ret=0
-.unit Gamma file="src/Gamma.pas" init=0 fini=1 entry=-
 .unit Epsilon file="src/Epsilon.pas" init=- fini=- entry=-
-.unit Delta file="src/Delta.pas" init=- fini=2 entry=-
+.unit Delta file="src/Delta.pas" init=- fini=0 entry=-
+.unit Gamma file="src/Gamma.pas" init=1 fini=2 entry=-
 .unit Alpha file="src/Alpha.pas" init=3 fini=4 entry=-
 .unit Beta file="src/Beta.pas" init=5 fini=6 entry=-
 .unit Main file="main.pas" init=- fini=- entry=7
-.func 0 Gamma.<init> params=0 regs=4
-  .line 6
+.func 0 Delta.<fini> params=0 regs=1
+  .line 11
   0000  LoadConst    r0, k0
+  0001  CallHost     r0, h0
+  .line 12
+  0002  RetVoid
+.finally r0
+.func 1 Gamma.<init> params=0 regs=4
+  .line 6
+  0000  LoadConst    r0, k1
   0001  StoreGlobalRef r0, g0
   .line 11
-  0002  LoadConst    r1, k1
+  0002  LoadConst    r1, k2
   0003  LoadGlobalRef r2, g0
   0004  ConcatStr    r1, r1, r2
-  0005  LoadConst    r3, k2
+  0005  LoadConst    r3, k3
   0006  ConcatStr    r1, r1, r3
   0007  CallHost     r1, h0
   0008  Release      r2
   .line 14
   0009  RetVoid
 .finally r0, r1, r2, r3
-.func 1 Gamma.<fini> params=0 regs=3
+.func 2 Gamma.<fini> params=0 regs=3
   .line 13
-  0000  LoadConst    r0, k3
+  0000  LoadConst    r0, k4
   0001  LoadGlobalRef r1, g0
   0002  ConcatStr    r0, r0, r1
-  0003  LoadConst    r2, k2
+  0003  LoadConst    r2, k3
   0004  ConcatStr    r0, r0, r2
   0005  CallHost     r0, h0
   0006  Release      r1
   .line 14
   0007  RetVoid
 .finally r0, r1, r2
-.func 2 Delta.<fini> params=0 regs=1
-  .line 11
-  0000  LoadConst    r0, k4
-  0001  CallHost     r0, h0
-  .line 12
-  0002  RetVoid
-.finally r0
 .func 3 Alpha.<init> params=0 regs=1
   .line 12
   0000  LoadConst    r0, k5

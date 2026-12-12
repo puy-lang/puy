@@ -5,7 +5,9 @@ interface
 implementation
 
 uses
-  System.SysUtils, Puy.Testing, Report;
+  Puy.Testing,
+  Report,
+  System.SysUtils;
 
 // The paired Report_test unit can call Report's implementation routine TotalWeight.
 [TestCase(3, 2.50, 7.50)]
@@ -22,7 +24,8 @@ begin
     procedure
     begin
       RenderReport('Boxes', 0, 2.50);
-    end);
+    end
+  );
   Assert(Error.Message = 'quantity must be positive');
 end;
 

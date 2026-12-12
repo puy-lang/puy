@@ -24,23 +24,24 @@ begin
     begin
       case Node.NodeType of
         TNodeType.ntElement:
+        begin
+          Writer.WriteStartElement(Node.NodeName, Node.NamespaceURI);
+          var Attrs := Node.AttributeNodes;
+          for var I := 0 to Attrs.Count - 1 do
           begin
-            Writer.WriteStartElement(Node.NodeName, Node.NamespaceURI);
-            var Attrs := Node.AttributeNodes;
-            for var I := 0 to Attrs.Count - 1 do
-            begin
-              var Attr := Attrs[I];
-              Writer.WriteAttribute(Attr.NodeName, Attr.NamespaceURI, Attr.Text);
-            end;
-            Stack[Top].NextChild := 0;
-            Continue;
+            var Attr := Attrs[I];
+            Writer.WriteAttribute(Attr.NodeName, Attr.NamespaceURI, Attr.Text);
           end;
+          Stack[Top].NextChild := 0;
+          Continue;
+        end;
         TNodeType.ntAttribute: Writer.WriteAttribute(Node.NodeName, Node.Text);
         TNodeType.ntText: Writer.WriteText(Node.Text);
         TNodeType.ntCData: Writer.WriteCData(Node.Text);
         TNodeType.ntComment: Writer.WriteComment(Node.Text);
         TNodeType.ntProcessingInstr: Writer.WriteProcessingInstruction(Node.NodeName, Node.Text);
-        else raise EXMLDocError.Create('unsupported XML node kind');
+      else
+        raise EXMLDocError.Create('unsupported XML node kind');
       end;
     end
     else
@@ -64,8 +65,12 @@ begin
   end;
 end;
 
-constructor TXMLNode.Create(const Doc: IXMLDocument; Kind: TNodeType; const Name, URI: DOMString;
-  const Value: TValue);
+constructor TXMLNode.Create(
+  const Doc: IXMLDocument;
+  Kind: TNodeType;
+  const Name, URI: DOMString;
+  const Value: TValue
+);
 begin
   FLinks.Owner := Doc;
   FKind := Kind;
@@ -210,7 +215,7 @@ function TXMLNode.HasAttribute(const AttrName, NamespaceURI: DOMString): Boolean
 begin
   var Parts := TXmlDomWriter.SplitName(AttrName, False);
   Result := Parts.Valid and (FAttributes <> nil) and
-    (FAttributes.IndexOf(Parts.Local, NamespaceURI) >= 0);
+      (FAttributes.IndexOf(Parts.Local, NamespaceURI) >= 0);
 end;
 
 function TXMLNode.FindNamespace(const Prefix: DOMString): DOMString;
@@ -313,7 +318,7 @@ begin
   end;
   var Name := AttrName;
   if (Parts.Prefix = '') and (NamespaceURI <> '') and
-    not ((Name = 'xmlns') and (NamespaceURI = TXmlDomWriter.BuiltInNamespace('xmlns'))) then
+      not ((Name = 'xmlns') and (NamespaceURI = TXmlDomWriter.BuiltInNamespace('xmlns'))) then
     Name := SelectPrefix(NamespaceURI) + ':' + Name;
   List.Add(TXMLNode.Create(FLinks.Owner, TNodeType.ntAttribute, Name, NamespaceURI, Value));
 end;
@@ -327,8 +332,11 @@ begin
   Result := AddChild(TagName, URI, False, Index);
 end;
 
-function TXMLNode.AddChild(const TagName, NamespaceURI: DOMString;
-  GenPrefix: Boolean; Index: Integer): IXMLNode;
+function TXMLNode.AddChild(
+  const TagName, NamespaceURI: DOMString;
+  GenPrefix: Boolean;
+  Index: Integer
+): IXMLNode;
 begin
   var Name := TagName;
   if GenPrefix and (NamespaceURI <> '') and (TXmlDomWriter.SplitName(Name).Prefix = '') then

@@ -98,7 +98,7 @@ function TDotEnvParser.ReadKey: string;
 begin
   // "export" itself is a key unless followed by horizontal whitespace.
   if (FPos + 6 < FEnd) and (Copy(FText, FPos, 6) = 'export') and
-    DotEnvSpace(FText[FPos + 6]) then
+      DotEnvSpace(FText[FPos + 6]) then
   begin
     Inc(FPos, 6);
     SkipSpace;
@@ -155,7 +155,7 @@ begin
         Break;
       // An escaped quote is part of the value. It still makes the name invalid.
       if Quoted and (FText[Stop] = '\') and (Stop + 1 < Limit) and
-        ((FText[Stop + 1] = '"') or (FText[Stop + 1] = '\')) then
+          ((FText[Stop + 1] = '"') or (FText[Stop + 1] = '\')) then
         Inc(Stop);
       Inc(Stop);
     end;

@@ -1,0 +1,4 @@
+# Another package: its tests are not collected from the outer package
+[package]
+name = "nested"
+edition = "2027"

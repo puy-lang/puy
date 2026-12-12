@@ -1,0 +1,9 @@
+# The keys of `[translations]`: `dir`, a folder of the package
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[translations]
+dir = "../shared/locales"
+default-language = "ja"

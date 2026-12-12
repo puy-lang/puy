@@ -18,8 +18,9 @@ function JsonParseError(const E: EJSONParseException): TSerialError;
 begin
   var Text := E.Message;
   var PathNote := ' (path ' + E.Path + ')';
-  if (E.Path <> '') and (Copy(Text, Length(Text) - Length(PathNote) + 1, Length(PathNote)) =
-    PathNote) then
+  if (E.Path <> '') and
+      (Copy(Text, Length(Text) - Length(PathNote) + 1, Length(PathNote)) =
+      PathNote) then
     Text := Copy(Text, 1, Length(Text) - Length(PathNote));
   var Kind := TSerialErrorKind.sekSyntax;
   if Pos('maximum nesting depth of ', Text) = 1 then
@@ -95,8 +96,15 @@ end;
 
 procedure TJsonSerialReader.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create([TSerialError.Create(Path,
-    TSerialErrorKind.sekInvalidValue, 'invalid reader call: ' + Reason)]);
+  raise ESerializationError.Create(
+    [
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid reader call: ' + Reason
+      )
+    ]
+  );
 end;
 
 // The kind of the next value as the errors name it.
@@ -128,8 +136,12 @@ end;
 // Records that the number Text is out of the range of TypeName, skips it and returns False.
 function TJsonSerialReader.OutOfRange(const Text, TypeName: string): Boolean;
 begin
-  AddError(TSerialErrorKind.sekOutOfRange, Path, ShownValue(Text) + ' is out of range for `' +
-    TypeName + '`');
+  AddError(
+    TSerialErrorKind.sekOutOfRange,
+    Path,
+    ShownValue(Text) + ' is out of range for `' +
+        TypeName + '`'
+  );
   Skip;
   Result := False;
 end;
@@ -175,18 +187,18 @@ begin
     InvalidCall('a key is read only in an object');
   case CurrentKind of
     TJsonToken.PropertyName:
-      begin
-        Name := FCurrentText;
-        Consume;
-        Named(Name);
-        Result := True;
-      end;
+    begin
+      Name := FCurrentText;
+      Consume;
+      Named(Name);
+      Result := True;
+    end;
     TJsonToken.EndObject:
-      begin
-        Consume;
-        Left;
-        Result := False;
-      end;
+    begin
+      Consume;
+      Left;
+      Result := False;
+    end;
   else
     begin
       InvalidCall('a key or the end of an object is expected');
@@ -210,16 +222,16 @@ begin
     InvalidCall('an element is read only in an array');
   case CurrentKind of
     TJsonToken.EndArray:
-      begin
-        Consume;
-        Left;
-        Result := False;
-      end;
+    begin
+      Consume;
+      Left;
+      Result := False;
+    end;
     TJsonToken.PropertyName, TJsonToken.EndObject, TJsonToken.None:
-      begin
-        InvalidCall('an element or the end of an array is expected');
-        Result := False;
-      end;
+    begin
+      InvalidCall('an element or the end of an array is expected');
+      Result := False;
+    end;
   else
     begin
       NextIndex;
@@ -261,12 +273,16 @@ begin
   case FCurrentKind of
     TJsonToken.Integer: ;
     TJsonToken.Float:
-      begin
-        AddError(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ' +
-          ShownValue(Text));
-        Skip;
-        Exit(False);
-      end;
+    begin
+      AddError(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ' +
+            ShownValue(Text)
+      );
+      Skip;
+      Exit(False);
+    end;
     TJsonToken.&String:
       if not (Options.LargeIntegersAsString and IsIntegerText(Text)) then
         Exit(Mismatch('an integer'));
@@ -303,12 +319,16 @@ begin
   case FCurrentKind of
     TJsonToken.Integer: ;
     TJsonToken.Float:
-      begin
-        AddError(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ' +
-          ShownValue(Text));
-        Skip;
-        Exit(False);
-      end;
+    begin
+      AddError(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ' +
+            ShownValue(Text)
+      );
+      Skip;
+      Exit(False);
+    end;
     TJsonToken.&String:
       if not (Options.LargeIntegersAsString and IsIntegerText(Text)) then
         Exit(Mismatch('an integer'));
@@ -334,14 +354,14 @@ begin
   var Text := FCurrentText;
   case FCurrentKind of
     TJsonToken.Integer, TJsonToken.Float:
+    begin
+      V := StrToFloat(Text);
+      if IsInfinite(V) then
       begin
-        V := StrToFloat(Text);
-        if IsInfinite(V) then
-        begin
-          V := 0;
-          Exit(OutOfRange(Text, 'Double'));
-        end;
+        V := 0;
+        Exit(OutOfRange(Text, 'Double'));
       end;
+    end;
     TJsonToken.&String:
       if Options.FloatSpecials and (Text = 'NaN') then
         V := NaN
@@ -474,8 +494,12 @@ begin
     Exit(Mismatch('a number'));
   if not JsonTryCurrency(FCurrentText, V) then
   begin
-    AddError(TSerialErrorKind.sekOutOfRange, Path, ShownValue(FCurrentText) +
-      ' cannot be represented as `Currency`');
+    AddError(
+      TSerialErrorKind.sekOutOfRange,
+      Path,
+      ShownValue(FCurrentText) +
+          ' cannot be represented as `Currency`'
+    );
     Skip;
     Exit(False);
   end;
@@ -567,11 +591,11 @@ begin
       TJsonToken.StartObject, TJsonToken.StartArray:
         Inc(Depth);
       TJsonToken.EndObject, TJsonToken.EndArray:
-        begin
-          Dec(Depth);
-          if Depth = 0 then
-            Exit(False);
-        end;
+      begin
+        Dec(Depth);
+        if Depth = 0 then
+          Exit(False);
+      end;
       TJsonToken.PropertyName:
         if (Depth = 1) and (Token.Text = Key) then
         begin
@@ -590,18 +614,18 @@ procedure TJsonSerialReader.Skip;
 begin
   case CurrentKind of
     TJsonToken.StartObject, TJsonToken.StartArray:
+    begin
+      Consume;
+      var Depth := 1;
+      while Depth > 0 do
       begin
-        Consume;
-        var Depth := 1;
-        while Depth > 0 do
-        begin
-          Fetch;
-          case FCurrentKind of
-            TJsonToken.StartObject, TJsonToken.StartArray: Inc(Depth);
-            TJsonToken.EndObject, TJsonToken.EndArray: Dec(Depth);
-          end;
+        Fetch;
+        case FCurrentKind of
+          TJsonToken.StartObject, TJsonToken.StartArray: Inc(Depth);
+          TJsonToken.EndObject, TJsonToken.EndArray: Dec(Depth);
         end;
       end;
+    end;
     TJsonToken.PropertyName, TJsonToken.EndObject, TJsonToken.EndArray, TJsonToken.None:
       InvalidCall('there is no value to skip here');
   else

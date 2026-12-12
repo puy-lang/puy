@@ -1,0 +1,5 @@
+warning[W0037]: `overrides/@acme/core/templates/none.html` of the workspace replaces no file of `@acme/core` (unmatched-resource-override)
+
+warning[W0037]: `overrides/@acme/nope` of the workspace names no dependency package (unmatched-resource-override)
+
+warning: 2 warnings emitted

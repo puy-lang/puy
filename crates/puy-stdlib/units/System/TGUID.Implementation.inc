@@ -34,8 +34,8 @@ var
   N: UInt64;
 begin
   Value := Default(TGUID);
-  if (Length(S) <> 38) or (S[1] <> '{') or (S[38] <> '}') or (S[10] <> '-') or (S[15] <> '-')
-    or (S[20] <> '-') or (S[25] <> '-') then
+  if (Length(S) <> 38) or (S[1] <> '{') or (S[38] <> '}') or (S[10] <> '-') or (S[15] <> '-') or
+      (S[20] <> '-') or (S[25] <> '-') then
     Exit(False);
   var R := Default(TGUID);
   if not GuidHex(S, 2, 8, N) then
@@ -132,8 +132,8 @@ end;
 
 function TGUID.ToString: string;
 begin
-  Result := '{' + IntToHex(D1, 8) + '-' + IntToHex(D2, 4) + '-' + IntToHex(D3, 4) + '-'
-    + IntToHex(D4[0], 2) + IntToHex(D4[1], 2) + '-';
+  Result := '{' + IntToHex(D1, 8) + '-' + IntToHex(D2, 4) + '-' + IntToHex(D3, 4) + '-' +
+      IntToHex(D4[0], 2) + IntToHex(D4[1], 2) + '-';
   for var I := 2 to 7 do
     Result := Result + IntToHex(D4[I], 2);
   Result := Result + '}';

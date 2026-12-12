@@ -1,0 +1,8 @@
+[package]
+name = "init-from-path-dependency"
+version = "0.1.0"
+edition = "2027"
+toolchain = "<version>"
+
+[dependencies]
+"@acme/util" = { path = "lib" } # keep this comment

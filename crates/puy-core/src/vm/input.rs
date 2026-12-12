@@ -21,8 +21,8 @@ use super::heap::{OutOfMemory, try_extend, try_reserve};
 use super::strconv::is_blank;
 use super::task::{TaskId, TaskState, TokenWait};
 use super::{Extra, Isolate, PStr, RtError, Step, oom, rt};
+use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{exc, op};
-use crate::sema::types::MAX_STRING_LEN;
 
 /// The most bytes asked of the host at a time.
 pub(super) const READ_CHUNK: usize = 64 * 1024;
@@ -35,10 +35,9 @@ pub(super) struct InputBuf {
     head: usize,
     /// Where the search for the next line break goes on (none in `head..scanned`).
     scanned: usize,
-    /// The current line (decoded, without its line break) and the position read up to in it.
+    /// The current line (decoded, without its line break).
     /// `None` once the line break has been read (or before the first line).
     line: Option<Line>,
-    pos: usize,
     /// The host returned no bytes (the end of input; not asked again).
     eof: bool,
 }
@@ -50,6 +49,8 @@ struct Line {
     /// Its bytes without the line break, and with it.
     text: usize,
     len: usize,
+    /// The position once a read has started. An unread line has no position yet, even if empty.
+    pos: Option<usize>,
 }
 
 /// What an instruction needs before it can go on.
@@ -99,16 +100,15 @@ fn byte_offset(bytes: &[u8], pos: usize) -> usize {
 
 impl InputBuf {
     /// The current line, or what is needed first (`Ok(None)` at the end of input).
-    fn current(&mut self) -> Result<Option<(&[u16], &mut usize)>, Need> {
-        if self.line.is_none() && !self.cut_line()? {
-            return Ok(None);
+    fn current(&mut self) -> Result<Option<&mut Line>, Need> {
+        if self.line.is_none() {
+            self.cut_line()?;
         }
-        let line = self.line.as_ref().expect("cut_line made a line");
-        Ok(Some((&line.units, &mut self.pos)))
+        Ok(self.line.as_mut())
     }
 
-    /// Cuts the line at `head` from the bytes into `line`. `Ok(false)` at the end of input.
-    fn cut_line(&mut self) -> Result<bool, Need> {
+    /// Cuts the line at `head` from the bytes into `line`, leaving it unset at the end of input.
+    fn cut_line(&mut self) -> Result<(), Need> {
         let start = self.head;
         let from = self.scanned.max(start);
         let (text_end, end) = match self.raw[from..].iter().position(|b| *b == b'\n') {
@@ -127,7 +127,7 @@ impl InputBuf {
             }
             // The last line, without a line break
             None if start < self.raw.len() => (self.raw.len(), self.raw.len()),
-            None => return Ok(false),
+            None => return Ok(()),
         };
         let bytes = &self.raw[start..text_end];
         // A UTF-16 code unit takes at least one byte, so the count is at most the bytes'
@@ -145,9 +145,9 @@ impl InputBuf {
             units,
             text: text_end - start,
             len: end - start,
+            pos: None,
         });
-        self.pos = 0;
-        Ok(true)
+        Ok(())
     }
 
     /// Drops the current line with its line break (the next is read from the bytes after it).
@@ -162,42 +162,42 @@ impl InputBuf {
     /// to the next blank or line end. `''` when there is none (or at the end of input).
     fn word(&mut self, cross: bool) -> Result<Result<PStr, OutOfMemory>, Need> {
         loop {
-            let Some((line, pos)) = self.current()? else {
+            let Some(Line { units, pos, .. }) = self.current()? else {
                 return Ok(PStr::from_units(&[]));
             };
-            while *pos < line.len() && is_blank(line[*pos]) {
+            let pos = pos.get_or_insert(0);
+            while *pos < units.len() && is_blank(units[*pos]) {
                 *pos += 1;
             }
-            if *pos == line.len() && cross {
+            if *pos == units.len() && cross {
                 self.next_line();
                 continue;
             }
             let start = *pos;
-            while *pos < line.len() && !is_blank(line[*pos]) {
+            while *pos < units.len() && !is_blank(units[*pos]) {
                 *pos += 1;
             }
-            return Ok(PStr::from_units(&line[start..*pos]));
+            return Ok(PStr::from_units(&units[start..*pos]));
         }
     }
 
     /// From the position to the end of the line (`''` at the end of input).
     fn rest(&mut self) -> Result<Result<PStr, OutOfMemory>, Need> {
-        let Some((line, pos)) = self.current()? else {
+        let Some(line) = self.current()? else {
             return Ok(PStr::from_units(&[]));
         };
-        let start = *pos;
-        *pos = line.len();
-        Ok(PStr::from_units(&line[start..]))
+        let start = line.pos.replace(line.units.len()).unwrap_or_default();
+        Ok(PStr::from_units(&line.units[start..]))
     }
 
     /// One code unit; the line break at the end of a line (`Read` then goes on with the next
     /// line, when `consume`: in `Read`). `None` at the end of input.
     fn char(&mut self, consume: bool) -> Result<Option<u16>, Need> {
-        let Some((line, pos)) = self.current()? else {
+        let Some(line) = self.current()? else {
             return Ok(None);
         };
-        if *pos < line.len() {
-            let u = line[*pos];
+        let pos = line.pos.get_or_insert(0);
+        if let Some(&u) = line.units.get(*pos) {
             *pos += 1;
             return Ok(Some(u));
         }
@@ -221,19 +221,22 @@ impl InputBuf {
         self.next_line();
     }
 
-    /// `Eof`: nothing left to read in the buffer and no next line. In a line read from already,
-    /// trailing blanks do not count (a last line `1 2 ` ends a `Read` loop after the `2`).
+    /// `Eof`: no unread line and no more bytes. In a line read from already, trailing blanks
+    /// do not count (a last line `1 2 ` ends a `Read` loop after the `2`).
     fn at_eof(&mut self) -> Result<bool, Need> {
-        let Some((line, pos)) = self.current()? else {
+        let Some(line) = self.current()? else {
             return Ok(true);
         };
-        let rest = &line[*pos..];
-        let only_blanks = *pos > 0 && rest.iter().all(|u| is_blank(*u));
-        if !rest.is_empty() && !only_blanks {
+        // An unread line is still available to ReadLn, even when it is empty.
+        let Some(pos) = line.pos else {
+            return Ok(false);
+        };
+        if line.units[pos..].iter().any(|u| !is_blank(*u)) {
             return Ok(false);
         }
         // A byte after the line is the start of the next one
-        let after = self.head + self.line.as_ref().map_or(0, |l| l.len);
+        let len = line.len;
+        let after = self.head + len;
         if after < self.raw.len() {
             return Ok(false);
         }
@@ -246,7 +249,7 @@ impl InputBuf {
     /// `Eoln`: at the end of a line, or `Eof`.
     fn at_eoln(&mut self) -> Result<bool, Need> {
         Ok(match self.current()? {
-            Some((line, pos)) => *pos == line.len(),
+            Some(line) => line.pos.unwrap_or_default() == line.units.len(),
             None => true,
         })
     }
@@ -260,7 +263,7 @@ impl InputBuf {
         // are left to read, so doing it again changes nothing)
         if let Some(line) = self.line.take() {
             let text = &self.raw[self.head..self.head + line.text];
-            self.head += byte_offset(text, self.pos);
+            self.head += byte_offset(text, line.pos.unwrap_or_default());
             self.scanned = self.head;
         }
         let avail = self.raw.len() - self.head;

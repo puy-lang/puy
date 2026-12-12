@@ -1,0 +1,11 @@
+# `PUY_SOURCE_TEAM` (in the `.env` of the case) puts the source `team` in another directory
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "missing" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"

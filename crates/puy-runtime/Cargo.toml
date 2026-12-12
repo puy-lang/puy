@@ -1,0 +1,50 @@
+[package]
+name = "puy-runtime"
+description = "The Puy runtime without the compiler: runs the bytecode `puy build` attaches to it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+# The runtime reads, verifies and runs `.puyc`; it carries neither the compiler nor the Pascal
+# sources of the standard library (`docs/design/build.md` 3.1). CI checks that `puy-core` is
+# built here without its `compiler` feature.
+[dependencies]
+puy-core.workspace = true
+puy-host.workspace = true
+puy-runtime-native.workspace = true
+
+# The descriptor of the compressed executable `puy-stub` leaves open (`docs/spec/build.md` 7.3)
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[build-dependencies]
+# The application manifest linked into the executable on Windows
+puy-host.workspace = true
+
+[dev-dependencies]
+# The tests compile the programs they run (not part of the runtime). Without a version, so that
+# `cargo publish` drops it
+puy-core = { path = "../puy-core", features = ["compiler"] }
+
+# A library and a thin `main`, so that a custom runtime calls `main_with` with the application's
+# extension crates (`docs/spec/build.md` 6)
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "puy-runtime"
+path = "src/main.rs"
+
+# The release profile of the workspace, copied by the export so that `cargo install`
+# builds this crate with it (Cargo reads the profiles of the root manifest only, and an
+# installed crate is its own root). Inside the workspace, Cargo ignores it with a warning.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 2

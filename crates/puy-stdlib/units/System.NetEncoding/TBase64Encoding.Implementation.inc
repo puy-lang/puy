@@ -2,8 +2,13 @@ const
   Base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   Base64URLAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-function EncodeBase64(const Input: TBytes; const Alphabet: string; Padded: Boolean;
-  CharsPerLine: Integer; const LineSeparator: TBytes): TBytes;
+function EncodeBase64(
+  const Input: TBytes;
+  const Alphabet: string;
+  Padded: Boolean;
+  CharsPerLine: Integer;
+  const LineSeparator: TBytes
+): TBytes;
 begin
   var InputSize := Length(Input);
   var SymbolCount := Int64(InputSize div 3) * 4;
@@ -64,8 +69,11 @@ begin
   raise EEncodingError.Create('base64: ' + Reason + ' at position ' + IntToStr(Position));
 end;
 
-function DecodeBase64(const Input: TBytes; const Alphabet: string;
-  PaddingRequired: Boolean): TBytes;
+function DecodeBase64(
+  const Input: TBytes;
+  const Alphabet: string;
+  PaddingRequired: Boolean
+): TBytes;
 begin
   SetLength(Result, Length(Input) - Length(Input) div 4);
   var Dest := 0;

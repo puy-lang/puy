@@ -7,7 +7,10 @@ unit Puy.IO;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.IO.Native, Puy.IO.OSHandle;
+  Puy.IO.Native,
+  Puy.IO.OSHandle,
+  System.Classes,
+  System.SysUtils;
 
 type
   TPollEvent = (Read, Write);
@@ -104,7 +107,9 @@ procedure TIOStream.SetReadTimeout(Value: Integer);
 begin
   CheckUsable;
   if Value < -1 then
-    raise EArgumentOutOfRangeException.Create('TIOStream.ReadTimeout: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TIOStream.ReadTimeout: the timeout must be -1 or more'
+    );
   FReadTimeout := Value;
 end;
 
@@ -112,7 +117,9 @@ procedure TIOStream.SetWriteTimeout(Value: Integer);
 begin
   CheckUsable;
   if Value < -1 then
-    raise EArgumentOutOfRangeException.Create('TIOStream.WriteTimeout: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TIOStream.WriteTimeout: the timeout must be -1 or more'
+    );
   FWriteTimeout := Value;
 end;
 
@@ -143,11 +150,13 @@ begin
 
   // An anonymous method cannot capture the var parameter itself.
   var Part := Buffer;
-  Result := TTask.WithTimeout<Integer>(Cardinal(FReadTimeout),
+  Result := TTask.WithTimeout<Integer>(
+    Cardinal(FReadTimeout),
     function: Integer
     begin
       Result := ReadCore(Part, Offset, Count);
-    end);
+    end
+  );
   Buffer := Part;
 end;
 
@@ -158,11 +167,13 @@ begin
   try
     if FWriteTimeout = -1 then
       Exit(WriteCore(Buffer, Offset, Count));
-    Result := TTask.WithTimeout<Integer>(Cardinal(FWriteTimeout),
+    Result := TTask.WithTimeout<Integer>(
+      Cardinal(FWriteTimeout),
       function: Integer
       begin
         Result := WriteCore(Buffer, Offset, Count);
-      end);
+      end
+    );
   except
     on E: Exception do
     begin

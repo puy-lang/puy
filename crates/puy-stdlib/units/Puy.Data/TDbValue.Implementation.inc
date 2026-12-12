@@ -77,11 +77,11 @@ begin
   Result := 0;
   case V.FKind of
     TDbValueKind.dvInteger:
-      begin
-        if (V.FInteger > DbCurrencyWhole) or (V.FInteger < -DbCurrencyWhole) then
-          DbReadError(V, 'Currency', Where);
-        Result := V.FInteger;
-      end;
+    begin
+      if (V.FInteger > DbCurrencyWhole) or (V.FInteger < -DbCurrencyWhole) then
+        DbReadError(V, 'Currency', Where);
+      Result := V.FInteger;
+    end;
     TDbValueKind.dvText:
       // The integer part may have leading zeros ('007.5'), unlike a JSON number
       if not TSerialRules.TryDecimalToCurrency(V.FText, True, Result) then
@@ -174,8 +174,10 @@ begin
     S := TSerialRules.DateTimeToString(V);
   except
     on E: ESerializationError do
-      raise EDbError.Create('the date and time ' + FloatToStr(V) +
-        ' is outside the years 1 to 9999');
+      raise EDbError.Create(
+        'the date and time ' + FloatToStr(V) +
+            ' is outside the years 1 to 9999'
+      );
   end;
   // The form the date and time functions of SQLite read: a space between the date and the time
   S[11] := ' ';
@@ -203,18 +205,20 @@ begin
     TTypeKind.tkInteger:
       Exit(FromInt64(V.AsInt64));
     TTypeKind.tkInt64:
-      begin
-        if (V.TypeInfo = System.TypeInfo(UInt64)) and (V.AsOrdinal < 0) then
-          raise EDbError.Create('the UInt64 value ' + V.ToString +
-            ' does not fit in a database integer');
-        Exit(FromInt64(V.AsInt64));
-      end;
+    begin
+      if (V.TypeInfo = System.TypeInfo(UInt64)) and (V.AsOrdinal < 0) then
+        raise EDbError.Create(
+          'the UInt64 value ' + V.ToString +
+              ' does not fit in a database integer'
+        );
+      Exit(FromInt64(V.AsInt64));
+    end;
     TTypeKind.tkFloat:
       if V.TypeInfo = System.TypeInfo(Currency) then
         Exit(FromCurrency(V.AsCurrency))
-      // The distinct types of Double for dates and times are text, as FromDateTime makes them
+        // The distinct types of Double for dates and times are text, as FromDateTime makes them
       else if (V.TypeInfo = System.TypeInfo(TDateTime)) or (V.TypeInfo = System.TypeInfo(TDate)) or
-        (V.TypeInfo = System.TypeInfo(TTime)) then
+          (V.TypeInfo = System.TypeInfo(TTime)) then
         Exit(FromDateTime(V.AsExtended))
       else
         Exit(FromDouble(V.AsExtended));
@@ -223,39 +227,44 @@ begin
     TTypeKind.tkUString, TTypeKind.tkLString:
       Exit(FromText(V.AsString));
     TTypeKind.tkEnumeration:
-      begin
-        if V.TypeInfo = System.TypeInfo(Boolean) then
-          Exit(FromBoolean(V.AsBoolean));
-        // Follow a subrange's base to the enumerated type with its attributes, as the conversion
-        // does.
-        var Ctx := Default(TRttiContext);
-        if Ctx.GetType(TSerialRules.OrdinalRoot(V.TypeInfo)).HasAttribute<SerialAsOrdinalAttribute> then
-          Exit(FromInt64(V.AsOrdinal));
-        Exit(FromText(V.ToString));
-      end;
+    begin
+      if V.TypeInfo = System.TypeInfo(Boolean) then
+        Exit(FromBoolean(V.AsBoolean));
+      // Follow a subrange's base to the enumerated type with its attributes, as the conversion
+      // does.
+      var Ctx := Default(TRttiContext);
+      if Ctx.GetType(TSerialRules.OrdinalRoot(V.TypeInfo)).HasAttribute<
+        SerialAsOrdinalAttribute
+      > then
+        Exit(FromInt64(V.AsOrdinal));
+      Exit(FromText(V.ToString));
+    end;
     TTypeKind.tkDynArray:
       if V.IsType<TBytes> then
         Exit(FromBlob(V.AsType<TBytes>));
     TTypeKind.tkRecord:
+    begin
+      if V.IsType<TDbValue> then
+        Exit(V.AsType<TDbValue>)
+      else if V.IsType<TInstant> then
+        Exit(FromInstant(V.AsType<TInstant>))
+      else if V.IsType<TGUID> then
+        Exit(FromGUID(V.AsType<TGUID>));
+      var Ctx := Default(TRttiContext);
+      var T := Ctx.GetType(V.TypeInfo);
+      if T.GenericDefinitionName = 'System.Nullable' then
       begin
-        if V.IsType<TDbValue> then
-          Exit(V.AsType<TDbValue>)
-        else if V.IsType<TInstant> then
-          Exit(FromInstant(V.AsType<TInstant>))
-        else if V.IsType<TGUID> then
-          Exit(FromGUID(V.AsType<TGUID>));
-        var Ctx := Default(TRttiContext);
-        var T := Ctx.GetType(V.TypeInfo);
-        if T.GenericDefinitionName = 'System.Nullable' then
-        begin
-          if not T.GetProperty('HasValue').GetValue(V).AsBoolean then
-            Exit(Null);
-          Exit(FromValue(T.GetProperty('Value').GetValue(V)));
-        end;
+        if not T.GetProperty('HasValue').GetValue(V).AsBoolean then
+          Exit(Null);
+        Exit(FromValue(T.GetProperty('Value').GetValue(V)));
       end;
+    end;
   end;
-  raise EDbError.Create('a value of type `' +
-    RttiName(Integer(RttiTypeField(V.TypeInfo, FieldName, 0))) + '` cannot be given to a database');
+  raise EDbError.Create(
+    'a value of type `' +
+        RttiName(Integer(RttiTypeField(V.TypeInfo, FieldName, 0))) +
+        '` cannot be given to a database'
+  );
 end;
 
 function TDbValue.IsNull: Boolean;

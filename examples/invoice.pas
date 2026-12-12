@@ -37,8 +37,11 @@ var
   Name: UTF8String;
 
 begin
-  Lines := [Line('Café au lait', 4.50, 2), Line('Notebook', 3.20, 3),
-    Line('Straße map', 12.99, 1)];
+  Lines := [
+    Line('Café au lait', 4.50, 2),
+    Line('Notebook', 3.20, 3),
+    Line('Straße map', 12.99, 1)
+  ];
 
   Subtotal := 0;
   for var L in Lines do

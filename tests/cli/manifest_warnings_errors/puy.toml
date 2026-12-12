@@ -1,0 +1,11 @@
+# The names of `[warnings]` are those of Puy, as written; the values are `on`, `off` or `error`
+[package]
+name = "warnings"
+edition = "2027"
+
+[warnings]
+SYMBOL_DEPRECATED = "off"
+Unused-Variable = "off"
+unused-vaule = "off"
+unreachable-code = "OFF"
+empty-statement = false

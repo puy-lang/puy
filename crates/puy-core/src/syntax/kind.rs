@@ -393,6 +393,12 @@ impl SyntaxKind {
         (AND_KW..=XOR_KW).contains(&self)
     }
 
+    /// A context-sensitive directive the parser re-tagged from `IDENT` (`docs/spec/grammar.md`
+    /// 2.1).
+    pub fn is_directive(self) -> bool {
+        (ABSOLUTE_KW..=WRITEONLY_KW).contains(&self)
+    }
+
     pub fn is_node(self) -> bool {
         self >= SOURCE_FILE && self < __LAST
     }

@@ -1,0 +1,14 @@
+# The keys of `[runtime]` are the names of the runtime settings; a value of the wrong type or
+# that cannot be used is E2513 (what only the file system can tell is checked at the start)
+[package]
+name = "runtime"
+edition = "2027"
+
+[runtime]
+stdout-bufering = "line"
+io-threads = 0
+log-level = 3
+reap-orphans = "yes"
+shutdown-grace = true
+tls-require-os-store = 2
+log-output = "no-such-dir/x.log"

@@ -1,89 +1,20 @@
 //! Diagnostic output (text is colored, JSON is passed through; `docs/spec/diagnostics.md`
 //! chapter 10).
 
-use std::io::Write;
-
 use crate::args::{Color, Format, Options};
-use puy_core::diagnostics::{Diagnostic, Severity, json, render};
+use puy_core::diagnostics::{Diagnostic, json, render};
 use puy_core::fix::FixResult;
 use puy_core::source::SourceMap;
-use puy_core::vm::{ExceptionReport, ShutdownReport, leaks_json, render_leaks};
 
-fn use_color(opts: &Options) -> bool {
-    match opts.color {
-        Color::Never => false,
-        Color::Always => true,
-        Color::Auto => {
-            std::env::var_os("NO_COLOR").is_none()
-                && crate::runtime::stderr_is_terminal()
-                && enable_vt()
-        }
-    }
-}
-
-#[cfg(windows)]
-fn enable_vt() -> bool {
-    // Enable virtual terminal processing on legacy Windows consoles (10.1). On failure, no color
-    use std::os::windows::io::AsRawHandle;
-    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
-    unsafe extern "system" {
-        fn GetConsoleMode(handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
-        fn SetConsoleMode(handle: *mut std::ffi::c_void, mode: u32) -> i32;
-    }
-    let handle = std::io::stderr().as_raw_handle();
-    let mut mode = 0u32;
-    unsafe {
-        if GetConsoleMode(handle, &mut mode) == 0 {
-            return true; // Not a console (e.g. a pseudo-terminal): leave as is
-        }
-        SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
-    }
-}
-
-#[cfg(not(windows))]
-fn enable_vt() -> bool {
-    true
-}
-
-/// Applies color (the severity on the first line, `= fix:`, and so on).
-fn colorize(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.split_inclusive('\n') {
-        let body = line.strip_suffix('\n').unwrap_or(line);
-        let colored = if let Some(rest) = body.strip_prefix("error") {
-            format!("\x1b[1;31merror\x1b[0m{}", bold_message(rest))
-        } else if let Some(rest) = body.strip_prefix("warning") {
-            format!("\x1b[1;33mwarning\x1b[0m{}", bold_message(rest))
-        } else if let Some(rest) = body.strip_prefix("fatal") {
-            format!("\x1b[1;31mfatal\x1b[0m{}", bold_message(rest))
-        } else if let Some(rest) = body.strip_prefix("note") {
-            format!("\x1b[1;36mnote\x1b[0m{}", bold_message(rest))
-        } else if body.trim_start().starts_with("--> ") || body.trim_start().starts_with("::: ") {
-            let idx = body.find("-->").or_else(|| body.find(":::")).unwrap();
-            format!(
-                "{}\x1b[1;34m{}\x1b[0m{}",
-                &body[..idx],
-                &body[idx..idx + 3],
-                &body[idx + 3..]
-            )
-        } else if let Some(rest) = body.strip_prefix("help:") {
-            format!("\x1b[1;36mhelp:\x1b[0m{rest}")
-        } else {
-            body.to_string()
-        };
-        out.push_str(&colored);
-        if line.ends_with('\n') {
-            out.push('\n');
-        }
-    }
-    out
-}
-
-fn bold_message(rest: &str) -> String {
-    // Bold the message in `[E0001]: message`
-    match rest.find(": ") {
-        Some(i) => format!("{}\x1b[1m{}\x1b[0m", &rest[..i + 2], &rest[i + 2..]),
-        None => rest.to_string(),
+/// How `opts` asks for the diagnostics and the reports of the end to be written.
+pub fn reporter(opts: &Options) -> crate::runtime::launch::Reporter {
+    crate::runtime::launch::Reporter {
+        json: opts.format == Format::Json,
+        color: match opts.color {
+            Color::Auto => crate::runtime::launch::ColorChoice::Auto,
+            Color::Always => crate::runtime::launch::ColorChoice::Always,
+            Color::Never => crate::runtime::launch::ColorChoice::Never,
+        },
     }
 }
 
@@ -121,56 +52,49 @@ pub fn emit_diagnostics(
             if text.is_empty() {
                 return;
             }
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            let mut err = std::io::stderr().lock();
-            let _ = err.write_all(text.as_bytes());
-            let _ = err.flush();
+            reporter(opts).write_text(text);
         }
     }
 }
 
 /// Emits a diagnostic without a location (F0002, etc.) on one line.
 pub fn emit_standalone(d: &Diagnostic, opts: &Options, to_stdout: bool) {
-    let sources = SourceMap::new();
-    match opts.format {
-        Format::Json => {
-            let line = json::diagnostics_json(std::slice::from_ref(d), &sources);
-            if to_stdout {
-                println!("{line}");
-            } else {
-                eprintln!("{line}");
-            }
-        }
-        Format::Text => {
-            let text = format!("{}\n", render::render_diagnostic(d, &sources));
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            let _ = std::io::stderr().write_all(text.as_bytes());
-        }
+    reporter(opts).standalone(d, to_stdout);
+}
+
+/// Emits a diagnostic without a location to the standard error with its notes under it in the
+/// text too, as `  = note: …` lines (as the errors of the cache without a directory), for the
+/// diagnostics whose notes say what to install or set: the E2515 of the custom runtime
+/// (`docs/spec/build.md` 6.7) and W0044 (2.5). As [`emit_standalone`] in JSON.
+pub fn emit_standalone_with_notes(d: &Diagnostic, opts: &Options) {
+    if opts.format == Format::Json || d.notes.is_empty() {
+        emit_standalone(d, opts, false);
+        return;
     }
+    let mut text = render::headline(d);
+    for note in &d.notes {
+        text.push_str(&format!(
+            "\n  = note: {}",
+            note.replace('\n', "\n          ")
+        ));
+    }
+    emit_text(&format!("{text}\n"), opts);
 }
 
 /// Fatal error (exit code 101).
 pub fn emit_fatal(code: &str, message: &str, opts: &Options) {
-    let d = Diagnostic::new(
-        puy_core::diagnostics::Code::parse(code).unwrap_or(puy_core::diagnostics::Code::F(1)),
-        Severity::Fatal,
-        message,
-        puy_core::diagnostics::Stage::Driver,
-    );
-    emit_standalone(&d, opts, false);
+    reporter(opts).fatal(code, message);
+}
+
+/// Writes text of rendered diagnostics and lines of the CLI to stderr, colored as
+/// [`emit_diagnostics`] colors them (`puy fmt`; `docs/spec/fmt.md` 6.1).
+pub fn emit_text(text: &str, opts: &Options) {
+    reporter(opts).write_text(text.to_string());
 }
 
 /// The `puy explain` hint line (`diagnostics.md` 10.4): codes of emitted diagnostics that have an
 /// explanation, in location order without duplicates. Empty if no code has an explanation.
-fn explain_hint(diags: &[Diagnostic]) -> String {
+pub fn explain_hint(diags: &[Diagnostic]) -> String {
     let mut codes: Vec<String> = Vec::new();
     for d in diags {
         if let Some(c) = d.code
@@ -196,86 +120,6 @@ fn explain_hint(diags: &[Diagnostic]) -> String {
             )
         }
     }
-}
-
-/// Reports an uncaught exception (chapter 8).
-pub fn emit_exception(report: &ExceptionReport, opts: &Options) {
-    match opts.format {
-        Format::Json => eprintln!("{}", report.to_json()),
-        Format::Text => {
-            let text = report.render();
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            let _ = std::io::stderr().write_all(text.as_bytes());
-        }
-    }
-}
-
-/// An exception that left a `finally` block while `Halt` was unwinding (`docs/spec/exceptions.md` 7.1).
-pub fn emit_halt_exception(report: &ExceptionReport, opts: &Options) {
-    match opts.format {
-        Format::Json => eprintln!("{}", report.to_halt_json()),
-        Format::Text => {
-            let text = report.render_halt();
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            let _ = std::io::stderr().write_all(text.as_bytes());
-        }
-    }
-}
-
-/// Reports the tasks that did not finish within the grace period (`docs/spec/tasks.md` 8.3).
-pub fn emit_unfinished(report: &ShutdownReport, opts: &Options) {
-    match opts.format {
-        Format::Json => eprintln!("{}", report.to_json()),
-        Format::Text => {
-            let text = report.render();
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            let _ = std::io::stderr().write_all(text.as_bytes());
-        }
-    }
-}
-
-/// Reports the remaining heap blocks at shutdown (`diagnostics.md` 8.1).
-pub fn emit_leaks(leaks: &[(String, u64)], opts: &Options) {
-    let mut stderr = std::io::stderr().lock();
-    let _ = match opts.format {
-        Format::Json => writeln!(stderr, "{}", leaks_json(leaks)),
-        Format::Text => {
-            let text = render_leaks(leaks);
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            stderr.write_all(text.as_bytes())
-        }
-    };
-}
-
-/// Failure to flush stdout at exit (`semantics.md` 7.2).
-pub fn emit_stdout_error(e: &puy_host::HostError, opts: &Options) {
-    let d = Diagnostic {
-        code: None,
-        severity: Severity::Error,
-        message: format!("failed to write to stdout: {}", e.message),
-        primary: None,
-        secondary: Vec::new(),
-        notes: Vec::new(),
-        fixes: Vec::new(),
-        stage: puy_core::diagnostics::Stage::Driver,
-    };
-    emit_standalone(&d, opts, false);
 }
 
 /// Output of `puy fix` (10.7). `written` are the files written, in order. With `failure` (F0002
@@ -389,12 +233,7 @@ pub fn emit_fix_result(
                 text.push_str("note: stopped after 10 rounds; run `puy fix` again to continue\n");
             }
             text.push_str(&explain_hint(diags));
-            let text = if use_color(opts) {
-                colorize(&text)
-            } else {
-                text
-            };
-            let _ = std::io::stderr().write_all(text.as_bytes());
+            reporter(opts).write_text(text);
         }
     }
 }

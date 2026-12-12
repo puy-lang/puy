@@ -1,0 +1,13 @@
+[package]
+name = "app"
+edition = "2027"
+
+[executable]
+icon = 1
+subsystem = "gui"
+dpi-awar = true
+require-admin = "yes"
+
+[executable.a]
+subsystem = "window"
+copyright = "(c) Me"

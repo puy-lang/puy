@@ -13,8 +13,13 @@ type
   TDateTimeHelper = record helper for TDateTime
     // EncodeDate with the time of EncodeTime put by ReplaceTime (the time stays inside the day
     // before 1899-12-30 too; EConvertError when one is not valid)
-    class function Create(Year, Month, Day: Word; Hour: Word = 0; Minute: Word = 0;
-      Second: Word = 0; Millisecond: Word = 0): TDateTime; static;
+    class function Create(
+      Year, Month, Day: Word;
+      Hour: Word = 0;
+      Minute: Word = 0;
+      Second: Word = 0;
+      Millisecond: Word = 0
+    ): TDateTime; static;
     // Now and Date
     class function Now: TDateTime; static;
     class function Today: TDateTime; static;

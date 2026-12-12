@@ -248,6 +248,46 @@ impl SourceMap {
     }
 }
 
+/// Display of text in `tokens` and `cst` dumps (`docs/spec/lexical.md` chapter 5).
+/// The valid parts use Rust's `Debug` for `str`, invalid bytes use `\xNN`. Includes the surrounding `"`.
+pub fn debug_text(bytes: &[u8]) -> String {
+    let mut out = String::from("\"");
+    for chunk in bytes.utf8_chunks() {
+        let valid = chunk.valid();
+        if !valid.is_empty() {
+            let dbg = format!("{valid:?}");
+            out.push_str(&dbg[1..dbg.len() - 1]);
+        }
+        for b in chunk.invalid() {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A path normalized as a string (`docs/spec/units.md` 2.3): `/` between the parts, no `.`
+/// parts, and `..` cancelling the part before it.
+pub fn normalize_path(path: &str) -> String {
+    let absolute = path.starts_with(['/', '\\']);
+    let mut out: Vec<&str> = Vec::new();
+    for p in path.split(['/', '\\']) {
+        match p {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|l| *l != "..") => {
+                out.pop();
+            }
+            _ => out.push(p),
+        }
+    }
+    let joined = out.join("/");
+    if absolute {
+        format!("/{joined}")
+    } else {
+        joined
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +379,23 @@ pub trait SourceProvider {
     fn list(&mut self, dir: &str) -> Result<Vec<String>, puy_host::HostError> {
         let _ = dir;
         Ok(Vec::new())
+    }
+
+    /// [`SourceProvider::list`] and the symbolic links under `dir`, which are not followed
+    /// (`docs/spec/packages.md` 3.4): the files (not through a link) and the links, each relative
+    /// to `dir` with `/` between the parts. A provider that serves no links returns none.
+    fn list_with_links(
+        &mut self,
+        dir: &str,
+    ) -> Result<(Vec<String>, Vec<String>), puy_host::HostError> {
+        Ok((self.list(dir)?, Vec::new()))
+    }
+
+    /// The real path of `path`, with `.`, `..` and symbolic links resolved and `/` between the
+    /// parts (`docs/spec/packages.md` 3.4; `""` is the working directory). A provider without
+    /// links folds the path as text ([`normalize_path`]).
+    fn canonicalize(&mut self, path: &str) -> Result<String, puy_host::HostError> {
+        Ok(normalize_path(path))
     }
 }
 

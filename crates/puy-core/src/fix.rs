@@ -197,6 +197,17 @@ impl SourceProvider for Overlay<'_> {
     fn list(&mut self, dir: &str) -> Result<Vec<String>, puy_host::HostError> {
         self.inner.list(dir)
     }
+
+    fn list_with_links(
+        &mut self,
+        dir: &str,
+    ) -> Result<(Vec<String>, Vec<String>), puy_host::HostError> {
+        self.inner.list_with_links(dir)
+    }
+
+    fn canonicalize(&mut self, path: &str) -> Result<String, puy_host::HostError> {
+        self.inner.canonicalize(path)
+    }
 }
 
 /// Applies fixes until none remain. With `keep_line_endings`, inserted line breaks follow each

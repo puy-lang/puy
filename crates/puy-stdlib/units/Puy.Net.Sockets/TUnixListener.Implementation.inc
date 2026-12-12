@@ -9,7 +9,9 @@ class function TUnixListener.Listen(const Path: string; Backlog: Integer): TUnix
 begin
   CheckUnixPath(Path, 'TUnixListener.Listen');
   if Backlog < 1 then
-    raise EArgumentOutOfRangeException.Create('TUnixListener.Listen: the backlog must be 1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TUnixListener.Listen: the backlog must be 1 or more'
+    );
   var Handle: TUnixListenerHandle;
   try
     Handle := UnixListen(Path, Backlog);
@@ -29,7 +31,9 @@ end;
 function TUnixListener.Accept(Timeout: Integer): TUnixClient;
 begin
   if Timeout < -1 then
-    raise EArgumentOutOfRangeException.Create('TUnixListener.Accept: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TUnixListener.Accept: the timeout must be -1 or more'
+    );
   CheckOpen;
   var Handle := FHandle;
   var Accepted: TUnixHandle;
@@ -37,11 +41,13 @@ begin
     if Timeout = -1 then
       Accepted := Handle.Accept
     else
-      Accepted := TTask.WithTimeout<TUnixHandle>(Cardinal(Timeout),
+      Accepted := TTask.WithTimeout<TUnixHandle>(
+        Cardinal(Timeout),
         function: TUnixHandle
         begin
           Result := Handle.Accept;
-        end);
+        end
+      );
   except
     on E: ESocketHandleClosed do
       raise EInOutError.Create(E.Message);

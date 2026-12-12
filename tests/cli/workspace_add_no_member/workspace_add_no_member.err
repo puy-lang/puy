@@ -1,0 +1,2 @@
+error: at the root of a workspace, name the member to change with `--member` (`core`, `cli`)
+Try `puy add --help` for more information.

@@ -20,14 +20,37 @@ type
   // (Cc, Cf, Cn, Co, Cs, Ll, Lm, Lo, Lt, Lu, Mc, Me, Mn, Nd, Nl, No, Pc, Pd, Pe, Pf, Pi, Po, Ps,
   // Sc, Sk, Sm, So, Zl, Zp, Zs)
   TUnicodeCategory = (
-    ucControl, ucFormat, ucUnassigned, ucPrivateUse, ucSurrogate,
-    ucLowercaseLetter, ucModifierLetter, ucOtherLetter, ucTitlecaseLetter, ucUppercaseLetter,
-    ucCombiningMark, ucEnclosingMark, ucNonSpacingMark,
-    ucDecimalNumber, ucLetterNumber, ucOtherNumber,
-    ucConnectPunctuation, ucDashPunctuation, ucClosePunctuation, ucFinalPunctuation,
-    ucInitialPunctuation, ucOtherPunctuation, ucOpenPunctuation,
-    ucCurrencySymbol, ucModifierSymbol, ucMathSymbol, ucOtherSymbol,
-    ucLineSeparator, ucParagraphSeparator, ucSpaceSeparator);
+    ucControl,
+    ucFormat,
+    ucUnassigned,
+    ucPrivateUse,
+    ucSurrogate,
+    ucLowercaseLetter,
+    ucModifierLetter,
+    ucOtherLetter,
+    ucTitlecaseLetter,
+    ucUppercaseLetter,
+    ucCombiningMark,
+    ucEnclosingMark,
+    ucNonSpacingMark,
+    ucDecimalNumber,
+    ucLetterNumber,
+    ucOtherNumber,
+    ucConnectPunctuation,
+    ucDashPunctuation,
+    ucClosePunctuation,
+    ucFinalPunctuation,
+    ucInitialPunctuation,
+    ucOtherPunctuation,
+    ucOpenPunctuation,
+    ucCurrencySymbol,
+    ucModifierSymbol,
+    ucMathSymbol,
+    ucOtherSymbol,
+    ucLineSeparator,
+    ucParagraphSeparator,
+    ucSpaceSeparator
+  );
 
   // The classification of characters. A Char is one UTF-16 code unit; the methods taking a
   // string and an index (1-based) read the code point there, a surrogate pair as one.
@@ -39,16 +62,19 @@ type
   public
     class function ConvertFromUtf32(C: UCS4Char): string; static;
     class function ConvertToUtf32(const S: string; Index: Integer): UCS4Char; overload; static;
-    class function ConvertToUtf32(const S: string; Index: Integer;
-      out CharLength: Integer): UCS4Char; overload; static;
+    class function ConvertToUtf32(
+      const S: string;
+      Index: Integer;
+      out CharLength: Integer
+    ): UCS4Char; overload; static;
     class function ConvertToUtf32(const HighSurrogate, LowSurrogate: Char): UCS4Char; overload;
-      static;
+        static;
 
     class function GetNumericValue(C: Char): Double; overload; static;
     class function GetNumericValue(const S: string; Index: Integer): Double; overload; static;
     class function GetUnicodeCategory(C: Char): TUnicodeCategory; overload; static;
     class function GetUnicodeCategory(const S: string; Index: Integer): TUnicodeCategory;
-      overload; static;
+        overload; static;
 
     class function IsControl(C: Char): Boolean; overload; static;
     class function IsControl(const S: string; Index: Integer): Boolean; overload; static;
@@ -73,7 +99,7 @@ type
     class function IsSurrogate(C: Char): Boolean; overload; static;
     class function IsSurrogate(const S: string; Index: Integer): Boolean; overload; static;
     class function IsSurrogatePair(const HighSurrogate, LowSurrogate: Char): Boolean; overload;
-      static;
+        static;
     class function IsSurrogatePair(const S: string; Index: Integer): Boolean; overload; static;
     class function IsSymbol(C: Char): Boolean; overload; static;
     class function IsSymbol(const S: string; Index: Integer): Boolean; overload; static;
@@ -145,13 +171,18 @@ var
   C: Char = S[Index];
 begin
   if C.IsSurrogate and not IsSurrogatePair(S, Index) then
-    raise EArgumentException.Create('the surrogate ' + CodePointText(Ord(C)) + ' at index '
-      + IntToStr(Index) + ' does not start a surrogate pair');
+    raise EArgumentException.Create(
+      'the surrogate ' + CodePointText(Ord(C)) + ' at index ' +
+          IntToStr(Index) + ' does not start a surrogate pair'
+    );
   Result := CodePointAt(S, Index);
 end;
 
-class function TCharacter.ConvertToUtf32(const S: string; Index: Integer;
-  out CharLength: Integer): UCS4Char;
+class function TCharacter.ConvertToUtf32(
+  const S: string;
+  Index: Integer;
+  out CharLength: Integer
+): UCS4Char;
 begin
   Result := ConvertToUtf32(S, Index);
   if Result >= $10000 then
@@ -163,8 +194,10 @@ end;
 class function TCharacter.ConvertToUtf32(const HighSurrogate, LowSurrogate: Char): UCS4Char;
 begin
   if not IsSurrogatePair(HighSurrogate, LowSurrogate) then
-    raise EArgumentException.Create('not a surrogate pair: ' + CodePointText(Ord(HighSurrogate))
-      + ' ' + CodePointText(Ord(LowSurrogate)));
+    raise EArgumentException.Create(
+      'not a surrogate pair: ' + CodePointText(Ord(HighSurrogate)) +
+          ' ' + CodePointText(Ord(LowSurrogate))
+    );
   Result := PairCodePoint(HighSurrogate, LowSurrogate);
 end;
 

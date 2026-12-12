@@ -1,0 +1,17 @@
+error[W0038]: license `GPL-2.0+` is deprecated (deprecated-license)
+  --> puy.toml:5:12
+   |
+ 5 | license = "GPL-2.0+ OR eCos-2.0"
+   |            ^^^^^^^^
+   |
+   = suggestion: replace with `GPL-2.0-or-later`
+
+error[W0038]: license `eCos-2.0` is deprecated (deprecated-license)
+  --> puy.toml:5:24
+   |
+ 5 | license = "GPL-2.0+ OR eCos-2.0"
+   |                        ^^^^^^^^
+   |
+   = note: write the main license followed by `WITH eCos-exception-2.0`
+
+error: aborting due to 2 errors

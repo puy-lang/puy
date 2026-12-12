@@ -1,0 +1,63 @@
+error[E2513]: missing `name` in `[package]`
+  --> puy.toml:3:2
+   |
+ 3 | [package]
+   |  ^^^^^^^
+
+error[E2513]: expected a version such as `1.2.3` for `package.version`, found `1.0`
+  --> puy.toml:4:11
+   |
+ 4 | version = "1.0"
+   |           ^^^^^
+
+error[E2513]: unknown edition `2026`
+  --> puy.toml:5:11
+   |
+ 5 | edition = "2026"
+   |           ^^^^^^
+   |
+   = note: known editions: `2027`
+
+error[E2513]: expected a string for `package.toolchain`, found an integer
+  --> puy.toml:6:13
+   |
+ 6 | toolchain = 1
+   |             ^
+
+error[E2513]: unknown key `licence` in `[package]`
+  --> puy.toml:7:1
+   |
+ 7 | licence = "MIT"
+   | ^^^^^^^
+   |
+   = suggestion: replace with `license`
+
+error[E2513]: expected a string for element 2 of `package.authors`, found an integer
+  --> puy.toml:8:17
+   |
+ 8 | authors = ["a", 1]
+   |                 ^
+
+error[E2513]: `workspace = true` needs a workspace, and this package is not a member of one
+   --> puy.toml:10:1
+    |
+ 10 | description = { workspace = true }
+    | ^^^^^^^^^^^
+    |
+    = note: a package is a member when a `puy.toml` with `[workspace]` above it lists its folder in `members`
+
+error[E2513]: expected a version or a table for extension crate `native`, found an array
+   --> puy.toml:13:1
+    |
+ 13 | native = ["acme"]
+    | ^^^^^^
+
+error[E2513]: unknown key `depenencies` in `puy.toml`
+   --> puy.toml:15:2
+    |
+ 15 | [depenencies]
+    |  ^^^^^^^^^^^
+    |
+    = suggestion: replace with `dependencies`
+
+error: aborting due to 9 errors

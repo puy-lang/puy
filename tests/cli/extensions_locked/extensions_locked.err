@@ -1,0 +1,1 @@
+error[E2515]: there is no `puy-extensions.lock`, but `--locked` was given

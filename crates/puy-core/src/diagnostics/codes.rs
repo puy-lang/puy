@@ -211,6 +211,15 @@ pub const CODES: &[CodeInfo] = &[
     e(2505, 2),
     e(2506, 2),
     e(2507, 1),
+    e(2508, 5),
+    e(2509, 5),
+    e(2510, 5),
+    e(2511, 5),
+    e(2512, 5),
+    e(2513, 5),
+    e(2514, 5),
+    e(2515, 5),
+    e(2516, 5),
     // 4.7 Removed features
     e(3000, 1),
     e(3001, 1),
@@ -281,6 +290,18 @@ pub const CODES: &[CodeInfo] = &[
     w(34, 5, "log-field-key"),
     // Given by the VM while the program runs (`docs/spec/tasks.md` 10.3)
     w(35, 5, "log-handler-failed"),
+    // Given by the toolchain: packages, `puy build` and `puy fmt` (M5f)
+    w(36, 5, "symlink-in-source"),
+    w(37, 5, "unmatched-resource-override"),
+    w(38, 5, "deprecated-license"),
+    w(39, 5, "unmatched-resource-glob"),
+    w(40, 5, "executable-key-ignored"),
+    w(41, 5, "icon-size"),
+    w(42, 5, "invalid-fmt-marker"),
+    // Given by the VM while the program runs (`docs/spec/packages.md` 10.4)
+    w(43, 5, "invalid-package-translation"),
+    // Given by `puy build` (`docs/spec/build.md` 2.5)
+    w(44, 5, "debug-runtime"),
     // 4.9 Fatal errors
     f(1, 1),
     f(2, 1),
@@ -289,6 +310,7 @@ pub const CODES: &[CodeInfo] = &[
     f(5, 1),
     f(6, 1),
     f(7, 5),
+    f(8, 5),
 ];
 
 /// Warnings disabled by default (chapter 5).

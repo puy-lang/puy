@@ -1,0 +1,23 @@
+[
+  {
+    "reason": "non-boundary-directive",
+    "line": 5,
+    "column": 3,
+    "end_line": 6,
+    "end_column": 8
+  },
+  {
+    "reason": "non-boundary-directive",
+    "line": 7,
+    "column": 3,
+    "end_line": 7,
+    "end_column": 45
+  },
+  {
+    "reason": "non-boundary-directive",
+    "line": 11,
+    "column": 5,
+    "end_line": 11,
+    "end_column": 34
+  }
+]

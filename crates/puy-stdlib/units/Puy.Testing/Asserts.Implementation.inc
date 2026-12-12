@@ -9,10 +9,15 @@ begin
       Exit(X);
     on X: Exception do
       // A failed expectation, not an error of the test: FAIL, with the exception attached
-      Exception.RaiseOuterException(EAssertionFailed.Create(
-        'expected an exception of class ' + E.ClassName + ', but ' + X.ClassName + ' was raised'));
+      Exception.RaiseOuterException(
+        EAssertionFailed.Create(
+          'expected an exception of class ' + E.ClassName + ', but ' + X.ClassName + ' was raised'
+        )
+      );
   end;
-  raise EAssertionFailed.Create('expected an exception of class ' + E.ClassName + ', but none was raised');
+  raise EAssertionFailed.Create(
+    'expected an exception of class ' + E.ClassName + ', but none was raised'
+  );
 end;
 
 const
@@ -24,7 +29,9 @@ var
   Diff: Double;
 begin
   if not (Tolerance >= 0) then
-    raise EArgumentException.Create('the tolerance of AssertNear is negative or NaN: ' + DisplayFloat(Tolerance));
+    raise EArgumentException.Create(
+      'the tolerance of AssertNear is negative or NaN: ' + DisplayFloat(Tolerance)
+    );
   // Equal infinities are near; a NaN is near nothing (every comparison with it is False)
   if Actual = Expected then
     Exit;
@@ -32,6 +39,8 @@ begin
   // An infinite difference (an infinity and another value) is near nothing, even within an
   // infinite tolerance
   if not (Diff <= Tolerance) or (Diff > MaxDoubleValue) then
-    raise EAssertionFailed.Create('expected ' + DisplayFloat(Actual) + ' to be within ' + DisplayFloat(Tolerance) +
-      ' of ' + DisplayFloat(Expected) + ', but the difference is ' + DisplayFloat(Diff));
+    raise EAssertionFailed.Create(
+      'expected ' + DisplayFloat(Actual) + ' to be within ' + DisplayFloat(Tolerance) +
+          ' of ' + DisplayFloat(Expected) + ', but the difference is ' + DisplayFloat(Diff)
+    );
 end;

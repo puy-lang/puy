@@ -1,0 +1,10 @@
+[package]
+name = "app"
+edition = "2027"
+resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+
+[executable]
+resources = "data"
+
+[executable.app]
+resources = ["src"]

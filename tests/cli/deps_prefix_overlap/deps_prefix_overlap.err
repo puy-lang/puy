@@ -1,0 +1,10 @@
+error[E2510]: the prefixes of the packages `acme` (`Acme`) and `@acme/json` (`Acme.Json`) overlap
+   --> puy.toml:11:1
+    |
+ 11 | "@acme/json" = "^1.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: `@acme/json` comes in through `acme` -> `@acme/json`
+    = note: the units of a package are found by the prefix of their names, so no prefix may be another or start another
+
+error: aborting due to 1 error

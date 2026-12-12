@@ -25,7 +25,7 @@ mod runtime_info;
 mod sort;
 mod strconv;
 mod task;
-mod text;
+pub(crate) mod text;
 mod transfer;
 mod tvalue;
 mod unicode;
@@ -36,9 +36,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
+use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{self, ConstEntry, Module, exc, op};
 use crate::numfmt;
-use crate::sema::types::MAX_STRING_LEN;
 use destroy::DTOR_FN;
 use heap::{BadRef, Heap, OutOfMemory, PStr, Piece, Trace, try_join};
 pub use isolate::IsolateHandle;
@@ -261,6 +261,10 @@ pub struct IsolateConfig {
     /// sources (requirements §9.8; `docs/design/logging.md` 7.2). The isolates the program starts
     /// share their parent's.
     pub settings: std::sync::Arc<puy_host::RuntimeSettings>,
+    /// Where `Puy.Resources` reads the files when the module has no embedded files (section 7;
+    /// `docs/spec/build.md` 5.3): the disk for `puy run`. `None`: the program has no files. The
+    /// isolates the program starts share their parent's.
+    pub resources: Option<std::sync::Arc<dyn puy_host::Resources>>,
 }
 
 impl Default for IsolateConfig {
@@ -280,6 +284,7 @@ impl Default for IsolateConfig {
             parallel_tests: false,
             random_seed: None,
             settings: std::sync::Arc::default(),
+            resources: None,
         }
     }
 }
@@ -531,6 +536,8 @@ pub struct Isolate {
     /// The other tasks and the order they run in (`task.rs`; `docs/spec/tasks.md` chapter 2).
     sched: Box<Scheduler>,
     args: Vec<String>,
+    /// Where `Puy.Resources` reads the files when the module has none ([`IsolateConfig`]).
+    resources: Option<Arc<dyn puy_host::Resources>>,
     /// The constant cache (`docs/design/vm.md` 3.11), one entry per constant of the module.
     const_cache: Vec<CachedConst>,
     /// The texts `ResStr` reads in the current language (`resstr.rs`).
@@ -901,6 +908,7 @@ impl Isolate {
             host,
             env: puy_ext::EnvTable::default(),
             clock: clock::ClockLayer::Real,
+            resources: config.resources.clone(),
             config: Settings {
                 stack_limit: config.stack_limit,
                 budget: config.budget_default,
@@ -1917,6 +1925,31 @@ impl Isolate {
             .filter(|(_, f)| f.func < TASK_FN)
             .map(|(i, f)| (f.func, frame_pos(f, i == last)))
             .collect()
+    }
+
+    /// The package of the innermost running routine that has one (`docs/spec/build.md` 5.2):
+    /// the routines of the standard library work for their callers. 0 (the program's) when no
+    /// routine has a package.
+    pub(super) fn caller_package(&self) -> u32 {
+        self.visible_frames()
+            .iter()
+            .rev()
+            .filter_map(|&(func, _)| {
+                let file = self.module.funcs[func as usize].file;
+                // A function of an included file is the standard library's (3.2)
+                self.module.units.get(file as usize).map(|u| u.package)
+            })
+            .find(|&p| p != bytecode::NO_PACKAGE)
+            .unwrap_or(0)
+    }
+
+    /// The files the program reads (`docs/spec/build.md` 5.3): the module's embedded files, or
+    /// the runtime's.
+    pub(super) fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>> {
+        match &self.module.resources {
+            Some(r) => Some(r.clone()),
+            None => self.resources.clone(),
+        }
     }
 
     /// [`Self::visible_frames`] of the frames `positions` ([`Self::frame_positions`]).
@@ -8746,6 +8779,7 @@ end.
                 fini: None,
                 first_global: 0,
                 global_count: 0,
+                package: 0,
             }],
             included: Vec::new(),
             hosts: Vec::new(),
@@ -8754,8 +8788,14 @@ end.
             tests: Vec::new(),
             debug: None,
             res_strs: Vec::new(),
+            build: None,
+            resources: None,
         };
-        let module = Module::decode(&module.encode(crate::VERSION), crate::VERSION).unwrap();
+        let module = Module::decode(
+            &module.encode(crate::VERSION).expect("a small module"),
+            crate::VERSION,
+        )
+        .unwrap();
         module.verify().expect("valid module");
         module
     }
@@ -10021,6 +10061,7 @@ end.
             package: Some(crate::driver::PackageRoot {
                 levels: 0,
                 file: Some("t.pas".into()),
+                ..Default::default()
             }),
             ..crate::driver::test_options()
         };
@@ -10882,6 +10923,17 @@ end.
         assert_eq!(output, "6 FALSE\n4 TRUE\n");
         // One wait per line, and one for the end of input read ahead by the last `Eof`
         assert_eq!(waits, 5);
+    }
+
+    #[test]
+    fn eof_keeps_trailing_empty_lines() {
+        // The final empty line is still readable, even when the host delivers it separately.
+        let src = "var S: string; var N := 0;\nwhile not Eof do begin ReadLn(S); Inc(N) end;\nWriteLn(N);";
+        for (chunks, expected) in [(["a\n", "\n"], "2\n"), (["a\nb\n\n", "\n"], "4\n")] {
+            let (status, output, _) = run_slow_input(src, &chunks);
+            assert_eq!(status.kind, ExitKind::Code(0), "{chunks:?}");
+            assert_eq!(output, expected, "{chunks:?}");
+        }
     }
 
     #[test]
@@ -12285,6 +12337,7 @@ end.";
                 fini: None,
                 first_global: 0,
                 global_count: 1,
+                package: 0,
             }],
             included: Vec::new(),
             hosts: Vec::new(),
@@ -12293,8 +12346,14 @@ end.";
             tests: Vec::new(),
             debug: None,
             res_strs: Vec::new(),
+            build: None,
+            resources: None,
         };
-        let module = Module::decode(&module.encode(crate::VERSION), crate::VERSION).unwrap();
+        let module = Module::decode(
+            &module.encode(crate::VERSION).expect("a small module"),
+            crate::VERSION,
+        )
+        .unwrap();
         module.verify().expect("valid module");
         let config = IsolateConfig {
             hash_seed: HashSeed::Fixed(0),

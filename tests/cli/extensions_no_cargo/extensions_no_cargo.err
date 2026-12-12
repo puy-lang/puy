@@ -1,0 +1,4 @@
+building the custom puy with the extension crates of this project (the first build takes a few minutes)
+error[E2515]: cannot find `cargo`: building the extension crates needs Rust
+  = note: install Rust 1.99 or newer with rustup (https://rustup.rs)
+  = note: Windows also needs the C++ build tools of Visual Studio, and macOS the command line tools of Xcode

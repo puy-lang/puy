@@ -10,7 +10,18 @@ interface
 
 type
   // The ordinals are stable. Isolates denotes the isolate host (docs/spec/isolates.md 17.6).
-  TCapability = (Console, Environment, Clock, Random, Memory, FileSystem, OS, Isolates, Process, Network);
+  TCapability = (
+    Console,
+    Environment,
+    Clock,
+    Random,
+    Memory,
+    FileSystem,
+    OS,
+    Isolates,
+    Process,
+    Network
+  );
 
   // Whether a capability is there, or why not.
   TCapabilityStatus = (Available, Unsupported, NotPermitted);

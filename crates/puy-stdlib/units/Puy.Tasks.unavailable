@@ -1,0 +1,4 @@
+// Members of TTask in Delphi (System.Threading) that Puy.Tasks does not provide; using one is
+// E3022 (docs/spec/stdlib/Puy.Tasks/README.md 6, which has the same table). One per line:
+// `<class>.<member>`, `:`, and what to use instead (the note of E3022 is `use … instead`).
+TTask.Run: `TTask.Future` (the caller waits for it) or `TTask.Detached` (no one waits for it)

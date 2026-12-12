@@ -19,11 +19,15 @@ begin
   var Chars: TArray<Char> := [Options.Delimiter, Options.Quote];
   for var C in Chars do
     if (C = #0) or (C = #13) or (C = #10) then
-      raise EArgumentException.Create('invalid CSV options: the delimiter and the quote ' +
-        'must not be #0, CR or LF');
+      raise EArgumentException.Create(
+        'invalid CSV options: the delimiter and the quote ' +
+            'must not be #0, CR or LF'
+      );
   if Options.Delimiter = Options.Quote then
-    raise EArgumentException.Create('invalid CSV options: the delimiter and the quote ' +
-      'must differ');
+    raise EArgumentException.Create(
+      'invalid CSV options: the delimiter and the quote ' +
+          'must differ'
+    );
 end;
 
 function CsvMaxFields(const Options: TCsvOptions): Integer;
@@ -188,8 +192,11 @@ begin
     if Lead <> '' then
       FieldColumn := FieldColumn - 1;
     if Count >= FMaxFields then
-      raise ECsvParseError.Create('a row has more than ' + IntToStr(FMaxFields) + ' fields',
-        FieldLine, FieldColumn);
+      raise ECsvParseError.Create(
+        'a row has more than ' + IntToStr(FMaxFields) + ' fields',
+        FieldLine,
+        FieldColumn
+      );
     var Text := Lead;
     Lead := '';
     var IsQuoted := (Text = '') and (PeekChar = Q);
@@ -210,8 +217,12 @@ begin
             Break;
         end;
         if Length(Text) >= FMaxFieldLength then
-          raise ECsvParseError.Create('a field is longer than ' + IntToStr(FMaxFieldLength) +
-            ' characters', FieldLine, FieldColumn);
+          raise ECsvParseError.Create(
+            'a field is longer than ' + IntToStr(FMaxFieldLength) +
+                ' characters',
+            FieldLine,
+            FieldColumn
+          );
         Text := Text + string(Char(C));
       end;
       // After the closing quote: a delimiter, the end of the row, or the end of the text
@@ -239,8 +250,11 @@ begin
           end;
         end;
         if not RowEnded then
-          raise ECsvParseError.Create('unexpected character after a closing quote',
-            BadLine, BadColumn);
+          raise ECsvParseError.Create(
+            'unexpected character after a closing quote',
+            BadLine,
+            BadColumn
+          );
       end;
     end
     else
@@ -273,8 +287,12 @@ begin
           end;
         // A quote inside a field that does not start with one is a character of the field
         if Length(Text) >= FMaxFieldLength then
-          raise ECsvParseError.Create('a field is longer than ' + IntToStr(FMaxFieldLength) +
-            ' characters', FieldLine, FieldColumn);
+          raise ECsvParseError.Create(
+            'a field is longer than ' + IntToStr(FMaxFieldLength) +
+                ' characters',
+            FieldLine,
+            FieldColumn
+          );
         Text := Text + string(Char(C));
       end;
     if Count = Length(Fields) then
@@ -325,8 +343,12 @@ begin
   if not FHasRow then
     raise EInvalidOperation.Create('TCsvReader.Field has no current row');
   if Length(FRow) <> Length(FHeaders) then
-    raise ECsvParseError.Create('expected ' + IntToStr(Length(FHeaders)) +
-      ' fields but found ' + IntToStr(Length(FRow)), FLine, 1);
+    raise ECsvParseError.Create(
+      'expected ' + IntToStr(Length(FHeaders)) +
+          ' fields but found ' + IntToStr(Length(FRow)),
+      FLine,
+      1
+    );
   for var I := 0 to High(FHeaders) do
     if FHeaders[I] = Name then
       Exit(FRow[I]);

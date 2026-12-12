@@ -209,6 +209,17 @@ pub fn find(name: &str) -> Option<&'static Unit> {
     UNITS.iter().find(|u| u.name.eq_ignore_ascii_case(name))
 }
 
+/// Whether a unit of the standard library with this name is internal: only the units of the
+/// standard library may use it (`docs/spec/units.md` 2.2). Its last part is `Native` (the Rust
+/// part of a unit, `System.SysUtils.Native`) or `Internal` (`System.JSON.Internal`), ignoring ASCII
+/// case. A unit of the package or a user's extension of such a name is not internal; the caller
+/// checks that the unit belongs to the standard library.
+pub fn is_internal_name(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or(name);
+    name.contains('.')
+        && (last.eq_ignore_ascii_case("Native") || last.eq_ignore_ascii_case("Internal"))
+}
+
 /// The names not provided that are written `name` (compared ignoring ASCII case, as identifiers
 /// are), in the order of the units.
 pub fn unavailable(name: &str) -> impl Iterator<Item = &'static Unavailable> + '_ {

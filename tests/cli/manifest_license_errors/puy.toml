@@ -1,0 +1,6 @@
+# An SPDX expression: identifiers of the list in their spelling, operators in capitals;
+# deprecated identifiers are W0038
+[package]
+name = "app"
+edition = "2027"
+license = "mit or GPL-3.0 OR Apache2 OR (MIT WITH Zlib)"

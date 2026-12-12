@@ -33,7 +33,11 @@ type
     FDateSecond: Int64;
     FDateText: string;
     procedure Setup(const Handler: THttpHandler; const Options: THttpServerOptions);
-    procedure AddListener(const Listener: TTcpListener; IsTls: Boolean; const Tls: TTlsServerOptions);
+    procedure AddListener(
+      const Listener: TTcpListener;
+      IsTls: Boolean;
+      const Tls: TTlsServerOptions
+    );
     procedure CloseListeners;
     function RequestId(const Headers: THttpHeaders): string;
     function Date: string;
@@ -51,6 +55,8 @@ type
     class procedure Serve(Port: Word; const Handler: THttpHandler); static;
     property LocalEndPoints: TArray<TIPEndPoint> read FEndPoints;
     property OnError: TProc<THttpServerRequest, Exception> read FOnError write FOnError;
-    property OnResponse: TProc<THttpServerRequest, THttpServerResponseInfo> read FOnResponse
-      write FOnResponse;
+    property OnResponse: TProc<
+      THttpServerRequest,
+      THttpServerResponseInfo
+    > read FOnResponse write FOnResponse;
   end;

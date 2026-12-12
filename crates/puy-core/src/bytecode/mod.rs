@@ -2,9 +2,13 @@
 
 pub mod debug;
 pub mod op;
+pub mod resources;
 pub mod rtti;
 
 use std::fmt;
+
+/// Maximum string length (in code units; `docs/spec/types.md` 3.5).
+pub const MAX_STRING_LEN: usize = i32::MAX as usize;
 
 /// Format version (3.1). Fixed at 0 before 1.0: modules built by a different
 /// toolchain are rejected by the exact toolchain version match instead.
@@ -128,21 +132,13 @@ pub(crate) fn is_wide_at(code: &[u32], pos: usize) -> bool {
 }
 
 /// Whether the instruction `opc` is followed by a type word (1.2): the last word of the
-/// instruction, after the extension word of a `Wide`, holding a type index (`RefFieldSet`,
-/// `RefFieldSetRef`, `AggLoad`, `AggStore`, `AggCopy`, `LendPlace`, `FrozenRoot`, `FrozenAgg`).
+/// instruction, after the extension word of a `Wide`, holding a type index.
 #[inline(always)]
 pub(crate) fn has_type_word(opc: u16) -> bool {
-    matches!(
-        opc,
-        op::REF_FIELD_SET
-            | op::REF_FIELD_SET_REF
-            | op::AGG_LOAD
-            | op::AGG_STORE
-            | op::AGG_COPY
-            | op::LEND_PLACE
-            | op::FROZEN_ROOT
-            | op::FROZEN_AGG
-    )
+    op::HAS_TYPE_WORD
+        .get(usize::from(opc))
+        .copied()
+        .unwrap_or(false)
 }
 
 /// The type index in the type word of the instruction at the boundary `pos` whose length is `len`
@@ -160,6 +156,7 @@ pub(crate) fn bx_at(code: &[u32], pos: usize) -> u32 {
 
 /// Writes `Bx` of the instruction at the boundary `pos`, keeping its width (the inverse of
 /// [`bx_at`] and `decode_bx`): without `Wide`, `bx` must fit in 16 bits.
+#[cfg(feature = "compiler")]
 pub(crate) fn set_bx_at(code: &mut [u32], pos: usize, bx: u32) {
     let (wide, _, at) = prefixes_at(code, pos);
     if wide {
@@ -896,7 +893,13 @@ pub struct UnitEntry {
     /// The unit's global variables: the first index and the count (`docs/spec/units.md` 6.3).
     pub first_global: u32,
     pub global_count: u32,
+    /// The number of the unit's package (`docs/spec/build.md` 5.2): 0 for the program's,
+    /// 1 and on for the dependencies, [`NO_PACKAGE`] for the standard library and the extensions.
+    pub package: u32,
 }
+
+/// The package number of the units without a package (3.2).
+pub const NO_PACKAGE: u32 = puy_host::NO_PACKAGE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostEntry {
@@ -1146,6 +1149,100 @@ pub struct Module {
     /// The resource string section (3.2, section 15; `docs/spec/semantics.md` 3.6): the
     /// `resourcestring`s the module reads, the `Bx` of `ResStr`.
     pub res_strs: Vec<ResStrEntry>,
+    /// The runtime settings and the build information (3.2, section 8;
+    /// `docs/spec/build.md` 1.4): `None` for a module compiled without them (`puy check`, an
+    /// embedder).
+    pub build: Option<BuildSection>,
+    /// The embedded files (3.2, section 7; `docs/spec/build.md` chapter 5): `None` for a module
+    /// compiled without them (`puy run` reads them from the disk).
+    pub resources: Option<std::sync::Arc<resources::ResourceSection>>,
+}
+
+/// The runtime settings and the build information of a module (3.2, section 8).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildSection {
+    /// Built for release (`puy build`), not debug (`puy run`, `puy build --debug`).
+    pub release: bool,
+    /// The package's name and version (`[package]`); empty without a package.
+    pub package: String,
+    pub package_version: String,
+    /// The name of the program (the entry file's name without its extension); empty for
+    /// `puy run -e` and the standard input.
+    pub program: String,
+    /// The version of the toolchain that compiled the module, the full hash of its commit
+    /// (empty when it was built outside Git), and whether its working tree had changes.
+    pub toolchain_version: String,
+    pub toolchain_commit: String,
+    pub toolchain_dirty: bool,
+    /// The values of `[runtime]` by the names of the settings, in the order of the names.
+    pub settings: Vec<(String, String)>,
+}
+
+/// The flags of the build section (3.2, section 8).
+const BUILD_RELEASE: u32 = 1;
+const BUILD_DIRTY: u32 = 2;
+
+impl BuildSection {
+    fn encode(&self) -> Vec<u8> {
+        let mut w = Writer { buf: Vec::new() };
+        let mut flags = 0;
+        if self.release {
+            flags |= BUILD_RELEASE;
+        }
+        if self.toolchain_dirty {
+            flags |= BUILD_DIRTY;
+        }
+        w.u32(flags);
+        w.lp_utf8(&self.package);
+        w.lp_utf8(&self.package_version);
+        w.lp_utf8(&self.program);
+        w.lp_utf8(&self.toolchain_version);
+        w.lp_utf8(&self.toolchain_commit);
+        w.u32(self.settings.len() as u32);
+        for (name, value) in &self.settings {
+            w.lp_utf8(name);
+            w.lp_utf8(value);
+        }
+        w.buf
+    }
+
+    fn decode(buf: &[u8]) -> Result<BuildSection, LoadError> {
+        let mut r = Reader { buf, pos: 0 };
+        let flags = r.u32()?;
+        if flags & !(BUILD_RELEASE | BUILD_DIRTY) != 0 {
+            return Err(LoadError::Invalid(format!(
+                "build section: bad flags {flags}"
+            )));
+        }
+        let package = r.lp_utf8()?;
+        let package_version = r.lp_utf8()?;
+        let program = r.lp_utf8()?;
+        let toolchain_version = r.lp_utf8()?;
+        let toolchain_commit = r.lp_utf8()?;
+        let n = r.count("runtime setting")?;
+        let mut settings: Vec<(String, String)> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let name = r.lp_utf8()?;
+            let value = r.lp_utf8()?;
+            // One row a name, in the order of the names: the same module has one encoding
+            if settings.last().is_some_and(|(last, _)| *last >= name) || name.is_empty() {
+                return Err(LoadError::Invalid(format!(
+                    "build section: runtime setting `{name}` out of order"
+                )));
+            }
+            settings.push((name, value));
+        }
+        Ok(BuildSection {
+            release: flags & BUILD_RELEASE != 0,
+            package,
+            package_version,
+            program,
+            toolchain_version,
+            toolchain_commit,
+            toolchain_dirty: flags & BUILD_DIRTY != 0,
+            settings,
+        })
+    }
 }
 
 /// A `resourcestring` of the resource string section (3.2, section 15).
@@ -1173,6 +1270,9 @@ pub struct TestEntry {
     pub skip: Option<String>,
 }
 
+/// The kind of the runtime settings and build information section (3.1; `docs/spec/build.md` 1.4).
+const SECTION_RESOURCES: u32 = 7;
+const SECTION_BUILD: u32 = 8;
 /// The kind of the interface call target section (3.1; `docs/spec/objects.md` 14.7).
 const SECTION_INTF_CALLS: u32 = 9;
 /// The kinds of the extension function and extension unit sections (3.1;
@@ -1272,9 +1372,36 @@ impl Module {
     }
 }
 
+/// The largest `.puyc` (3.1): its section offsets and lengths are `u32`.
+pub const MODULE_SIZE_LIMIT: u64 = u32::MAX as u64;
+
+/// A module whose `.puyc` would be larger than its limit (E3400; 3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModuleTooLarge {
+    /// The limit in bytes
+    pub limit: u64,
+}
+
+impl fmt::Display for ModuleTooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the compiled module is too large (limit {} bytes)",
+            self.limit
+        )
+    }
+}
+
 impl Module {
-    /// Encodes as `.puyc` bytes.
-    pub fn encode(&self, puy_version: &str) -> Vec<u8> {
+    /// Encodes as `.puyc` bytes, or fails when they would be larger than
+    /// [`MODULE_SIZE_LIMIT`] (E3400).
+    pub fn encode(&self, puy_version: &str) -> Result<Vec<u8>, ModuleTooLarge> {
+        self.encode_within(puy_version, MODULE_SIZE_LIMIT)
+    }
+
+    /// [`Module::encode`] with the limit `limit` (so that the check can be tested without a
+    /// module of 4 GiB).
+    fn encode_within(&self, puy_version: &str, limit: u64) -> Result<Vec<u8>, ModuleTooLarge> {
         let mut sections: Vec<(u32, Vec<u8>)> = vec![
             (1, self.encode_consts()),
             (2, self.encode_funcs()),
@@ -1286,7 +1413,15 @@ impl Module {
         if !self.types.is_empty() {
             sections.push((6, self.encode_types()));
         }
-        // So is the interface call target section (kind 9; 7 and 8 are planned for M5;
+        // The embedded files only when there are some (`docs/spec/build.md` 5.4)
+        if let Some(r) = &self.resources {
+            sections.push((SECTION_RESOURCES, r.encode().to_vec()));
+        }
+        // The build section only when it was asked for (`docs/spec/build.md` 1.4)
+        if let Some(b) = &self.build {
+            sections.push((SECTION_BUILD, b.encode()));
+        }
+        // So is the interface call target section (kind 9; 7 is planned for M5;
         // `docs/spec/objects.md` 14.7)
         if !self.intf_calls.is_empty() {
             let mut w = Writer { buf: Vec::new() };
@@ -1391,6 +1526,14 @@ impl Module {
             w.u32(0);
             w.u32(0);
         }
+        // The size of the whole file, checked before any offset is written as a `u32`
+        let mut size = w.buf.len() as u64;
+        for (_, body) in &sections {
+            size = size.next_multiple_of(4) + body.len() as u64;
+        }
+        if size.next_multiple_of(4) > limit {
+            return Err(ModuleTooLarge { limit });
+        }
         let mut offsets = Vec::new();
         for (kind, body) in &sections {
             w.pad4();
@@ -1404,7 +1547,7 @@ impl Module {
             w.buf[at + 4..at + 8].copy_from_slice(&off.to_le_bytes());
             w.buf[at + 8..at + 12].copy_from_slice(&len.to_le_bytes());
         }
-        w.buf
+        Ok(w.buf)
     }
 
     fn encode_consts(&self) -> Vec<u8> {
@@ -1612,6 +1755,7 @@ impl Module {
             w.u32(u.fini.unwrap_or(NONE_INDEX));
             w.u32(u.first_global);
             w.u32(u.global_count);
+            w.u32(u.package);
         }
         w.u32(self.included.len() as u32);
         for p in &self.included {
@@ -1641,7 +1785,7 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn need(&self, n: usize) -> Result<(), LoadError> {
-        if self.pos + n > self.buf.len() {
+        if n > self.buf.len() - self.pos {
             Err(LoadError::Invalid("unexpected end of section".into()))
         } else {
             Ok(())
@@ -1673,11 +1817,8 @@ impl<'a> Reader<'a> {
     }
     /// A shape of an extension function at nesting `depth` ([`Writer::ext_shape`]).
     fn ext_shape(&mut self, depth: usize) -> Result<ExtShape, LoadError> {
-        if depth >= MAX_EXT_SHAPE_DEPTH {
-            return Err(LoadError::Invalid(
-                "extension shape nested too deep".to_string(),
-            ));
-        }
+        // Bound recursion while reading the shape, before a module exists to verify.
+        check_ext_shape_depth(depth)?;
         let kind = self.u8()?;
         self.u8()?;
         let n = self.u16()? as usize;
@@ -1734,14 +1875,41 @@ fn decode_managed(r: &mut Reader) -> Result<Vec<ManagedReg>, LoadError> {
     for _ in 0..n {
         let reg = r.u16()?;
         let kind = r.u16()?;
-        if kind != MANAGED_HEAP_REF && kind != MANAGED_OBJ {
-            return Err(LoadError::Invalid(format!(
-                "unknown managed register kind {kind}"
-            )));
-        }
         managed.push(ManagedReg { reg, kind });
     }
     Ok(managed)
+}
+
+fn check_ext_shape_depth(depth: usize) -> Result<(), LoadError> {
+    if depth >= MAX_EXT_SHAPE_DEPTH {
+        return Err(LoadError::Invalid("extension shape nested too deep".into()));
+    }
+    Ok(())
+}
+
+fn verify_ext_shape_depth(shape: &ExtShape, depth: usize) -> Result<(), LoadError> {
+    check_ext_shape_depth(depth)?;
+    for item in &shape.items {
+        verify_ext_shape_depth(item, depth + 1)?;
+    }
+    Ok(())
+}
+
+/// The number of slot kinds stored in a type entry (3.2).
+fn type_ref_count(kind: u8, slots: u32, width: u32) -> Result<usize, LoadError> {
+    match kind {
+        TYPE_RECORD | TYPE_CLASS => Ok(slots as usize),
+        TYPE_ARRAY | TYPE_DYNARRAY => Ok(width as usize),
+        TYPE_ENUM | TYPE_SET | TYPE_INTERFACE => Ok(0),
+        _ => Err(LoadError::Invalid(format!("unknown type kind {kind}"))),
+    }
+}
+
+fn verify_string_constant_len(len: usize) -> Result<(), LoadError> {
+    if len > MAX_STRING_LEN {
+        return Err(LoadError::Invalid("string constant is too long".into()));
+    }
+    Ok(())
 }
 
 impl Module {
@@ -1785,6 +1953,8 @@ impl Module {
             if !matches!(
                 kind,
                 1..=6
+                    | SECTION_RESOURCES
+                    | SECTION_BUILD
                     | SECTION_INTF_CALLS
                     | SECTION_EXTS
                     | SECTION_EXT_UNITS
@@ -1811,6 +1981,14 @@ impl Module {
         let types = match sections[6] {
             Some(b) => Self::decode_types(b)?,
             None => Vec::new(),
+        };
+        let resources = match sections[SECTION_RESOURCES as usize] {
+            Some(b) => Some(std::sync::Arc::new(resources::ResourceSection::decode(b)?)),
+            None => None,
+        };
+        let build = match sections[SECTION_BUILD as usize] {
+            Some(b) => Some(BuildSection::decode(b)?),
+            None => None,
         };
         let intf_calls = match sections[SECTION_INTF_CALLS as usize] {
             Some(b) => {
@@ -1864,6 +2042,8 @@ impl Module {
             tests,
             debug,
             res_strs,
+            build,
+            resources,
         };
         m.verify()?;
         Ok(m)
@@ -1927,21 +2107,13 @@ impl Module {
                 7 => ConstEntry::U8(r.lp_utf8()?),
                 4 => {
                     let c = r.u32()? as usize;
-                    if c > buf.len() {
-                        return Err(LoadError::Invalid("string constant is too long".into()));
-                    }
+                    // Each code unit needs two bytes in the section before we allocate.
+                    r.need(c.saturating_mul(2))?;
                     let mut u = Vec::with_capacity(c);
                     for _ in 0..c {
                         u.push(r.u16()?);
                     }
                     r.pad4()?;
-                    if !u.iter().any(|x| (0xD800..0xE000).contains(x))
-                        || String::from_utf16(&u).is_ok()
-                    {
-                        return Err(LoadError::Invalid(
-                            "UTF-16 constant without a lone surrogate".into(),
-                        ));
-                    }
                     ConstEntry::Utf16(u)
                 }
                 5 => {
@@ -1977,37 +2149,19 @@ impl Module {
             let array_flags = u32::from(r.u8()?);
             r.u8()?;
             r.u8()?;
-            if array_flags != 0 && (kind != TYPE_DYNARRAY || array_flags & !DYN_BYTES != 0) {
+            // A class's flags come later. This header byte is not represented in TypeEntry.
+            if kind == TYPE_CLASS && array_flags != 0 {
                 return Err(LoadError::Invalid(format!(
                     "unknown type flags {array_flags} of a type of kind {kind}"
                 )));
             }
             let slots = r.u32()?;
             let width = if matches!(kind, TYPE_ARRAY | TYPE_DYNARRAY) {
-                let w = r.u32()?;
-                if !(1..=MAX_FLAT_WIDTH).contains(&w) {
-                    return Err(LoadError::Invalid(format!(
-                        "array element width {w} out of range"
-                    )));
-                }
-                w
+                r.u32()?
             } else {
                 0
             };
-            let nrefs = match kind {
-                TYPE_RECORD | TYPE_CLASS => slots as usize,
-                TYPE_ARRAY | TYPE_DYNARRAY => width as usize,
-                TYPE_ENUM | TYPE_SET | TYPE_INTERFACE => 0,
-                k => return Err(LoadError::Invalid(format!("unknown type kind {k}"))),
-            };
-            r.need(nrefs)?;
-            let mut refs = Vec::with_capacity(nrefs);
-            for _ in 0..nrefs {
-                refs.push(match r.u8()? {
-                    k @ (SLOT_PLAIN | SLOT_REF | SLOT_OBJ) => k,
-                    k => return Err(LoadError::Invalid(format!("unknown slot kind {k}"))),
-                });
-            }
+            let refs = r.bytes(type_ref_count(kind, slots, width)?)?.to_vec();
             r.pad4()?;
             let name = r.lp_utf8()?;
             let parent = if matches!(kind, TYPE_CLASS | TYPE_INTERFACE) {
@@ -2044,39 +2198,17 @@ impl Module {
             let mut methods = 0;
             let mut guid = [0u8; 16];
             if kind == TYPE_INTERFACE {
-                if slots != 0 {
-                    return Err(LoadError::Invalid("interface type with slots".into()));
-                }
                 methods = r.u32()?;
                 guid.copy_from_slice(r.bytes(16)?);
             }
             let mut values = Vec::new();
             if kind == TYPE_ENUM {
-                if slots != 0 {
-                    return Err(LoadError::Invalid("enumeration type with slots".into()));
-                }
                 let n = r.count("enumeration value")?;
                 for _ in 0..n {
                     let ord = r.i64()?;
                     let name = r.lp_utf8()?;
                     values.push((ord, name));
                 }
-            }
-            if kind == TYPE_ARRAY && u64::from(slots) * u64::from(width) > i32::MAX as u64 {
-                return Err(LoadError::Invalid("static array is too large".into()));
-            }
-            if kind == TYPE_SET && !(1..=65536).contains(&slots) {
-                return Err(LoadError::Invalid(
-                    "set type with a wrong number of bits".into(),
-                ));
-            }
-            if kind == TYPE_DYNARRAY && slots != 0 {
-                return Err(LoadError::Invalid("dynamic array type with slots".into()));
-            }
-            if array_flags & DYN_BYTES != 0 && (width != 1 || refs != [SLOT_PLAIN]) {
-                return Err(LoadError::Invalid(
-                    "dynamic array of bytes whose element is not one plain slot".into(),
-                ));
             }
             out.push(TypeEntry {
                 kind,
@@ -2182,15 +2314,6 @@ impl Module {
         for _ in 0..n {
             let name = r.lp_utf8()?;
             let kind = r.u32()?;
-            if !matches!(
-                kind,
-                GLOBAL_INT | GLOBAL_REF | GLOBAL_EXIT_CODE | GLOBAL_OBJ
-            ) {
-                return Err(LoadError::Invalid(format!("unknown global kind {kind}")));
-            }
-            if kind == GLOBAL_EXIT_CODE && out.iter().any(|g: &GlobalEntry| g.kind == kind) {
-                return Err(LoadError::Invalid("more than one ExitCode global".into()));
-            }
             out.push(GlobalEntry { name, kind });
         }
         Ok(out)
@@ -2209,6 +2332,7 @@ impl Module {
             let fini = r.u32()?;
             let first_global = r.u32()?;
             let global_count = r.u32()?;
+            let package = r.u32()?;
             out.push(UnitEntry {
                 name,
                 path,
@@ -2216,6 +2340,7 @@ impl Module {
                 fini: (fini != NONE_INDEX).then_some(fini),
                 first_global,
                 global_count,
+                package,
             });
         }
         let n = r.count("included file")?;
@@ -2342,6 +2467,9 @@ impl Module {
                 && k <= ext_kind::LAST
         };
         for (i, e) in self.exts.iter().enumerate() {
+            for shape in &e.shapes {
+                verify_ext_shape_depth(shape, 0)?;
+            }
             if e.unit as usize >= self.ext_units.len() {
                 return Err(err(format!("extension function {i}: unit out of range")));
             }
@@ -2496,6 +2624,10 @@ impl Module {
             Ok(())
         };
         check_fn(self.entry, "entry")?;
+        for t in &self.types {
+            Self::verify_type_layout(t)?;
+        }
+        self.verify_globals()?;
         self.verify_exts()?;
         self.verify_rtti()?;
         self.verify_debug()?;
@@ -2552,6 +2684,21 @@ impl Module {
             ));
         }
         for (k, c) in self.consts.iter().enumerate() {
+            match c {
+                ConstEntry::Str(text) if text.len() > MAX_STRING_LEN => {
+                    verify_string_constant_len(text.encode_utf16().count())?;
+                }
+                ConstEntry::U8(text) => verify_string_constant_len(text.len())?,
+                ConstEntry::Utf16(units) => {
+                    verify_string_constant_len(units.len())?;
+                    if char::decode_utf16(units.iter().copied()).all(|c| c.is_ok()) {
+                        return Err(LoadError::Invalid(
+                            "UTF-16 constant without a lone surrogate".into(),
+                        ));
+                    }
+                }
+                _ => {}
+            }
             if let ConstEntry::Set { ty, words } = c {
                 let t = self
                     .type_entry(*ty)
@@ -2618,6 +2765,69 @@ impl Module {
         }
         for (fi, f) in self.funcs.iter().enumerate() {
             self.verify_function(fi, f)?;
+        }
+        Ok(())
+    }
+
+    /// The kind, flags and slot layout of a type entry (3.2).
+    fn verify_type_layout(t: &TypeEntry) -> Result<(), LoadError> {
+        let TypeEntry {
+            kind,
+            slots,
+            width,
+            flags,
+            ref refs,
+            ..
+        } = *t;
+        let nrefs = type_ref_count(kind, slots, width)?;
+        if matches!(kind, TYPE_ARRAY | TYPE_DYNARRAY) && !(1..=MAX_FLAT_WIDTH).contains(&width) {
+            return Err(LoadError::Invalid(format!(
+                "array element width {width} out of range"
+            )));
+        }
+        if kind != TYPE_CLASS && flags != 0 && (kind != TYPE_DYNARRAY || flags & !DYN_BYTES != 0) {
+            return Err(LoadError::Invalid(format!(
+                "unknown type flags {flags} of a type of kind {kind}"
+            )));
+        }
+        if refs.len() != nrefs {
+            return Err(LoadError::Invalid("wrong number of slot kinds".into()));
+        }
+        for &kind in refs {
+            if !matches!(kind, SLOT_PLAIN | SLOT_REF | SLOT_OBJ) {
+                return Err(LoadError::Invalid(format!("unknown slot kind {kind}")));
+            }
+        }
+        let message = match kind {
+            TYPE_INTERFACE if slots != 0 => "interface type with slots",
+            TYPE_ENUM if slots != 0 => "enumeration type with slots",
+            TYPE_ARRAY if u64::from(slots) * u64::from(width) > i32::MAX as u64 => {
+                "static array is too large"
+            }
+            TYPE_SET if !(1..=65536).contains(&slots) => "set type with a wrong number of bits",
+            TYPE_DYNARRAY if slots != 0 => "dynamic array type with slots",
+            TYPE_DYNARRAY
+                if flags & DYN_BYTES != 0 && (width != 1 || refs.as_slice() != [SLOT_PLAIN]) =>
+            {
+                "dynamic array of bytes whose element is not one plain slot"
+            }
+            _ => return Ok(()),
+        };
+        Err(LoadError::Invalid(message.into()))
+    }
+
+    /// The global kinds and the single optional ExitCode entry (3.2).
+    fn verify_globals(&self) -> Result<(), LoadError> {
+        let mut exit_code = false;
+        for g in &self.globals {
+            match g.kind {
+                GLOBAL_INT | GLOBAL_REF | GLOBAL_OBJ => {}
+                GLOBAL_EXIT_CODE if !exit_code => exit_code = true,
+                GLOBAL_EXIT_CODE => {
+                    return Err(LoadError::Invalid("more than one ExitCode global".into()));
+                }
+                kind => return Err(LoadError::Invalid(format!("unknown global kind {kind}"))),
+            }
         }
         Ok(())
     }
@@ -3331,6 +3541,12 @@ impl Module {
         }
         let mut seen = std::collections::HashSet::new();
         for m in &f.managed {
+            if !matches!(m.kind, MANAGED_HEAP_REF | MANAGED_OBJ) {
+                return Err(LoadError::Invalid(format!(
+                    "unknown managed register kind {}",
+                    m.kind
+                )));
+            }
             let r = m.reg;
             if r as u32 >= f.regs as u32 {
                 return Err(err("managed register out of range".into()));
@@ -3518,6 +3734,24 @@ pub fn disassemble(m: &Module) -> String {
     if let Some(d) = &m.debug {
         debug::disassemble(d, &mut out);
     }
+    if let Some(r) = &m.resources {
+        resources::disassemble(r, &mut out);
+    }
+    if let Some(b) = &m.build {
+        out.push_str(&format!(
+            ".build {} package={} version={} program={} toolchain={} commit={}{}\n",
+            if b.release { "release" } else { "debug" },
+            debug_str(&b.package),
+            debug_str(&b.package_version),
+            debug_str(&b.program),
+            debug_str(&b.toolchain_version),
+            debug_str(&b.toolchain_commit),
+            if b.toolchain_dirty { " dirty" } else { "" },
+        ));
+        for (name, value) in &b.settings {
+            out.push_str(&format!("  {name} = {}\n", debug_str(value)));
+        }
+    }
     if !m.res_strs.is_empty() {
         out.push_str(".resstr\n");
         for (i, e) in m.res_strs.iter().enumerate() {
@@ -3612,10 +3846,17 @@ pub fn disassemble(m: &Module) -> String {
         } else {
             "-".into()
         };
+        // The package only for a dependency's unit: the program's are 0, and the standard
+        // library's show their paths
+        let package = if u.package != 0 && u.package != NO_PACKAGE {
+            format!(" package={}", u.package)
+        } else {
+            String::new()
+        };
         out.push_str(&format!(
-            ".unit {} file={} init={} fini={} entry={}\n",
+            ".unit {} file={} init={} fini={} entry={}{package}\n",
             u.name,
-            crate::lexer::debug_text(u.path.as_bytes()),
+            crate::source::debug_text(u.path.as_bytes()),
             idx(u.init),
             idx(u.fini),
             entry
@@ -3625,7 +3866,7 @@ pub fn disassemble(m: &Module) -> String {
         out.push_str(&format!(
             ".file {} {}\n",
             m.units.len() + i,
-            crate::lexer::debug_text(p.as_bytes())
+            crate::source::debug_text(p.as_bytes())
         ));
     }
     // The test table (`docs/spec/attributes.md` 5.2): the name last, as written
@@ -3737,10 +3978,11 @@ fn managed_text(regs: &[ManagedReg]) -> String {
 
 /// A `str` constant as the disassembly shows it (5).
 fn debug_str(s: &str) -> String {
-    crate::lexer::debug_text(s.as_bytes())
+    crate::source::debug_text(s.as_bytes())
 }
 
 /// A string in UTF-16 code units as the disassembly shows it: `str` if it is valid UTF-16, otherwise `str16` (5).
+#[cfg(feature = "compiler")]
 pub(crate) fn debug_units(u: &[u16]) -> String {
     match String::from_utf16(u) {
         Ok(s) => debug_str(&s),
@@ -3932,6 +4174,7 @@ mod tests {
                 fini: None,
                 first_global: 0,
                 global_count: 1,
+                package: 0,
             }],
             included: Vec::new(),
             hosts: vec![HostEntry {
@@ -3944,6 +4187,8 @@ mod tests {
             tests: Vec::new(),
             debug: None,
             res_strs: Vec::new(),
+            build: None,
+            resources: None,
         }
     }
 
@@ -3980,16 +4225,35 @@ mod tests {
         let mut m = sample();
         m.included = vec!["<stdlib>/S/A.inc".into()];
         m.funcs[0].file = 1;
-        let back = Module::decode(&m.encode("0.0.0"), "0.0.0").unwrap();
+        let back = Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0").unwrap();
         assert_eq!(back.file_path(1), Some("<stdlib>/S/A.inc"));
         assert_eq!(back.file_path(0), Some("Hello.pas"));
         assert_eq!(back, m);
         m.funcs[0].file = 2;
         assert_eq!(
-            Module::decode(&m.encode("0.0.0"), "0.0.0"),
+            Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0"),
             Err(LoadError::Invalid(
                 "function 0 (Hello.<main>): file index out of range".into()
             ))
+        );
+    }
+
+    // A module is encoded while its whole `.puyc` fits the limit, and refused one byte past it
+    // (E3400; 3.1). The limit is a parameter so that no 4 GiB module is needed.
+    #[test]
+    fn module_size_limit() {
+        let m = sample();
+        let size = m.encode("0.0.0").expect("a small module").len() as u64;
+        assert_eq!(size % 4, 0, "the file ends aligned");
+        assert!(m.encode_within("0.0.0", size).is_ok());
+        let e = m.encode_within("0.0.0", size - 1).unwrap_err();
+        assert_eq!(e, ModuleTooLarge { limit: size - 1 });
+        assert_eq!(
+            ModuleTooLarge {
+                limit: MODULE_SIZE_LIMIT
+            }
+            .to_string(),
+            "the compiled module is too large (limit 4294967295 bytes)"
         );
     }
 
@@ -4016,7 +4280,10 @@ mod tests {
                 skip: Some("slow".into()),
             },
         ];
-        assert_eq!(Module::decode(&m.encode("0.0.0"), "0.0.0").unwrap(), m);
+        assert_eq!(
+            Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0").unwrap(),
+            m
+        );
         let d = disassemble(&m);
         assert!(
             d.contains(
@@ -4050,7 +4317,10 @@ mod tests {
     #[test]
     fn res_str_table_round_trips() {
         let m = res_str_sample();
-        assert_eq!(Module::decode(&m.encode("0.0.0"), "0.0.0").unwrap(), m);
+        assert_eq!(
+            Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0").unwrap(),
+            m
+        );
         let d = disassemble(&m);
         assert!(
             d.contains(".resstr\n  0: k0 Hello.SGreeting\n  1: k2 Hello.SOdd\n.global\n"),
@@ -4083,7 +4353,7 @@ mod tests {
             let mut m = res_str_sample();
             change(&mut m);
             assert_eq!(
-                Module::decode(&m.encode("0.0.0"), "0.0.0"),
+                Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0"),
                 Err(LoadError::Invalid(msg.into())),
                 "{idx}"
             );
@@ -4132,7 +4402,7 @@ mod tests {
             let mut m = base();
             change(&mut m);
             assert_eq!(
-                Module::decode(&m.encode("0.0.0"), "0.0.0"),
+                Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0"),
                 Err(LoadError::Invalid(msg.into())),
                 "{idx}"
             );
@@ -4142,7 +4412,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let m = sample();
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(&bytes[..4], b"PUYC");
         let back = Module::decode(&bytes, "0.0.0").unwrap();
         assert_eq!(back, m);
@@ -4160,7 +4430,7 @@ mod tests {
     // value is rejected (3.1, 3.3).
     #[test]
     fn format_version_fixed_at_zero() {
-        let mut bytes = sample().encode("0.0.0");
+        let mut bytes = sample().encode("0.0.0").expect("a small module");
         assert_eq!(&bytes[4..8], &[0, 0, 0, 0]);
         bytes[4] = 7;
         assert!(matches!(
@@ -4258,7 +4528,7 @@ mod tests {
     fn interface_entries_roundtrip() {
         let m = with_interface();
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         let guid = "{ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB}";
@@ -4355,7 +4625,7 @@ mod tests {
             items: vec![1, 0],
         });
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(d.contains("  3: agg ty64 (k1, k0)\n"), "{d}");
@@ -4377,6 +4647,7 @@ mod tests {
             fini: None,
             first_global,
             global_count,
+            package: 0,
         };
         let cases: [(&str, Vec<UnitEntry>, bool); 5] = [
             ("one unit covers all", vec![unit("Hello", 0, 1)], true),
@@ -4566,7 +4837,7 @@ mod tests {
     fn array_types_carry_their_element_width() {
         let ret = encode(op::RET_VOID, 0, 0, 0);
         let m = with_flat_types(4, vec![ret]);
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(
@@ -4578,7 +4849,7 @@ mod tests {
             bad.types[1].width = w;
             bad.types[1].refs = vec![SLOT_PLAIN; w as usize];
             assert_eq!(
-                Module::decode(&bad.encode("0.0.0"), "0.0.0"),
+                Module::decode(&bad.encode("0.0.0").expect("a small module"), "0.0.0"),
                 Err(LoadError::Invalid(format!(
                     "array element width {w} out of range"
                 ))),
@@ -4607,7 +4878,7 @@ mod tests {
     // dump shows it as `bytes` (2.9, 3.2, 5.2).
     fn byte_array_types_round_trip() {
         let m = with_byte_array_type();
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(
@@ -4637,11 +4908,25 @@ mod tests {
                 types: vec![m.types[t].clone()],
                 ..m.clone()
             };
-            let mut section = one.encode_types();
-            assert_eq!(section[4], one.types[0].kind, "{idx}");
-            section[5] = flags as u8;
+            let mut bytes = one.encode("0.0.0").expect("a small module");
+            let mut r = Reader {
+                buf: &bytes,
+                pos: 8,
+            };
+            r.lp_utf8().expect("version");
+            let n = r.u32().expect("section count");
+            let offset = (0..n)
+                .find_map(|_| {
+                    let kind = r.u32().expect("section kind");
+                    let offset = r.u32().expect("section offset");
+                    r.u32().expect("section length");
+                    (kind == 6).then_some(offset as usize)
+                })
+                .expect("type section");
+            assert_eq!(bytes[offset + 4], one.types[0].kind, "{idx}");
+            bytes[offset + 5] = flags as u8;
             assert_eq!(
-                Module::decode_types(&section),
+                Module::decode(&bytes, "0.0.0"),
                 Err(LoadError::Invalid(message.to_string())),
                 "{idx}"
             );
@@ -4867,7 +5152,7 @@ mod tests {
             assert_eq!(m.verify().is_ok(), ok, "{what}");
         }
         let m = with_dyn();
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(
@@ -4908,7 +5193,7 @@ mod tests {
     fn exception_class_entry_roundtrip() {
         let m = with_exception(0);
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(
@@ -4926,7 +5211,7 @@ mod tests {
         let mut m = with_exception(0);
         m.types[1].flags |= CLASS_TRANSFERABLE;
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(
@@ -4961,7 +5246,7 @@ mod tests {
     fn type_kind_4_is_refused() {
         let mut m = sample_with_type();
         m.types[0].kind = 4;
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert!(
             matches!(Module::decode(&bytes, "0.0.0"), Err(LoadError::Invalid(ref e)) if e.contains("unknown type kind 4")),
             "{:?}",
@@ -4997,7 +5282,7 @@ mod tests {
     fn enum_entry_roundtrip() {
         let m = with_enum();
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(
@@ -5069,7 +5354,7 @@ mod tests {
         m.consts.push(ConstEntry::U8("aé日".into()));
         m.consts.push(ConstEntry::Str("aé日".into()));
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         for line in ["  3: utf8 \"aé日\"\n", "  4: str \"aé日\"\n"] {
@@ -5086,7 +5371,7 @@ mod tests {
             m.consts.push(ConstEntry::Float(v.to_bits()));
         }
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         for line in [
@@ -5105,7 +5390,7 @@ mod tests {
     fn set_type_and_constant_roundtrip() {
         let m = with_set(vec![0b1110_0001, 1 << 35]);
         m.verify().expect("valid module");
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
         let d = disassemble(&m);
         assert!(d.contains("  3: set ty65 [0, 5..7, 99]\n"), "{d}");
@@ -5128,14 +5413,21 @@ mod tests {
         }
     }
 
-    #[test]
     // A big set type has between 1 and 65536 bits (3.2).
-    fn decode_checks_set_bits() {
-        for (bits, ok) in [(1, true), (65536, true), (0, false), (65537, false)] {
-            let mut m = with_set(vec![1]);
+    #[test]
+    fn verify_rejects_set_bits_out_of_range() {
+        let mut m = with_set(Vec::new());
+        for bits in [1, 65536] {
             m.types[1].slots = bits;
-            let bytes = m.encode("0.0.0");
-            assert_eq!(Module::decode(&bytes, "0.0.0").is_ok(), ok, "{bits}");
+            assert_eq!(m.verify(), Ok(()), "{bits}");
+            assert!(
+                Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0").is_ok(),
+                "{bits}"
+            );
+        }
+        for bits in [0, 65537] {
+            m.types[1].slots = bits;
+            assert_invalid_module(&m, "set type with a wrong number of bits");
         }
     }
 
@@ -5222,7 +5514,7 @@ mod tests {
     fn handler_table_roundtrip() {
         let m = with_finally();
         assert!(m.verify().is_ok());
-        let back = Module::decode(&m.encode("0.0.0"), "0.0.0").unwrap();
+        let back = Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0").unwrap();
         assert_eq!(back, m);
         let d = disassemble(&m);
         assert!(
@@ -5395,7 +5687,10 @@ mod tests {
     // The inline table goes through the module file as it is (3.2).
     fn inline_table_round_trips() {
         let m = with_inlines();
-        assert_eq!(Module::decode(&m.encode("test"), "test").unwrap(), m);
+        assert_eq!(
+            Module::decode(&m.encode("test").expect("a small module"), "test").unwrap(),
+            m
+        );
     }
 
     #[test]
@@ -5455,7 +5750,7 @@ mod tests {
     // The enclosing function of a nested routine survives encoding (3.2).
     fn outer_function_roundtrip() {
         let m = with_nested(encode(op::OUTER_REF, 1, 2, 1));
-        let bytes = m.encode("0.0.0");
+        let bytes = m.encode("0.0.0").expect("a small module");
         assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
     }
 
@@ -5762,23 +6057,264 @@ mod tests {
         assert!(m.verify().is_ok());
     }
 
-    // A managed register entry of an unknown kind is a load error (3.2).
-    #[test]
-    fn decode_rejects_unknown_managed_kind() {
-        let bytes = sample().encode("0.0.0");
-        // The sample's only entry is { r0, kind 1 }; find it right after the empty handler table
-        let entry = [1u8, 0, 0, 0, 0, 0, 1, 0];
-        let pos = bytes
-            .windows(entry.len() + 4)
-            .position(|w| w[..4] == [0, 0, 0, 0] && w[4..] == entry)
-            .expect("the managed register list is encoded")
-            + 4;
-        let mut bad = bytes.clone();
-        bad[pos + 6] = 3;
+    // Both entry points reject the same malformed module with the same message.
+    fn assert_invalid_module(module: &Module, message: &str) {
+        let expected = Err(LoadError::Invalid(message.into()));
+        assert_eq!(module.verify(), expected);
         assert_eq!(
-            Module::decode(&bad, "0.0.0"),
-            Err(LoadError::Invalid("unknown managed register kind 3".into()))
+            Module::decode(&module.encode("0.0.0").expect("a small module"), "0.0.0").map(|_| ()),
+            expected
         );
+    }
+
+    // A type's kind must identify an entry layout (3.2).
+    #[test]
+    fn verify_rejects_unknown_type_kind() {
+        let mut m = sample_with_type();
+        m.types[0].kind = 4;
+        assert_invalid_module(&m, "unknown type kind 4");
+    }
+
+    // A dynamic array may only use the byte-array flag (3.2).
+    #[test]
+    fn verify_rejects_unknown_array_flags() {
+        let mut m = with_byte_array_type();
+        m.types[3].flags = 2;
+        assert_invalid_module(&m, "unknown type flags 2 of a type of kind 3");
+    }
+
+    // Type entries other than classes and dynamic arrays have no flags (3.2).
+    #[test]
+    fn verify_rejects_flags_on_a_record() {
+        let mut m = sample_with_type();
+        m.types[0].flags = 1;
+        assert_eq!(
+            m.verify(),
+            Err(LoadError::Invalid(
+                "unknown type flags 1 of a type of kind 1".into()
+            ))
+        );
+    }
+
+    // An array element must occupy between one and sixteen slots (3.2).
+    #[test]
+    fn verify_rejects_array_width_out_of_range() {
+        let mut m = with_byte_array_type();
+        m.types[3].width = 0;
+        assert_eq!(
+            m.verify(),
+            Err(LoadError::Invalid(
+                "array element width 0 out of range".into()
+            ))
+        );
+    }
+
+    // The slot-kind list has the length prescribed by the type entry's layout (3.2).
+    #[test]
+    fn verify_rejects_missing_slot_kind() {
+        let mut m = sample_with_type();
+        m.types[0].refs.pop();
+        assert_eq!(
+            m.verify(),
+            Err(LoadError::Invalid("wrong number of slot kinds".into()))
+        );
+    }
+
+    // A type's slots only admit the slot kinds defined in the format (3.2).
+    #[test]
+    fn verify_rejects_unknown_slot_kind() {
+        let mut m = sample_with_type();
+        m.types[0].refs[0] = 3;
+        assert_invalid_module(&m, "unknown slot kind 3");
+    }
+
+    // Interface entries have a zero slot count (3.2).
+    #[test]
+    fn verify_rejects_interface_slots() {
+        let mut m = with_interface();
+        m.types[0].slots = 1;
+        assert_invalid_module(&m, "interface type with slots");
+    }
+
+    // Enumeration entries have a zero slot count (3.2).
+    #[test]
+    fn verify_rejects_enumeration_slots() {
+        let mut m = with_enum();
+        m.types[1].slots = 1;
+        assert_invalid_module(&m, "enumeration type with slots");
+    }
+
+    // The size of a static array counts slots in all its elements (3.2).
+    #[test]
+    fn verify_rejects_oversized_static_array() {
+        let mut m = sample();
+        m.types.push(TypeEntry {
+            kind: TYPE_ARRAY,
+            slots: i32::MAX as u32,
+            width: 2,
+            refs: vec![SLOT_PLAIN; 2],
+            ..TypeEntry::default()
+        });
+        assert_invalid_module(&m, "static array is too large");
+    }
+
+    // A dynamic array's slot count is zero even when its element has slots (3.2).
+    #[test]
+    fn verify_rejects_dynamic_array_slots() {
+        let mut m = with_byte_array_type();
+        m.types[3].slots = 1;
+        assert_invalid_module(&m, "dynamic array type with slots");
+    }
+
+    // A byte array has exactly one plain slot per element (3.2).
+    #[test]
+    fn verify_rejects_managed_byte_array_elements() {
+        let mut m = with_byte_array_type();
+        m.types[3].refs[0] = SLOT_REF;
+        assert_invalid_module(
+            &m,
+            "dynamic array of bytes whose element is not one plain slot",
+        );
+    }
+
+    // A global entry must use a kind from the global table format (3.2).
+    #[test]
+    fn verify_rejects_unknown_global_kind() {
+        let mut m = sample();
+        m.globals[0].kind = 4;
+        assert_invalid_module(&m, "unknown global kind 4");
+    }
+
+    // There is at most one global entry for ExitCode (3.2).
+    #[test]
+    fn verify_rejects_duplicate_exit_code() {
+        let mut m = sample();
+        m.globals[0].kind = GLOBAL_EXIT_CODE;
+        m.globals.push(m.globals[0].clone());
+        m.units[0].global_count = 2;
+        assert_invalid_module(&m, "more than one ExitCode global");
+    }
+
+    // UTF-16 constants are reserved for text that cannot be represented in UTF-8 (3.3).
+    #[test]
+    fn verify_rejects_utf16_without_lone_surrogates() {
+        for units in [vec![0x0041], vec![0xD800, 0xDC00]] {
+            let mut m = sample();
+            m.consts[2] = ConstEntry::Utf16(units);
+            assert_invalid_module(&m, "UTF-16 constant without a lone surrogate");
+        }
+    }
+
+    // A UTF-16 constant whose bytes are missing is a truncated section.
+    #[test]
+    fn decode_rejects_truncated_utf16_constant() {
+        let mut section = Writer { buf: Vec::new() };
+        section.u32(1);
+        section.u32(4);
+        section.u32(16);
+        section.u16(0xD800);
+        assert_eq!(
+            Module::decode_consts(&section.buf),
+            Err(LoadError::Invalid("unexpected end of section".into()))
+        );
+    }
+
+    // Oversized string lengths are rejected without constructing a multi-gigabyte constant.
+    #[test]
+    fn verify_rejects_oversized_string_constant() {
+        assert_eq!(verify_string_constant_len(2_147_483_647), Ok(()));
+        assert_eq!(
+            verify_string_constant_len(2_147_483_648),
+            Err(LoadError::Invalid("string constant is too long".into()))
+        );
+    }
+
+    // The extension shape depth limit applies to modules built in memory too.
+    #[test]
+    fn verify_rejects_excessive_extension_shape_depth() {
+        let mut m = with_byte_array_type();
+        m.types.push(TypeEntry {
+            kind: TYPE_DYNARRAY,
+            width: 1,
+            refs: vec![SLOT_REF],
+            ..TypeEntry::default()
+        });
+        m.ext_units.push(ExtUnitEntry {
+            name: "Example".into(),
+            fingerprint: 0,
+            classes: Vec::new(),
+        });
+        let wrap = |item| ExtShape {
+            kind: ext_kind::ARRAY,
+            ty: 68,
+            range: FULL_RANGE,
+            items: vec![item],
+        };
+        let mut shape = ExtShape::leaf(ext_kind::BYTES, 67, FULL_RANGE);
+        for _ in 1..32 {
+            shape = wrap(shape);
+        }
+        m.exts.push(ExtEntry {
+            name: "UseArray".into(),
+            unit: 0,
+            params: vec![ext_kind::ARRAY],
+            ret: ext_kind::NONE,
+            ret_type: NONE_INDEX,
+            ret_range: FULL_RANGE,
+            sigs: Vec::new(),
+            shapes: vec![shape],
+        });
+        assert_eq!(m.verify(), Ok(()));
+        m.exts[0].shapes[0] = wrap(m.exts[0].shapes[0].clone());
+        assert_invalid_module(&m, "extension shape nested too deep");
+    }
+
+    // MakeClosure's capture count must be inside the frame even for a captureless closure.
+    #[test]
+    fn verify_rejects_make_closure_at_frame_end() {
+        let mut m = sample();
+        m.funcs[0].code[0] = encode(op::INTRINSIC, 0, 2, u32::from(op::intr::MAKE_CLOSURE));
+        assert_invalid_module(
+            &m,
+            "function 0 (Hello.<main>): register B+1=3 out of range at 0000",
+        );
+    }
+
+    // A captureless closure can start its empty capture range just after the frame.
+    #[test]
+    fn verify_accepts_empty_closure_capture_range_at_frame_end() {
+        let mut m = sample();
+        m.funcs[0].code[0] = encode(op::LOAD_ZERO, 2, 0, 0);
+        m.funcs[0].code[1] = encode(op::INTRINSIC, 0, 1, u32::from(op::intr::MAKE_CLOSURE));
+        assert_eq!(m.verify(), Ok(()));
+        assert!(Module::decode(&m.encode("0.0.0").expect("a small module"), "0.0.0").is_ok());
+    }
+
+    // Only the eight instructions specified in 1.2 carry a type word after their operands.
+    #[test]
+    fn type_words_follow_the_specified_instructions() {
+        let with_type_word = [
+            op::REF_FIELD_SET,
+            op::REF_FIELD_SET_REF,
+            op::AGG_LOAD,
+            op::AGG_STORE,
+            op::AGG_COPY,
+            op::LEND_PLACE,
+            op::FROZEN_ROOT,
+            op::FROZEN_AGG,
+        ];
+        for opc in 0..op::LIMIT {
+            assert_eq!(has_type_word(opc), with_type_word.contains(&opc), "{opc}");
+        }
+        assert!(!has_type_word(u16::MAX));
+    }
+
+    // Managed register entries must use a kind from the managed register table (3.2).
+    #[test]
+    fn verify_rejects_unknown_managed_kind() {
+        let mut m = sample();
+        m.funcs[0].managed[0].kind = 3;
+        assert_invalid_module(&m, "unknown managed register kind 3");
     }
 
     #[test]
@@ -5797,7 +6333,10 @@ mod tests {
             disassemble_one(&m.funcs[0].code, 0).0,
             "w.LoadConst  r0, k65536"
         );
-        assert_eq!(Module::decode(&m.encode("test"), "test").unwrap(), m);
+        assert_eq!(
+            Module::decode(&m.encode("test").expect("a small module"), "test").unwrap(),
+            m
+        );
         m.consts.truncate(65536);
         assert!(m.verify().is_err(), "verifies the whole 32-bit index");
     }

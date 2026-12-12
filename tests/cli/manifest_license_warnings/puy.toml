@@ -1,0 +1,8 @@
+# `[warnings]` turns W0038 into an error
+[package]
+name = "app"
+edition = "2027"
+license = "GPL-2.0+ OR eCos-2.0"
+
+[warnings]
+deprecated-license = "error"

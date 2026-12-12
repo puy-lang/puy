@@ -1,0 +1,6 @@
+[package]
+name = "app"
+edition = "2027"
+
+[executable.app]
+icon = "icon.txt"

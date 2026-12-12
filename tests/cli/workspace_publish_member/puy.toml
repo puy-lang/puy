@@ -1,0 +1,17 @@
+# A workspace whose members take their values from it; `cli` depends on `core` by its name
+[workspace]
+members = ["core", "cli"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2027"
+license = "MIT"
+
+[workspace.dependencies]
+"@acme/text" = { version = "^1.0", source = "team" }
+
+[workspace.sources]
+team = { path = "repo" }
+
+[workspace.warnings]
+ignored-directive = "off"

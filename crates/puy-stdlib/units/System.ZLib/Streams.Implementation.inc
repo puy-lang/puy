@@ -9,20 +9,20 @@ procedure ParseWindowBits(WindowBits: Integer; out Format: TZLibFormat; out Bits
 begin
   case WindowBits of
     8..15:
-      begin
-        Format := TZLibFormat.zfZlib;
-        Bits := WindowBits;
-      end;
+    begin
+      Format := TZLibFormat.zfZlib;
+      Bits := WindowBits;
+    end;
     -15..-8:
-      begin
-        Format := TZLibFormat.zfRaw;
-        Bits := -WindowBits;
-      end;
+    begin
+      Format := TZLibFormat.zfRaw;
+      Bits := -WindowBits;
+    end;
     24..31:
-      begin
-        Format := TZLibFormat.zfGzip;
-        Bits := WindowBits - 16;
-      end;
+    begin
+      Format := TZLibFormat.zfGzip;
+      Bits := WindowBits - 16;
+    end;
   else
     raise EArgumentException.Create('invalid WindowBits');
   end;
@@ -39,29 +39,41 @@ begin
   end;
 end;
 
-procedure UpdateTrailerState(Format: TZLibFormat; var Checksum, MemberSize: Cardinal;
-  const Buffer: TBytes; Count: Integer);
+procedure UpdateTrailerState(
+  Format: TZLibFormat;
+  var Checksum, MemberSize: Cardinal;
+  const Buffer: TBytes;
+  Count: Integer
+);
 begin
   case Format of
     TZLibFormat.zfZlib:
       Checksum := UpdateAdler32(Checksum, Buffer, 0, Count);
     TZLibFormat.zfGzip:
-      begin
-        Checksum := UpdateCrc32(Checksum, Buffer, 0, Count);
-        MemberSize := Cardinal((UInt64(MemberSize) + UInt64(Count)) and $FFFFFFFF);
-      end;
+    begin
+      Checksum := UpdateCrc32(Checksum, Buffer, 0, Count);
+      MemberSize := Cardinal((UInt64(MemberSize) + UInt64(Count)) and $FFFFFFFF);
+    end;
   end;
 end;
 
 { TZCompressionStream }
 
-constructor TZCompressionStream.Create(Level: TZCompressionLevel; Dest: TStream; WindowBits: Integer);
+constructor TZCompressionStream.Create(
+  Level: TZCompressionLevel;
+  Dest: TStream;
+  WindowBits: Integer
+);
 begin
   inherited Create;
   Init(Level, Dest, WindowBits);
 end;
 
-constructor TZCompressionStream.Create(Dest: TStream; Level: TZCompressionLevel; WindowBits: Integer);
+constructor TZCompressionStream.Create(
+  Dest: TStream;
+  Level: TZCompressionLevel;
+  WindowBits: Integer
+);
 begin
   inherited Create;
   Init(Level, Dest, WindowBits);
@@ -100,24 +112,24 @@ procedure TZCompressionStream.WriteHeader(Level: TZCompressionLevel; Bits: Byte)
 begin
   case FFormat of
     TZLibFormat.zfZlib:
-      begin
-        FChecksum := 1;
-        var Header: TBytes;
-        SetLength(Header, 2);
-        Header[0] := (Bits - 8) shl 4 or DeflateMethod;
-        var Flags := Ord(Level) shl 6;
-        Header[1] := Flags + (31 - ((Integer(Header[0]) shl 8 or Flags) mod 31)) mod 31;
-        FDest.WriteBuffer(Header, Length(Header));
-      end;
+    begin
+      FChecksum := 1;
+      var Header: TBytes;
+      SetLength(Header, 2);
+      Header[0] := (Bits - 8) shl 4 or DeflateMethod;
+      var Flags := Ord(Level) shl 6;
+      Header[1] := Flags + (31 - ((Integer(Header[0]) shl 8 or Flags) mod 31)) mod 31;
+      FDest.WriteBuffer(Header, Length(Header));
+    end;
     TZLibFormat.zfGzip:
-      begin
-        var Header: TBytes := [$1F, $8B, DeflateMethod, 0, 0, 0, 0, 0, 0, 255];
-        case Level of
-          TZCompressionLevel.zcFastest: Header[8] := 4;
-          TZCompressionLevel.zcMax: Header[8] := 2;
-        end;
-        FDest.WriteBuffer(Header, Length(Header));
+    begin
+      var Header: TBytes := [$1F, $8B, DeflateMethod, 0, 0, 0, 0, 0, 0, 255];
+      case Level of
+        TZCompressionLevel.zcFastest: Header[8] := 4;
+        TZCompressionLevel.zcMax: Header[8] := 2;
       end;
+      FDest.WriteBuffer(Header, Length(Header));
+    end;
   end;
 end;
 
@@ -134,16 +146,16 @@ begin
   var Trailer: TBytes;
   case FFormat of
     TZLibFormat.zfZlib:
-      begin
-        SetLength(Trailer, 4);
-        PutWord32(Trailer, 0, FChecksum, False);
-      end;
+    begin
+      SetLength(Trailer, 4);
+      PutWord32(Trailer, 0, FChecksum, False);
+    end;
     TZLibFormat.zfGzip:
-      begin
-        SetLength(Trailer, 8);
-        PutWord32(Trailer, 0, FChecksum, True);
-        PutWord32(Trailer, 4, FMemberSize, True);
-      end;
+    begin
+      SetLength(Trailer, 8);
+      PutWord32(Trailer, 0, FChecksum, True);
+      PutWord32(Trailer, 4, FMemberSize, True);
+    end;
   else
     Exit;
   end;
@@ -292,40 +304,40 @@ begin
   var Bits := FWindowBits;
   case FFormat of
     TZLibFormat.zfZlib:
-      begin
-        var Method := NextByte;
-        var Flags := NextByte;
-        Bits := (Method shr 4) + 8;
-        if ((Method and $F) <> DeflateMethod) or (Bits > FWindowBits) or
-           (((Integer(Method) shl 8 or Flags) mod 31) <> 0) then
-          Fail('invalid zlib header');
-        if (Flags and $20) <> 0 then
-          Fail('zlib preset dictionaries are not supported');
-        FChecksum := 1;
-      end;
+    begin
+      var Method := NextByte;
+      var Flags := NextByte;
+      Bits := (Method shr 4) + 8;
+      if ((Method and $F) <> DeflateMethod) or (Bits > FWindowBits) or
+          (((Integer(Method) shl 8 or Flags) mod 31) <> 0) then
+        Fail('invalid zlib header');
+      if (Flags and $20) <> 0 then
+        Fail('zlib preset dictionaries are not supported');
+      FChecksum := 1;
+    end;
     TZLibFormat.zfGzip:
+    begin
+      if (NextByte <> $1F) or (NextByte <> $8B) or (NextByte <> DeflateMethod) then
+        Fail('invalid gzip header');
+      var Flags := NextByte;
+      if (Flags and $E0) <> 0 then
+        Fail('invalid gzip header');
+      SkipBytes(6);
+      if (Flags and 4) <> 0 then
       begin
-        if (NextByte <> $1F) or (NextByte <> $8B) or (NextByte <> DeflateMethod) then
-          Fail('invalid gzip header');
-        var Flags := NextByte;
-        if (Flags and $E0) <> 0 then
-          Fail('invalid gzip header');
-        SkipBytes(6);
-        if (Flags and 4) <> 0 then
-        begin
-          var Extra := Integer(NextByte);
-          Inc(Extra, Integer(NextByte) shl 8);
-          SkipBytes(Extra);
-        end;
-        if (Flags and 8) <> 0 then
-          SkipString;
-        if (Flags and 16) <> 0 then
-          SkipString;
-        if (Flags and 2) <> 0 then
-          SkipBytes(2);
-        FChecksum := 0;
-        FMemberSize := 0;
+        var Extra := Integer(NextByte);
+        Inc(Extra, Integer(NextByte) shl 8);
+        SkipBytes(Extra);
       end;
+      if (Flags and 8) <> 0 then
+        SkipString;
+      if (Flags and 16) <> 0 then
+        SkipString;
+      if (Flags and 2) <> 0 then
+        SkipBytes(2);
+      FChecksum := 0;
+      FMemberSize := 0;
+    end;
   end;
   FDecoder := TDeflateDecoder.Create(Bits);
 end;
@@ -337,15 +349,15 @@ begin
       if ReadWord32(False) <> FChecksum then
         Fail('compressed data checksum mismatch');
     TZLibFormat.zfGzip:
-      begin
-        if ReadWord32(True) <> FChecksum then
-          Fail('compressed data checksum mismatch');
-        if ReadWord32(True) <> FMemberSize then
-          Fail('gzip member size mismatch');
-        FMemberComplete := True;
-        FDecoder := nil;
-        Exit;
-      end;
+    begin
+      if ReadWord32(True) <> FChecksum then
+        Fail('compressed data checksum mismatch');
+      if ReadWord32(True) <> FMemberSize then
+        Fail('gzip member size mismatch');
+      FMemberComplete := True;
+      FDecoder := nil;
+      Exit;
+    end;
   end;
   if (FOffset < FEnd) and FSource.CanSeek then
     FSource.Seek(Int64(FOffset) - FEnd, TSeekOrigin.soCurrent);
@@ -413,11 +425,11 @@ begin
   case Origin of
     TSeekOrigin.soBeginning: Target := Offset;
     TSeekOrigin.soCurrent:
-      begin
-        if (Offset < 0) or (FPosition > High(Int64) - Offset) then
-          raise EStreamError.Create('the decompression stream can only seek forward');
-        Target := FPosition + Offset;
-      end;
+    begin
+      if (Offset < 0) or (FPosition > High(Int64) - Offset) then
+        raise EStreamError.Create('the decompression stream can only seek forward');
+      Target := FPosition + Offset;
+    end;
   else
     raise EStreamError.Create('the decompression stream can only seek forward');
   end;

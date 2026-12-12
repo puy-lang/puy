@@ -8,7 +8,8 @@ unit Puy.Crypto;
 interface
 
 uses
-  System.SysUtils, Puy.Crypto.Native;
+  Puy.Crypto.Native,
+  System.SysUtils;
 
 type
   // The errors of Puy.Crypto. Wrong arguments raise EArgumentException and

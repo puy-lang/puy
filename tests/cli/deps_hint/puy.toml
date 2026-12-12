@@ -1,0 +1,11 @@
+# The hints (`{$MESSAGE HINT}`) of a package from a repository are not shown, like its warnings
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"

@@ -1,0 +1,19 @@
+error[E2509]: unit `Acme.JsonX.Extra` is not under the prefix `Acme.Json` of the package `@acme/json`
+  --> src/Acme.JsonX/Extra.pas:1:6
+   |
+ 1 | unit Acme.JsonX.Extra;
+   |      ^^^^^^^^^^^^^^^^
+   |
+   = note: the units of the package are `Acme.Json` and the units whose names start with `Acme.Json.`
+   = note: move the file to `src/Acme/Json/JsonX.Extra.pas`
+
+error[E2509]: unit `Helpers` is not under the prefix `Acme.Json` of the package `@acme/json`
+  --> src/Helpers.pas:1:6
+   |
+ 1 | unit Helpers;
+   |      ^^^^^^^
+   |
+   = note: the units of the package are `Acme.Json` and the units whose names start with `Acme.Json.`
+   = note: move the file to `src/Acme/Json/Helpers.pas`
+
+error: aborting due to 2 errors

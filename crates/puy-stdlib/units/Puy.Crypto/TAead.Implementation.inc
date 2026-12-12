@@ -8,8 +8,10 @@ constructor TAead.Create(Algorithm: TAeadAlgorithm; const Key: TBytes);
 begin
   inherited Create;
   if Length(Key) <> AeadKeySize then
-    raise EArgumentException.CreateFmt('Key must be %d bytes, found %d',
-      [AeadKeySize, Length(Key)]);
+    raise EArgumentException.CreateFmt(
+      'Key must be %d bytes, found %d',
+      [AeadKeySize, Length(Key)]
+    );
   FKey := TAeadKey.Create(Ord(Algorithm), Key);
 end;
 

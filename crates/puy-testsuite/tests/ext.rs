@@ -110,7 +110,11 @@ fn missing_function_or_class_is_f0007() {
 fn extension_sections_round_trip() {
     let m = module(PROGRAM);
     assert!(!m.exts.is_empty() && !m.ext_units.is_empty());
-    let back = Module::decode(&m.encode(puy_core::VERSION), puy_core::VERSION).expect("decodes");
+    let back = Module::decode(
+        &m.encode(puy_core::VERSION).expect("a small module"),
+        puy_core::VERSION,
+    )
+    .expect("decodes");
     assert_eq!(back, m);
 }
 
@@ -163,7 +167,11 @@ fn shaped_module() -> Module {
 fn extension_shapes_round_trip() {
     let m = shaped_module();
     assert!(m.exts.iter().any(|e| !e.shapes.is_empty()));
-    let back = Module::decode(&m.encode(puy_core::VERSION), puy_core::VERSION).expect("decodes");
+    let back = Module::decode(
+        &m.encode(puy_core::VERSION).expect("a small module"),
+        puy_core::VERSION,
+    )
+    .expect("decodes");
     assert_eq!(back, m);
 }
 
@@ -183,9 +191,12 @@ fn decoding_refuses_shapes_nested_too_deep() {
         };
     }
     m.exts[0].shapes.push(deep);
-    let err = Module::decode(&m.encode(puy_core::VERSION), puy_core::VERSION)
-        .expect_err("refused")
-        .to_string();
+    let err = Module::decode(
+        &m.encode(puy_core::VERSION).expect("a small module"),
+        puy_core::VERSION,
+    )
+    .expect_err("refused")
+    .to_string();
     assert!(err.contains("nested too deep"), "{err}");
 }
 

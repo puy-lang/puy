@@ -3,8 +3,13 @@
 
 { TDateTimeHelper }
 
-class function TDateTimeHelper.Create(Year, Month, Day: Word; Hour: Word; Minute: Word;
-  Second: Word; Millisecond: Word): TDateTime;
+class function TDateTimeHelper.Create(
+  Year, Month, Day: Word;
+  Hour: Word;
+  Minute: Word;
+  Second: Word;
+  Millisecond: Word
+): TDateTime;
 begin
   // ReplaceTime keeps the time inside the day before 1899-12-30 too, where the fraction counts
   // away from zero (the same as EncodeDateTime of System.DateUtils)

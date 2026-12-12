@@ -1,0 +1,13 @@
+error[E2513]: `subsystem = "gui"` is not supported yet (planned for M7)
+  --> tool.pas:3:13
+   |
+ 3 | subsystem = "gui"
+   |             ^^^^^
+
+error[E2513]: unknown key `tool` in `[executable]`
+  --> tool.pas:6:13
+   |
+ 6 | [executable.tool]
+   |             ^^^^
+
+error: aborting due to 2 errors

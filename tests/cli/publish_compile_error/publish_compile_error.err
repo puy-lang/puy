@@ -1,0 +1,7 @@
+error[E0700]: undeclared identifier `Y`
+   --> src/Calc.pas:11:17
+    |
+ 11 |   Result := X * Y;
+    |                 ^
+
+error: aborting due to 1 error

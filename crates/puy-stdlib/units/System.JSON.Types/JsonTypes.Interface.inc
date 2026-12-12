@@ -18,8 +18,11 @@ type
     FOffset: Int64;
     FPath: string;
   strict protected
-    class procedure RaiseAt(const Reason, Path: string; Line, Column: Integer;
-      Offset: Int64); static;
+    class procedure RaiseAt(
+      const Reason, Path: string;
+      Line, Column: Integer;
+      Offset: Int64
+    ); static;
   public
     property Line: Integer read FLine;
     property Column: Integer read FColumn;

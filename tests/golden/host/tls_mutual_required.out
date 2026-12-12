@@ -1,10 +1,10 @@
 client: accepted
 server certificates: 1
-client: HandshakeFailed TLS connection with localhost failed: the peer sent the alert certificate_required
+client: rejected
 server: BadCertificate TLS handshake with a client failed: the client sent no certificate
-client: HandshakeFailed
+client: rejected
 server: UnknownIssuer TLS handshake with a client failed: the certificate was issued by an unknown authority
-client: HandshakeFailed
+client: rejected
 server: CertificateExpired TLS handshake with a client failed: the certificate has expired
-client: HandshakeFailed
+client: rejected
 server: Excluded TLS handshake with a client failed: the certificate <root> is excluded by the trust settings

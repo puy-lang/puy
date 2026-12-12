@@ -177,8 +177,13 @@ begin
   Items := Src;
 end;
 
-class function TArray.SearchItems<T>(const Values: array of T; Count: Integer; const Item: T;
-  out FoundIndex: Integer; const Comparer: IComparer<T>): Boolean;
+class function TArray.SearchItems<T>(
+  const Values: array of T;
+  Count: Integer;
+  const Item: T;
+  out FoundIndex: Integer;
+  const Comparer: IComparer<T>
+): Boolean;
 var
   Lo, Hi, Mid, C: Integer;
   ByKey: Boolean;
@@ -223,8 +228,11 @@ end;
 
 // Sorts a copy of the range and writes it back once sorted, so that a comparer that raises leaves
 // Values as it was (10.3).
-class procedure TArray.Sort<T>(var Values: array of T; const Comparer: IComparer<T>;
-  Index, Count: Integer);
+class procedure TArray.Sort<T>(
+  var Values: array of T;
+  const Comparer: IComparer<T>;
+  Index, Count: Integer
+);
 var
   Work: TArray<T>;
   I: Integer;
@@ -233,8 +241,10 @@ begin
   if Count < 0 then
     raise ERangeError.Create('array count ' + IntToStr(Count) + ' is out of range');
   if (Index < 0) or (Index > Length(Values) - Count) then
-    raise ERangeError.Create('array range ' + IntToStr(Index) + '..' +
-      IntToStr(Int64(Index) + Count - 1) + ' is out of range 0..' + IntToStr(High(Values)));
+    raise ERangeError.Create(
+      'array range ' + IntToStr(Index) + '..' +
+          IntToStr(Int64(Index) + Count - 1) + ' is out of range 0..' + IntToStr(High(Values))
+    );
   SetLength(Work, Count);
   for I := 0 to Count - 1 do
     Work[I] := Values[Index + I];
@@ -243,14 +253,21 @@ begin
     Values[Index + I] := Work[I];
 end;
 
-class function TArray.BinarySearch<T>(const Values: array of T; const Item: T;
-  out FoundIndex: Integer): Boolean;
+class function TArray.BinarySearch<T>(
+  const Values: array of T;
+  const Item: T;
+  out FoundIndex: Integer
+): Boolean;
 begin
   Result := SearchItems<T>(Values, Length(Values), Item, FoundIndex, nil);
 end;
 
-class function TArray.BinarySearch<T>(const Values: array of T; const Item: T;
-  out FoundIndex: Integer; const Comparer: IComparer<T>): Boolean;
+class function TArray.BinarySearch<T>(
+  const Values: array of T;
+  const Item: T;
+  out FoundIndex: Integer;
+  const Comparer: IComparer<T>
+): Boolean;
 begin
   Result := SearchItems<T>(Values, Length(Values), Item, FoundIndex, Comparer);
 end;

@@ -1,0 +1,44 @@
+[
+  {
+    "reason": "unsupported",
+    "line": 5,
+    "column": 5,
+    "end_line": 5,
+    "end_column": 41
+  },
+  {
+    "reason": "unsupported",
+    "line": 8,
+    "column": 1,
+    "end_line": 8,
+    "end_column": 57
+  },
+  {
+    "reason": "unsupported",
+    "line": 10,
+    "column": 5,
+    "end_line": 10,
+    "end_column": 65
+  },
+  {
+    "reason": "unsupported",
+    "line": 18,
+    "column": 5,
+    "end_line": 18,
+    "end_column": 49
+  },
+  {
+    "reason": "unsupported",
+    "line": 20,
+    "column": 5,
+    "end_line": 20,
+    "end_column": 47
+  },
+  {
+    "reason": "unsupported",
+    "line": 25,
+    "column": 3,
+    "end_line": 26,
+    "end_column": 18
+  }
+]

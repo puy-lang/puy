@@ -1,0 +1,4 @@
+[package]
+name = "odd"
+edition = "2027"
+license = "Foo-2.0 or mit"

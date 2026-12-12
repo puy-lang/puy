@@ -1,4 +1,4 @@
-  // ===== TStack<T> and TQueue<T> (chapter 6) =====
+// ===== TStack<T> and TQueue<T> (chapter 6) =====
 type
   // Last in, first out. The items are kept bottom first in FItems[0..FCount - 1]; the slots
   // past FCount hold Default(T), so that a taken item is let go at once.

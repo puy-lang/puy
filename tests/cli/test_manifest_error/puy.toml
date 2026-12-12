@@ -1,0 +1,3 @@
+# `puy test` stops at an error of `puy.toml` before compiling
+[package]
+name = "demo"

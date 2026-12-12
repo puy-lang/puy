@@ -180,6 +180,7 @@ const BRIDGE_PREFIX: &str = "<invoke:";
 const BRIDGE_SUFFIX: char = '>';
 
 /// Wraps the shape in the reserved delimiters of a bridge name (`docs/spec/rtti.md` 7.3).
+#[cfg(feature = "compiler")]
 pub(crate) fn format_bridge_name(shape: std::fmt::Arguments<'_>) -> String {
     format!("{BRIDGE_PREFIX}{shape}{BRIDGE_SUFFIX}")
 }
@@ -1400,7 +1401,11 @@ mod tests {
     #[test]
     fn section_round_trips() {
         let m = module();
-        let back = Module::decode(&m.encode(crate::VERSION), crate::VERSION).expect("valid");
+        let back = Module::decode(
+            &m.encode(crate::VERSION).expect("a small module"),
+            crate::VERSION,
+        )
+        .expect("valid");
         assert_eq!(back.rtti, m.rtti);
         assert_eq!(m.rtti.as_ref().map(|s| s.types.len()), Some(4));
     }
@@ -1426,7 +1431,11 @@ mod tests {
              end.",
         );
         assert_eq!(m.verify(), Ok(()));
-        let back = Module::decode(&m.encode(crate::VERSION), crate::VERSION).expect("valid");
+        let back = Module::decode(
+            &m.encode(crate::VERSION).expect("a small module"),
+            crate::VERSION,
+        )
+        .expect("valid");
         assert_eq!(back.rtti, m.rtti);
         let s = m.rtti.as_ref().expect("a type information section");
         let attrs = |name: &str| {

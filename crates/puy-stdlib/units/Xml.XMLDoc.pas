@@ -3,7 +3,9 @@ unit Xml.XMLDoc;
 interface
 
 uses
-  System.Classes, Xml.XMLIntf, Puy.Xml;
+  Puy.Xml,
+  System.Classes,
+  Xml.XMLIntf;
 
 type
   EXMLDocError = Xml.XMLIntf.EXMLDocError;
@@ -22,12 +24,15 @@ uses
 type
   // Language attributes keep their short spelling in the unit's main source.
   TXmlOwnerLinks = record
-    [weak] Parent: IXMLNode;
-    [weak] Owner: IXMLDocument;
+    [weak]
+    Parent: IXMLNode;
+    [weak]
+    Owner: IXMLDocument;
   end;
 
   TXmlListLink = record
-    [weak] List: IXMLNodeList;
+    [weak]
+    List: IXMLNodeList;
   end;
 
 {$I Xml.XMLDoc/XmlDom.Implementation.inc}

@@ -14,8 +14,12 @@ type
     NoProxy: string;
     BypassLoopback: Boolean;
     constructor Create(const URL: string); overload;
-    constructor Create(const Host: string; Port: Integer; const UserName: string = '';
-      const Password: string = ''); overload;
+    constructor Create(
+      const Host: string;
+      Port: Integer;
+      const UserName: string = '';
+      const Password: string = ''
+    ); overload;
     class function None: TProxySettings; static;
     class function FromEnvironment: TProxySettings; static;
   end;
@@ -62,34 +66,66 @@ type
     procedure SetCookieManager(const Value: TCookieManager);
     function GetCustomHeader(const Name: string): string;
     procedure SetCustomHeader(const Name, Value: string);
-    function Send(const Method, URL: string; const Source, ResponseContent: TStream;
-      const Headers: THttpHeaders; Streaming: Boolean): IHTTPResponse;
+    function Send(
+      const Method, URL: string;
+      const Source, ResponseContent: TStream;
+      const Headers: THttpHeaders;
+      Streaming: Boolean
+    ): IHTTPResponse;
   public
     constructor Create;
     destructor Destroy; override;
     function Get(const URL: string; const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Get(const URL: string; const ResponseContent: TStream;
-      const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Post(const URL: string; const Source: TStream;
-      const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Post(const URL, Source: string; const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Put(const URL: string; const Source: TStream;
-      const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Put(const URL, Source: string; const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Patch(const URL: string; const Source: TStream;
-      const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Patch(const URL, Source: string; const Headers: THttpHeaders = nil): IHTTPResponse; overload;
+    function Get(
+      const URL: string;
+      const ResponseContent: TStream;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse; overload;
+    function Post(
+      const URL: string;
+      const Source: TStream;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse; overload;
+    function Post(const URL, Source: string; const Headers: THttpHeaders = nil): IHTTPResponse;
+        overload;
+    function Put(
+      const URL: string;
+      const Source: TStream;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse; overload;
+    function Put(const URL, Source: string; const Headers: THttpHeaders = nil): IHTTPResponse;
+        overload;
+    function Patch(
+      const URL: string;
+      const Source: TStream;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse; overload;
+    function Patch(const URL, Source: string; const Headers: THttpHeaders = nil): IHTTPResponse;
+        overload;
     function Delete(const URL: string; const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Delete(const URL: string; const ResponseContent: TStream;
-      const Headers: THttpHeaders = nil): IHTTPResponse; overload;
+    function Delete(
+      const URL: string;
+      const ResponseContent: TStream;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse; overload;
     function Options(const URL: string; const Headers: THttpHeaders = nil): IHTTPResponse; overload;
-    function Options(const URL: string; const ResponseContent: TStream;
-      const Headers: THttpHeaders = nil): IHTTPResponse; overload;
+    function Options(
+      const URL: string;
+      const ResponseContent: TStream;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse; overload;
     function Head(const URL: string; const Headers: THttpHeaders = nil): IHTTPResponse;
-    function Execute(const Method, URL: string; const Source: TStream = nil;
-      const ResponseContent: TStream = nil; const Headers: THttpHeaders = nil): IHTTPResponse;
-    function OpenStream(const Method, URL: string; const Source: TStream = nil;
-      const Headers: THttpHeaders = nil): IHTTPResponse;
+    function Execute(
+      const Method, URL: string;
+      const Source: TStream = nil;
+      const ResponseContent: TStream = nil;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse;
+    function OpenStream(
+      const Method, URL: string;
+      const Source: TStream = nil;
+      const Headers: THttpHeaders = nil
+    ): IHTTPResponse;
     property ConnectionTimeout: Integer read FConnectionTimeout write SetConnectionTimeout;
     property SendTimeout: Integer read FSendTimeout write SetSendTimeout;
     property ResponseTimeout: Integer read FResponseTimeout write SetResponseTimeout;

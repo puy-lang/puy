@@ -1,0 +1,7 @@
+error[E2513]: invalid TOML: unterminated string
+  --> puy.toml:4:11
+   |
+ 4 | edition = "2027
+   |           ^
+
+error: aborting due to 1 error

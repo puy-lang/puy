@@ -32,8 +32,12 @@ end;
 
 // The digits of S from Index on (at least one), or False when there is none or the number does
 // not fit in Int64. Index moves past them; Count is how many there were.
-function TimeSpanNumber(const S: string; var Index: Integer; out Value: Int64;
-  out Count: Integer): Boolean;
+function TimeSpanNumber(
+  const S: string;
+  var Index: Integer;
+  out Value: Int64;
+  out Count: Integer
+): Boolean;
 begin
   Value := 0;
   Count := 0;
@@ -57,14 +61,19 @@ function TimeSpanMillisOfDateTime(const Value: TDateTime): Int64;
 begin
   Result := System.Native.MillisOfDateTime(Value);
   if Result = Low(Int64) then
-    raise ERangeError.Create('TDateTime value ' + FloatToStr(Value) +
-      ' is out of range (the years 1 to 9999)');
+    raise ERangeError.Create(
+      'TDateTime value ' + FloatToStr(Value) +
+          ' is out of range (the years 1 to 9999)'
+    );
 end;
 
 // Value moved by Ticks (back when Back) rounded to the millisecond, as AddMilliseconds moves it;
 // ERangeError with its text when the result is outside the years 1 to 9999.
-function TimeSpanShiftDateTime(const Value: TDateTime; const Ticks: Int64;
-  Back: Boolean): TDateTime;
+function TimeSpanShiftDateTime(
+  const Value: TDateTime;
+  const Ticks: Int64;
+  Back: Boolean
+): TDateTime;
 begin
   Result := System.Native.DateTimeShifted(TimeSpanMillisOfDateTime(Value), Ticks, Back);
   // NaN: the result is out of the range
@@ -108,9 +117,9 @@ constructor TTimeSpan.Create(Days, Hours, Minutes, Seconds, Milliseconds: Intege
 begin
   // The milliseconds fit in Int64 whatever the Integer parts (|Days| * 86400000 < 2^58)
   var Millis: Int64 := (((Int64(Days) * 24 + Hours) * 60 + Minutes) * 60 + Seconds) * 1000 +
-    Milliseconds;
+      Milliseconds;
   if (Millis > High(Int64) div TicksPerMillisecond) or
-    (Millis < Low(Int64) div TicksPerMillisecond) then
+      (Millis < Low(Int64) div TicksPerMillisecond) then
     TimeSpanRangeError;
   FTicks := Millis * TicksPerMillisecond;
 end;
@@ -264,8 +273,10 @@ end;
 class function TTimeSpan.Between(const StartDateTime, EndDateTime: TDateTime): TTimeSpan;
 begin
   // Both are below 2^49 milliseconds either way, so the ticks of the difference fit in Int64
-  Result := Make((TimeSpanMillisOfDateTime(EndDateTime) - TimeSpanMillisOfDateTime(StartDateTime))
-    * TicksPerMillisecond);
+  Result := Make(
+    (TimeSpanMillisOfDateTime(EndDateTime) - TimeSpanMillisOfDateTime(StartDateTime)) *
+        TicksPerMillisecond
+  );
 end;
 
 function TTimeSpan.GetDays: Integer;
@@ -369,7 +380,7 @@ begin
   if Days <> 0 then
     Result := Result + IntToStr(Days) + '.';
   Result := Result + TimeSpanPad(Hours, 2) + ':' + TimeSpanPad(Minutes, 2) + ':' +
-    TimeSpanPad(Secs, 2);
+      TimeSpanPad(Secs, 2);
   if Fraction <> 0 then
     Result := Result + '.' + TimeSpanPad(Fraction, 7);
 end;

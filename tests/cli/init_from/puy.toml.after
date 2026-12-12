@@ -1,0 +1,9 @@
+[package]
+name = "init-from"
+version = "0.1.0"
+edition = "2027"
+toolchain = "<version>"
+
+# Settings of the run
+[runtime]
+log-level = "info"

@@ -1,0 +1,11 @@
+program Main;
+
+uses
+  Puy.Net.Sockets, Puy.Net.HttpServer, Site;
+
+begin
+  var Server := THttpServer.Create(Handle);
+  Server.Listen(TIPEndPoint.Create(TIPAddress.Loopback, 8080));
+  WriteLn('serving on http://', Server.LocalEndPoints[0].ToString);
+  Server.Run;
+end.

@@ -2,7 +2,11 @@
 //! starts, checks them (a value that cannot be used is the message of F0006) and makes the table
 //! of their names, effective values and sources that the isolates get
 //! (`IsolateConfig::settings`; `docs/design/logging.md` 7.2).
+//!
+//! [`SETTINGS`] lists them once: the environment variables and the keys of `[runtime]`
+//! (`docs/spec/packages.md` 2.2) are both made from it.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +47,255 @@ pub fn setting_name(var: &str) -> String {
         .unwrap_or(var)
         .to_ascii_lowercase()
         .replace('_', "-")
+}
+
+/// The message of F0006 for a value of the setting `var` (`detail` says what is wrong with it).
+/// [`setting_message_parts`] reads it back.
+pub fn invalid_setting(var: &str, detail: impl std::fmt::Display) -> String {
+    format!("invalid runtime setting `{var}`: {detail}")
+}
+
+/// The setting and the detail of a message of [`invalid_setting`].
+pub fn setting_message_parts(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("invalid runtime setting `")?;
+    rest.split_once("`: ")
+}
+
+/// The values of `[runtime]` (`docs/spec/packages.md` 2.2), by the names of the settings, written
+/// as the environment variables take them.
+pub type RuntimeConfig = BTreeMap<String, String>;
+
+/// The runtime settings a module carries (section 8 of `.puyc`; `docs/spec/build.md` 1.4) as
+/// [`RuntimeConfig`]: they stand where `[runtime]` stands (requirements §9.8). A name that is not
+/// a setting, or a value that cannot be used, is the message of F0006 (`puy` checks both when it
+/// builds, so only a module changed by hand has them).
+pub fn config_of_module(settings: &[(String, String)]) -> Result<RuntimeConfig, String> {
+    let mut config = RuntimeConfig::new();
+    for (name, value) in settings {
+        let shown = format!("runtime.{name}");
+        let Some(spec) = setting_spec(name) else {
+            return Err(invalid_setting(&shown, "not a runtime setting"));
+        };
+        if let Err(message) = spec.check(value) {
+            let detail = setting_message_parts(&message).map_or(message.as_str(), |(_, d)| d);
+            return Err(invalid_setting(&shown, detail));
+        }
+        config.insert(name.clone(), value.clone());
+    }
+    Ok(config)
+}
+
+/// The TOML values a key of `[runtime]` takes besides a string (`docs/spec/packages.md` 2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigValue {
+    /// Only a string.
+    Text,
+    /// An integer too, written in decimal.
+    Integer,
+    /// A boolean too, written `1` or `0`.
+    Flag,
+}
+
+/// One runtime setting: the environment variable it is read from (the key of `[runtime]` is its
+/// [`setting_name`]), the TOML values `[runtime]` takes, and the check of a value that needs
+/// nothing but the value (`None`: the value names a file or a directory, read when the runtime
+/// starts).
+#[derive(Debug)]
+pub struct SettingSpec {
+    pub var: &'static str,
+    pub value: ConfigValue,
+    check: Option<CheckValue>,
+}
+
+/// The check of a value of [`SettingSpec`]: the message of F0006 when it cannot be used.
+type CheckValue = fn(&OsStr) -> Result<(), String>;
+
+impl SettingSpec {
+    /// The name of the setting (the key of `[runtime]`).
+    pub fn name(&self) -> String {
+        setting_name(self.var)
+    }
+
+    /// Checks `value` as far as it can be checked without the file system: the message of F0006
+    /// when it cannot be used.
+    pub fn check(&self, value: &str) -> Result<(), String> {
+        self.check.map_or(Ok(()), |check| check(OsStr::new(value)))
+    }
+}
+
+/// The runtime settings, in the order of their names. Those a target does not have (the threads,
+/// TLS and the time zone data on WASM) are listed all the same, so that one `puy.toml` serves
+/// every target; that target ignores them.
+pub static SETTINGS: &[SettingSpec] = &[
+    SettingSpec {
+        var: IO_BACKEND_VAR,
+        value: ConfigValue::Text,
+        // Whether this OS has the backend is checked when the runtime starts (F0006)
+        check: Some(|v| io_backend::parse_io_backend(v).map(drop)),
+    },
+    SettingSpec {
+        var: "PUY_IO_THREADS",
+        value: ConfigValue::Integer,
+        check: Some(check_io_threads),
+    },
+    SettingSpec {
+        var: LOG_FORMAT_VAR,
+        value: ConfigValue::Text,
+        check: Some(|v| log_format_from(v).map(drop)),
+    },
+    SettingSpec {
+        var: LOG_LEVEL_VAR,
+        value: ConfigValue::Text,
+        check: Some(|v| log_levels_from(v).map(drop)),
+    },
+    SettingSpec {
+        var: LOG_OUTPUT_VAR,
+        value: ConfigValue::Text,
+        check: None,
+    },
+    SettingSpec {
+        var: LOG_TIME_VAR,
+        value: ConfigValue::Text,
+        check: Some(|v| log_time_from(v).map(drop)),
+    },
+    SettingSpec {
+        var: "PUY_PARALLEL_THREADS",
+        value: ConfigValue::Integer,
+        check: Some(check_parallel_threads),
+    },
+    SettingSpec {
+        var: RANDOM_SEED_VAR,
+        value: ConfigValue::Integer,
+        check: Some(|v| random_seed_from(Some(v)).map(drop)),
+    },
+    SettingSpec {
+        var: crate::REAP_ORPHANS_VAR,
+        value: ConfigValue::Flag,
+        check: Some(|v| crate::reap_orphans_setting(Some(v)).map(drop)),
+    },
+    SettingSpec {
+        var: RUNTIME_INFO_VAR,
+        value: ConfigValue::Text,
+        check: Some(|v| runtime_info_when_from(v).map(drop)),
+    },
+    SettingSpec {
+        var: RUNTIME_INFO_FILE_VAR,
+        value: ConfigValue::Text,
+        check: None,
+    },
+    SettingSpec {
+        var: SHUTDOWN_GRACE_VAR,
+        value: ConfigValue::Integer,
+        check: Some(|v| shutdown_grace_from(Some(v)).map(drop)),
+    },
+    SettingSpec {
+        var: STDOUT_BUFFERING_VAR,
+        value: ConfigValue::Text,
+        check: Some(|v| stdout_buffering_from(v).map(drop)),
+    },
+    SettingSpec {
+        var: "PUY_TLS_BLOCKLIST",
+        value: ConfigValue::Text,
+        check: None,
+    },
+    SettingSpec {
+        var: "PUY_TLS_REQUIRE_OS_STORE",
+        value: ConfigValue::Flag,
+        check: Some(check_require_os_store),
+    },
+    SettingSpec {
+        var: "PUY_TLS_TRUST_ADD",
+        value: ConfigValue::Text,
+        check: None,
+    },
+    SettingSpec {
+        var: "PUY_TLS_TRUST_EXCLUDE",
+        value: ConfigValue::Text,
+        check: Some(check_trust_exclude),
+    },
+    SettingSpec {
+        var: "PUY_TLS_TRUST_REPLACE",
+        value: ConfigValue::Text,
+        check: None,
+    },
+    SettingSpec {
+        var: "PUY_TZDATA",
+        value: ConfigValue::Text,
+        check: None,
+    },
+];
+
+/// The setting whose name (the key of `[runtime]`) is `name`.
+pub fn setting_spec(name: &str) -> Option<&'static SettingSpec> {
+    SETTINGS.iter().find(|s| s.name() == name)
+}
+
+fn check_io_threads(v: &OsStr) -> Result<(), String> {
+    #[cfg(not(target_family = "wasm"))]
+    crate::pool::io_threads_setting(Some(v))?;
+    #[cfg(target_family = "wasm")]
+    let _ = v;
+    Ok(())
+}
+
+fn check_parallel_threads(v: &OsStr) -> Result<(), String> {
+    #[cfg(not(target_family = "wasm"))]
+    crate::parallel_threads_setting(Some(v))?;
+    #[cfg(target_family = "wasm")]
+    let _ = v;
+    Ok(())
+}
+
+fn check_require_os_store(v: &OsStr) -> Result<(), String> {
+    #[cfg(not(target_family = "wasm"))]
+    crate::tls::require_os_store_from(v)?;
+    #[cfg(target_family = "wasm")]
+    let _ = v;
+    Ok(())
+}
+
+fn check_trust_exclude(v: &OsStr) -> Result<(), String> {
+    #[cfg(not(target_family = "wasm"))]
+    crate::tls::excluded_from(v)?;
+    #[cfg(target_family = "wasm")]
+    let _ = v;
+    Ok(())
+}
+
+/// Where [`read_settings`] reads the settings from: the environment variables over `[runtime]`
+/// (requirements §9.8; the arguments come with [`SettingsFor`]).
+struct Lookup<'a, F> {
+    env: F,
+    config: &'a RuntimeConfig,
+}
+
+impl<F: Fn(&str) -> Option<OsString>> Lookup<'_, F> {
+    /// The value of the setting of the environment variable `var`, if it is given.
+    fn get(&self, var: &str) -> Option<OsString> {
+        (self.env)(var).or_else(|| self.config.get(&setting_name(var)).map(OsString::from))
+    }
+
+    /// Where the value [`Lookup::get`] gives comes from.
+    fn source(&self, var: &str) -> SettingSource {
+        if (self.env)(var).is_some() {
+            SettingSource::Environment
+        } else if self.config.contains_key(&setting_name(var)) {
+            SettingSource::Config
+        } else {
+            SettingSource::Default
+        }
+    }
+
+    /// The message of F0006 `message` as it names the setting: the environment variable, or
+    /// `runtime.<name>` when the value came from `[runtime]`.
+    fn named(&self, message: String) -> String {
+        match setting_message_parts(&message) {
+            Some((var, detail)) if self.source(var) == SettingSource::Config => {
+                invalid_setting(&format!("runtime.{}", setting_name(var)), detail)
+            }
+            _ => message,
+        }
+    }
 }
 
 /// The value of `--stdout-buffering` or `PUY_STDOUT_BUFFERING`.
@@ -154,6 +407,10 @@ pub struct StartupSettings {
     /// The directory of `PUY_TZDATA` (`docs/design/apps.md` 4.3).
     #[cfg(not(target_family = "wasm"))]
     tzdata: Option<std::path::PathBuf>,
+    /// Where `Puy.Resources` reads the files when the module has none embedded (`puy run`
+    /// reads them from the disk; `docs/spec/build.md` 5.3). Not a setting of the environment:
+    /// the one who starts the run sets it.
+    pub resources: Option<Arc<dyn puy_host::Resources>>,
 }
 
 impl StartupSettings {
@@ -189,27 +446,38 @@ impl StartupSettings {
 struct Table(RuntimeSettings);
 
 impl Table {
-    /// The row of the environment variable `var`: from the environment when it was set
-    /// (`given`), else the default.
-    fn env(&mut self, var: &str, given: bool, value: impl Into<String>) {
-        let source = if given {
-            SettingSource::Environment
-        } else {
-            SettingSource::Default
-        };
-        self.0.set(&setting_name(var), value, source);
+    /// The row of the setting of the environment variable `var`, from where `lookup` found it.
+    fn env<F: Fn(&str) -> Option<OsString>>(
+        &mut self,
+        lookup: &Lookup<'_, F>,
+        var: &str,
+        value: impl Into<String>,
+    ) {
+        self.0.set(&setting_name(var), value, lookup.source(var));
     }
 }
 
-/// Reads the runtime settings through `var` (the environment variables), with those `run` gives
-/// (requirements §9.8: arguments over environment variables over the defaults), and makes their
-/// table. `stdout_is_terminal` resolves `auto`. A value that cannot be used is the message of
-/// F0006.
+/// Reads the runtime settings through `var` (the environment variables) and `config` (`[runtime]`),
+/// with those `run` gives (requirements §9.8: arguments over environment variables over
+/// `[runtime]` over the defaults), and makes their table. `stdout_is_terminal` resolves `auto`. A
+/// value that cannot be used is the message of F0006; it names the setting `runtime.<name>` when
+/// the value came from `[runtime]`.
 pub fn read_settings(
     var: impl Fn(&str) -> Option<OsString>,
+    config: &RuntimeConfig,
     run: &SettingsFor,
     stdout_is_terminal: bool,
 ) -> Result<StartupSettings, String> {
+    let lookup = Lookup { env: var, config };
+    read_from(&lookup, run, stdout_is_terminal).map_err(|m| lookup.named(m))
+}
+
+fn read_from<F: Fn(&str) -> Option<OsString>>(
+    lookup: &Lookup<'_, F>,
+    run: &SettingsFor,
+    stdout_is_terminal: bool,
+) -> Result<StartupSettings, String> {
+    let var = |name: &str| lookup.get(name);
     let mut table = Table(RuntimeSettings::new());
     // The threads (`docs/spec/tasks.md` 3, `docs/spec/isolates.md` 17.6)
     #[cfg(not(target_family = "wasm"))]
@@ -217,8 +485,8 @@ pub fn read_settings(
         let io = var(crate::pool::IO_THREADS_VAR);
         let io_threads = crate::pool::io_threads_setting(io.as_deref())?;
         table.env(
+            lookup,
             crate::pool::IO_THREADS_VAR,
-            io.is_some(),
             io_threads
                 .unwrap_or_else(crate::pool::default_io_threads)
                 .to_string(),
@@ -226,8 +494,8 @@ pub fn read_settings(
         let parallel = var(crate::PARALLEL_THREADS_VAR);
         let parallel_threads = crate::parallel_threads_setting(parallel.as_deref())?;
         table.env(
+            lookup,
             crate::PARALLEL_THREADS_VAR,
-            parallel.is_some(),
             parallel_threads
                 .unwrap_or_else(crate::default_parallel_threads)
                 .to_string(),
@@ -238,18 +506,14 @@ pub fn read_settings(
     let backend = var(IO_BACKEND_VAR);
     let io_backend = io_backend::io_backend_setting(backend.as_deref())?;
     let selected = io_backend::selected_backend(io_backend.unwrap_or_default())?;
-    table.env(
-        IO_BACKEND_VAR,
-        backend.is_some(),
-        io_backend::backend_name(selected),
-    );
+    table.env(lookup, IO_BACKEND_VAR, io_backend::backend_name(selected));
     // TLS trust and blocklists (`docs/design/net.md` 12.5–12.7)
     #[cfg(not(target_family = "wasm"))]
     let tls = {
-        let tls = crate::tls::TlsSettings::from_env(&var)?;
+        let tls = crate::tls::TlsSettings::from_env(var)?;
         table.env(
+            lookup,
             crate::tls::REQUIRE_OS_STORE_VAR,
-            var(crate::tls::REQUIRE_OS_STORE_VAR).is_some(),
             if tls.requires_os_store() { "1" } else { "0" },
         );
         for name in [
@@ -260,8 +524,8 @@ pub fn read_settings(
         ] {
             let value = var(name);
             table.env(
+                lookup,
                 name,
-                value.is_some(),
                 value.map_or_else(String::new, |v| v.to_string_lossy().into_owned()),
             );
         }
@@ -273,8 +537,8 @@ pub fn read_settings(
         let value = var(crate::tzdata::TZDATA_VAR);
         let tzdata = crate::tzdata::tzdata_setting(value.as_deref())?;
         table.env(
+            lookup,
             crate::tzdata::TZDATA_VAR,
-            value.is_some(),
             value.map_or_else(String::new, |v| v.to_string_lossy().into_owned()),
         );
         tzdata
@@ -283,8 +547,8 @@ pub fn read_settings(
     let reap = var(crate::REAP_ORPHANS_VAR);
     let reap_orphans = crate::reap_orphans_setting(reap.as_deref())? == Some(true);
     table.env(
+        lookup,
         crate::REAP_ORPHANS_VAR,
-        reap.is_some(),
         if reap_orphans { "1" } else { "0" },
     );
     // Standard output and the random seed: from the command for the tests
@@ -297,7 +561,10 @@ pub fn read_settings(
             let env = var(STDOUT_BUFFERING_VAR);
             let (setting, source) = match (stdout_buffering, &env) {
                 (Some(b), _) => (b, SettingSource::Argument),
-                (None, Some(v)) => (stdout_buffering_from(v)?, SettingSource::Environment),
+                (None, Some(v)) => (
+                    stdout_buffering_from(v)?,
+                    lookup.source(STDOUT_BUFFERING_VAR),
+                ),
                 (None, None) => (BufferingSetting::Auto, SettingSource::Default),
             };
             let mode = match setting {
@@ -317,8 +584,8 @@ pub fn read_settings(
             let seed = var(RANDOM_SEED_VAR);
             let random_seed = random_seed_from(seed.as_deref())?;
             table.env(
+                lookup,
                 RANDOM_SEED_VAR,
-                seed.is_some(),
                 random_seed.map_or_else(String::new, |r| (r as i64).to_string()),
             );
             (mode, random_seed)
@@ -349,18 +616,18 @@ pub fn read_settings(
     let grace = var(SHUTDOWN_GRACE_VAR);
     let shutdown_grace = shutdown_grace_from(grace.as_deref())?.unwrap_or(DEFAULT_SHUTDOWN_GRACE);
     table.env(
+        lookup,
         SHUTDOWN_GRACE_VAR,
-        grace.is_some(),
         puy_host::grace_millis(shutdown_grace).to_string(),
     );
     // The log, last: it opens its file
-    let (log, log_output) = read_log_settings(&var, run, &mut table)?;
+    let (log, log_output) = read_log_settings(lookup, run, &mut table)?;
     // The runtime information, after the log: it opens its file too
     let runtime_info = match *run {
         SettingsFor::Program {
             runtime_info: RuntimeInfoArg::Read(argument),
             ..
-        } => read_runtime_info_settings(&var, argument, &mut table)?,
+        } => read_runtime_info_settings(lookup, argument, &mut table)?,
         _ => None,
     };
     Ok(StartupSettings {
@@ -381,15 +648,16 @@ pub fn read_settings(
         tls,
         #[cfg(not(target_family = "wasm"))]
         tzdata,
+        resources: None,
     })
 }
 
 /// The settings of the log (`docs/design/logging.md` 5.3): the arguments over the environment
-/// variables over the defaults (`info`, `text` or `json` after `--format json`, `stderr`, `utc`),
-/// with their rows in the table. The output is opened here (a file that cannot be opened is
-/// F0006); `None` for the tests, which do not read it.
-fn read_log_settings(
-    var: &impl Fn(&str) -> Option<OsString>,
+/// variables over `[runtime]` over the defaults (`info`, `text` or `json` after `--format json`,
+/// `stderr`, `utc`), with their rows in the table. The output is opened here (a file that cannot
+/// be opened is F0006); `None` for the tests, which do not read it.
+fn read_log_settings<F: Fn(&str) -> Option<OsString>>(
+    lookup: &Lookup<'_, F>,
     run: &SettingsFor,
     table: &mut Table,
 ) -> Result<(LogConfig, Option<LogOutput>), String> {
@@ -397,56 +665,42 @@ fn read_log_settings(
         SettingsFor::Program { log, .. } => (log, true),
         SettingsFor::Tests { log, .. } => (log, false),
     };
-    let level_var = var(LOG_LEVEL_VAR);
+    let level_var = lookup.get(LOG_LEVEL_VAR);
     let (levels, source) = match (&args.level, &level_var) {
         (Some(l), _) => (l.clone(), SettingSource::Argument),
-        (None, Some(v)) => (
-            text_of(v)
-                .and_then(LogLevels::parse)
-                .ok_or_else(|| invalid(LOG_LEVEL_VAR, LOG_LEVELS_EXPECTED, v))?,
-            SettingSource::Environment,
-        ),
+        (None, Some(v)) => (log_levels_from(v)?, lookup.source(LOG_LEVEL_VAR)),
         (None, None) => (LogLevels::default(), SettingSource::Default),
     };
     table
         .0
         .set(&setting_name(LOG_LEVEL_VAR), levels.to_string(), source);
-    let format_var = var(LOG_FORMAT_VAR);
+    let format_var = lookup.get(LOG_FORMAT_VAR);
     let (format, source) = match (args.format, &format_var) {
         (Some(f), _) => (f, SettingSource::Argument),
-        (None, Some(v)) => (
-            text_of(v)
-                .and_then(LogFormat::parse)
-                .ok_or_else(|| invalid(LOG_FORMAT_VAR, "expected `text` or `json`", v))?,
-            SettingSource::Environment,
-        ),
+        (None, Some(v)) => (log_format_from(v)?, lookup.source(LOG_FORMAT_VAR)),
         (None, None) if args.json_by_default => (LogFormat::Json, SettingSource::Argument),
         (None, None) => (LogFormat::Text, SettingSource::Default),
     };
     table
         .0
         .set(&setting_name(LOG_FORMAT_VAR), format.name(), source);
-    let time_var = var(LOG_TIME_VAR);
-    let time = match &time_var {
-        Some(v) => text_of(v)
-            .and_then(LogTime::parse)
-            .ok_or_else(|| invalid(LOG_TIME_VAR, "expected `utc`, `local` or `none`", v))?,
+    let time = match &lookup.get(LOG_TIME_VAR) {
+        Some(v) => log_time_from(v)?,
         None => LogTime::Utc,
     };
-    table.env(LOG_TIME_VAR, time_var.is_some(), time.name());
+    table.env(lookup, LOG_TIME_VAR, time.name());
     let output = if program {
-        let output_var = var(LOG_OUTPUT_VAR);
+        let output_var = lookup.get(LOG_OUTPUT_VAR);
         let (value, name, source) = match (&args.output, &output_var) {
             (Some(o), _) => (o.clone(), "--log-output", SettingSource::Argument),
             (None, Some(v)) => (
                 v.to_string_lossy().into_owned(),
                 LOG_OUTPUT_VAR,
-                SettingSource::Environment,
+                lookup.source(LOG_OUTPUT_VAR),
             ),
             (None, None) => ("stderr".to_string(), LOG_OUTPUT_VAR, SettingSource::Default),
         };
-        let output = LogOutput::open(&value)
-            .map_err(|e| format!("invalid runtime setting `{name}`: {e}"))?;
+        let output = LogOutput::open(&value).map_err(|e| invalid_setting(name, e))?;
         table.0.set(&setting_name(LOG_OUTPUT_VAR), value, source);
         Some(output)
     } else {
@@ -465,18 +719,43 @@ fn read_log_settings(
     Ok((config, output))
 }
 
+/// The levels of the log from the value of `PUY_LOG_LEVEL`.
+fn log_levels_from(v: &OsStr) -> Result<LogLevels, String> {
+    text_of(v)
+        .and_then(LogLevels::parse)
+        .ok_or_else(|| invalid(LOG_LEVEL_VAR, LOG_LEVELS_EXPECTED, v))
+}
+
+/// The form of the records from the value of `PUY_LOG_FORMAT`.
+fn log_format_from(v: &OsStr) -> Result<LogFormat, String> {
+    text_of(v)
+        .and_then(LogFormat::parse)
+        .ok_or_else(|| invalid(LOG_FORMAT_VAR, "expected `text` or `json`", v))
+}
+
+/// The time of the records from the value of `PUY_LOG_TIME`.
+fn log_time_from(v: &OsStr) -> Result<LogTime, String> {
+    text_of(v)
+        .and_then(LogTime::parse)
+        .ok_or_else(|| invalid(LOG_TIME_VAR, "expected `utc`, `local` or `none`", v))
+}
+
 /// The settings of the runtime information (`docs/spec/stdlib/Puy.Runtime/README.md` 5.6): the
-/// argument over `PUY_RUNTIME_INFO`, and the file of `PUY_RUNTIME_INFO_FILE`, opened to overwrite
-/// only when the information is asked for (a file that cannot be opened is F0006).
-fn read_runtime_info_settings(
-    var: &impl Fn(&str) -> Option<OsString>,
+/// argument over `PUY_RUNTIME_INFO` over `[runtime]`, and the file of `PUY_RUNTIME_INFO_FILE`,
+/// opened to overwrite only when the information is asked for (a file that cannot be opened is
+/// F0006).
+fn read_runtime_info_settings<F: Fn(&str) -> Option<OsString>>(
+    lookup: &Lookup<'_, F>,
     argument: Option<RuntimeInfoWhen>,
     table: &mut Table,
 ) -> Result<Option<RuntimeInfoOutput>, String> {
-    let when_var = var(RUNTIME_INFO_VAR);
+    let when_var = lookup.get(RUNTIME_INFO_VAR);
     let (when, source) = match (argument, &when_var) {
         (Some(w), _) => (Some(w), SettingSource::Argument),
-        (None, Some(v)) => (Some(runtime_info_when_from(v)?), SettingSource::Environment),
+        (None, Some(v)) => (
+            Some(runtime_info_when_from(v)?),
+            lookup.source(RUNTIME_INFO_VAR),
+        ),
         (None, None) => (None, SettingSource::Default),
     };
     table.0.set(
@@ -484,10 +763,10 @@ fn read_runtime_info_settings(
         when.map_or("", RuntimeInfoWhen::name),
         source,
     );
-    let file = var(RUNTIME_INFO_FILE_VAR);
+    let file = lookup.get(RUNTIME_INFO_FILE_VAR);
     table.env(
+        lookup,
         RUNTIME_INFO_FILE_VAR,
-        file.is_some(),
         file.as_deref()
             .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
     );
@@ -496,7 +775,7 @@ fn read_runtime_info_settings(
     };
     RuntimeInfoOutput::open(when, file.as_deref())
         .map(Some)
-        .map_err(|e| format!("invalid runtime setting `{RUNTIME_INFO_FILE_VAR}`: {e}"))
+        .map_err(|e| invalid_setting(RUNTIME_INFO_FILE_VAR, e))
 }
 
 /// The value of an environment variable as text (`None`: not valid Unicode).
@@ -506,18 +785,19 @@ fn text_of(v: &OsStr) -> Option<&str> {
 
 /// The message of F0006 for the value `found` of `var`.
 fn invalid(var: &str, expected: &str, found: &OsStr) -> String {
-    format!(
-        "invalid runtime setting `{var}`: {expected}, found `{}`",
-        found.to_string_lossy()
+    invalid_setting(
+        var,
+        format!("{expected}, found `{}`", found.to_string_lossy()),
     )
 }
 
 /// The buffering from the value of `PUY_STDOUT_BUFFERING`.
 fn stdout_buffering_from(v: &OsStr) -> Result<BufferingSetting, String> {
     v.to_str().and_then(BufferingSetting::parse).ok_or_else(|| {
-        format!(
-            "invalid runtime setting `{STDOUT_BUFFERING_VAR}`: expected `auto`, `line`, `full` or `none`, found `{}`",
-            v.to_string_lossy()
+        invalid(
+            STDOUT_BUFFERING_VAR,
+            "expected `auto`, `line`, `full` or `none`",
+            v,
         )
     })
 }
@@ -530,10 +810,10 @@ fn shutdown_grace_from(value: Option<&OsStr>) -> Result<Option<Duration>, String
     };
     match v.to_str().and_then(|t| t.parse::<u32>().ok()) {
         Some(ms) if i32::try_from(ms).is_ok() => Ok(Some(Duration::from_millis(u64::from(ms)))),
-        _ => Err(format!(
-            "invalid runtime setting `{SHUTDOWN_GRACE_VAR}`: expected milliseconds from 0 to {}, found `{}`",
-            i32::MAX,
-            v.to_string_lossy()
+        _ => Err(invalid(
+            SHUTDOWN_GRACE_VAR,
+            &format!("expected milliseconds from 0 to {}", i32::MAX),
+            v,
         )),
     }
 }
@@ -547,11 +827,10 @@ fn random_seed_from(value: Option<&OsStr>) -> Result<Option<u64>, String> {
     };
     match v.to_str().and_then(|t| t.parse::<i64>().ok()) {
         Some(r) => Ok(Some(r as u64)),
-        None => Err(format!(
-            "invalid runtime setting `{RANDOM_SEED_VAR}`: expected an integer from {} to {}, found `{}`",
-            i64::MIN,
-            i64::MAX,
-            v.to_string_lossy()
+        None => Err(invalid(
+            RANDOM_SEED_VAR,
+            &format!("expected an integer from {} to {}", i64::MIN, i64::MAX),
+            v,
         )),
     }
 }
@@ -576,15 +855,100 @@ mod tests {
 
     /// Reads the settings from the environment variables `vars` only.
     fn read(vars: &[(&str, &str)], run: &SettingsFor) -> Result<StartupSettings, String> {
+        read_with(vars, &[], run)
+    }
+
+    /// Reads the settings from the environment variables `vars` and the keys of `[runtime]`
+    /// `config`.
+    fn read_with(
+        vars: &[(&str, &str)],
+        config: &[(&str, &str)],
+        run: &SettingsFor,
+    ) -> Result<StartupSettings, String> {
+        let config: RuntimeConfig = config
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         read_settings(
             |name| {
                 vars.iter()
                     .find(|(n, _)| *n == name)
                     .map(|(_, v)| OsString::from(v))
             },
+            &config,
             run,
             false,
         )
+    }
+
+    // `[runtime]` is below the environment variables and the arguments and above the defaults
+    // (requirements §9.8), and its rows say `config`.
+    #[test]
+    fn config_is_between_the_environment_and_the_defaults() {
+        let config = [("stdout-buffering", "line"), ("shutdown-grace", "250")];
+        let settings = read_with(&[], &config, &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "stdout-buffering"), "line (config)");
+        assert_eq!(row(&settings, "shutdown-grace"), "250 (config)");
+        assert_eq!(settings.shutdown_grace, Duration::from_millis(250));
+        let env = [(STDOUT_BUFFERING_VAR, "none")];
+        let settings = read_with(&env, &config, &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "stdout-buffering"), "none (environment)");
+        assert_eq!(row(&settings, "shutdown-grace"), "250 (config)");
+        let argument = SettingsFor::Program {
+            stdout_buffering: Some(BufferingSetting::Full),
+            line_by_default: false,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Read(None),
+        };
+        let settings = read_with(&[], &config, &argument).unwrap();
+        assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
+    }
+
+    // A value of `[runtime]` that cannot be used names the key, not the environment variable; one
+    // of the variable still names the variable.
+    #[test]
+    fn errors_of_config_name_the_key() {
+        let config = [("log-format", "logfmt")];
+        assert_eq!(
+            read_with(&[], &config, &PROGRAM).unwrap_err(),
+            "invalid runtime setting `runtime.log-format`: expected `text` or `json`, found `logfmt`"
+        );
+        let env = [(LOG_FORMAT_VAR, "xml")];
+        assert_eq!(
+            read_with(&env, &config, &PROGRAM).unwrap_err(),
+            "invalid runtime setting `PUY_LOG_FORMAT`: expected `text` or `json`, found `xml`"
+        );
+    }
+
+    // `SETTINGS` lists, in the order of their names, the settings the runtime reads: the rows of
+    // the table of `puy run` (which reads them all).
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn settings_list_the_rows_of_the_table() {
+        let settings = read(&[], &PROGRAM).unwrap();
+        let rows: Vec<String> = settings.table.iter().map(|r| r.name.clone()).collect();
+        let listed: Vec<String> = SETTINGS.iter().map(SettingSpec::name).collect();
+        assert_eq!(listed, rows);
+    }
+
+    // The check of a value needs nothing but the value; settings that name a file have none.
+    #[test]
+    fn values_are_checked_without_the_file_system() {
+        let spec = |name| setting_spec(name).expect(name);
+        assert_eq!(
+            spec("shutdown-grace").check("-1"),
+            Err(
+                "invalid runtime setting `PUY_SHUTDOWN_GRACE`: expected milliseconds from 0 to 2147483647, found `-1`"
+                    .to_string()
+            )
+        );
+        assert_eq!(spec("log-level").check("info,server=debug"), Ok(()));
+        assert_eq!(spec("log-output").check("/no/such/dir/x.log"), Ok(()));
+        // A backend another OS has is checked when the runtime starts
+        assert_eq!(spec("io-backend").check("iocp"), Ok(()));
+        assert_eq!(spec("io-backend").check("kqueue"), Ok(()));
+        assert!(spec("io-backend").check("bogus").is_err());
+        assert!(setting_spec("PUY_LOG_LEVEL").is_none());
     }
 
     /// The row of `name` as `value (source)`.
@@ -677,7 +1041,7 @@ mod tests {
         };
         let settings = read(&[], &serve).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "line (argument)");
-        let terminal = read_settings(|_| None, &PROGRAM, true).unwrap();
+        let terminal = read_settings(|_| None, &RuntimeConfig::new(), &PROGRAM, true).unwrap();
         assert_eq!(row(&terminal, "stdout-buffering"), "line (default)");
     }
 

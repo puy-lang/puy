@@ -1,0 +1,12 @@
+# A task of the root run from a member runs the root's task it depends on, even when the member
+# has a task of the same name
+[workspace]
+members = ["core", "cli"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2027"
+
+[tasks]
+build = ["puy", "run", "tools/hello.pas"]
+release = { cmd = ["puy", "run", "tools/hello.pas", "release"], depends = ["build"] }

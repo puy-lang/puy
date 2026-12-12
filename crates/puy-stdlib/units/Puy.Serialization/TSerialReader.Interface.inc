@@ -4,16 +4,17 @@ type
   // returns False. The base class keeps the place of the next value (Path) and the errors; a
   // format calls the protected methods as it enters and leaves objects and arrays.
   TSerialReader = class abstract(TRefObject)
-  private type
-    // An object or array being read and the place of its current value in it: the element
-    // Index (none before the first) or the key Name (none before the first). The text of a path
-    // is built from the frames only when it is read.
-    TFrame = record
-      IsObject: Boolean;
-      Index: Int64;
-      HasName: Boolean;
-      Name: string;
-    end;
+  private
+    type
+      // An object or array being read and the place of its current value in it: the element
+      // Index (none before the first) or the key Name (none before the first). The text of a path
+      // is built from the frames only when it is read.
+      TFrame = record
+        IsObject: Boolean;
+        Index: Int64;
+        HasName: Boolean;
+        Name: string;
+      end;
   private
     FOptions: TSerialOptions;
     // The key of the top-level value (Named outside any object)
@@ -43,8 +44,11 @@ type
     class function IsIntegerText(const Text: string): Boolean; static;
     // The sign and magnitude of Text in the form of a JSON integer -?(0|[1-9][0-9]*); False
     // when Text is not in that form or the magnitude does not fit in UInt64.
-    class function TryParseInteger(const Text: string; out Negative: Boolean;
-      out Magnitude: UInt64): Boolean; static;
+    class function TryParseInteger(
+      const Text: string;
+      out Negative: Boolean;
+      out Magnitude: UInt64
+    ): Boolean; static;
     // Whether Text has the form of a JSON number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
     class function IsNumberText(const Text: string): Boolean; static;
     // The exact Currency value of a JSON number with no exponent and at most four fractional

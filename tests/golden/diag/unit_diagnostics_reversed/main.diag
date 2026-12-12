@@ -1,0 +1,37 @@
+error[E0700]: undeclared identifier `Missing`
+  --> src/alphaUnit.pas:6:11
+   |
+ 6 |   Value = Missing;
+   |           ^^^^^^^
+
+error[E0700]: undeclared identifier `Missing`
+  --> src/ZetaUnit.pas:8:11
+   |
+ 8 |   Value = Missing;
+   |           ^^^^^^^
+
+error[E0700]: undeclared identifier `Missing`
+  --> src/MuUnit.pas:6:11
+   |
+ 6 |   Value = Missing;
+   |           ^^^^^^^
+
+error[E0700]: undeclared identifier `Missing`
+  --> src/NuUnit.pas:6:11
+   |
+ 6 |   Value = Missing;
+   |           ^^^^^^^
+
+error[E0700]: undeclared identifier `Missing`
+  --> src/BetaUnit.pas:6:11
+   |
+ 6 |   Value = Missing;
+   |           ^^^^^^^
+
+error[E0700]: undeclared identifier `Missing`
+  --> src/OmegaUnit.pas:6:11
+   |
+ 6 |   Value = Missing;
+   |           ^^^^^^^
+
+error: aborting due to 6 errors

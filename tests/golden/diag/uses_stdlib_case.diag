@@ -1,0 +1,19 @@
+error[E2511]: unit name `System.Generics.collections` differs in case from the unit `System.Generics.Collections`
+  --> uses_stdlib_case.pas:3:6
+   |
+ 3 | uses System.Generics.collections, system.SysUtils;
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: write the name of a unit of the standard library as it is declared
+   = fix: replace with `System.Generics.Collections`
+
+error[E2511]: unit name `system.SysUtils` differs in case from the unit `System.SysUtils`
+  --> uses_stdlib_case.pas:3:35
+   |
+ 3 | uses System.Generics.collections, system.SysUtils;
+   |                                   ^^^^^^^^^^^^^^^
+   |
+   = note: write the name of a unit of the standard library as it is declared
+   = fix: replace with `System.SysUtils`
+
+error: aborting due to 2 errors

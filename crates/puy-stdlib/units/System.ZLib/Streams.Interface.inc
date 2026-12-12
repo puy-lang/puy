@@ -1,7 +1,8 @@
 type
   TZCompressionStream = class(TStream)
-  private type
-    TFormat = (zfZlib, zfRaw, zfGzip);
+  private
+    type
+      TFormat = (zfZlib, zfRaw, zfGzip);
   private
     FDest: TStream;
     FEncoder: TDeflateEncoder;
@@ -19,8 +20,10 @@ type
   protected
     function GetCanSeek: Boolean; override;
   public
-    constructor Create(Level: TZCompressionLevel; Dest: TStream; WindowBits: Integer = 15); overload;
-    constructor Create(Dest: TStream; Level: TZCompressionLevel; WindowBits: Integer = 15); overload;
+    constructor Create(Level: TZCompressionLevel; Dest: TStream; WindowBits: Integer = 15);
+        overload;
+    constructor Create(Dest: TStream; Level: TZCompressionLevel; WindowBits: Integer = 15);
+        overload;
     constructor Create(Dest: TStream); overload;
     destructor Destroy; override;
     function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;

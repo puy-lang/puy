@@ -1,0 +1,13 @@
+error[E2513]: invalid folder `../shared/locales` in `translations.dir`: a part of the name is empty, `.` or `..`
+  --> puy.toml:8:7
+   |
+ 8 | dir = "../shared/locales"
+   |       ^^^^^^^^^^^^^^^^^^^
+
+error[E2513]: unknown key `default-language` in `[translations]`
+  --> puy.toml:9:1
+   |
+ 9 | default-language = "ja"
+   | ^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 errors

@@ -1,0 +1,6 @@
+# A `LicenseRef-` needs the text of the license in `license-file`
+[package]
+name = "@acme/kit"
+version = "1.0.0"
+edition = "2027"
+license = "MIT OR LicenseRef-acme-eula"

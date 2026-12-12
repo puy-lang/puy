@@ -56,7 +56,8 @@ begin
   var Z := Days + 719468;
   var Era := InstantFloorDiv(Z, 146097);
   var DayOfEra := Z - Era * 146097;
-  var YearOfEra := (DayOfEra - DayOfEra div 1460 + DayOfEra div 36524 - DayOfEra div 146096) div 365;
+  var YearOfEra := (DayOfEra - DayOfEra div 1460 + DayOfEra div 36524 - DayOfEra div 146096) div
+      365;
   var DayOfYear := DayOfEra - (365 * YearOfEra + YearOfEra div 4 - YearOfEra div 100);
   var MonthFromMarch := (5 * DayOfYear + 2) div 153;
   D := DayOfYear - (153 * MonthFromMarch + 2) div 5 + 1;
@@ -155,8 +156,9 @@ begin
     InstantRangeError;
   var Days: Int64 := Trunc(Value);
   var Millis: Int64 := Round(Abs(Value - Days) * InstantMillisPerDay);
-  Result := Scaled(Days - InstantUnixEpochDays, InstantNanosPerDay)
-    .AddNanos(Millis * InstantNanosPerMilli);
+  Result := Scaled(Days - InstantUnixEpochDays, InstantNanosPerDay).AddNanos(
+    Millis * InstantNanosPerMilli
+  );
 end;
 
 class function TInstant.Parse(const S: string): TInstant;
@@ -173,10 +175,10 @@ var
 begin
   Value := Make(0);
   if not (InstantDigits(S, 1, 4, Y) and (Length(S) >= 20) and (S[5] = '-') and
-    InstantDigits(S, 6, 2, Mo) and (S[8] = '-') and InstantDigits(S, 9, 2, D) and
-    ((S[11] = 'T') or (S[11] = 't') or (S[11] = ' ')) and InstantDigits(S, 12, 2, H) and
-    (S[14] = ':') and InstantDigits(S, 15, 2, Mi) and (S[17] = ':') and
-    InstantDigits(S, 18, 2, Sec)) then
+      InstantDigits(S, 6, 2, Mo) and (S[8] = '-') and InstantDigits(S, 9, 2, D) and
+      ((S[11] = 'T') or (S[11] = 't') or (S[11] = ' ')) and InstantDigits(S, 12, 2, H) and
+      (S[14] = ':') and InstantDigits(S, 15, 2, Mi) and (S[17] = ':') and
+      InstantDigits(S, 18, 2, Sec)) then
     Exit(False);
   var DaysInMonth: Int64 := 31;
   case Mo of
@@ -189,7 +191,7 @@ begin
         DaysInMonth := 28;
   end;
   if (Mo < 1) or (Mo > 12) or (D < 1) or (D > DaysInMonth) or (H > 23) or (Mi > 59) or
-    (Sec > 59) then
+      (Sec > 59) then
     Exit(False);
   // The fraction: any number of digits, the ones after the ninth dropped
   var I := 20;
@@ -217,7 +219,7 @@ begin
   else if (S[I] = '+') or (S[I] = '-') then
   begin
     if not (InstantDigits(S, I + 1, 2, OffH) and (I + 3 <= Length(S)) and (S[I + 3] = ':') and
-      InstantDigits(S, I + 4, 2, OffM)) or (OffH > 23) or (OffM > 59) then
+        InstantDigits(S, I + 4, 2, OffM)) or (OffH > 23) or (OffM > 59) then
       Exit(False);
     Offset := OffH * 3600 + OffM * 60;
     if S[I] = '-' then
@@ -269,8 +271,8 @@ begin
   var Secs := InDay div InstantNanosPerSecond;
   var Fraction := InDay mod InstantNanosPerSecond;
   Result := TimeSpanPad(Y, 4) + '-' + TimeSpanPad(M, 2) + '-' + TimeSpanPad(D, 2) + 'T' +
-    TimeSpanPad(Secs div 3600, 2) + ':' + TimeSpanPad(Secs div 60 mod 60, 2) + ':' +
-    TimeSpanPad(Secs mod 60, 2);
+      TimeSpanPad(Secs div 3600, 2) + ':' + TimeSpanPad(Secs div 60 mod 60, 2) + ':' +
+      TimeSpanPad(Secs mod 60, 2);
   if Fraction <> 0 then
     if Fraction mod 1000000 = 0 then
       Result := Result + '.' + TimeSpanPad(Fraction div 1000000, 3)
@@ -284,7 +286,7 @@ end;
 function TInstant.AddNanos(const Nanos: Int64): TInstant;
 begin
   if ((Nanos > 0) and (FNanos > High(Int64) - Nanos)) or
-    ((Nanos < 0) and (FNanos < Low(Int64) - Nanos)) then
+      ((Nanos < 0) and (FNanos < Low(Int64) - Nanos)) then
     InstantRangeError;
   Result := Make(FNanos + Nanos);
 end;
@@ -302,7 +304,7 @@ end;
 function TInstant.NanosSince(const Other: TInstant): Int64;
 begin
   if ((Other.FNanos < 0) and (FNanos > High(Int64) + Other.FNanos)) or
-    ((Other.FNanos > 0) and (FNanos < Low(Int64) + Other.FNanos)) then
+      ((Other.FNanos > 0) and (FNanos < Low(Int64) + Other.FNanos)) then
     raise ERangeError.Create('the nanoseconds between the instants are out of range of Int64');
   Result := FNanos - Other.FNanos;
 end;

@@ -12,8 +12,8 @@ unit System.IOUtils;
 interface
 
 uses
-  System.SysUtils,
-  System.Classes;
+  System.Classes,
+  System.SysUtils;
 
 {$I System.IOUtils/TPath.Interface.inc}
 
@@ -219,11 +219,15 @@ begin
 end;
 
 // The EDirectoryNotFoundException of the operation Op on Path.
-function DirectoryNotFound(const Op, Path: string;
-  const E: EInOutError): EDirectoryNotFoundException;
+function DirectoryNotFound(
+  const Op, Path: string;
+  const E: EInOutError
+): EDirectoryNotFoundException;
 begin
-  Result := EDirectoryNotFoundException.Create('cannot ' + Op + ' ''' + Path +
-    ''': directory not found');
+  Result := EDirectoryNotFoundException.Create(
+    'cannot ' + Op + ' ''' + Path +
+        ''': directory not found'
+  );
   Result.ErrorKind := TIOErrorKind.ekNotFound;
   if E <> nil then
     Result.ErrorCode := E.ErrorCode;

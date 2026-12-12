@@ -1,0 +1,4 @@
+# A package without `license` is listed with `(none)`
+[package]
+name = "app"
+edition = "2027"

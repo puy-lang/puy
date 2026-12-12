@@ -34,8 +34,10 @@ begin
   Result := ReadTableStream(Stream, TCsvOptions.Default);
 end;
 
-class function TCsv.ReadTableStream(const Stream: TStream;
-  const Options: TCsvOptions): TArray<TArray<string>>;
+class function TCsv.ReadTableStream(
+  const Stream: TStream;
+  const Options: TCsvOptions
+): TArray<TArray<string>>;
 begin
   Result := ReadRowsOf(TCsvReader.Create(Stream, NoHeader(Options)));
 end;
@@ -45,8 +47,10 @@ begin
   Result := WriteTable(Rows, TCsvOptions.Default);
 end;
 
-class function TCsv.WriteTable(const Rows: TArray<TArray<string>>;
-  const Options: TCsvOptions): string;
+class function TCsv.WriteTable(
+  const Rows: TArray<TArray<string>>;
+  const Options: TCsvOptions
+): string;
 begin
   var W := TCsvWriter.Create(Options);
   for var Row in Rows do
@@ -65,18 +69,18 @@ begin
       SerialRead<T>(TCsvSerialReader.CreateEmpty(Opts), V, CsvShapes);
     except
       on ESerializationError do
-        begin
-          // A [Required] member is missing from no fields: the value is still made
-        end;
+      begin
+        // A [Required] member is missing from no fields: the value is still made
+      end;
     end;
     var W := TCsvSerialWriter.Create(Opts);
     try
       SerialWrite<T>(W, V, CsvShapes);
     except
       on ESerializationError do
-        begin
-          // No value made (an abstract class with [SerialSubtypes]): the rows give the keys
-        end;
+      begin
+        // No value made (an abstract class with [SerialSubtypes]): the rows give the keys
+      end;
     end;
     Result := W.Columns;
   finally
@@ -164,8 +168,11 @@ begin
   WriteAllStream<T>(Rows, Stream, TCsvOptions.Default);
 end;
 
-class procedure TCsv.WriteAllStream<T>(const Rows: TArray<T>; const Stream: TStream;
-  const Options: TCsvOptions);
+class procedure TCsv.WriteAllStream<T>(
+  const Rows: TArray<T>;
+  const Stream: TStream;
+  const Options: TCsvOptions
+);
 begin
   WriteRows<T>(Rows, TCsvWriter.Create(Stream, Options));
 end;

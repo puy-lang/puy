@@ -54,23 +54,23 @@ begin
     var Node: TJSONValue;
     case Reader.TokenType of
       TJsonToken.PropertyName:
-        begin
-          Name := Reader.Text;
-          Continue;
-        end;
+      begin
+        Name := Reader.Text;
+        Continue;
+      end;
       TJsonToken.EndObject:
-        begin
-          Dec(Depth);
-          Objects[Depth].IndexParsed;
-          Objects[Depth] := nil;
-          Continue;
-        end;
+      begin
+        Dec(Depth);
+        Objects[Depth].IndexParsed;
+        Objects[Depth] := nil;
+        Continue;
+      end;
       TJsonToken.EndArray:
-        begin
-          Dec(Depth);
-          Arrays[Depth] := nil;
-          Continue;
-        end;
+      begin
+        Dec(Depth);
+        Arrays[Depth] := nil;
+        Continue;
+      end;
       TJsonToken.StartObject: Node := TJSONObject.Create;
       TJsonToken.StartArray: Node := TJSONArray.Create;
       TJsonToken.&String: Node := TJSONString.Create(Reader.Text);
@@ -81,7 +81,8 @@ begin
         else
           Node := TJSONFalse.Create;
       TJsonToken.Null: Node := TJSONNull.Create;
-      else Continue;
+    else
+      Continue;
     end;
     if Depth = 0 then
       Result := Node
@@ -96,18 +97,18 @@ begin
       Arrays[Depth - 1].Append(Node);
     case Reader.TokenType of
       TJsonToken.StartObject, TJsonToken.StartArray:
+      begin
+        if Depth = Length(Objects) then
         begin
-          if Depth = Length(Objects) then
-          begin
-            SetLength(Objects, Depth * 2 + 1);
-            SetLength(Arrays, Depth * 2 + 1);
-          end;
-          if Reader.TokenType = TJsonToken.StartObject then
-            Objects[Depth] := TJSONObject(Node)
-          else
-            Arrays[Depth] := TJSONArray(Node);
-          Inc(Depth);
+          SetLength(Objects, Depth * 2 + 1);
+          SetLength(Arrays, Depth * 2 + 1);
         end;
+        if Reader.TokenType = TJsonToken.StartObject then
+          Objects[Depth] := TJSONObject(Node)
+        else
+          Arrays[Depth] := TJSONArray(Node);
+        Inc(Depth);
+      end;
     end;
   end;
 end;
@@ -124,11 +125,12 @@ type
   end;
 
   TJsonWalk = record
-  private type
-    TFrame = record
-      Node: TJSONValue;
-      NextChild: Integer;
-    end;
+  private
+    type
+      TFrame = record
+        Node: TJSONValue;
+        NextChild: Integer;
+      end;
   private
     FFrames: TArray<TFrame>;
     FDepth: Integer;

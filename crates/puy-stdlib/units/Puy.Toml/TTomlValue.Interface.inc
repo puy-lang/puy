@@ -88,12 +88,18 @@ type
     FDateTimeKind: TTomlDateTimeKind;
     FYear, FMonth, FDay, FHour, FMinute, FSecond, FNanosecond, FOffsetMinutes: Integer;
   public
-    constructor Create(AKind: TTomlDateTimeKind; AYear, AMonth, ADay, AHour, AMinute,
-      ASecond: Integer; ANanosecond: Integer = 0; AOffsetMinutes: Integer = 0);
-    class function FromDateTime(const V: TDateTime;
-      AKind: TTomlDateTimeKind = TTomlDateTimeKind.dkLocalDateTime): TTomlDateTime; static;
+    constructor Create(
+      AKind: TTomlDateTimeKind;
+      AYear, AMonth, ADay, AHour, AMinute, ASecond: Integer;
+      ANanosecond: Integer = 0;
+      AOffsetMinutes: Integer = 0
+    );
+    class function FromDateTime(
+      const V: TDateTime;
+      AKind: TTomlDateTimeKind = TTomlDateTimeKind.dkLocalDateTime
+    ): TTomlDateTime; static;
     class function FromInstant(const V: TInstant; AOffsetMinutes: Integer = 0): TTomlDateTime;
-      static;
+        static;
     function Kind: TTomlKind; override;
     function KindName: string; override;
     function AsDateTime: TDateTime; override;
@@ -110,16 +116,17 @@ type
   end;
 
   TTomlArray = class(TTomlValue)
-  public type
-    TEnumerator = record
-    private
-      FArray: TTomlArray;
-      FIndex: Integer;
-      function GetCurrent: TTomlValue;
-    public
-      function MoveNext: Boolean;
-      property Current: TTomlValue read GetCurrent;
-    end;
+  public
+    type
+      TEnumerator = record
+      private
+        FArray: TTomlArray;
+        FIndex: Integer;
+        function GetCurrent: TTomlValue;
+      public
+        function MoveNext: Boolean;
+        property Current: TTomlValue read GetCurrent;
+      end;
   private
     FItems: TArray<TTomlValue>;
     FCount: Integer;
@@ -145,16 +152,17 @@ type
   // A table: its keys in the order they were added (parsed); a key is compared as it is
   // written (case-sensitive).
   TTomlTable = class(TTomlValue)
-  public type
-    TEnumerator = record
-    private
-      FTable: TTomlTable;
-      FIndex: Integer;
-      function GetCurrent: TTomlPair;
-    public
-      function MoveNext: Boolean;
-      property Current: TTomlPair read GetCurrent;
-    end;
+  public
+    type
+      TEnumerator = record
+      private
+        FTable: TTomlTable;
+        FIndex: Integer;
+        function GetCurrent: TTomlPair;
+      public
+        function MoveNext: Boolean;
+        property Current: TTomlPair read GetCurrent;
+      end;
   private
     FKeys: TArray<string>;
     FValues: TArray<TTomlValue>;

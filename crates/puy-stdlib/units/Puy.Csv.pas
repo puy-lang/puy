@@ -10,7 +10,9 @@ unit Puy.Csv;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.Serialization;
+  Puy.Serialization,
+  System.Classes,
+  System.SysUtils;
 
 {$I Puy.Csv/TCsvReader.Interface.inc}
 {$I Puy.Csv/TCsvWriter.Interface.inc}
@@ -20,7 +22,9 @@ uses
 implementation
 
 uses
-  System.Math, System.Rtti, System.NetEncoding;
+  System.Math,
+  System.NetEncoding,
+  System.Rtti;
 
 {$I Puy.Csv/TCsvReader.Implementation.inc}
 {$I Puy.Csv/TCsvWriter.Implementation.inc}

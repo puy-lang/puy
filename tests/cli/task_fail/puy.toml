@@ -1,0 +1,7 @@
+# A command that fails stops the task with its exit code
+[package]
+name = "tasks"
+edition = "2027"
+
+[tasks.check]
+commands = [["puy", "run", "tools/fail.pas"], ["puy", "run", "tools/never.pas"]]

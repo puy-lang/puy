@@ -16,8 +16,16 @@ type
   // An invalid pattern, a position out of the string, a group or a match that is not there.
   ERegularExpressionError = System.RegularExpressions.Native.ERegularExpressionError;
 
-  TRegExOption = (roNone, roIgnoreCase, roMultiLine, roExplicitCapture, roCompiled,
-    roSingleLine, roIgnorePatternSpace, roNotEmpty);
+  TRegExOption = (
+    roNone,
+    roIgnoreCase,
+    roMultiLine,
+    roExplicitCapture,
+    roCompiled,
+    roSingleLine,
+    roIgnorePatternSpace,
+    roNotEmpty
+  );
   TRegExOptions = set of TRegExOption;
 
   // A group of a match: Index is 1-based in UTF-16 code units, like the string's.
@@ -121,47 +129,66 @@ type
     FEngine: TRegexEngine;
     function Search(const Input: string; Start, Stop: Integer): TMatch;
     function FindAll(const Input: string; Start, Limit: Integer): TMatchCollection;
-    function ReplaceBy(const Input: string; const Evaluator: TMatchEvaluator;
-      Count: Integer): string;
+    function ReplaceBy(
+      const Input: string;
+      const Evaluator: TMatchEvaluator;
+      Count: Integer
+    ): string;
   public
-    constructor Create(const Pattern: string;
-      Options: TRegExOptions = [TRegExOption.roNotEmpty]);
+    constructor Create(
+      const Pattern: string;
+      Options: TRegExOptions = [TRegExOption.roNotEmpty]
+    );
     function IsMatch(const Input: string): Boolean; overload;
     function IsMatch(const Input: string; StartPos: Integer): Boolean; overload;
     class function IsMatch(const Input, Pattern: string): Boolean; overload; static;
     class function IsMatch(const Input, Pattern: string; Options: TRegExOptions): Boolean;
-      overload; static;
+        overload; static;
     class function Escape(const Str: string; UseWildCards: Boolean = False): string; static;
     function Match(const Input: string): TMatch; overload;
     function Match(const Input: string; StartPos: Integer): TMatch; overload;
     function Match(const Input: string; StartPos, ALength: Integer): TMatch; overload;
     class function Match(const Input, Pattern: string): TMatch; overload; static;
     class function Match(const Input, Pattern: string; Options: TRegExOptions): TMatch;
-      overload; static;
+        overload; static;
     function Matches(const Input: string): TMatchCollection; overload;
     function Matches(const Input: string; StartPos: Integer): TMatchCollection; overload;
     class function Matches(const Input, Pattern: string): TMatchCollection; overload; static;
-    class function Matches(const Input, Pattern: string;
-      Options: TRegExOptions): TMatchCollection; overload; static;
+    class function Matches(
+      const Input, Pattern: string;
+      Options: TRegExOptions
+    ): TMatchCollection; overload; static;
     function Replace(const Input, Replacement: string): string; overload;
     function Replace(const Input: string; Evaluator: TMatchEvaluator): string; overload;
     function Replace(const Input, Replacement: string; Count: Integer): string; overload;
-    function Replace(const Input: string; Evaluator: TMatchEvaluator;
-      Count: Integer): string; overload;
+    function Replace(
+      const Input: string;
+      Evaluator: TMatchEvaluator;
+      Count: Integer
+    ): string; overload;
     class function Replace(const Input, Pattern, Replacement: string): string; overload;
-      static;
-    class function Replace(const Input, Pattern: string;
-      Evaluator: TMatchEvaluator): string; overload; static;
-    class function Replace(const Input, Pattern, Replacement: string;
-      Options: TRegExOptions): string; overload; static;
-    class function Replace(const Input, Pattern: string; Evaluator: TMatchEvaluator;
-      Options: TRegExOptions): string; overload; static;
+        static;
+    class function Replace(
+      const Input, Pattern: string;
+      Evaluator: TMatchEvaluator
+    ): string; overload; static;
+    class function Replace(
+      const Input, Pattern, Replacement: string;
+      Options: TRegExOptions
+    ): string; overload; static;
+    class function Replace(
+      const Input, Pattern: string;
+      Evaluator: TMatchEvaluator;
+      Options: TRegExOptions
+    ): string; overload; static;
     function Split(const Input: string): TArray<string>; overload;
     function Split(const Input: string; Count: Integer): TArray<string>; overload;
     function Split(const Input: string; Count, StartPos: Integer): TArray<string>; overload;
     class function Split(const Input, Pattern: string): TArray<string>; overload; static;
-    class function Split(const Input, Pattern: string;
-      Options: TRegExOptions): TArray<string>; overload; static;
+    class function Split(
+      const Input, Pattern: string;
+      Options: TRegExOptions
+    ): TArray<string>; overload; static;
   end;
 
 implementation
@@ -184,8 +211,10 @@ end;
 function CheckStart(const Input: string; StartPos: Integer): Integer;
 begin
   if StartPos > Length(Input) then
-    raise ERegularExpressionError.Create('start position ' + IntToStr(StartPos) +
-      ' is out of the bounds of a string of length ' + IntToStr(Length(Input)));
+    raise ERegularExpressionError.Create(
+      'start position ' + IntToStr(StartPos) +
+          ' is out of the bounds of a string of length ' + IntToStr(Length(Input))
+    );
   if StartPos < 1 then
     Result := 0
   else
@@ -210,8 +239,12 @@ begin
   end;
 end;
 
-function MakeMatch(const Input: string; const Spans: TArray<Integer>; Engine: TRegexEngine;
-  Subject: TRegexSubject): TMatch;
+function MakeMatch(
+  const Input: string;
+  const Spans: TArray<Integer>;
+  Engine: TRegexEngine;
+  Subject: TRegexSubject
+): TMatch;
 begin
   Result := Default(TMatch);
   Result.FGroups.FInput := Input;
@@ -256,8 +289,10 @@ end;
 function TGroupCollection.GetItem(Index: Integer): TGroup;
 begin
   if (Index < 0) or (Index >= GetCount) then
-    raise ERegularExpressionError.Create('group index ' + IntToStr(Index) +
-      ' is out of bounds (' + IntToStr(GetCount) + ' groups)');
+    raise ERegularExpressionError.Create(
+      'group index ' + IntToStr(Index) +
+          ' is out of bounds (' + IntToStr(GetCount) + ' groups)'
+    );
   Result := MakeGroup(FInput, FSpans, Index);
 end;
 
@@ -362,8 +397,10 @@ var
   Stride: Integer;
 begin
   if (Index < 0) or (Index >= GetCount) then
-    raise ERegularExpressionError.Create('match index ' + IntToStr(Index) +
-      ' is out of bounds (' + IntToStr(GetCount) + ' matches)');
+    raise ERegularExpressionError.Create(
+      'match index ' + IntToStr(Index) +
+          ' is out of bounds (' + IntToStr(GetCount) + ' matches)'
+    );
   Stride := FEngine.GroupCount * 2;
   Result := MakeMatch(FInput, Copy(FSpans, Index * Stride, Stride), FEngine, FSubject);
 end;
@@ -461,9 +498,11 @@ var
 begin
   Start := CheckStart(Input, StartPos);
   if (ALength < 0) or (ALength > Length(Input) - Start) then
-    raise ERegularExpressionError.Create('length ' + IntToStr(ALength) +
-      ' from position ' + IntToStr(Start + 1) + ' is out of the bounds of a string of length ' +
-      IntToStr(Length(Input)));
+    raise ERegularExpressionError.Create(
+      'length ' + IntToStr(ALength) +
+          ' from position ' + IntToStr(Start + 1) + ' is out of the bounds of a string of length ' +
+          IntToStr(Length(Input))
+    );
   Result := Search(Input, Start, Start + ALength);
 end;
 
@@ -492,8 +531,10 @@ begin
   Result := TRegEx.Create(Pattern).Matches(Input);
 end;
 
-class function TRegEx.Matches(const Input, Pattern: string;
-  Options: TRegExOptions): TMatchCollection;
+class function TRegEx.Matches(
+  const Input, Pattern: string;
+  Options: TRegExOptions
+): TMatchCollection;
 begin
   Result := TRegEx.Create(Pattern, Options).Matches(Input);
 end;
@@ -513,14 +554,20 @@ begin
   Result := FEngine.Replace(Input, Replacement, Count);
 end;
 
-function TRegEx.Replace(const Input: string; Evaluator: TMatchEvaluator;
-  Count: Integer): string;
+function TRegEx.Replace(
+  const Input: string;
+  Evaluator: TMatchEvaluator;
+  Count: Integer
+): string;
 begin
   Result := ReplaceBy(Input, Evaluator, Count);
 end;
 
-function TRegEx.ReplaceBy(const Input: string; const Evaluator: TMatchEvaluator;
-  Count: Integer): string;
+function TRegEx.ReplaceBy(
+  const Input: string;
+  const Evaluator: TMatchEvaluator;
+  Count: Integer
+): string;
 var
   All: TMatchCollection;
   M: TMatch;
@@ -545,20 +592,27 @@ begin
   Result := TRegEx.Create(Pattern).Replace(Input, Replacement);
 end;
 
-class function TRegEx.Replace(const Input, Pattern: string;
-  Evaluator: TMatchEvaluator): string;
+class function TRegEx.Replace(
+  const Input, Pattern: string;
+  Evaluator: TMatchEvaluator
+): string;
 begin
   Result := TRegEx.Create(Pattern).ReplaceBy(Input, Evaluator, 0);
 end;
 
-class function TRegEx.Replace(const Input, Pattern, Replacement: string;
-  Options: TRegExOptions): string;
+class function TRegEx.Replace(
+  const Input, Pattern, Replacement: string;
+  Options: TRegExOptions
+): string;
 begin
   Result := TRegEx.Create(Pattern, Options).Replace(Input, Replacement);
 end;
 
-class function TRegEx.Replace(const Input, Pattern: string; Evaluator: TMatchEvaluator;
-  Options: TRegExOptions): string;
+class function TRegEx.Replace(
+  const Input, Pattern: string;
+  Evaluator: TMatchEvaluator;
+  Options: TRegExOptions
+): string;
 begin
   Result := TRegEx.Create(Pattern, Options).ReplaceBy(Input, Evaluator, 0);
 end;
@@ -622,8 +676,10 @@ begin
   Result := TRegEx.Create(Pattern).Split(Input);
 end;
 
-class function TRegEx.Split(const Input, Pattern: string;
-  Options: TRegExOptions): TArray<string>;
+class function TRegEx.Split(
+  const Input, Pattern: string;
+  Options: TRegExOptions
+): TArray<string>;
 begin
   Result := TRegEx.Create(Pattern, Options).Split(Input);
 end;

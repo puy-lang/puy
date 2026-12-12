@@ -25,7 +25,7 @@ begin
   if (I = Start) or (Whole > CurrMaxWhole) then
     Exit(False);
   if not (TCurrConvertOption.ccLeadingZeros in Options) and (I - Start > 1) and
-    (S[Start] = '0') then
+      (S[Start] = '0') then
     Exit(False);
   var Fraction: Int64 := 0;
   if (I <= N) and (S[I] = '.') then
@@ -52,7 +52,7 @@ begin
     Exit(False);
   // The whole part of High(Currency) takes a fraction up to .5807, that of Low(Currency) .5808.
   if (Whole = CurrMaxWhole) and
-    ((Fraction > 5808) or ((Fraction = 5808) and not Negative)) then
+      ((Fraction > 5808) or ((Fraction = 5808) and not Negative)) then
     Exit(False);
   // Built from Currency values only (a Double in between would lose the last digits), taking
   // the sign before subtracting the fraction so Low(Currency) never passes through a positive

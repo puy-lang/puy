@@ -1,0 +1,2 @@
+error: `@acme/json` is not in `[dependencies]` of `puy.toml`
+Try `puy remove --help` for more information.

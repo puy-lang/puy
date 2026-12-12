@@ -1,0 +1,7 @@
+mirror = true
+cache = { max-age = -1 }
+
+[sources]
+team = { path = "../repo" }
+default = "team"
+web = { url = "ftp://example.com/puy/" }

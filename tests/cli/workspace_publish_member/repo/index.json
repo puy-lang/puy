@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "packages": {
+    "@acme/core": [
+      {
+        "version": "0.3.0",
+        "archive": "packages/@acme/core/0.3.0.tar.gz",
+        "sha256": "48f2aaae4f20cca82b1228d22b9a45b0d7bd8da0ea79a5a836fe9c4ea65d095e",
+        "edition": "2027",
+        "dependencies": {},
+        "yanked": false,
+        "published": "2026-12-08T12:00:00Z"
+      }
+    ],
+    "@acme/text": [
+      {
+        "version": "1.0.0",
+        "archive": "packages/@acme/text/1.0.0.tar.gz",
+        "sha256": "d796a218541757eecec8dde127a117f643f3ce864385132812b3f76ca8643146",
+        "toolchain": "0.0.1",
+        "edition": "2027",
+        "dependencies": {},
+        "yanked": false,
+        "published": "2026-12-09T00:00:00Z"
+      }
+    ]
+  }
+}

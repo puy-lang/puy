@@ -1,0 +1,1 @@
+error[E2515]: `./a.pas` and `bin/a.pas` would both be built to `dist/a.puyc`

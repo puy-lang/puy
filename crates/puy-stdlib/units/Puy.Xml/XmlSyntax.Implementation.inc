@@ -10,26 +10,26 @@ end;
 function XmlCharacter(C: Integer): Boolean;
 begin
   Result := XmlSpace(C) or ((C >= $20) and (C <= $D7FF)) or
-    ((C >= $E000) and (C <= $FFFD)) or ((C >= $10000) and (C <= $10FFFF));
+      ((C >= $E000) and (C <= $FFFD)) or ((C >= $10000) and (C <= $10FFFF));
 end;
 
 function XmlNameStart(C: Integer): Boolean;
 begin
   Result := (C = 58) or (C = 95) or ((C >= 65) and (C <= 90)) or
-    ((C >= 97) and (C <= 122)) or ((C >= $C0) and (C <= $D6)) or
-    ((C >= $D8) and (C <= $F6)) or ((C >= $F8) and (C <= $2FF)) or
-    ((C >= $370) and (C <= $37D)) or ((C >= $37F) and (C <= $1FFF)) or
-    ((C >= $200C) and (C <= $200D)) or ((C >= $2070) and (C <= $218F)) or
-    ((C >= $2C00) and (C <= $2FEF)) or ((C >= $3001) and (C <= $D7FF)) or
-    ((C >= $F900) and (C <= $FDCF)) or ((C >= $FDF0) and (C <= $FFFD)) or
-    ((C >= $10000) and (C <= $EFFFF));
+      ((C >= 97) and (C <= 122)) or ((C >= $C0) and (C <= $D6)) or
+      ((C >= $D8) and (C <= $F6)) or ((C >= $F8) and (C <= $2FF)) or
+      ((C >= $370) and (C <= $37D)) or ((C >= $37F) and (C <= $1FFF)) or
+      ((C >= $200C) and (C <= $200D)) or ((C >= $2070) and (C <= $218F)) or
+      ((C >= $2C00) and (C <= $2FEF)) or ((C >= $3001) and (C <= $D7FF)) or
+      ((C >= $F900) and (C <= $FDCF)) or ((C >= $FDF0) and (C <= $FFFD)) or
+      ((C >= $10000) and (C <= $EFFFF));
 end;
 
 function XmlNameChar(C: Integer): Boolean;
 begin
   Result := XmlNameStart(C) or (C = 45) or (C = 46) or
-    ((C >= 48) and (C <= 57)) or (C = $B7) or
-    ((C >= $300) and (C <= $36F)) or ((C >= $203F) and (C <= $2040));
+      ((C >= 48) and (C <= 57)) or (C = $B7) or
+      ((C >= $300) and (C <= $36F)) or ((C >= $203F) and (C <= $2040));
 end;
 
 function XmlTakeScalar(const S: string; var Index: Integer): Integer;
@@ -97,5 +97,5 @@ end;
 function XmlValidBinding(const Prefix, URI: string): Boolean;
 begin
   Result := (Prefix <> 'xmlns') and (URI <> XmlnsNamespace) and
-    ((Prefix = 'xml') = (URI = XmlNamespace)) and ((Prefix = '') or (URI <> ''));
+      ((Prefix = 'xml') = (URI = XmlNamespace)) and ((Prefix = '') or (URI <> ''));
 end;

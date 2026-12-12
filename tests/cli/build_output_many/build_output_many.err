@@ -1,0 +1,1 @@
+error[E2515]: `--output` names one file, and there are 2 programs to build

@@ -22,8 +22,11 @@ type
     function AddChild(const TagName: DOMString): IXMLNode; overload;
     function AddChild(const TagName, NamespaceURI: DOMString): IXMLNode; overload;
     function CreateElement(const TagName, NamespaceURI: DOMString): IXMLNode;
-    function CreateNode(const NameOrData: DOMString; NodeType: TNodeType = TNodeType.ntElement;
-      const AddlData: DOMString = ''): IXMLNode;
+    function CreateNode(
+      const NameOrData: DOMString;
+      NodeType: TNodeType = TNodeType.ntElement;
+      const AddlData: DOMString = ''
+    ): IXMLNode;
     procedure LoadFromFile(const FileName: DOMString);
     procedure LoadFromXML(const XML: DOMString);
     procedure LoadFromStream(const Stream: TStream);

@@ -35,8 +35,8 @@ use super::host::{Deliver, WAIT_IN_CALLBACK};
 use super::task::{Frame, NumberHash, TASK_REGS, TaskId};
 use super::{Extra, IsolateError, RtError, Slot, Step, Unwound, exc, oom, rt, slot_f32, slot_f64};
 use super::{Isolate, f32_slot, f64_slot};
+use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{self, ExtEntry, ExtShape, ExtSig, Module, ext_kind};
-use crate::sema::types::MAX_STRING_LEN;
 
 /// The function of the boundary frame a callback from an extension runs above
 /// (`docs/design/extensions.md` 3.9). Its `ret_reg` holds the number of its registers.
@@ -464,6 +464,29 @@ impl puy_ext::Vm for ExtCall<'_> {
 
     fn runtime_info_json(&mut self) -> String {
         super::runtime_info_json(&self.iso.runtime_info())
+    }
+
+    fn build_info(&self) -> puy_host::BuildInfo {
+        let Some(b) = &self.iso.module.build else {
+            return puy_host::BuildInfo::default();
+        };
+        puy_host::BuildInfo {
+            release: b.release,
+            package: b.package.clone(),
+            package_version: b.package_version.clone(),
+            program: b.program.clone(),
+            toolchain_version: b.toolchain_version.clone(),
+            toolchain_commit: b.toolchain_commit.clone(),
+            toolchain_dirty: b.toolchain_dirty,
+        }
+    }
+
+    fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>> {
+        self.iso.resources()
+    }
+
+    fn caller_package(&self) -> u32 {
+        self.iso.caller_package()
     }
 }
 

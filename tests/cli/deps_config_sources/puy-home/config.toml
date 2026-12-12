@@ -1,0 +1,4 @@
+# The sources of the user, for every package: the paths are from the directory of this file
+[sources]
+team = { path = "../repo" }
+default = "team"

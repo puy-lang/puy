@@ -1,0 +1,39 @@
+error[E2513]: unknown key `stdout-bufering` in `[runtime]`
+  --> puy.toml:8:1
+   |
+ 8 | stdout-bufering = "line"
+   | ^^^^^^^^^^^^^^^
+   |
+   = suggestion: replace with `stdout-buffering`
+
+error[E2513]: invalid value for `runtime.io-threads`: expected a positive integer, found `0`
+  --> puy.toml:9:14
+   |
+ 9 | io-threads = 0
+   |              ^
+
+error[E2513]: expected a string for `runtime.log-level`, found an integer
+   --> puy.toml:10:13
+    |
+ 10 | log-level = 3
+    |             ^
+
+error[E2513]: invalid value for `runtime.reap-orphans`: expected `0` or `1`, found `yes`
+   --> puy.toml:11:16
+    |
+ 11 | reap-orphans = "yes"
+    |                ^^^^^
+
+error[E2513]: expected an integer or a string for `runtime.shutdown-grace`, found a boolean
+   --> puy.toml:12:18
+    |
+ 12 | shutdown-grace = true
+    |                  ^^^^
+
+error[E2513]: expected a boolean or a string for `runtime.tls-require-os-store`, found an integer
+   --> puy.toml:13:24
+    |
+ 13 | tls-require-os-store = 2
+    |                        ^
+
+error: aborting due to 6 errors

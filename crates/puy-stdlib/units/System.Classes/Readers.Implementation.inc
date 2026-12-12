@@ -10,9 +10,11 @@ const
 procedure CheckCharRange(const Buffer: TArray<Char>; Index, Count: Integer);
 begin
   if (Index < 0) or (Count < 0) or (Int64(Index) + Count > Length(Buffer)) then
-    raise ERangeError.Create('characters ' + IntToStr(Index) + '..' +
-      IntToStr(Int64(Index) + Count - 1) + ' are out of a buffer of ' +
-      IntToStr(Length(Buffer)) + ' characters');
+    raise ERangeError.Create(
+      'characters ' + IntToStr(Index) + '..' +
+          IntToStr(Int64(Index) + Count - 1) + ' are out of a buffer of ' +
+          IntToStr(Length(Buffer)) + ' characters'
+    );
 end;
 
 // The characters Index..Index + Count - 1 of Chars as a string.
@@ -26,29 +28,32 @@ end;
 
 // How many of the bytes Start..Count - 1 of Bytes, from Start, are whole characters of
 // Encoding: the bytes of a character cut by Count are left out.
-function WholeCharBytes(const Encoding: TEncoding; const Bytes: TBytes;
-  Start, Count: Integer): Integer;
+function WholeCharBytes(
+  const Encoding: TEncoding;
+  const Bytes: TBytes;
+  Start, Count: Integer
+): Integer;
 begin
   Result := Count - Start;
   case Encoding.CodePage of
     65001:
-      begin
-        // The last byte that starts a sequence, and the length that byte announces
-        var I := Count - 1;
-        while (I >= Start) and (I > Count - 4) and (Bytes[I] and $C0 = $80) do
-          Dec(I);
-        if I < Start then
-          Exit;
-        var Need := 1;
-        if Bytes[I] and $E0 = $C0 then
-          Need := 2
-        else if Bytes[I] and $F0 = $E0 then
-          Need := 3
-        else if Bytes[I] and $F8 = $F0 then
-          Need := 4;
-        if I + Need > Count then
-          Result := I - Start;
-      end;
+    begin
+      // The last byte that starts a sequence, and the length that byte announces
+      var I := Count - 1;
+      while (I >= Start) and (I > Count - 4) and (Bytes[I] and $C0 = $80) do
+        Dec(I);
+      if I < Start then
+        Exit;
+      var Need := 1;
+      if Bytes[I] and $E0 = $C0 then
+        Need := 2
+      else if Bytes[I] and $F0 = $E0 then
+        Need := 3
+      else if Bytes[I] and $F8 = $F0 then
+        Need := 4;
+      if I + Need > Count then
+        Result := I - Start;
+    end;
     1200, 1201:
       Result := Result and not 1;
   end;
@@ -199,8 +204,12 @@ end;
 
 { TStreamReader }
 
-procedure TStreamReader.Init(const Stream: TStream; Encoding: TEncoding; DetectBOM: Boolean;
-  BufferSize: Integer);
+procedure TStreamReader.Init(
+  const Stream: TStream;
+  Encoding: TEncoding;
+  DetectBOM: Boolean;
+  BufferSize: Integer
+);
 begin
   if Stream = nil then
     raise EArgumentException.Create('the stream of a TStreamReader is nil');
@@ -227,8 +236,12 @@ begin
   Init(Stream, nil, DetectBOM, 4096);
 end;
 
-constructor TStreamReader.Create(const Stream: TStream; Encoding: TEncoding;
-  DetectBOM: Boolean; BufferSize: Integer);
+constructor TStreamReader.Create(
+  const Stream: TStream;
+  Encoding: TEncoding;
+  DetectBOM: Boolean;
+  BufferSize: Integer
+);
 begin
   inherited Create;
   Init(Stream, Encoding, DetectBOM, BufferSize);
@@ -246,8 +259,12 @@ begin
   Init(TFileStream.Create(FileName, fmOpenRead), nil, DetectBOM, 4096);
 end;
 
-constructor TStreamReader.Create(const FileName: string; Encoding: TEncoding;
-  DetectBOM: Boolean; BufferSize: Integer);
+constructor TStreamReader.Create(
+  const FileName: string;
+  Encoding: TEncoding;
+  DetectBOM: Boolean;
+  BufferSize: Integer
+);
 begin
   inherited Create;
   Init(TFileStream.Create(FileName, fmOpenRead), Encoding, DetectBOM, BufferSize);
@@ -391,7 +408,7 @@ begin
       Inc(FTextPos);
       // CR LF is one break, even when the LF is in the next buffer
       if (FText[I] = #13) and ((FTextPos <= Length(FText)) or Fill) and
-        (FText[FTextPos] = #10) then
+          (FText[FTextPos] = #10) then
         Inc(FTextPos);
       Exit;
     end;
@@ -415,8 +432,12 @@ end;
 
 { TStreamWriter }
 
-procedure TStreamWriter.Init(const Stream: TStream; Encoding: TEncoding; BufferSize: Integer;
-  AutoFlush: Boolean);
+procedure TStreamWriter.Init(
+  const Stream: TStream;
+  Encoding: TEncoding;
+  BufferSize: Integer;
+  AutoFlush: Boolean
+);
 begin
   if Stream = nil then
     raise EArgumentException.Create('the stream of a TStreamWriter is nil');
@@ -455,8 +476,11 @@ begin
   Init(Stream, nil, 4096, True);
 end;
 
-constructor TStreamWriter.Create(const Stream: TStream; Encoding: TEncoding;
-  BufferSize: Integer);
+constructor TStreamWriter.Create(
+  const Stream: TStream;
+  Encoding: TEncoding;
+  BufferSize: Integer
+);
 begin
   inherited Create;
   Init(Stream, Encoding, BufferSize, True);
@@ -468,8 +492,12 @@ begin
   Init(OpenToWrite(FileName, Append), nil, 4096, False);
 end;
 
-constructor TStreamWriter.Create(const FileName: string; Append: Boolean; Encoding: TEncoding;
-  BufferSize: Integer);
+constructor TStreamWriter.Create(
+  const FileName: string;
+  Append: Boolean;
+  Encoding: TEncoding;
+  BufferSize: Integer
+);
 begin
   inherited Create;
   Init(OpenToWrite(FileName, Append), Encoding, BufferSize, False);
@@ -594,22 +622,22 @@ begin
     Exit(-1);
   case FEncoding.CodePage of
     65001:
+    begin
+      var Need := 1;
+      if B[0] and $E0 = $C0 then
+        Need := 2
+      else if B[0] and $F0 = $E0 then
+        Need := 3
+      else if B[0] and $F8 = $F0 then
+        Need := 4;
+      while N < Need do
       begin
-        var Need := 1;
-        if B[0] and $E0 = $C0 then
-          Need := 2
-        else if B[0] and $F0 = $E0 then
-          Need := 3
-        else if B[0] and $F8 = $F0 then
-          Need := 4;
-        while N < Need do
-        begin
-          var Got := FStream.Read(B, N, Need - N);
-          if Got <= 0 then
-            Break;
-          Inc(N, Got);
-        end;
+        var Got := FStream.Read(B, N, Need - N);
+        if Got <= 0 then
+          Break;
+        Inc(N, Got);
       end;
+    end;
     1200, 1201:
       N := N + FStream.Read(B, 1, 1);
   end;
@@ -844,8 +872,11 @@ begin
   Init(Stream, AEncoding);
 end;
 
-constructor TBinaryWriter.Create(const FileName: string; Append: Boolean;
-  AEncoding: TEncoding);
+constructor TBinaryWriter.Create(
+  const FileName: string;
+  Append: Boolean;
+  AEncoding: TEncoding
+);
 begin
   inherited Create;
   Init(OpenToWrite(FileName, Append), AEncoding);

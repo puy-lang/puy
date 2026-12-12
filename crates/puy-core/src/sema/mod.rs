@@ -51,7 +51,7 @@ use crate::syntax::TokenName;
 use crate::syntax::ast::{self, AstNode, ParamMode};
 use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 pub use deferred::analyze_deferred;
-pub use expr::{compare_strings, compare_units};
+pub use expr::compare_strings;
 use hir::*;
 use types::{Const, Ty, TypeTable};
 
@@ -71,6 +71,8 @@ pub struct SemaInput<'a> {
     pub uses: &'a [UsesResolution],
     /// A package root (`puy.toml`) was found (`docs/spec/units.md` 2.1; the notes of E2500).
     pub has_root: bool,
+    /// The script's direct dependency names in byte order (the notes of E2500).
+    pub script_dependencies: &'a [String],
     /// The file can use helper units under `tests/` (`docs/spec/units.md` 2.5).
     pub from_tests: bool,
     /// The file is a unit of the standard library (`docs/spec/collections.md` 1.2): it also sees
@@ -83,6 +85,10 @@ pub struct SemaInput<'a> {
     pub internal_extension: bool,
     /// The file is a test unit (`*_test.pas`; `docs/spec/units.md` 2.4).
     pub test: Option<TestUnit>,
+    /// The file is a program or a script read as the unit of this name: the program next to a
+    /// test (`docs/spec/units.md` 2.6). Its top-level types, constants and routines are its
+    /// public part; its statements are not analyzed, and its variables are not seen.
+    pub program_unit: Option<&'a str>,
 }
 
 /// What the analysis of a test unit is given (`docs/spec/units.md` 2.4).
@@ -121,6 +127,9 @@ pub struct UnitInterface {
     name_span: Option<TextRange>,
     /// Whether this interface can contribute an E0700 candidate alongside the stdlib index.
     uses_fix_candidate: bool,
+    /// An internal unit of the standard library (`docs/spec/units.md` 2.2): only the units of
+    /// the standard library may use it (E2508 otherwise).
+    internal: bool,
     exports: Vec<(String, GSym)>,
     /// The names of the public types as written (lowercase name, spelling), for fixes that name
     /// them.
@@ -2307,7 +2316,9 @@ impl<'a, 's> Sema<'a, 's> {
         let first_diag = self.sink.len();
         let root = self.input.root.clone();
         let file = ast::SourceFile::cast(root).expect("SOURCE_FILE");
-        let part = if let Some(program) = file.program() {
+        let part = if let Some(name) = self.input.program_unit {
+            self.run_program_unit(&file, name)
+        } else if let Some(program) = file.program() {
             self.run_program(program)
         } else if let Some(script) = file.script() {
             self.is_script = true;
@@ -2364,6 +2375,7 @@ impl<'a, 's> Sema<'a, 's> {
             file: self.input.file,
             name_span: self.unit_name_span,
             uses_fix_candidate: !self.input.stdlib && !self.input.internal_extension,
+            internal: self.in_stdlib() && puy_stdlib::is_internal_name(&part.name),
             exports: part.exports,
             type_spellings: part.type_spellings,
             generics: self
@@ -2523,6 +2535,72 @@ impl<'a, 's> Sema<'a, 's> {
             d = d.with_secondary(self.span(i), "unit used here");
         }
         self.push(d);
+    }
+
+    /// A program or a script read as the unit `name` (`docs/spec/units.md` 2.6): its top-level
+    /// types, constants and routines are declared as in the program and make the public part;
+    /// the initial values of a program's variables go to `<init>`, its statements are left out,
+    /// and its variables (the variables of `<main>` in a script) are not public.
+    fn run_program_unit(&mut self, file: &ast::SourceFile, name: &str) -> FilePart {
+        self.program_name = name.to_string();
+        let mut init_body: Vec<Stmt> = Vec::new();
+        let mut init_last: Option<TextRange> = None;
+        if let Some(program) = file.program() {
+            for item in program.items() {
+                self.declare_item(item, &mut init_body, &mut init_last);
+            }
+        } else if let Some(script) = file.script() {
+            self.is_script = true;
+            self.collect_script_top_vars(&script);
+            for item in script.items() {
+                match item {
+                    ast::ScriptItem::Uses(u) => self.check_uses(&u),
+                    ast::ScriptItem::Const(c) => self.declare_global_consts(c.decls(), false),
+                    ast::ScriptItem::ResString(c) => self.declare_global_consts(c.decls(), true),
+                    ast::ScriptItem::Type(t) => self.declare_types(&t),
+                    ast::ScriptItem::Routine(r) => self.declare_routine(&r, true),
+                    ast::ScriptItem::Var(_)
+                    | ast::ScriptItem::Stmt(_)
+                    | ast::ScriptItem::Error(_) => {}
+                }
+            }
+        }
+        self.check_forward_bodies();
+        self.check_method_bodies();
+        // Every top-level generic type is public, as the declarations of an `interface` section
+        // are (`docs/spec/packages.md` 12); the rest of the rules of that section do not apply
+        for g in &mut self.generic_types {
+            g.interface = true;
+        }
+        let exports: Vec<(String, GSym)> = self
+            .global_scope
+            .iter()
+            .filter(|(_, sym)| !matches!(sym, GSym::Global(_)))
+            .cloned()
+            .collect();
+        let type_spellings = exports
+            .iter()
+            .filter_map(|(n, sym)| match sym {
+                GSym::Type { span, .. } => Some((n.clone(), self.name_src(*span))),
+                _ => None,
+            })
+            .collect();
+        let init = if init_body.is_empty() {
+            None
+        } else {
+            let end = init_last.expect("set with init_body");
+            self.begin_routine(None, None, "<init>".into(), end, false, false);
+            Some(self.end_routine(init_body, end))
+        };
+        FilePart {
+            name: name.to_string(),
+            main: None,
+            init,
+            fini: None,
+            exports,
+            type_spellings,
+            private: Vec::new(),
+        }
     }
 
     // ---- unit (`docs/spec/units.md`) ----
@@ -2765,29 +2843,7 @@ impl<'a, 's> Sema<'a, 's> {
         // Whether the <main> part of the script contains syntax errors
         let syntax_errors = script_main_has_syntax_error(&script, self.sink, self.input.file);
         self.begin_routine(None, None, "<main>".into(), eof, true, syntax_errors);
-        // Collect the names of top-level variables first (E0700 notes in routines are reported even when the variable
-        // is declared after the routine; `semantics.md` 1.2)
-        for item in script.items() {
-            match item {
-                ast::ScriptItem::Var(v) => {
-                    for decl in v.decls() {
-                        for name_tok in decl.names() {
-                            let lower = self.text(&name_tok).to_ascii_lowercase();
-                            self.script_all_top_vars
-                                .push((lower, name_tok.text_range()));
-                        }
-                    }
-                }
-                ast::ScriptItem::Stmt(ast::Stmt::InlineVar(iv)) => {
-                    if let Some(name_tok) = iv.name() {
-                        let lower = self.text(&name_tok).to_ascii_lowercase();
-                        self.script_all_top_vars
-                            .push((lower, name_tok.text_range()));
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.collect_script_top_vars(&script);
         let mut body: Vec<Stmt> = Vec::new();
         for item in script.items() {
             match item {
@@ -2819,6 +2875,32 @@ impl<'a, 's> Sema<'a, 's> {
         self.check_method_bodies();
         let main = self.end_routine(body, eof);
         self.finish_program(name, main, None)
+    }
+
+    /// Collects the names of the script's top-level variables first (E0700 notes in routines are
+    /// reported even when the variable is declared after the routine; `semantics.md` 1.2).
+    fn collect_script_top_vars(&mut self, script: &ast::Script) {
+        for item in script.items() {
+            match item {
+                ast::ScriptItem::Var(v) => {
+                    for decl in v.decls() {
+                        for name_tok in decl.names() {
+                            let lower = self.text(&name_tok).to_ascii_lowercase();
+                            self.script_all_top_vars
+                                .push((lower, name_tok.text_range()));
+                        }
+                    }
+                }
+                ast::ScriptItem::Stmt(ast::Stmt::InlineVar(iv)) => {
+                    if let Some(name_tok) = iv.name() {
+                        let lower = self.text(&name_tok).to_ascii_lowercase();
+                        self.script_all_top_vars
+                            .push((lower, name_tok.text_range()));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     // ---- uses ----
@@ -2899,6 +2981,14 @@ impl<'a, 's> Sema<'a, 's> {
                         .map(|r| r.target);
                     let in_interface = self.in_interface_part;
                     match target {
+                        Some(UsesTarget::Unit(i))
+                            if self.units[i].internal && !self.in_stdlib() =>
+                        {
+                            self.internal_unit(i, range);
+                            // Its names are the error type, as those of a unit that could not
+                            // be read
+                            self.use_unresolved(lower, &text, alias.as_ref(), in_interface, range);
+                        }
                         Some(UsesTarget::Unit(i)) => {
                             if self.used_units.iter().any(|u| u.iface == Some(i)) {
                                 let name = self.units[i].name.clone();
@@ -2924,31 +3014,21 @@ impl<'a, 's> Sema<'a, 's> {
                             });
                         }
                         // Reported by the driver; its names resolve to the error type (3.4)
-                        Some(UsesTarget::Broken) => self.used_units.push(UsedUnit {
-                            lower,
-                            alias: alias.as_ref().map(|a| a.to_ascii_lowercase()),
-                            qualifier: alias.clone().unwrap_or_else(|| text.clone()),
-                            iface: None,
-                            in_interface,
-                            item: range,
-                            sysutils: false,
-                            pair: false,
-                        }),
+                        Some(UsesTarget::Broken) => {
+                            self.use_unresolved(lower, &text, alias.as_ref(), in_interface, range)
+                        }
                         None => match builtins::moved_delphi_unit(&lower) {
                             Some((to, note)) => {
                                 self.unit_moved(&item, &text, to, note, &mut named, range);
                                 // Its names are the error type, as those of a unit that could
                                 // not be read, so that the fix is not followed by E0700
-                                self.used_units.push(UsedUnit {
+                                self.use_unresolved(
                                     lower,
-                                    alias: alias.as_ref().map(|a| a.to_ascii_lowercase()),
-                                    qualifier: alias.clone().unwrap_or_else(|| text.clone()),
-                                    iface: None,
+                                    &text,
+                                    alias.as_ref(),
                                     in_interface,
-                                    item: range,
-                                    sysutils: false,
-                                    pair: false,
-                                });
+                                    range,
+                                );
                             }
                             None => self.unit_not_found(&text, &lower, range),
                         },
@@ -3019,11 +3099,58 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
+    /// Records the item `item` of `uses` (the unit `lower`, written `text`) as a unit whose names
+    /// resolve to the error type (`docs/spec/units.md` 3.4).
+    fn use_unresolved(
+        &mut self,
+        lower: String,
+        text: &str,
+        alias: Option<&String>,
+        in_interface: bool,
+        item: TextRange,
+    ) {
+        self.used_units.push(UsedUnit {
+            lower,
+            alias: alias.map(|a| a.to_ascii_lowercase()),
+            qualifier: alias.cloned().unwrap_or_else(|| text.to_string()),
+            iface: None,
+            in_interface,
+            item,
+            sysutils: false,
+            pair: false,
+        });
+    }
+
+    /// Whether the file being analyzed is a unit of the standard library (written in Pascal, or
+    /// one of its internal extensions): it may use the internal units (`docs/spec/units.md` 2.2).
+    fn in_stdlib(&self) -> bool {
+        self.input.stdlib || self.input.internal_extension
+    }
+
+    /// E2508 for an item of `uses` outside the standard library that names the internal unit `i`
+    /// (`docs/spec/units.md` 2.2), with a note naming the unit to use instead.
+    fn internal_unit(&mut self, i: usize, range: TextRange) {
+        let name = self.units[i].name.clone();
+        let public = name.rsplit_once('.').map_or(name.as_str(), |(p, _)| p);
+        let note = if public.eq_ignore_ascii_case("System") {
+            "`System` is used implicitly".to_string()
+        } else {
+            format!("use `{public}` instead")
+        };
+        let d = self.error(
+            Code::E(2508),
+            format!("unit `{name}` is internal to the standard library"),
+            range,
+        );
+        d.notes.push(note);
+    }
+
     /// E2500 for a unit that is neither in the standard library nor in the package, with the
     /// notes of `docs/spec/diagnostics.md` 4.10.
     fn unit_not_found(&mut self, text: &str, lower: &str, range: TextRange) {
         let has_root = self.input.has_root;
         let from_tests = self.input.from_tests;
+        let script_dependencies = self.input.script_dependencies;
         let d = self.error(Code::E(2500), format!("unit `{text}` not found"), range);
         let std_prefix = ["system.", "puy.", "xml."]
             .iter()
@@ -3046,7 +3173,9 @@ impl<'a, 's> Sema<'a, 's> {
             // The part of `System` written in Pascal is not used by name
             let names: Vec<String> = puy_stdlib::UNITS
                 .iter()
-                .filter(|u| !u.name.eq_ignore_ascii_case("System"))
+                .filter(|u| {
+                    !u.name.eq_ignore_ascii_case("System") && !puy_stdlib::is_internal_name(u.name)
+                })
                 .map(|u| format!("`{}`", u.name))
                 .collect();
             d.notes.push(format!(
@@ -3059,8 +3188,19 @@ impl<'a, 's> Sema<'a, 's> {
                 unit_lookup_paths(text, from_tests)
             ));
         } else {
-            d.notes
-                .push("a script without `puy.toml` can only use standard library units".into());
+            let note = "a script without `puy.toml` can only use standard library units";
+            if script_dependencies.is_empty() {
+                d.notes.push(note.into());
+            } else {
+                let names: Vec<String> = script_dependencies
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect();
+                d.notes.push(format!(
+                    "{note} and the units of its dependencies {}",
+                    names.join(", ")
+                ));
+            }
         }
     }
 
@@ -5731,6 +5871,7 @@ impl<'a, 's> Sema<'a, 's> {
         names.extend(stdlib.iter().copied().chain(sysutils).filter(|unit| {
             // `System` is implicit. The rest must not be in either section's `uses`.
             *unit != "System"
+                && !puy_stdlib::is_internal_name(unit)
                 && !unit.eq_ignore_ascii_case(&self.program_name)
                 && (*unit != "System.SysUtils" || self.sysutils == SysUtils::NotUsed)
                 && !self.input.uses.iter().any(|r| match r.target {

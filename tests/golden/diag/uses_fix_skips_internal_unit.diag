@@ -1,0 +1,16 @@
+warning[W0001]: unused variable `N` (unused-variable)
+  --> uses_fix_skips_internal_unit.pas:3:5
+   |
+ 3 | var N: TJsonNumberSyntax;
+   |     ^ declared here
+   |
+   = note: disable with `{$WARN unused-variable OFF}`
+   = suggestion: remove `N`
+
+error[E0700]: undeclared identifier `TJsonNumberSyntax`
+  --> uses_fix_skips_internal_unit.pas:3:8
+   |
+ 3 | var N: TJsonNumberSyntax;
+   |        ^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 error; 1 warning emitted

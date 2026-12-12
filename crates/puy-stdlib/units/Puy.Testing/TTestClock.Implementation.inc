@@ -14,8 +14,10 @@ const
 procedure TcCheck(Status: Integer; const What: string);
 begin
   if Status = TcNotFrozen then
-    raise EInvalidOperation.Create(What +
-      ' needs a frozen virtual clock: call TTestClock.Freeze first');
+    raise EInvalidOperation.Create(
+      What +
+          ' needs a frozen virtual clock: call TTestClock.Freeze first'
+    );
   if Status = TcOutOfRange then
     raise ERangeError.Create(What + ' would move the virtual clock past its range');
 end;

@@ -1,0 +1,3 @@
+[package]
+name = "@acme/core"
+edition = { workspace = true }

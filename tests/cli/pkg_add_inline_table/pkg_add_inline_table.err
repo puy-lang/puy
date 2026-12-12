@@ -1,0 +1,9 @@
+error[E2513]: `puy add` cannot rewrite `puy.toml`: `dependencies` is not written as a `[dependencies]` table
+  --> puy.toml:2:1
+   |
+ 2 | dependencies = {}
+   | ^^^^^^^^^^^^
+   |
+   = note: write each dependency as `name = …` on a line of its own under `[dependencies]`, or edit `puy.toml` by hand
+
+error: aborting due to 1 error

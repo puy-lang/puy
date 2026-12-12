@@ -1,0 +1,20 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgctxt "Acme.Ui.SOk"
+msgid "OK"
+msgstr "了解"
+
+msgctxt "Acme.Ui.SCancel"
+msgid "Cancel"
+msgstr "取消"
+
+msgctxt "App.SHello"
+msgid "Hello"
+msgstr "(ui) こんにちは"
+
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d 個のファイル"

@@ -1,0 +1,12 @@
+# `puy add` keeps the comments, the blank lines and the order of the keys
+[package]
+name = "my-app"
+edition = "2027"
+
+[dependencies]
+# text helpers
+"@acme/text" = "^1.0"  # kept at 1.x
+
+[sources]
+team = { path = "repo" }
+default = "team"

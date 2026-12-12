@@ -126,8 +126,12 @@ type
     class procedure ReadFailed(const E: ESerializationError; const Column: string); static;
   public
     // Names: the names of the columns, read from Rows by the caller.
-    constructor Create(const Lease: TDbLease; const Entry: TDbCachedStatement;
-      const Rows: TDbDriverRows; const Names: TArray<string>);
+    constructor Create(
+      const Lease: TDbLease;
+      const Entry: TDbCachedStatement;
+      const Rows: TDbDriverRows;
+      const Names: TArray<string>
+    );
     destructor Destroy; override;
     function Next: Boolean;
     procedure Close;
@@ -168,10 +172,16 @@ type
   // What runs SQL: the database (a connection lent for each call), a connection, a transaction.
   TDbExecutor = class abstract(TRefObject)
   private
-    function Run(const SQL: string; const Values: TArray<TDbValue>;
-      const Named: TDbArgs): TDbExecResult;
-    function Open(const SQL: string; const Values: TArray<TDbValue>;
-      const Named: TDbArgs): TDbRows;
+    function Run(
+      const SQL: string;
+      const Values: TArray<TDbValue>;
+      const Named: TDbArgs
+    ): TDbExecResult;
+    function Open(
+      const SQL: string;
+      const Values: TArray<TDbValue>;
+      const Named: TDbArgs
+    ): TDbRows;
     // The rows read into values of T: all of them, the one row (none: EDbNoRows, or Default(T)
     // when OrDefault), the value of the one column of the one row (3.5)
     class function AllOf<T>(const Rows: TDbRows): TArray<T>; static;
@@ -246,7 +256,7 @@ type
   public
     destructor Destroy; override;
     class function Open(const Driver: TDbDriver; const ConnectionString: string): TDatabase;
-      overload; static;
+        overload; static;
     class function Open(const DriverName, ConnectionString: string): TDatabase; overload; static;
     procedure Ping;
     function Connection: TDbConnection;

@@ -3717,12 +3717,13 @@ impl<'a, 's> Sema<'a, 's> {
             }
             Resolved::Error => {
                 // The name has been diagnosed. Check the arguments, but allow type names (`Low(Integer)`)
-                // and do not ask for the type of a constructor (`Format('%d', [X])`)
+                // and do not ask for the type of a constructor (`Format('%d', [X])`) or an
+                // anonymous method
                 self.allow_type_as_value = true;
                 for a in &args {
                     for x in a.exprs() {
                         if !self.bare_routine_arg(&x) {
-                            self.lower_expr_unchecked_ctor(&x);
+                            self.lower_arg_without_callee(&x);
                         }
                     }
                 }
@@ -6691,20 +6692,7 @@ pub fn compare_strings(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
     compare_units(a.iter().copied(), b.iter().copied())
 }
 
-/// [`compare_strings`] of code units read from iterators (the VM reads either representation of
-/// a string without copying it).
-pub fn compare_units(
-    a: impl IntoIterator<Item = u16>,
-    b: impl IntoIterator<Item = u16>,
-) -> std::cmp::Ordering {
-    let code = |r: Result<char, std::char::DecodeUtf16Error>| {
-        r.map(|c| c as u32)
-            .unwrap_or_else(|e| e.unpaired_surrogate() as u32)
-    };
-    char::decode_utf16(a)
-        .map(code)
-        .cmp(char::decode_utf16(b).map(code))
-}
+use crate::vm::text::compare_units;
 
 fn is_paren(e: &ast::BinaryExpr) -> bool {
     // BINARY_EXPR contains no parentheses (parentheses are PAREN_EXPR)

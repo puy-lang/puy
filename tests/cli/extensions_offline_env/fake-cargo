@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands for Cargo: says whether it was given `--offline`, and fails
+case " $* " in
+  *" --offline "*) echo "fake cargo: --offline" >&2 ;;
+  *) echo "fake cargo: online" >&2 ;;
+esac
+exit 1

@@ -18,17 +18,17 @@
   0: Console.Write params=1 ret=0
 .extunit
   0: System.Classes.Native fingerprint=a1c19121964b4c35 classes=[TFileHandle=ty65]
-  1: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
+  1: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
   2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
-  3: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
+  3: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
 .unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
-.unit System.SysUtils.Native file="<ext>/System.SysUtils.Native.pas" init=- fini=- entry=-
-.unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
 .unit System.FileSystem.Native file="<ext>/System.FileSystem.Native.pas" init=- fini=- entry=-
+.unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils.Native file="<ext>/System.SysUtils.Native.pas" init=- fini=- entry=-
 .unit System.SysUtils file="<stdlib>/System.SysUtils.pas" init=- fini=0 entry=-
 .unit DumpInline file="dump_inline.pas" init=- fini=- entry=1
 .func 0 System.SysUtils.<fini> params=0 regs=1
-  .line 76
+  .line 78
   0000  RetVoid
 .func 1 DumpInline.<main> params=0 regs=19
   .line 62

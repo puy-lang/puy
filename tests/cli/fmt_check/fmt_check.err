@@ -1,0 +1,6 @@
+error[E0403]: expected an expression
+  --> broken.pas:3:7
+   |
+ 3 |   X := ;
+   |       ^
+   |        - found here

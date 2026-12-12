@@ -1,0 +1,23 @@
+[
+  {
+    "reason": "branch-limit",
+    "line": 69,
+    "column": 3,
+    "end_line": 69,
+    "end_column": 9
+  },
+  {
+    "reason": "branch-limit",
+    "line": 71,
+    "column": 3,
+    "end_line": 71,
+    "end_column": 9
+  },
+  {
+    "reason": "branch-limit",
+    "line": 73,
+    "column": 3,
+    "end_line": 73,
+    "end_column": 9
+  }
+]

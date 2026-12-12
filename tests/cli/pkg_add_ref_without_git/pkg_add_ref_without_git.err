@@ -1,0 +1,2 @@
+error: `--tag` needs `--git`
+Try `puy add --help` for more information.

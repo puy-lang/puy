@@ -19,8 +19,11 @@ use puy_host::{
 
 mod fs;
 mod io_backend;
+pub mod launch;
 mod log;
 mod os;
+/// The forms of the program attached to an executable (moved to `puy-host`, which `puy-stub` shares).
+pub use puy_host::payload;
 mod pool;
 #[cfg(not(target_family = "wasm"))]
 mod reactor;
@@ -68,7 +71,7 @@ mod net;
 pub use fs::StdFs;
 pub use io_backend::{IO_BACKEND_VAR, IoBackendSetting, io_backend_setting, set_io_backend};
 pub use log::{LogOutput, LogWriter, ProcessLog, set_log_output};
-pub use os::StdOs;
+pub use os::{StdOs, set_outer_executable};
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{IO_THREADS_VAR, io_threads, io_threads_setting, set_io_threads};
 pub use puy_host::alloc::ProcessMemory;
@@ -78,9 +81,10 @@ pub use runtime_info::{
     RUNTIME_INFO_FILE_VAR, RUNTIME_INFO_VAR, RuntimeInfoOutput, RuntimeInfoWhen,
 };
 pub use settings::{
-    BufferingSetting, LOG_FORMAT_VAR, LOG_LEVEL_VAR, LOG_OUTPUT_VAR, LOG_TIME_VAR, LogArgs,
-    RANDOM_SEED_VAR, RuntimeInfoArg, SHUTDOWN_GRACE_VAR, STDOUT_BUFFERING_VAR, SettingsFor,
-    StartupSettings, read_settings, setting_name,
+    BufferingSetting, ConfigValue, LOG_FORMAT_VAR, LOG_LEVEL_VAR, LOG_OUTPUT_VAR, LOG_TIME_VAR,
+    LogArgs, RANDOM_SEED_VAR, RuntimeConfig, RuntimeInfoArg, SETTINGS, SHUTDOWN_GRACE_VAR,
+    STDOUT_BUFFERING_VAR, SettingSpec, SettingsFor, StartupSettings, config_of_module,
+    read_settings, setting_message_parts, setting_name, setting_spec,
 };
 
 #[cfg(any(unix, windows))]
@@ -113,9 +117,9 @@ pub fn reap_orphans_setting(value: Option<&std::ffi::OsStr>) -> Result<Option<bo
         None => Ok(None),
         Some((_, Some("1"))) => Ok(Some(true)),
         Some((_, Some("0"))) => Ok(Some(false)),
-        Some((v, _)) => Err(format!(
-            "invalid runtime setting `{REAP_ORPHANS_VAR}`: expected `0` or `1`, found `{}`",
-            v.to_string_lossy()
+        Some((v, _)) => Err(settings::invalid_setting(
+            REAP_ORPHANS_VAR,
+            format!("expected `0` or `1`, found `{}`", v.to_string_lossy()),
         )),
     }
 }
@@ -527,7 +531,15 @@ pub fn parallel_threads() -> usize {
 
 /// The number of isolates that run at once when it is not set: the parallelism the system has.
 pub fn default_parallel_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
+    available_parallelism()
+}
+
+/// The parallelism the system has, taken once: on Linux, `std::thread::available_parallelism`
+/// reads the CPU quota of the cgroup from several files each time, and the startup takes it for
+/// both defaults of the threads (`docs/design/build.md` 10.3).
+pub(crate) fn available_parallelism() -> usize {
+    static ONCE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 /// The number of isolates the environment variable [`PARALLEL_THREADS_VAR`] asks for (`value`,
@@ -698,10 +710,85 @@ fn fatal_runtime_error(message: &str) -> ! {
 }
 
 /// The extensions of the runtime (`docs/design/extensions.md` 3.12): the standard library's,
-/// which every target registers alike, so that a module runs on all of them. The compiler (the
-/// units it finds) and the isolate (the functions it binds) take the same set.
+/// which every target registers alike, so that a module runs on all of them, and in a custom
+/// `puy` or runtime those of the application's extension crates after them
+/// (`docs/spec/build.md` 6; [`install_extensions`]). The compiler (the units it finds) and the
+/// isolate (the functions it binds) take the same set.
 pub fn extensions() -> puy_core::ext::ExtensionSet {
-    puy_stdlib_ext::extensions()
+    match CUSTOM.get() {
+        Some(custom) => custom.set.clone(),
+        None => puy_stdlib_ext::extensions(),
+    }
+}
+
+/// An extension crate of the application, as a custom `puy` or runtime registers it
+/// (`docs/spec/build.md` 6.3): its name in `[extensions]` and what its `extensions()` returns.
+pub struct NativeCrate {
+    pub name: &'static str,
+    pub extensions: Vec<&'static puy_core::ext::Extension>,
+}
+
+/// The extensions this process registers besides the standard library's.
+struct Custom {
+    set: puy_core::ext::ExtensionSet,
+    /// The crate of each unit of `set` that is not the standard library's
+    crates: Vec<(&'static str, &'static str)>,
+}
+
+static CUSTOM: std::sync::OnceLock<Custom> = std::sync::OnceLock::new();
+
+/// Makes the extensions of `crates` the process's, after the standard library's
+/// (`docs/spec/build.md` 6.3): a custom `puy` and a custom runtime call it first. A crate that
+/// registers no extensions, or a unit that the standard library or another crate registers too,
+/// is the message of the error.
+pub fn install_extensions(crates: Vec<NativeCrate>) -> Result<(), String> {
+    let mut set = puy_stdlib_ext::extensions();
+    let mut owners: Vec<(&'static str, &'static str)> = Vec::new();
+    for c in &crates {
+        if c.extensions.is_empty() {
+            return Err(format!(
+                "the extension crate `{}` registers no extensions",
+                c.name
+            ));
+        }
+        for ext in &c.extensions {
+            if set.find(ext.unit).is_some() {
+                let other = match owners
+                    .iter()
+                    .find(|(unit, _)| unit.eq_ignore_ascii_case(ext.unit))
+                {
+                    Some((_, owner)) if *owner == c.name => {
+                        format!("the extension crate `{owner}` registers it twice")
+                    }
+                    Some((_, owner)) => format!("the extension crate `{owner}` registers it too"),
+                    None => "the standard library has a unit of that name".to_string(),
+                };
+                return Err(format!(
+                    "the extension crate `{}` registers the unit `{}`, and {other}",
+                    c.name, ext.unit
+                ));
+            }
+            set.add(ext);
+            owners.push((ext.unit, c.name));
+        }
+    }
+    CUSTOM
+        .set(Custom {
+            set,
+            crates: owners,
+        })
+        .map_err(|_| "the extensions are installed once".to_string())
+}
+
+/// The extension crate whose unit `unit` is (`None` for the standard library's).
+pub fn extension_crate(unit: &str) -> Option<&'static str> {
+    CUSTOM.get().and_then(|custom| {
+        custom
+            .crates
+            .iter()
+            .find(|(u, _)| u.eq_ignore_ascii_case(unit))
+            .map(|(_, c)| *c)
+    })
 }
 
 /// Whether stdout is a terminal (`auto` for `stdout-buffering`).
@@ -724,7 +811,18 @@ impl SourceProvider for FileSourceProvider {
     }
 
     fn list(&mut self, dir: &str) -> Result<Vec<String>, HostError> {
-        fn walk(base: &std::path::Path, rel: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+        self.list_with_links(dir).map(|(files, _)| files)
+    }
+
+    /// Symbolic links are not followed: a link (to a file or a directory) is listed as a link
+    /// (`docs/spec/packages.md` 3.4).
+    fn list_with_links(&mut self, dir: &str) -> Result<(Vec<String>, Vec<String>), HostError> {
+        fn walk(
+            base: &std::path::Path,
+            rel: &str,
+            files: &mut Vec<String>,
+            links: &mut Vec<String>,
+        ) -> std::io::Result<()> {
             for e in std::fs::read_dir(base)? {
                 let e = e?;
                 let Some(name) = e.file_name().to_str().map(str::to_string) else {
@@ -735,19 +833,35 @@ impl SourceProvider for FileSourceProvider {
                 } else {
                     format!("{rel}/{name}")
                 };
-                if e.file_type()?.is_dir() {
-                    walk(&e.path(), &path, out)?;
+                let kind = e.file_type()?;
+                if kind.is_symlink() {
+                    links.push(path);
+                } else if kind.is_dir() {
+                    walk(&e.path(), &path, files, links)?;
                 } else {
-                    out.push(path);
+                    files.push(path);
                 }
             }
             Ok(())
         }
-        let mut out = Vec::new();
+        let mut files = Vec::new();
+        let mut links = Vec::new();
         let dir = if dir.is_empty() { "." } else { dir };
-        match walk(std::path::Path::new(dir), "", &mut out) {
-            Ok(()) => Ok(out),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        match walk(std::path::Path::new(dir), "", &mut files, &mut links) {
+            Ok(()) => Ok((files, links)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+            Err(e) => Err(HostError::from_io(&e)),
+        }
+    }
+
+    /// Through the OS; where it cannot resolve paths (WASI), the path folded as text.
+    fn canonicalize(&mut self, path: &str) -> Result<String, HostError> {
+        let p = if path.is_empty() { "." } else { path };
+        match std::fs::canonicalize(p) {
+            Ok(real) => Ok(real.to_string_lossy().replace('\\', "/")),
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                Ok(puy_core::source::normalize_path(path))
+            }
             Err(e) => Err(HostError::from_io(&e)),
         }
     }

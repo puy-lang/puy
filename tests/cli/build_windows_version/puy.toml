@@ -1,0 +1,4 @@
+[package]
+name = "app"
+version = "1.70000.0"
+edition = "2027"

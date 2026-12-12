@@ -2,12 +2,18 @@
 type
   TJsonParseErrorAccess = class(EJSONParseException)
   public
-    class procedure RaiseError(const Reason, Path: string; Line, Column: Integer;
-      Offset: Int64); static;
+    class procedure RaiseError(
+      const Reason, Path: string;
+      Line, Column: Integer;
+      Offset: Int64
+    ); static;
   end;
 
-class procedure TJsonParseErrorAccess.RaiseError(const Reason, Path: string;
-  Line, Column: Integer; Offset: Int64);
+class procedure TJsonParseErrorAccess.RaiseError(
+  const Reason, Path: string;
+  Line, Column: Integer;
+  Offset: Int64
+);
 begin
   RaiseAt(Reason, Path, Line, Column, Offset);
 end;
@@ -53,13 +59,19 @@ end;
 procedure TJsonTextReader.Init(const Options: TJSONParseOptions);
 begin
   FOptions := Options;
-  FScanner := TJsonScanner.Create(Options.MaxDepth,
-    Options.DuplicateKeys = TJSONDuplicateKeys.dkError, Options.StrictUnicode, Options.MaxBytes);
+  FScanner := TJsonScanner.Create(
+    Options.MaxDepth,
+    Options.DuplicateKeys = TJSONDuplicateKeys.dkError,
+    Options.StrictUnicode,
+    Options.MaxBytes
+  );
   FStatus := JsonScanNeedInput;
 end;
 
-procedure TJsonTextReader.InitTextReader(const TextReader: TTextReader;
-  const Options: TJSONParseOptions);
+procedure TJsonTextReader.InitTextReader(
+  const TextReader: TTextReader;
+  const Options: TJSONParseOptions
+);
 begin
   if TextReader = nil then
     raise EArgumentException.Create('the text reader of a TJsonTextReader is nil');
@@ -123,11 +135,12 @@ begin
     case FStatus of
       JsonScanNeedInput: ;
       JsonScanEnd:
-        begin
-          FDone := True;
-          Exit(False);
-        end;
-      else RaiseError;
+      begin
+        FDone := True;
+        Exit(False);
+      end;
+    else
+      RaiseError;
     end;
   end;
 end;
@@ -157,20 +170,23 @@ begin
     JsonErrorExpectedArrayDelimiter: Reason := 'expected '','' or '']''';
     JsonErrorExpectedObjectDelimiter: Reason := 'expected '','' or ''}''';
     JsonErrorInvalidNumber: Reason := 'invalid number';
-    JsonErrorControlCharacter: Reason := 'control character U+' + IntToHex(E.CodeUnit, 4) + ' must be escaped';
+    JsonErrorControlCharacter: Reason := 'control character U+' + IntToHex(E.CodeUnit, 4) +
+        ' must be escaped';
     JsonErrorInvalidEscape:
-      begin
-        Reason := 'invalid escape sequence';
-        if E.CodeUnit >= 0 then
-          Reason := Reason + ' ''\' + string(Char(E.CodeUnit)) + '''';
-      end;
+    begin
+      Reason := 'invalid escape sequence';
+      if E.CodeUnit >= 0 then
+        Reason := Reason + ' ''\' + string(Char(E.CodeUnit)) + '''';
+    end;
     JsonErrorInvalidUnicodeEscape: Reason := 'invalid unicode escape';
     JsonErrorUnpairedSurrogate: Reason := 'unpaired surrogate U+' + IntToHex(E.CodeUnit, 4);
     JsonErrorTooDeep: Reason := JsonDepthError(JsonDepthLimit(FOptions.MaxDepth));
     JsonErrorDuplicateKey: Reason := 'duplicate key ' + JsonQuote(E.Text, False, False, False);
     JsonErrorInvalidUtf8: Reason := 'invalid UTF-8 byte sequence';
-    JsonErrorTooManyBytes: Reason := 'input exceeds the maximum of ' + IntToStr(FOptions.MaxBytes) + ' bytes';
-    else Reason := 'invalid JSON text';
+    JsonErrorTooManyBytes: Reason := 'input exceeds the maximum of ' + IntToStr(FOptions.MaxBytes) +
+        ' bytes';
+  else
+    Reason := 'invalid JSON text';
   end;
   FKind := 0;
   FTokenType := TJsonToken.None;
@@ -179,8 +195,12 @@ end;
 
 // Makes the token Index of the batch the current one. It only updates integer fields (the text
 // is looked up when Text is read), so that Read can be inlined into its callers.
-{$IFOPT Q+}{$DEFINE READ_Q_ON}{$Q-}{$ENDIF}
-{$IFOPT R+}{$DEFINE READ_R_ON}{$R-}{$ENDIF}
+{$IFOPT Q+} {$DEFINE READ_Q_ON}
+  {$Q-}
+{$ENDIF}
+{$IFOPT R+} {$DEFINE READ_R_ON}
+  {$R-}
+{$ENDIF}
 procedure TJsonTextReader.Take(Index: Integer);
 begin
   FIndex := Index;
@@ -222,8 +242,12 @@ begin
   Take(Index);
   Result := True;
 end;
-{$IFDEF READ_Q_ON}{$Q+}{$UNDEF READ_Q_ON}{$ENDIF}
-{$IFDEF READ_R_ON}{$R+}{$UNDEF READ_R_ON}{$ENDIF}
+{$IFDEF READ_Q_ON}
+  {$Q+} {$UNDEF READ_Q_ON}
+{$ENDIF}
+{$IFDEF READ_R_ON}
+  {$R+} {$UNDEF READ_R_ON}
+{$ENDIF}
 
 // Read at the end of a batch: the first token of the next one, or False at the end.
 function TJsonTextReader.NextBatch: Boolean;
@@ -259,7 +283,8 @@ begin
   case TokenType of
     TJsonToken.StartObject: EndToken := TJsonToken.EndObject;
     TJsonToken.StartArray: EndToken := TJsonToken.EndArray;
-    else Exit;
+  else
+    Exit;
   end;
   var StartDepth := FTokenDepth;
   repeat
@@ -305,14 +330,15 @@ begin
     TJsonToken.Boolean: Result := TValue.From<Boolean>(Text = 'true');
     TJsonToken.Integer: Result := JsonIntegerValue(Text);
     TJsonToken.Float:
-      begin
-        var Number := StrToFloat(Text);
-        // Infinity is the only nonfinite result permitted by the number grammar.
-        if IsInfinite(Number) then
-          raise EJSONException.Create('JSON number ' + Text + ' is out of range for `Double`');
-        Result := TValue.From<Double>(Number);
-      end;
-    else Result := TValue.Empty;
+    begin
+      var Number := StrToFloat(Text);
+      // Infinity is the only nonfinite result permitted by the number grammar.
+      if IsInfinite(Number) then
+        raise EJSONException.Create('JSON number ' + Text + ' is out of range for `Double`');
+      Result := TValue.From<Double>(Number);
+    end;
+  else
+    Result := TValue.Empty;
   end;
 end;
 

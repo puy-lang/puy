@@ -1,0 +1,9 @@
+# `puy i18n` takes the folder of `[translations]` of the package around the working directory
+# when `--dir` and `-o` do not name one
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[translations]
+dir = "po"

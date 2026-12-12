@@ -1,0 +1,12 @@
+fetched @acme/json 1.2.0
+fetched @acme/text 1.0.0
+warning[W0038]: license `GPL-3.0` is deprecated (deprecated-license)
+  --> puy.toml:6:37
+   |
+ 6 | license = "LicenseRef-acme-eula AND GPL-3.0"
+   |                                     ^^^^^^^
+   |
+   = note: disable with `deprecated-license = "off"` in `[warnings]`
+   = suggestion: replace with `GPL-3.0-only`
+
+warning: 1 warning emitted

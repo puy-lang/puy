@@ -1,0 +1,37 @@
+error[E2513]: unknown warning name `SYMBOL_DEPRECATED` in `[warnings]`
+  --> puy.toml:7:1
+   |
+ 7 | SYMBOL_DEPRECATED = "off"
+   | ^^^^^^^^^^^^^^^^^
+   |
+   = suggestion: replace with `deprecated`
+
+error[E2513]: unknown warning name `Unused-Variable` in `[warnings]`
+  --> puy.toml:8:1
+   |
+ 8 | Unused-Variable = "off"
+   | ^^^^^^^^^^^^^^^
+   |
+   = suggestion: replace with `unused-variable`
+
+error[E2513]: unknown warning name `unused-vaule` in `[warnings]`
+  --> puy.toml:9:1
+   |
+ 9 | unused-vaule = "off"
+   | ^^^^^^^^^^^^
+   |
+   = suggestion: replace with `unused-value`
+
+error[E2513]: expected `on`, `off` or `error` for `warnings.unreachable-code`, found `OFF`
+   --> puy.toml:10:20
+    |
+ 10 | unreachable-code = "OFF"
+    |                    ^^^^^
+
+error[E2513]: expected a string for `warnings.empty-statement`, found a boolean
+   --> puy.toml:11:19
+    |
+ 11 | empty-statement = false
+    |                   ^^^^^
+
+error: aborting due to 5 errors

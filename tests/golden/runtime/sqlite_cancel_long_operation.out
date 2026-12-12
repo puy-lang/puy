@@ -1,10 +1,10 @@
 WARN  puy.runtime: host operation `Puy.Data.Sqlite.Native.TSqliteNativeConnection.Execute` has been running for 10 s: with recursive c(x) as (select 1 union all select x + 1 from... code=W0029 name=long-host-operation operation=Puy.Data.Sqlite.Native.TSqliteNativeConnection.Execute target="with recursive c(x) as (select 1 union all select x + 1 from..." elapsed_ms=10000
-  at Puy.Data.Sqlite.TSqliteStatement.Execute (<stdlib>/Puy.Data.Sqlite/TSqliteDriver.Implementation.inc:464)
-  at Puy.Data.TDbExecutor.Run (<stdlib>/Puy.Data/TDatabase.Implementation.inc:1019)
-  at Puy.Data.TDbExecutor.Exec#2 (<stdlib>/Puy.Data/TDatabase.Implementation.inc:1066)
+  at Puy.Data.Sqlite.TSqliteStatement.Execute (<stdlib>/Puy.Data.Sqlite/TSqliteDriver.Implementation.inc:475)
+  at Puy.Data.TDbExecutor.Run (<stdlib>/Puy.Data/TDatabase.Implementation.inc:1048)
+  at Puy.Data.TDbExecutor.Exec#2 (<stdlib>/Puy.Data/TDatabase.Implementation.inc:1098)
   at SqliteCancelLongOperation.<main>.<anon1> (sqlite_cancel_long_operation.pas:18)
-  at Puy.Tasks.RunInScope (<stdlib>/Puy.Tasks.pas:849)
-  at Puy.Tasks.TTask.WithTimeout (<stdlib>/Puy.Tasks.pas:881)
+  at Puy.Tasks.RunInScope (<stdlib>/Puy.Tasks.pas:862)
+  at Puy.Tasks.TTask.WithTimeout (<stdlib>/Puy.Tasks.pas:897)
   at SqliteCancelLongOperation.<main> (sqlite_cancel_long_operation.pas:15)
 ETimeoutError
 done

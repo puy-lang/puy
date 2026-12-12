@@ -1,0 +1,9 @@
+warning[W0003]: unreachable code (unreachable-code)
+   --> cli/bin/greet.pas:13:3
+    |
+ 13 |   WriteLn('never');
+    |   ^^^^^^^^^^^^^^^^
+    |
+    = note: disable with `{$WARN unreachable-code OFF}`
+
+warning: 1 warning emitted

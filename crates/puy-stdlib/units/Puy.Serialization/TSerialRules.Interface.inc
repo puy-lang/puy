@@ -23,8 +23,11 @@ type
     // '+', spaces) and outside the range of Currency. Without AllowLeadingZeros the integer part
     // takes no zero before other digits (the form of a JSON number: '0.5' but not '007.5').
     // TryStrToCurr of System.SysUtils, with ccLeadingZeros when AllowLeadingZeros.
-    class function TryDecimalToCurrency(const S: string; AllowLeadingZeros: Boolean;
-      out V: Currency): Boolean; static;
+    class function TryDecimalToCurrency(
+      const S: string;
+      AllowLeadingZeros: Boolean;
+      out V: Currency
+    ): Boolean; static;
     // Whether V equals Default(T) as KeyEquals compares them.
     class function IsDefault<T>(const V: T): Boolean; static;
     // The type an ordinal type is made from, followed to its end: a subrange's base type, a

@@ -1,0 +1,9 @@
+# The files `resources` names go into the archive, even under `tests/`; `exclude` leaves them
+# out, and the names that start with `.` are not named by the wildcards
+[package]
+name = "@acme/tz"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"
+resources = ["data/**", "tests/fixtures/*.txt", "drafts/*"]
+exclude = ["drafts/old.txt"]

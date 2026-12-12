@@ -15,7 +15,8 @@ unit Puy.Isolates;
 interface
 
 uses
-  System.SysUtils, Puy.Tasks;
+  Puy.Tasks,
+  System.SysUtils;
 
 type
   TIsolateProc = reference to procedure;
@@ -148,16 +149,18 @@ type
   public
     class function Run(const Proc: TIsolateProc): ITask; overload; static;
     class function Run(const Proc: TIsolateProc; const Options: TIsolateOptions): ITask;
-      overload; static;
+        overload; static;
     class function Run<T>(const Fn: TIsolateFunc<T>): IFuture<T>; overload; static;
     class function Run<T>(const Fn: TIsolateFunc<T>; const Options: TIsolateOptions): IFuture<T>;
-      overload; static;
+        overload; static;
     class function Detached(const Proc: TIsolateProc): ITask; overload; static;
     class function Detached(const Proc: TIsolateProc; const Options: TIsolateOptions): ITask;
-      overload; static;
+        overload; static;
     class function Detached<T>(const Fn: TIsolateFunc<T>): IFuture<T>; overload; static;
-    class function Detached<T>(const Fn: TIsolateFunc<T>;
-      const Options: TIsolateOptions): IFuture<T>; overload; static;
+    class function Detached<T>(
+      const Fn: TIsolateFunc<T>;
+      const Options: TIsolateOptions
+    ): IFuture<T>; overload; static;
     class function IsMain: Boolean; static;
     class function Number: Integer; static;
     class function Name: string; static;
@@ -175,12 +178,18 @@ type
   TParallel = class abstract
   public
     class function Map<T, R>(const Items: array of T; const Fn: TIsolateFunc<T, R>): TArray<R>;
-      overload; static;
-    class function Map<T, R>(const Items: array of T; const Fn: TIsolateFunc<T, R>;
-      const Options: TParallelOptions): TArray<R>; overload; static;
+        overload; static;
+    class function Map<T, R>(
+      const Items: array of T;
+      const Fn: TIsolateFunc<T, R>;
+      const Options: TParallelOptions
+    ): TArray<R>; overload; static;
     class procedure &For(Low, High: Integer; const Proc: TIsolateProc<Integer>); overload; static;
-    class procedure &For(Low, High: Integer; const Proc: TIsolateProc<Integer>;
-      const Options: TParallelOptions); overload; static;
+    class procedure &For(
+      Low, High: Integer;
+      const Proc: TIsolateProc<Integer>;
+      const Options: TParallelOptions
+    ); overload; static;
   end;
 
 implementation
@@ -240,8 +249,10 @@ constructor TChannel<T>.Create(Capacity: Integer);
 begin
   inherited Create;
   if Capacity < 0 then
-    raise EArgumentOutOfRangeException.Create('TChannel.Create: capacity ' + IntToStr(Capacity) +
-      ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      'TChannel.Create: capacity ' + IntToStr(Capacity) +
+          ' is negative'
+    );
   FCapacity := Capacity;
   SetLength(FBuffer, Capacity);
 end;
@@ -705,8 +716,8 @@ function TSendCase<T>.Ready: Boolean;
 begin
   if FChannel.FMoved then
     Exit(ChannelOp(ChanReadySend, FChannel.FOuter, 0, 0) <> 0);
-  Result := FChannel.FClosed or (FChannel.FReceivers.First <> nil)
-    or (FChannel.FCount < FChannel.FCapacity);
+  Result := FChannel.FClosed or (FChannel.FReceivers.First <> nil) or
+      (FChannel.FCount < FChannel.FCapacity);
 end;
 
 function TSendCase<T>.TakeNow: Boolean;
@@ -842,9 +853,9 @@ const
   CurrentScope = -1;
   // Whether an isolate keeps all the frames of where it was started, for the warnings
   // (isolates.md 12.7): a debug build only
-{$IFDEF RELEASE}
+  {$IFDEF RELEASE}
   FullStartTrace = False;
-{$ELSE}
+  {$ELSE}
   FullStartTrace = True;
 {$ENDIF}
 
@@ -853,12 +864,18 @@ begin
   if not Assigned then
     raise EArgumentNilException.Create(Name + ': the procedure is nil');
   if Options.MemoryLimit < 0 then
-    raise EArgumentOutOfRangeException.Create(Name + ': memory limit ' +
-      IntToStr(Options.MemoryLimit) + ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      Name + ': memory limit ' +
+          IntToStr(Options.MemoryLimit) + ' is negative'
+    );
 end;
 
-function StartTask(const Proc: TIsolateProc; const Options: TIsolateOptions;
-  const Name: string; Scope: Int64): ITask;
+function StartTask(
+  const Proc: TIsolateProc;
+  const Options: TIsolateOptions;
+  const Name: string;
+  Scope: Int64
+): ITask;
 var
   C: TIsolateTask;
 begin
@@ -884,8 +901,10 @@ begin
   Result := Run<T>(Fn, Default(TIsolateOptions));
 end;
 
-class function TIsolate.Run<T>(const Fn: TIsolateFunc<T>;
-  const Options: TIsolateOptions): IFuture<T>;
+class function TIsolate.Run<T>(
+  const Fn: TIsolateFunc<T>;
+  const Options: TIsolateOptions
+): IFuture<T>;
 var
   F: TIsolateFuture<T>;
 begin
@@ -911,8 +930,10 @@ begin
   Result := Detached<T>(Fn, Default(TIsolateOptions));
 end;
 
-class function TIsolate.Detached<T>(const Fn: TIsolateFunc<T>;
-  const Options: TIsolateOptions): IFuture<T>;
+class function TIsolate.Detached<T>(
+  const Fn: TIsolateFunc<T>;
+  const Options: TIsolateOptions
+): IFuture<T>;
 var
   F: TIsolateFuture<T>;
 begin
@@ -1019,17 +1040,24 @@ type
 
 procedure PoolMain; forward;
 
-procedure CheckParallel(Assigned: Boolean; const Options: TParallelOptions;
-  const Name, What: string);
+procedure CheckParallel(
+  Assigned: Boolean;
+  const Options: TParallelOptions;
+  const Name, What: string
+);
 begin
   if not Assigned then
     raise EArgumentNilException.Create(Name + ': the ' + What + ' is nil');
   if Options.MaxIsolates < 0 then
-    raise EArgumentOutOfRangeException.Create(Name + ': MaxIsolates ' +
-      IntToStr(Options.MaxIsolates) + ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      Name + ': MaxIsolates ' +
+          IntToStr(Options.MaxIsolates) + ' is negative'
+    );
   if Options.ChunkSize < 0 then
-    raise EArgumentOutOfRangeException.Create(Name + ': ChunkSize ' +
-      IntToStr(Options.ChunkSize) + ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      Name + ': ChunkSize ' +
+          IntToStr(Options.ChunkSize) + ' is negative'
+    );
 end;
 
 // Whether Map / For runs in order in the calling isolate, without copying (isolates.md 17.4): in
@@ -1037,8 +1065,8 @@ end;
 // asks for the pool.
 function InPlace(const Options: TParallelOptions): Boolean;
 begin
-  Result := (PoolOp(PoolNested, 0) <> 0)
-    or ((Options.MaxIsolates = 0) and (TCapabilities.ParallelThreads = 1));
+  Result := (PoolOp(PoolNested, 0) <> 0) or
+      ((Options.MaxIsolates = 0) and (TCapabilities.ParallelThreads = 1));
 end;
 
 { TBatch }
@@ -1096,22 +1124,22 @@ begin
           if First = nil then
             Collect(K);
         OutcomeFailed:
+        begin
+          E := nil;
+          E := PoolTake(TakeError, FId, E);
+          // The first in the order they came, the others in its Suppressed; the chunks
+          // still running are canceled and waited for
+          if First = nil then
           begin
-            E := nil;
-            E := PoolTake(TakeError, FId, E);
-            // The first in the order they came, the others in its Suppressed; the chunks
-            // still running are canceled and waited for
-            if First = nil then
-            begin
-              First := E;
-              PoolOp(PoolCancel, FId);
-            end
-            else
-            begin
-              IsolateRethrowTrace(E);
-              AddSuppressed(First, E);
-            end;
+            First := E;
+            PoolOp(PoolCancel, FId);
+          end
+          else
+          begin
+            IsolateRethrowTrace(E);
+            AddSuppressed(First, E);
           end;
+        end;
       end;
     end;
   finally
@@ -1297,14 +1325,19 @@ begin
   end;
 end;
 
-class function TParallel.Map<T, R>(const Items: array of T;
-  const Fn: TIsolateFunc<T, R>): TArray<R>;
+class function TParallel.Map<T, R>(
+  const Items: array of T;
+  const Fn: TIsolateFunc<T, R>
+): TArray<R>;
 begin
   Result := Map<T, R>(Items, Fn, Default(TParallelOptions));
 end;
 
-class function TParallel.Map<T, R>(const Items: array of T; const Fn: TIsolateFunc<T, R>;
-  const Options: TParallelOptions): TArray<R>;
+class function TParallel.Map<T, R>(
+  const Items: array of T;
+  const Fn: TIsolateFunc<T, R>;
+  const Options: TParallelOptions
+): TArray<R>;
 var
   B: TMapBatch<T, R>;
   Isolates, I: Integer;
@@ -1337,8 +1370,11 @@ begin
   &For(Low, High, Proc, Default(TParallelOptions));
 end;
 
-class procedure TParallel.&For(Low, High: Integer; const Proc: TIsolateProc<Integer>;
-  const Options: TParallelOptions);
+class procedure TParallel.&For(
+  Low, High: Integer;
+  const Proc: TIsolateProc<Integer>;
+  const Options: TParallelOptions
+);
 var
   B: TForBatch;
   Isolates, I: Integer;

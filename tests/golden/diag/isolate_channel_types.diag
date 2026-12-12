@@ -27,8 +27,8 @@ error[E0794]: type argument `TChannel<TCustomer>` of `TIsolateFunc<T>` cannot be
      |
   38 |   TIsolate.Run<TChannel<TCustomer>>(
      |               ^^^^^^^^^^^^^^^^^^^^^
-    ::: <stdlib>/Puy.Isolates.pas:152:49
- 152 |     class function Run<T>(const Fn: TIsolateFunc<T>): IFuture<T>; overload; static;
+    ::: <stdlib>/Puy.Isolates.pas:153:49
+ 153 |     class function Run<T>(const Fn: TIsolateFunc<T>): IFuture<T>; overload; static;
      |                                                 --- passed to another isolate here
      |
      = note: `TChannel<TCustomer>` is not transferable because of `<T>` of type `TCustomer`

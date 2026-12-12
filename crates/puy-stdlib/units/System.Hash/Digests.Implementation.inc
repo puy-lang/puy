@@ -86,7 +86,9 @@ end;
 
 class function THashMD5.GetHMAC(const AData, AKey: string): string;
 begin
-  Result := HexOf(HmacBytes(AlgorithmMD5, TEncoding.UTF8.GetBytes(AData), TEncoding.UTF8.GetBytes(AKey)));
+  Result := HexOf(
+    HmacBytes(AlgorithmMD5, TEncoding.UTF8.GetBytes(AData), TEncoding.UTF8.GetBytes(AKey))
+  );
 end;
 
 class function THashMD5.GetHMACAsBytes(const AData, AKey: string): TBytes;
@@ -185,7 +187,9 @@ end;
 
 class function THashSHA1.GetHMAC(const AData, AKey: string): string;
 begin
-  Result := HexOf(HmacBytes(AlgorithmSHA1, TEncoding.UTF8.GetBytes(AData), TEncoding.UTF8.GetBytes(AKey)));
+  Result := HexOf(
+    HmacBytes(AlgorithmSHA1, TEncoding.UTF8.GetBytes(AData), TEncoding.UTF8.GetBytes(AKey))
+  );
 end;
 
 class function THashSHA1.GetHMACAsBytes(const AData, AKey: string): TBytes;
@@ -281,27 +285,49 @@ begin
   Result := HexOf(DigestStream(Sha2Algorithm(AHashVersion), AStream));
 end;
 
-class function THashSHA2.GetHashBytesFromFile(const AFileName: string; AHashVersion: TSHA2Version): TBytes;
+class function THashSHA2.GetHashBytesFromFile(
+  const AFileName: string;
+  AHashVersion: TSHA2Version
+): TBytes;
 begin
   Result := DigestFile(Sha2Algorithm(AHashVersion), AFileName);
 end;
 
-class function THashSHA2.GetHashStringFromFile(const AFileName: string; AHashVersion: TSHA2Version): string;
+class function THashSHA2.GetHashStringFromFile(
+  const AFileName: string;
+  AHashVersion: TSHA2Version
+): string;
 begin
   Result := HexOf(DigestFile(Sha2Algorithm(AHashVersion), AFileName));
 end;
 
 class function THashSHA2.GetHMAC(const AData, AKey: string; AHashVersion: TSHA2Version): string;
 begin
-  Result := HexOf(HmacBytes(Sha2Algorithm(AHashVersion), TEncoding.UTF8.GetBytes(AData), TEncoding.UTF8.GetBytes(AKey)));
+  Result := HexOf(
+    HmacBytes(
+      Sha2Algorithm(AHashVersion),
+      TEncoding.UTF8.GetBytes(AData),
+      TEncoding.UTF8.GetBytes(AKey)
+    )
+  );
 end;
 
-class function THashSHA2.GetHMACAsBytes(const AData, AKey: string; AHashVersion: TSHA2Version): TBytes;
+class function THashSHA2.GetHMACAsBytes(
+  const AData, AKey: string;
+  AHashVersion: TSHA2Version
+): TBytes;
 begin
-  Result := HmacBytes(Sha2Algorithm(AHashVersion), TEncoding.UTF8.GetBytes(AData), TEncoding.UTF8.GetBytes(AKey));
+  Result := HmacBytes(
+    Sha2Algorithm(AHashVersion),
+    TEncoding.UTF8.GetBytes(AData),
+    TEncoding.UTF8.GetBytes(AKey)
+  );
 end;
 
-class function THashSHA2.GetHMACAsBytes(const AData, AKey: TBytes; AHashVersion: TSHA2Version): TBytes;
+class function THashSHA2.GetHMACAsBytes(
+  const AData, AKey: TBytes;
+  AHashVersion: TSHA2Version
+): TBytes;
 begin
   Result := HmacBytes(Sha2Algorithm(AHashVersion), AData, AKey);
 end;

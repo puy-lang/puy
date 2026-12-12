@@ -13,11 +13,13 @@ begin
   if Timeout = -1 then
     Handle := OpenFifoReader(Path)
   else
-    Handle := TTask.WithTimeout<TPipeHandle>(Cardinal(Timeout),
+    Handle := TTask.WithTimeout<TPipeHandle>(
+      Cardinal(Timeout),
       function: TPipeHandle
       begin
         Result := OpenFifoReader(Path);
-      end);
+      end
+    );
   Result := TPipeReader.Create(Handle);
 end;
 
@@ -43,10 +45,12 @@ begin
   if Timeout = -1 then
     Handle := OpenFifoWriter(Path)
   else
-    Handle := TTask.WithTimeout<TPipeHandle>(Cardinal(Timeout),
+    Handle := TTask.WithTimeout<TPipeHandle>(
+      Cardinal(Timeout),
       function: TPipeHandle
       begin
         Result := OpenFifoWriter(Path);
-      end);
+      end
+    );
   Result := TPipeWriter.Create(Handle);
 end;

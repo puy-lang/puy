@@ -54,7 +54,7 @@ end;
 function XmlDateType(Info: PTypeInfo): Boolean;
 begin
   Result := (Info = System.TypeInfo(TDateTime)) or (Info = System.TypeInfo(TDate)) or
-    (Info = System.TypeInfo(TTime));
+      (Info = System.TypeInfo(TTime));
 end;
 
 class function TXmlConvert.ToXmlString(const V: TValue): string;
@@ -66,42 +66,42 @@ begin
     TTypeKind.tkWChar: Exit(Chr(Integer(V.AsOrdinal)));
     TTypeKind.tkInteger, TTypeKind.tkInt64: Exit(V.ToString);
     TTypeKind.tkEnumeration:
+    begin
+      if V.IsType<Boolean> then
       begin
-        if V.IsType<Boolean> then
-        begin
-          if V.AsBoolean then
-            Exit('true');
-          Exit('false');
-        end;
-        Exit(V.ToString);
+        if V.AsBoolean then
+          Exit('true');
+        Exit('false');
       end;
+      Exit(V.ToString);
+    end;
     TTypeKind.tkFloat:
+    begin
+      if XmlDateType(V.TypeInfo) then
       begin
-        if XmlDateType(V.TypeInfo) then
-        begin
-          try
-            var Date := TDateTime(V.AsExtended);
-            Exit(Date.ToString);
-          except
-            on E: ERangeError do
-              raise EXMLDocError.Create('XML date and time is outside years 1 through 9999');
-          end;
+        try
+          var Date := TDateTime(V.AsExtended);
+          Exit(Date.ToString);
+        except
+          on E: ERangeError do
+            raise EXMLDocError.Create('XML date and time is outside years 1 through 9999');
         end;
-        if V.IsType<Currency> then
-          Exit(V.ToString);
-        var RealValue := V.AsExtended;
-        if IsNan(RealValue) then
-          Exit('NaN');
-        if IsInfinite(RealValue) then
-        begin
-          if RealValue < 0 then
-            Exit('-INF');
-          Exit('INF');
-        end;
-        if V.IsType<Single> then
-          Exit(UpperCase(FloatToStr(V.AsType<Single>)));
-        Exit(UpperCase(FloatToStr(RealValue)));
       end;
+      if V.IsType<Currency> then
+        Exit(V.ToString);
+      var RealValue := V.AsExtended;
+      if IsNan(RealValue) then
+        Exit('NaN');
+      if IsInfinite(RealValue) then
+      begin
+        if RealValue < 0 then
+          Exit('-INF');
+        Exit('INF');
+      end;
+      if V.IsType<Single> then
+        Exit(UpperCase(FloatToStr(V.AsType<Single>)));
+      Exit(UpperCase(FloatToStr(RealValue)));
+    end;
   end;
   raise EXMLDocError.Create('value has no XML lexical representation');
 end;
@@ -201,9 +201,9 @@ begin
   var Info := System.TypeInfo(T);
   var Kind := TRttiContext.Create.GetType(Info).TypeKind;
   if (Kind <> TTypeKind.tkInteger) and (Kind <> TTypeKind.tkInt64) and
-    (Info <> System.TypeInfo(string)) and (Info <> System.TypeInfo(Boolean)) and
-    (Info <> System.TypeInfo(Single)) and (Info <> System.TypeInfo(Double)) and
-    (Info <> System.TypeInfo(Currency)) and not XmlDateType(Info) then
+      (Info <> System.TypeInfo(string)) and (Info <> System.TypeInfo(Boolean)) and
+      (Info <> System.TypeInfo(Single)) and (Info <> System.TypeInfo(Double)) and
+      (Info <> System.TypeInfo(Currency)) and not XmlDateType(Info) then
     Exit(False);
   if V.TryAsType<T>(Value) then
     Exit(True);

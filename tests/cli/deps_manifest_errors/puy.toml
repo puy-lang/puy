@@ -1,0 +1,18 @@
+# The ranges and sources of the dependencies are checked when `puy.toml` is read
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+web = { url = "https://packages.example.com/puy/" }
+odd = { paht = "../odd" }
+ftp = { url = "ftp://packages.example.com/puy/" }
+both = { path = "repo", url = "https://packages.example.com/puy/" }
+default = "nowhere"
+
+[dependencies]
+"@acme/a" = "^1 || ^2"
+"@acme/b" = { version = "1.x", source = "team" }
+"@acme/c" = { source = "missing" }
+"@acme/d" = { git = "../d" }

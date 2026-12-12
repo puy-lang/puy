@@ -13,8 +13,9 @@ begin
   var Old := GetDocumentElement;
   if Value = Old then
     Exit;
-  if (Value <> nil) and (not (Value is TXMLNode) or
-    (Value.NodeType <> TNodeType.ntElement) or (Value.OwnerDocument <> Self)) then
+  if (Value <> nil) and
+      (not (Value is TXMLNode) or
+      (Value.NodeType <> TNodeType.ntElement) or (Value.OwnerDocument <> Self)) then
     raise EXMLDocError.Create('document element must be an element of this XML document');
   var Index := FChildren.Remove(Old);
   if Value <> nil then
@@ -87,8 +88,11 @@ begin
   Result := TXMLNode.Create(Self, TNodeType.ntElement, TagName, NamespaceURI, TValue.Empty);
 end;
 
-function TXMLDocument.CreateNode(const NameOrData: DOMString; NodeType: TNodeType;
-  const AddlData: DOMString): IXMLNode;
+function TXMLDocument.CreateNode(
+  const NameOrData: DOMString;
+  NodeType: TNodeType;
+  const AddlData: DOMString
+): IXMLNode;
 begin
   case NodeType of
     TNodeType.ntElement:
@@ -98,12 +102,19 @@ begin
     TNodeType.ntText:
       Result := TXMLNode.Create(Self, NodeType, '#text', '', TValue.From<string>(NameOrData));
     TNodeType.ntCData:
-      Result := TXMLNode.Create(Self, NodeType, '#cdata-section', '', TValue.From<string>(NameOrData));
+      Result := TXMLNode.Create(
+        Self,
+        NodeType,
+        '#cdata-section',
+        '',
+        TValue.From<string>(NameOrData)
+      );
     TNodeType.ntComment:
       Result := TXMLNode.Create(Self, NodeType, '#comment', '', TValue.From<string>(NameOrData));
     TNodeType.ntProcessingInstr:
       Result := TXMLNode.Create(Self, NodeType, NameOrData, '', TValue.From<string>(AddlData));
-    else raise EXMLDocError.Create('unsupported XML node kind');
+  else
+    raise EXMLDocError.Create('unsupported XML node kind');
   end;
 end;
 
@@ -127,16 +138,21 @@ begin
     var Node: IXMLNode := nil;
     case Input.NodeType of
       TXmlReadNodeType.Element:
+      begin
+        Node := CreateElement(Input.Name, Input.NamespaceURI);
+        for var I := 0 to Input.AttributeCount - 1 do
         begin
-          Node := CreateElement(Input.Name, Input.NamespaceURI);
-          for var I := 0 to Input.AttributeCount - 1 do
-          begin
-            var Attr := Input.GetAttribute(I);
-            var Attribute: IXMLNode := TXMLNode.Create(Self, TNodeType.ntAttribute,
-              Attr.Name, Attr.NamespaceURI, TValue.From<string>(Attr.Value));
-            Node.AttributeNodes.Add(Attribute);
-          end;
+          var Attr := Input.GetAttribute(I);
+          var Attribute: IXMLNode := TXMLNode.Create(
+            Self,
+            TNodeType.ntAttribute,
+            Attr.Name,
+            Attr.NamespaceURI,
+            TValue.From<string>(Attr.Value)
+          );
+          Node.AttributeNodes.Add(Attribute);
         end;
+      end;
       TXmlReadNodeType.Text: Node := CreateNode(Input.Value, TNodeType.ntText);
       TXmlReadNodeType.CData: Node := CreateNode(Input.Value, TNodeType.ntCData);
       TXmlReadNodeType.Comment: Node := CreateNode(Input.Value, TNodeType.ntComment);

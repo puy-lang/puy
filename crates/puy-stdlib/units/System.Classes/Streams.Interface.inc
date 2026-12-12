@@ -50,11 +50,11 @@ type
     // Reads up to Count bytes into Buffer from Offset; returns how many were read (0 at the
     // end). ERangeError if the bytes Offset..Offset + Count - 1 are not in Buffer.
     function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; virtual;
-      abstract;
+        abstract;
     function Read(var Buffer: TBytes; Count: Integer): Integer; overload;
     // Writes Count bytes of Buffer from Offset; returns how many were written.
     function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; virtual;
-      abstract;
+        abstract;
     function Write(const Buffer: TBytes; Count: Integer): Integer; overload;
     // Moves the position; returns the new one.
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; virtual; abstract;
@@ -287,8 +287,11 @@ type
     constructor Create; overload;
     constructor Create(const AString: string); overload;
     // An encoding that is not standard is freed with the stream when AOwnsEncoding.
-    constructor Create(const AString: string; AEncoding: TEncoding;
-      AOwnsEncoding: Boolean = True); overload;
+    constructor Create(
+      const AString: string;
+      AEncoding: TEncoding;
+      AOwnsEncoding: Boolean = True
+    ); overload;
     constructor Create(const ABytes: TBytes); overload;
     destructor Destroy; override;
     // Count bytes from the position, as text.

@@ -24,25 +24,37 @@ type
     class function IsEmpty(const Path: string): Boolean; static;
     // The paths (Path joined with each name) of the files, the directories, or both.
     class function GetFiles(const Path: string): TArray<string>; overload; static;
-    class function GetFiles(const Path: string;
-      const SearchOption: TSearchOption): TArray<string>; overload; static;
+    class function GetFiles(
+      const Path: string;
+      const SearchOption: TSearchOption
+    ): TArray<string>; overload; static;
     class function GetFiles(const Path, SearchPattern: string): TArray<string>; overload; static;
-    class function GetFiles(const Path, SearchPattern: string;
-      const SearchOption: TSearchOption): TArray<string>; overload; static;
+    class function GetFiles(
+      const Path, SearchPattern: string;
+      const SearchOption: TSearchOption
+    ): TArray<string>; overload; static;
     class function GetDirectories(const Path: string): TArray<string>; overload; static;
-    class function GetDirectories(const Path: string;
-      const SearchOption: TSearchOption): TArray<string>; overload; static;
+    class function GetDirectories(
+      const Path: string;
+      const SearchOption: TSearchOption
+    ): TArray<string>; overload; static;
     class function GetDirectories(const Path, SearchPattern: string): TArray<string>; overload;
-      static;
-    class function GetDirectories(const Path, SearchPattern: string;
-      const SearchOption: TSearchOption): TArray<string>; overload; static;
+        static;
+    class function GetDirectories(
+      const Path, SearchPattern: string;
+      const SearchOption: TSearchOption
+    ): TArray<string>; overload; static;
     class function GetFileSystemEntries(const Path: string): TArray<string>; overload; static;
-    class function GetFileSystemEntries(const Path: string;
-      const SearchOption: TSearchOption): TArray<string>; overload; static;
+    class function GetFileSystemEntries(
+      const Path: string;
+      const SearchOption: TSearchOption
+    ): TArray<string>; overload; static;
     class function GetFileSystemEntries(const Path, SearchPattern: string): TArray<string>;
-      overload; static;
-    class function GetFileSystemEntries(const Path, SearchPattern: string;
-      const SearchOption: TSearchOption): TArray<string>; overload; static;
+        overload; static;
+    class function GetFileSystemEntries(
+      const Path, SearchPattern: string;
+      const SearchOption: TSearchOption
+    ): TArray<string>; overload; static;
     // The working directory (System.SysUtils's GetCurrentDir / SetCurrentDir; setting raises
     // EDirectoryNotFoundException for a missing directory and EInOutError for other failures).
     class function GetCurrentDirectory: string; static;

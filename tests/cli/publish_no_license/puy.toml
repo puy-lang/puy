@@ -1,0 +1,5 @@
+# `puy publish` needs `license` or `license-file`
+[package]
+name = "@acme/kit"
+version = "1.0.0"
+edition = "2027"

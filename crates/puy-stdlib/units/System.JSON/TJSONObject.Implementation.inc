@@ -4,8 +4,10 @@ const
 procedure CheckJsonIndex(const Kind: string; Index, Count: Integer);
 begin
   if (Index < 0) or (Index >= Count) then
-    raise ERangeError.Create(Kind + ' index ' + IntToStr(Index) +
-      ' is out of range 0..' + IntToStr(Count - 1));
+    raise ERangeError.Create(
+      Kind + ' index ' + IntToStr(Index) +
+          ' is out of range 0..' + IntToStr(Count - 1)
+    );
 end;
 
 constructor TJSONObject.Create;
@@ -196,8 +198,11 @@ begin
   Result := FIndex < FObject.Count;
 end;
 
-class function TJSONObject.ParseJSONValue(const Data: string; UseBool: Boolean;
-  RaiseExc: Boolean): TJSONValue;
+class function TJSONObject.ParseJSONValue(
+  const Data: string;
+  UseBool: Boolean;
+  RaiseExc: Boolean
+): TJSONValue;
 begin
   try
     Result := TJSONValue.Parse(Data);
@@ -211,12 +216,18 @@ begin
   end;
 end;
 
-class function TJSONObject.ParseJSONValue(const Data: TBytes; Offset: Integer;
-  UseBool: Boolean; RaiseExc: Boolean): TJSONValue;
+class function TJSONObject.ParseJSONValue(
+  const Data: TBytes;
+  Offset: Integer;
+  UseBool: Boolean;
+  RaiseExc: Boolean
+): TJSONValue;
 begin
   if (Offset < 0) or (Offset > Length(Data)) then
-    raise ERangeError.Create('offset ' + IntToStr(Offset) +
-      ' is out of range 0..' + IntToStr(Length(Data)));
+    raise ERangeError.Create(
+      'offset ' + IntToStr(Offset) +
+          ' is out of range 0..' + IntToStr(Length(Data))
+    );
   var Stream := TBytesStream.Create(Data);
   Stream.Position := Offset;
   try

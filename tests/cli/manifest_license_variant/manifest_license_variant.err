@@ -1,0 +1,11 @@
+error[E2513]: `GPLv3` is not an SPDX license expression
+  --> puy.toml:5:12
+   |
+ 5 | license = "GPLv3"
+   |            ^^^^^
+   |
+   = note: the identifiers are those of the SPDX License List 3.29.0; a license that is not on it is written `LicenseRef-<name>`, with its text in the file of `license-file`
+   = suggestion: replace with `GPL-3.0-only`
+   = suggestion: replace with `GPL-3.0-or-later`
+
+error: aborting due to 1 error

@@ -1,0 +1,4 @@
+WARN  puy.runtime: the translation `po/de.po:5:10` of `@acme/ui` cannot be used: unterminated PO string; its strings are not translated code=W0043 name=invalid-package-translation package=@acme/ui
+  at Puy.Translations.TTranslations.Activate (<stdlib>/Puy.Translations/TTranslations.Implementation.inc:60)
+  at Puy.Translations.TTranslations.WithLanguage (<stdlib>/Puy.Translations/TTranslations.Implementation.inc:148)
+  at App.<main> (bin/app.pas:26)

@@ -6,7 +6,12 @@ unit Puy.Net.HttpServer;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.Net.Sockets, Puy.Net.Tls, Puy.Net.Http, Puy.Random;
+  Puy.Net.Http,
+  Puy.Net.Sockets,
+  Puy.Net.Tls,
+  Puy.Random,
+  System.Classes,
+  System.SysUtils;
 
 {$I Puy.Net.HttpServer/HttpServerMessages.Interface.inc}
 {$I Puy.Net.HttpServer/THttpServer.Interface.inc}
@@ -15,8 +20,18 @@ uses
 implementation
 
 uses
-  System.Math, System.StrUtils, System.Diagnostics, System.Generics.Collections, System.IOUtils,
-  Puy.Platform, Puy.Isolates, Puy.Tasks, Puy.Signals, Puy.Logging, Puy.Net.Http.Native;
+  Puy.Isolates,
+  Puy.Logging,
+  Puy.Net.Http.Native,
+  Puy.Platform,
+  Puy.Resources,
+  Puy.Signals,
+  Puy.Tasks,
+  System.Diagnostics,
+  System.Generics.Collections,
+  System.IOUtils,
+  System.Math,
+  System.StrUtils;
 
 {$I Puy.Net.HttpServer/HttpServerMessages.Implementation.inc}
 {$I Puy.Net.HttpServer/THttpServer.Implementation.inc}

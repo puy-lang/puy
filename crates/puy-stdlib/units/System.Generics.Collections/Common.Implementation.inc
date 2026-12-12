@@ -47,15 +47,21 @@ end;
 // The exception for a capacity below the count (3.2). Kind is `stack`, `queue`, ...
 function CapacityError(const Kind: string; Value, Count: Integer): ERangeError;
 begin
-  Result := ERangeError.Create(Format('%s capacity %d is less than the count %d',
-    [Kind, Value, Count]));
+  Result := ERangeError.Create(
+    Format(
+      '%s capacity %d is less than the count %d',
+      [Kind, Value, Count]
+    )
+  );
 end;
 
 // The exception for a change during enumeration (3.3).
 function ModifiedError(const Container: TObject): EInvalidOperation;
 begin
-  Result := EInvalidOperation.Create('`' + Container.ClassName +
-    '` was modified during enumeration');
+  Result := EInvalidOperation.Create(
+    '`' + Container.ClassName +
+        '` was modified during enumeration'
+  );
 end;
 
 // The change number after Version (3.3). Wraps round to 0 after MaxInt instead of overflowing

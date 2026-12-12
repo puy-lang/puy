@@ -1,0 +1,5 @@
+created `puy.toml`
+created `.gitignore`
+created `src/InitCli.pas`
+created `tests/InitCli_test.pas`
+created `bin/init-cli.pas`

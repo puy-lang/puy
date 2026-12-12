@@ -1,0 +1,12 @@
+fetched @acme/json 1.3.0
+fetched @acme/text 1.0.0
+error[E2500]: unit `Acme.Text` not found
+  --> hi.pas:6:6
+   |
+ 6 | uses Acme.Text;
+   |      ^^^^^^^^^
+   |
+   = note: unit `Acme.Text` is in the package `@acme/text`, which is not a direct dependency of this script
+   = note: add `@acme/text` to `[dependencies]` in the inline metadata
+
+error: aborting due to 1 error

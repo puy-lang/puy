@@ -3,7 +3,8 @@ unit System.NetEncoding;
 interface
 
 uses
-  System.Classes, System.SysUtils;
+  System.Classes,
+  System.SysUtils;
 
 {$I System.NetEncoding/TNetEncoding.Interface.inc}
 {$I System.NetEncoding/TBase64Encoding.Interface.inc}
@@ -22,6 +23,5 @@ uses
 
 finalization
 
-{$I System.NetEncoding/TNetEncoding.Finalization.inc}
-
+  {$I System.NetEncoding/TNetEncoding.Finalization.inc}
 end.

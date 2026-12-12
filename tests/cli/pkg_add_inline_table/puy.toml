@@ -1,0 +1,6 @@
+# [dependencies] written inline cannot be rewritten by lines
+dependencies = {}
+
+[package]
+name = "my-app"
+edition = "2027"

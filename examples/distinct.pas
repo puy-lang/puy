@@ -1,7 +1,8 @@
 program Distinct;
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.Generics.Collections,
+  System.SysUtils;
 
 // Distinct types (`type X = type Y`): the same values and operations as Y, but a type of their
 // own for overloads and helpers. Here THtml is text that is already escaped, so Render accepts

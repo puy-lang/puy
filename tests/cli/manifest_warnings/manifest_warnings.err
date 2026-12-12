@@ -1,0 +1,32 @@
+warning[W0017]: unused parameter `A` (unused-parameter)
+  --> main.pas:6:13
+   |
+ 6 | procedure P(A: Integer);
+   |             ^ declared here
+   |
+   = note: disable with `{$WARN unused-parameter OFF}`
+
+warning[W0001]: unused variable `Y` (unused-variable)
+   --> main.pas:15:3
+    |
+ 15 |   Y: Integer;
+    |   ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `Y`
+
+error[W0003]: unreachable code (unreachable-code)
+   --> main.pas:25:3
+    |
+ 25 |   WriteLn(1);
+    |   ^^^^^^^^^^
+
+warning[W0017]: unused parameter `B` (unused-parameter)
+  --> src/Helper.pas:9:16
+   |
+ 9 | procedure Help(B: Integer);
+   |                ^ declared here
+   |
+   = note: disable with `{$WARN unused-parameter OFF}`
+
+error: aborting due to 1 error; 3 warnings emitted

@@ -21,7 +21,7 @@ error: the test called `Halt` (exit code 3)
 
 ---- Testing_test.RaisesNothing ----
 error: uncaught exception EAssertionFailed: expected an exception of class EConvertError, but none was raised
-  at Puy.Testing.AssertRaises<EConvertError> (<stdlib>/Puy.Testing/Asserts.Implementation.inc:15)
+  at Puy.Testing.AssertRaises<EConvertError> (<stdlib>/Puy.Testing/Asserts.Implementation.inc:18)
   at Testing_test.RaisesNothing (tests/Testing_test.pas:107)
   at Testing_test.<test:RaisesNothing> (tests/Testing_test.pas:105)
 
@@ -42,7 +42,7 @@ error: uncaught exception EAssertionFailed: expected an exception of class EConv
   at Testing_test.SkipInsideRaisesFails (tests/Testing_test.pas:127)
   at Testing_test.<test:SkipInsideRaisesFails> (tests/Testing_test.pas:124)
   caused by: ESkipTest: too late
-    at Puy.Testing.Skip (<stdlib>/Puy.Testing.pas:40)
+    at Puy.Testing.Skip (<stdlib>/Puy.Testing.pas:41)
     at Testing_test.SkipInsideRaisesFails.<anon1> (tests/Testing_test.pas:130)
     at Puy.Testing.AssertRaises<EConvertError> (<stdlib>/Puy.Testing/Asserts.Implementation.inc:6)
     at Testing_test.SkipInsideRaisesFails (tests/Testing_test.pas:127)
@@ -50,25 +50,25 @@ error: uncaught exception EAssertionFailed: expected an exception of class EConv
 
 ---- Testing_test.NearFails ----
 error: uncaught exception EAssertionFailed: expected 1.25 to be within 0.1 of 1.5, but the difference is 0.25
-  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:35)
+  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:42)
   at Testing_test.NearFails (tests/Testing_test.pas:148)
   at Testing_test.<test:NearFails> (tests/Testing_test.pas:146)
 
 ---- Testing_test.NearNaNFails ----
 error: uncaught exception EAssertionFailed: expected NAN to be within 1.0 of NAN, but the difference is NAN
-  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:35)
+  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:42)
   at Testing_test.NearNaNFails (tests/Testing_test.pas:154)
   at Testing_test.<test:NearNaNFails> (tests/Testing_test.pas:152)
 
 ---- Testing_test.NearInfinityFails ----
 error: uncaught exception EAssertionFailed: expected INF to be within INF of 1.0, but the difference is INF
-  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:35)
+  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:42)
   at Testing_test.NearInfinityFails (tests/Testing_test.pas:162)
   at Testing_test.<test:NearInfinityFails> (tests/Testing_test.pas:158)
 
 ---- Testing_test.NearNegativeTolerance ----
 error: uncaught exception EArgumentException: the tolerance of AssertNear is negative or NaN: -1.0
-  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:27)
+  at Puy.Testing.AssertNear (<stdlib>/Puy.Testing/Asserts.Implementation.inc:32)
   at Testing_test.NearNegativeTolerance (tests/Testing_test.pas:168)
   at Testing_test.<test:NearNegativeTolerance> (tests/Testing_test.pas:166)
 

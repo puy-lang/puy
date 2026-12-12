@@ -1,0 +1,31 @@
+unit Site;
+
+interface
+
+uses
+  Puy.Net.HttpServer;
+
+// The greeting for Name (the world when it is empty).
+function Greeting(const Name: string): string;
+// Answers a request: the greeting at `/` (`/?name=Puy`), 404 elsewhere.
+function Handle(const Request: THttpServerRequest): THttpServerResponse;
+
+implementation
+
+function Greeting(const Name: string): string;
+begin
+  if Name = '' then
+    Result := 'Hello, world!'
+  else
+    Result := 'Hello, ' + Name + '!';
+end;
+
+function Handle(const Request: THttpServerRequest): THttpServerResponse;
+begin
+  if Request.Path = '/' then
+    Result := THttpServerResponse.Text(Greeting(Request.QueryParam('name')))
+  else
+    Result := THttpServerResponse.Text('not found', 404);
+end;
+
+end.

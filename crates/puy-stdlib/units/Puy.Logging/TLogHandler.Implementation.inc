@@ -46,8 +46,12 @@ begin
 end;
 
 // Lays out the record for writing or formatting (docs/spec/bytecode.md 2.28).
-procedure PrepareRecord(const Rec: TLogRecord; Op, Form: Integer;
-  out Head: TArray<Int64>; out Layout: TLogLayout);
+procedure PrepareRecord(
+  const Rec: TLogRecord;
+  Op, Form: Integer;
+  out Head: TArray<Int64>;
+  out Layout: TLogLayout
+);
 begin
   Layout := Default(TLogLayout);
   Layout.AddFields(Rec.Fields);
@@ -164,11 +168,22 @@ end;
 
 function JsonTexts(const Rec: TLogRecord; const Options: TLogJsonOptions): TArray<string>;
 begin
-  Result := [Rec.Logger, Rec.Message, Options.SchemaKey, Options.TimeKey, Options.LevelKey,
-    Options.LoggerKey, Options.MessageKey, Options.TaskKey, Options.IsolateKey,
-    Options.LevelNames[TLogLevel.llTrace], Options.LevelNames[TLogLevel.llDebug],
-    Options.LevelNames[TLogLevel.llInfo], Options.LevelNames[TLogLevel.llWarn],
-    Options.LevelNames[TLogLevel.llError]];
+  Result := [
+    Rec.Logger,
+    Rec.Message,
+    Options.SchemaKey,
+    Options.TimeKey,
+    Options.LevelKey,
+    Options.LoggerKey,
+    Options.MessageKey,
+    Options.TaskKey,
+    Options.IsolateKey,
+    Options.LevelNames[TLogLevel.llTrace],
+    Options.LevelNames[TLogLevel.llDebug],
+    Options.LevelNames[TLogLevel.llInfo],
+    Options.LevelNames[TLogLevel.llWarn],
+    Options.LevelNames[TLogLevel.llError]
+  ];
 end;
 
 function FormatJsonRecord(const Rec: TLogRecord; const Texts: TArray<string>): string;

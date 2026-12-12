@@ -32,15 +32,19 @@ end;
 procedure TList<T>.CheckIndex(Index: Integer);
 begin
   if (Index < 0) or (Index >= FCount) then
-    raise ERangeError.Create('list index ' + IntToStr(Index) + ' is out of range 0..' +
-      IntToStr(FCount - 1));
+    raise ERangeError.Create(
+      'list index ' + IntToStr(Index) + ' is out of range 0..' +
+          IntToStr(FCount - 1)
+    );
 end;
 
 procedure TList<T>.CheckInsertIndex(Index: Integer);
 begin
   if (Index < 0) or (Index > FCount) then
-    raise ERangeError.Create('list index ' + IntToStr(Index) + ' is out of range 0..' +
-      IntToStr(FCount));
+    raise ERangeError.Create(
+      'list index ' + IntToStr(Index) + ' is out of range 0..' +
+          IntToStr(FCount)
+    );
 end;
 
 // Makes room for ACount more items (3.5).
@@ -292,8 +296,10 @@ begin
   if ACount = 1 then
     CheckIndex(Index)
   else if (Index < 0) or (Index > FCount - ACount) then
-    raise ERangeError.Create('list range ' + IntToStr(Index) + '..' +
-      IntToStr(Int64(Index) + ACount - 1) + ' is out of range 0..' + IntToStr(FCount - 1));
+    raise ERangeError.Create(
+      'list range ' + IntToStr(Index) + '..' +
+          IntToStr(Int64(Index) + ACount - 1) + ' is out of range 0..' + IntToStr(FCount - 1)
+    );
   if Notifies then
     Removed := Copy(FItems, Index, ACount)
   else
@@ -495,8 +501,11 @@ begin
   Result := BinarySearch(Item, FoundIndex, FComparer);
 end;
 
-function TList<T>.BinarySearch(const Item: T; out FoundIndex: Integer;
-  const AComparer: IComparer<T>): Boolean;
+function TList<T>.BinarySearch(
+  const Item: T;
+  out FoundIndex: Integer;
+  const AComparer: IComparer<T>
+): Boolean;
 var
   Items: TArray<T>;
 begin

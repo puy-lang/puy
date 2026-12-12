@@ -1,7 +1,8 @@
 program Owning;
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.Generics.Collections,
+  System.SysUtils;
 
 // Containers that own manually managed objects. TObjectList<T> frees an element when it is
 // deleted, removed, replaced or cleared, and frees the rest when the list itself is freed;

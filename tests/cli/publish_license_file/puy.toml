@@ -1,0 +1,6 @@
+# `license-file` is a file of the package
+[package]
+name = "@acme/kit"
+version = "1.0.0"
+edition = "2027"
+license-file = "../EULA.txt"

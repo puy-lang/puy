@@ -16,7 +16,8 @@ unit System.Generics.Collections;
 interface
 
 uses
-  System.SysUtils, System.Generics.Defaults;
+  System.Generics.Defaults,
+  System.SysUtils;
 
 {$I System.Generics.Collections/Common.Interface.inc}
 

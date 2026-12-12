@@ -1,0 +1,7 @@
+error[E2513]: invalid folder `*` in `translations.dir`: it must be a folder, not a pattern
+  --> puy.toml:8:7
+   |
+ 8 | dir = "*"
+   |       ^^^
+
+error: aborting due to 1 error

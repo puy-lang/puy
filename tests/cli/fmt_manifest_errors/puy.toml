@@ -1,0 +1,7 @@
+[package]
+name = "demo"
+edition = "2027"
+
+[fmt]
+exclud = ["a"]
+exclude = ["/abs", "src/../x", 3, "ok/**"]

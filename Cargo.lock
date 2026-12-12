@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "puy"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "puy-core",
  "puy-fmt",
@@ -580,14 +580,18 @@ dependencies = [
  "puy-po",
  "puy-runtime-native",
  "puy-runtime-wasi",
+ "puy-stdlib-ext",
  "puy-testsuite",
+ "puy-toml",
  "rcgen",
+ "ring",
  "rustls",
+ "shiguredo_zstd",
 ]
 
 [[package]]
 name = "puy-core"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "libm",
  "puy-ext",
@@ -600,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "puy-ext"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "puy-ext-macros",
  "puy-host",
@@ -608,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "puy-ext-macros"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -617,29 +621,41 @@ dependencies = [
 
 [[package]]
 name = "puy-fmt"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "puy-core",
+ "puy-host",
+ "rowan",
 ]
 
 [[package]]
 name = "puy-host"
-version = "0.0.9"
+version = "0.1.0"
 
 [[package]]
 name = "puy-markdown"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "puy-po"
-version = "0.0.9"
+version = "0.1.0"
+
+[[package]]
+name = "puy-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "puy-core",
+ "puy-host",
+ "puy-runtime-native",
+]
 
 [[package]]
 name = "puy-runtime-native"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -661,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-wasi"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -670,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-web"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -679,11 +695,11 @@ dependencies = [
 
 [[package]]
 name = "puy-stdlib"
-version = "0.0.9"
+version = "0.1.0"
 
 [[package]]
 name = "puy-stdlib-ext"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "getrandom 0.2.17",
@@ -702,13 +718,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "puy-stub"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "puy-host",
+ "ring",
+ "shiguredo_zstd",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "puy-testsuite"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "puy-core",
  "puy-ext",
+ "puy-fmt",
  "puy-host",
  "puy-runtime-native",
+ "puy-stdlib",
  "puy-stdlib-ext",
  "rcgen",
  "ring",
@@ -718,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "puy-tls-roots"
-version = "0.0.9"
+version = "0.1.0"
 dependencies = [
  "ring",
  "rustls-pki-types",
@@ -729,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "puy-toml"
-version = "0.0.9"
+version = "0.1.0"
 
 [[package]]
 name = "quote"
@@ -1016,6 +1045,12 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
+
+[[package]]
+name = "shiguredo_zstd"
+version = "2026.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62091f80d501f057c4d5846431829dca3c2a9aa98f9bdf9bdbb397b381b2e467"
 
 [[package]]
 name = "shlex"

@@ -43,8 +43,11 @@ begin
     raise EXMLDocError.Create('invalid XML qualified name "' + Name + '"');
 end;
 
-class function TXmlWriter.QualifiedNameParts(const Name: string; out Prefix, Local: string;
-  Required: Boolean): Boolean;
+class function TXmlWriter.QualifiedNameParts(
+  const Name: string;
+  out Prefix, Local: string;
+  Required: Boolean
+): Boolean;
 begin
   var Parts := CheckQName(Name, Required);
   Prefix := Parts.Prefix;
@@ -57,7 +60,8 @@ begin
   case Prefix of
     'xml': Result := XmlNamespace;
     'xmlns': Result := XmlnsNamespace;
-    else Result := '';
+  else
+    Result := '';
   end;
 end;
 
@@ -211,8 +215,11 @@ begin
   Result := '';
 end;
 
-procedure TXmlWriter.RequireBinding(const Prefix, URI: string; First: Integer;
-  var List: TArray<TAttribute>);
+procedure TXmlWriter.RequireBinding(
+  const Prefix, URI: string;
+  First: Integer;
+  var List: TArray<TAttribute>
+);
 begin
   if Lookup(Prefix) = URI then
     Exit;
@@ -327,7 +334,10 @@ procedure TXmlWriter.WriteCData(const Value: string);
 begin
   CheckXmlCharacters(Value);
   BeforeText;
-  AddChunk('<![CDATA[' + StringReplace(Value, ']]>', ']]]]><![CDATA[>', [TReplaceFlag.rfReplaceAll]) + ']]>');
+  AddChunk(
+    '<![CDATA[' + StringReplace(Value, ']]>', ']]]]><![CDATA[>', [TReplaceFlag.rfReplaceAll]) +
+        ']]>'
+  );
 end;
 
 procedure TXmlWriter.WriteComment(const Value: string);

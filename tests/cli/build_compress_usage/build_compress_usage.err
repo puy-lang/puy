@@ -1,0 +1,2 @@
+error: `--compress` cannot be used with `--emit bytecode`
+Try `puy build --help` for more information.

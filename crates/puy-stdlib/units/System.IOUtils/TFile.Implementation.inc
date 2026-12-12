@@ -132,23 +132,25 @@ begin
   var Has: Boolean;
   case Which of
     0:
-      begin
-        Has := Info.HasCreated;
-        Result := Info.Created;
-      end;
+    begin
+      Has := Info.HasCreated;
+      Result := Info.Created;
+    end;
     1:
-      begin
-        Has := Info.HasAccessed;
-        Result := Info.Accessed;
-      end;
+    begin
+      Has := Info.HasAccessed;
+      Result := Info.Accessed;
+    end;
   else
     Has := Info.HasModified;
     Result := Info.Modified;
   end;
   if not Has then
   begin
-    var E := ENotSupportedException.Create('the file system does not keep the ' + Names[Which] +
-      ' time of ''' + Path + '''');
+    var E := ENotSupportedException.Create(
+      'the file system does not keep the ' + Names[Which] +
+          ' time of ''' + Path + ''''
+    );
     E.ErrorKind := TIOErrorKind.ekUnsupported;
     raise E;
   end;
@@ -216,8 +218,10 @@ begin
     Result := T.ToUnixNanos;
   except
     on ERangeError do
-      raise EArgumentException.Create('the time ' + FloatToStr(Time) +
-        ' is out of the range of file times');
+      raise EArgumentException.Create(
+        'the time ' + FloatToStr(Time) +
+            ' is out of the range of file times'
+      );
   end;
 end;
 
@@ -354,8 +358,11 @@ end;
 
 { TFileLines }
 
-constructor TFileLines.Create(const APath: string; const AEncoding: TEncoding;
-  const AFirst: TFileStream);
+constructor TFileLines.Create(
+  const APath: string;
+  const AEncoding: TEncoding;
+  const AFirst: TFileStream
+);
 begin
   inherited Create;
   FPath := APath;
@@ -410,8 +417,10 @@ begin
         Break;
       var Growth := MaxInt - Total;
       if Growth = 0 then
-        raise EOutOfMemory.Create('the file ''' + Path + ''' has more than ' + IntToStr(MaxInt) +
-          ' bytes');
+        raise EOutOfMemory.Create(
+          'the file ''' + Path + ''' has more than ' + IntToStr(MaxInt) +
+              ' bytes'
+        );
       if Growth > ChunkSize then
         Growth := ChunkSize;
       SetLength(Result, Total + Growth);
@@ -480,8 +489,11 @@ begin
   WriteAllText(Path, JoinLines(Contents));
 end;
 
-class procedure TFile.WriteAllLines(const Path: string; const Contents: TArray<string>;
-  const Encoding: TEncoding);
+class procedure TFile.WriteAllLines(
+  const Path: string;
+  const Contents: TArray<string>;
+  const Encoding: TEncoding
+);
 begin
   WriteAllText(Path, JoinLines(Contents), Encoding);
 end;
@@ -562,19 +574,19 @@ begin
   CheckPath(Path);
   case Mode of
     TFileMode.fmCreateNew:
-      begin
-        if PathExists(Path) then
-          raise AlreadyExists('create file', Path);
-        Result := OpenToWrite(Path, 'create file', False);
-      end;
+    begin
+      if PathExists(Path) then
+        raise AlreadyExists('create file', Path);
+      Result := OpenToWrite(Path, 'create file', False);
+    end;
     TFileMode.fmCreate:
       Result := OpenToWrite(Path, 'create file', False);
     TFileMode.fmTruncate:
-      begin
-        if not FileExists(Path) then
-          raise FileNotFound('open file', Path, nil);
-        Result := OpenToWrite(Path, 'open file', False);
-      end;
+    begin
+      if not FileExists(Path) then
+        raise FileNotFound('open file', Path, nil);
+      Result := OpenToWrite(Path, 'open file', False);
+    end;
     TFileMode.fmAppend:
       Result := OpenToWrite(Path, 'append to file', True);
     TFileMode.fmOpenOrCreate:
@@ -729,8 +741,10 @@ begin
   SetTimeNanos(Path, 0, CreationInstant.ToUnixNanos);
 end;
 
-class procedure TFile.SetLastAccessInstant(const Path: string;
-  const LastAccessInstant: TInstant);
+class procedure TFile.SetLastAccessInstant(
+  const Path: string;
+  const LastAccessInstant: TInstant
+);
 begin
   SetTimeNanos(Path, 1, LastAccessInstant.ToUnixNanos);
 end;

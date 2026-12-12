@@ -1,0 +1,9 @@
+# A published package is Pascal only: `puy publish` refuses `[extensions]`
+[package]
+name = "@acme/app"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"
+
+[extensions]
+greet = { path = "native/greet" }

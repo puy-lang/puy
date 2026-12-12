@@ -1,0 +1,15 @@
+# A workspace of two members: `cli` depends on `core` by its name
+[workspace]
+members = ["core", "cli"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2027"
+
+[workspace.warnings]
+unused-variable = "off"
+unreachable-code = "error"
+
+[workspace.runtime]
+shutdown-grace = 250
+random-seed = "7"

@@ -9,8 +9,10 @@ type
     procedure Add(const Method, Argument: string);
   public
     constructor Create; overload;
-    constructor Create(const Options: TSerialOptions;
-      AFormat: TSerialFormat = TSerialFormat.sfJson); overload;
+    constructor Create(
+      const Options: TSerialOptions;
+      AFormat: TSerialFormat = TSerialFormat.sfJson
+    ); overload;
     procedure BeginObject(const TypeName: string); override;
     procedure WriteName(const Name: string); override;
     procedure EndObject; override;

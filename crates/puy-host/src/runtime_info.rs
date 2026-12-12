@@ -5,6 +5,25 @@
 
 use crate::RuntimeSettings;
 
+/// How the running program was built (`TRuntime.BuildInfo`; `docs/spec/build.md` 1.4): what the
+/// compiler put in section 8 of its `.puyc`. A module without that section (an embedder's) has
+/// the default: debug, and every text empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildInfo {
+    /// Built for release (`puy build`), not debug (`puy run`, `puy build --debug`).
+    pub release: bool,
+    /// The package's name and version; empty without a package.
+    pub package: String,
+    pub package_version: String,
+    /// The name of the program; empty for a program without a file.
+    pub program: String,
+    /// The version of the toolchain that compiled it, the full hash of its commit (empty when
+    /// it was built outside Git), and whether its working tree had changes.
+    pub toolchain_version: String,
+    pub toolchain_commit: String,
+    pub toolchain_dirty: bool,
+}
+
 /// The name and version of the JSON form (`"schema"`).
 pub const RUNTIME_INFO_SCHEMA: &str = "puy.runtime-info/1";
 

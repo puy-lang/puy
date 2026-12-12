@@ -1,0 +1,9 @@
+error[E2513]: dependency `@acme/json` needs a source: `[sources]` has no `default`
+  --> puy.toml:7:1
+   |
+ 7 | "@acme/json" = "^1.0"
+   | ^^^^^^^^^^^^
+   |
+   = note: name a local repository or an HTTP index in `[sources]` (`team = { path = "../repo" }` or `team = { url = "https://example.com/puy/" }`) and choose it with `source = "team"` or `default = "team"`
+
+error: aborting due to 1 error

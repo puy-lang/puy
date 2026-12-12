@@ -37,12 +37,20 @@ type
     FInner: TStream;
     FState: TState;
     procedure CheckCanWrite(BodyLength: Int64);
-    function WriteHead(const StartLine: string; const Headers: THttpHeaders;
-      Version: THttpVersion; BodyLength: Int64; NoBody, WriteLength: Boolean): TStream;
+    function WriteHead(
+      const StartLine: string;
+      const Headers: THttpHeaders;
+      Version: THttpVersion;
+      BodyLength: Int64;
+      NoBody, WriteLength: Boolean
+    ): TStream;
   public
     constructor Create(const Inner: TStream);
     function WriteRequestHead(const Head: THttpRequestHead; BodyLength: Int64): TStream;
-    function WriteResponseHead(const Head: THttpResponseHead; BodyLength: Int64;
-      const RequestMethod: string): TStream;
+    function WriteResponseHead(
+      const Head: THttpResponseHead;
+      BodyLength: Int64;
+      const RequestMethod: string
+    ): TStream;
     property Inner: TStream read FInner;
   end;

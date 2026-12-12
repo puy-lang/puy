@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -65,19 +65,10 @@ impl TlsSettings {
     /// Reads the settings from the environment variables that `var` returns. A value that
     /// cannot be used is the message of F0006 (requirements §9.8).
     pub(crate) fn from_env(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, String> {
-        let invalid = |name: &str, detail: String| format!("invalid runtime setting `{name}`: {detail}");
+        let invalid = crate::settings::invalid_setting;
         let mut settings = Self::default();
         if let Some(value) = var(REQUIRE_OS_STORE_VAR) {
-            settings.require_os_store = match value.to_str() {
-                Some("1" | "true") => true,
-                Some("" | "0" | "false") => false,
-                _ => {
-                    return Err(invalid(
-                        REQUIRE_OS_STORE_VAR,
-                        format!("`{}` is not 0, 1, true or false", value.to_string_lossy()),
-                    ));
-                }
-            };
+            settings.require_os_store = require_os_store_from(&value)?;
         }
         for path in paths(var(BLOCKLIST_VAR)) {
             let text = read(&path).map_err(|e| invalid(BLOCKLIST_VAR, e))?;
@@ -89,10 +80,7 @@ impl TlsSettings {
             settings.trust.added.extend(pem_file(&path).map_err(|e| invalid(TRUST_ADD_VAR, e))?);
         }
         if let Some(value) = var(TRUST_EXCLUDE_VAR) {
-            for hash in value.to_string_lossy().split(',').map(str::trim).filter(|h| !h.is_empty()) {
-                let hash = blocklist::parse_fingerprint(hash).ok_or_else(|| {
-                    invalid(TRUST_EXCLUDE_VAR, format!("`{hash}` is not a SHA-256 in hex"))
-                })?;
+            for hash in excluded_from(&value)? {
                 // Either a certificate or a public key: compare it with both.
                 settings.trust.excluded_certificates.push(hash);
                 settings.trust.excluded_public_keys.push(hash);
@@ -119,6 +107,36 @@ impl TlsSettings {
     pub(crate) fn install(self) {
         *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Some(self);
     }
+}
+
+/// The value of `PUY_TLS_REQUIRE_OS_STORE` (F0006 when it is not one).
+pub(crate) fn require_os_store_from(value: &OsStr) -> Result<bool, String> {
+    match value.to_str() {
+        Some("1" | "true") => Ok(true),
+        Some("" | "0" | "false") => Ok(false),
+        _ => Err(crate::settings::invalid_setting(
+            REQUIRE_OS_STORE_VAR,
+            format!("`{}` is not 0, 1, true or false", value.to_string_lossy()),
+        )),
+    }
+}
+
+/// The SHA-256 hashes of `PUY_TLS_TRUST_EXCLUDE`, separated by `,` (F0006 for one that is not).
+pub(crate) fn excluded_from(value: &OsStr) -> Result<Vec<[u8; 32]>, String> {
+    value
+        .to_string_lossy()
+        .split(',')
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(|hash| {
+            blocklist::parse_fingerprint(hash).ok_or_else(|| {
+                crate::settings::invalid_setting(
+                    TRUST_EXCLUDE_VAR,
+                    format!("`{hash}` is not a SHA-256 in hex"),
+                )
+            })
+        })
+        .collect()
 }
 
 /// The paths of a path-list variable (`;` on Windows, `:` elsewhere), skipping empty ones.

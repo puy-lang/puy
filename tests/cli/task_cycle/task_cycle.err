@@ -1,0 +1,7 @@
+error[E2513]: the tasks depend on each other in a cycle: `a` -> `b` -> `c` -> `a`
+  --> puy.toml:6:8
+   |
+ 6 | [tasks.a]
+   |        ^
+
+error: aborting due to 1 error

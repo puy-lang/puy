@@ -185,8 +185,10 @@ end;
 function IntegralToInteger(const F, X: Double; const Name: string): Integer;
 begin
   if not ((F >= -2147483648.0) and (F <= 2147483647.0)) then
-    raise EInvalidOp.Create('invalid floating-point operation: ' + Name + '(' +
-      FloatToStr(X) + ')');
+    raise EInvalidOp.Create(
+      'invalid floating-point operation: ' + Name + '(' +
+          FloatToStr(X) + ')'
+    );
   Result := Trunc(F);
 end;
 
@@ -371,6 +373,8 @@ begin
     Result := GreaterThanValue
   else
     // NaN is neither less nor greater, nor the same as anything
-    raise EInvalidOp.Create('invalid floating-point operation: CompareValue(' +
-      FloatToStr(A) + ', ' + FloatToStr(B) + ')');
+    raise EInvalidOp.Create(
+      'invalid floating-point operation: CompareValue(' +
+          FloatToStr(A) + ', ' + FloatToStr(B) + ')'
+    );
 end;

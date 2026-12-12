@@ -103,8 +103,8 @@ end;
 class function TOSVersion.Check(AMajor, AMinor, AServicePackMajor: Integer): Boolean;
 begin
   // There are no service packs (ServicePackMajor is 0)
-  Result := (Major > AMajor) or ((Major = AMajor) and (Minor > AMinor))
-    or ((Major = AMajor) and (Minor = AMinor) and (AServicePackMajor <= 0));
+  Result := (Major > AMajor) or ((Major = AMajor) and (Minor > AMinor)) or
+      ((Major = AMajor) and (Minor = AMinor) and (AServicePackMajor <= 0));
 end;
 
 class function TOSVersion.ToString: string;

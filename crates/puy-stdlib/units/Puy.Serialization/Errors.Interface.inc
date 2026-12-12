@@ -1,5 +1,18 @@
 type
-  TSerialErrorKind = (sekSyntax, sekTypeMismatch, sekOutOfRange, sekInvalidValue, sekMissingRequired, sekUnknownKey, sekUnknownSubtype, sekUnlistedSubtype, sekDepth, sekNotSerializable, sekNoConstructor, sekDuplicateName);
+  TSerialErrorKind = (
+    sekSyntax,
+    sekTypeMismatch,
+    sekOutOfRange,
+    sekInvalidValue,
+    sekMissingRequired,
+    sekUnknownKey,
+    sekUnknownSubtype,
+    sekUnlistedSubtype,
+    sekDepth,
+    sekNotSerializable,
+    sekNoConstructor,
+    sekDuplicateName
+  );
 
   // One error of a conversion: where (a JSON Pointer, '' for the top-level value), what kind,
   // and the text without the place.

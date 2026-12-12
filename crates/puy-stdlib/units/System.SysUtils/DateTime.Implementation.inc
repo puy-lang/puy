@@ -48,8 +48,10 @@ function DtToMillis(const DateTime: TDateTime): Int64;
 begin
   Result := MillisOfDateTime(DateTime);
   if Result = DtOutOfRange then
-    raise ERangeError.Create('TDateTime value ' + FloatToStr(DateTime) +
-      ' is out of range (the years 1 to 9999)');
+    raise ERangeError.Create(
+      'TDateTime value ' + FloatToStr(DateTime) +
+          ' is out of range (the years 1 to 9999)'
+    );
 end;
 
 // The parts of a TDateTime as one number whose decimal digits are yyyymmddhhnnsszzzw
@@ -85,7 +87,7 @@ function DtLocalMillis: Int64;
 begin
   var Nanos := ClockNow;
   Result := DtFloorDiv(Nanos, 1000000) + Int64(LocalOffset(Nanos)) * MSecsPerSec +
-    Int64(UnixDateDelta) * MSecsPerDay;
+      Int64(UnixDateDelta) * MSecsPerDay;
 end;
 
 function Now: TDateTime;
@@ -118,7 +120,7 @@ function TryEncodeDate(Year, Month, Day: Word; out Date: TDateTime): Boolean;
 begin
   Date := 0;
   Result := (Year >= 1) and (Year <= 9999) and (Month >= 1) and (Month <= 12) and (Day >= 1) and
-    (Day <= DtDaysInMonth(Year, Month));
+      (Day <= DtDaysInMonth(Year, Month));
   if Result then
     Date := DaysOfDate(Year, Month, Day);
 end;
@@ -127,7 +129,7 @@ function TryEncodeTime(Hour, Min, Sec, MSec: Word; out Time: TDateTime): Boolean
 begin
   Time := 0;
   Result := (Hour < HoursPerDay) and (Min < MinsPerHour) and (Sec < SecsPerMin) and
-    (MSec < MSecsPerSec);
+      (MSec < MSecsPerSec);
   if Result then
     Time := (((Hour * 60 + Min) * 60 + Sec) * 1000 + MSec) / MSecsPerDay;
 end;
@@ -141,8 +143,11 @@ end;
 function EncodeTime(Hour, Min, Sec, MSec: Word): TDateTime;
 begin
   if not TryEncodeTime(Hour, Min, Sec, MSec, Result) then
-    RaiseConvertError(IntToStr(Hour) + ':' + IntToStr(Min) + ':' + IntToStr(Sec) + '.' +
-      IntToStr(MSec), 'time');
+    RaiseConvertError(
+      IntToStr(Hour) + ':' + IntToStr(Min) + ':' + IntToStr(Sec) + '.' +
+          IntToStr(MSec),
+      'time'
+    );
 end;
 
 procedure DecodeDate(const DateTime: TDateTime; out Year, Month, Day: Word);
@@ -189,7 +194,7 @@ begin
   var Days := DtFloorDiv(Millis, MSecsPerDay);
   var Digits := PackedPartsOfMillis(Millis);
   var Months: Int64 := Digits div DtYearPlace * 12 + (Digits div DtMonthPlace mod 100 - 1) +
-    NumberOfMonths;
+      NumberOfMonths;
   var NewYear := DtFloorDiv(Months, 12);
   var NewMonth := Months - NewYear * 12 + 1;
   if (NewYear < 1) or (NewYear > 9999) then
@@ -197,8 +202,10 @@ begin
   var NewDay: Int64 := Digits div DtDayPlace mod 100;
   if NewDay > DtDaysInMonth(NewYear, NewMonth) then
     NewDay := DtDaysInMonth(NewYear, NewMonth);
-  Result := DtFromMillis(DaysOfDate(NewYear, NewMonth, NewDay) * MSecsPerDay +
-    (Millis - Days * MSecsPerDay));
+  Result := DtFromMillis(
+    DaysOfDate(NewYear, NewMonth, NewDay) * MSecsPerDay +
+        (Millis - Days * MSecsPerDay)
+  );
 end;
 
 // DateTime moved by N * Unit_ milliseconds; ERangeError when the result is outside the years 1
@@ -237,7 +244,12 @@ begin
 end;
 
 // The number of 1 to MaxDigits digits of S from I, I moved past them.
-function DtReadNumber(const S: string; var I: Integer; MaxDigits: Integer; out Value: Integer): Boolean;
+function DtReadNumber(
+  const S: string;
+  var I: Integer;
+  MaxDigits: Integer;
+  out Value: Integer
+): Boolean;
 begin
   Value := 0;
   var Start := I;
@@ -268,7 +280,7 @@ begin
   begin
     Inc(I);
     Result := DtReadNumber(S, I, 2, D) and (Y >= 1) and (M >= 1) and (M <= 12) and (D >= 1) and
-      (D <= DtDaysInMonth(Y, M));
+        (D <= DtDaysInMonth(Y, M));
   end;
   if Result then
     Days := DaysOfDate(Y, M, D);
@@ -383,6 +395,8 @@ const
   SlOutOfRange = 2;
 begin
   if ClockSleep(Int64(Milliseconds) * 1000000) = SlOutOfRange then
-    raise ERangeError.Create('Sleep(' + IntToStr(Milliseconds) +
-      ') would move the virtual clock past its range');
+    raise ERangeError.Create(
+      'Sleep(' + IntToStr(Milliseconds) +
+          ') would move the virtual clock past its range'
+    );
 end;

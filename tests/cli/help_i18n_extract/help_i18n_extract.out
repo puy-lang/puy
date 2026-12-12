@@ -1,0 +1,8 @@
+Usage: puy i18n extract [options] <files...>
+
+Write the texts to translate of the programs to a template (`locales/messages.pot`).
+
+Options:
+  -o, --output FILE       The template to write (default locales/messages.pot)
+
+Run `puy --help` for the options common to every command.

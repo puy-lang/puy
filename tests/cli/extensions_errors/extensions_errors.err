@@ -1,0 +1,59 @@
+error[E2513]: invalid crate name `9zip` in `[extensions]`
+  --> puy.toml:7:1
+   |
+ 7 | "9zip" = "1.0"
+   | ^^^^^^
+   |
+   = note: the name of a Rust crate is 1 to 64 ASCII letters, digits, `-` and `_`, starting with a letter
+
+error[E2513]: expected a version or a table for extension crate `tar`, found an array
+  --> puy.toml:8:1
+   |
+ 8 | tar = ["1.0"]
+   | ^^^
+
+error[E2513]: expected a string for `version` of extension crate `csv`, found an integer
+  --> puy.toml:9:19
+   |
+ 9 | csv = { version = 1 }
+   |                   ^
+
+error[E2513]: unknown key `pth` in extension crate `yaml`
+   --> puy.toml:10:10
+    |
+ 10 | yaml = { pth = "native/yaml" }
+    |          ^^^
+    |
+    = suggestion: replace with `path`
+
+error[E2513]: extension crate `both` has both `path` and `git`
+   --> puy.toml:11:32
+    |
+ 11 | both = { path = "native/both", git = "https://example.com/both.git" }
+    |                                ^^^
+
+error[E2513]: `tag` of extension crate `tagged` needs `git`
+   --> puy.toml:12:36
+    |
+ 12 | tagged = { path = "native/tagged", tag = "v1" }
+    |                                    ^^^
+
+error[E2513]: extension crate `bare` needs `version`, `path` or `git`
+   --> puy.toml:13:1
+    |
+ 13 | bare = { features = ["fast"] }
+    | ^^^^
+
+error[E2513]: `git` of extension crate `url` must be a URL such as `https://example.com/repo.git`
+   --> puy.toml:14:15
+    |
+ 14 | url = { git = "native/url" }
+    |               ^^^^^^^^^^^^
+
+error[E2513]: expected a string for element 2 of `features` of extension crate `feat`, found an integer
+   --> puy.toml:15:49
+    |
+ 15 | feat = { path = "native/feat", features = ["a", 2] }
+    |                                                 ^
+
+error: aborting due to 9 errors

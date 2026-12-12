@@ -6,8 +6,13 @@ program HttpService;
 // graceful Shutdown that lets Run return.
 
 uses
-  System.SysUtils, System.Classes, Puy.Net.Sockets, Puy.Net.Http, Puy.Net.HttpServer,
-  Puy.Net.HttpClient, Puy.Tasks;
+  Puy.Net.Http,
+  Puy.Net.HttpClient,
+  Puy.Net.HttpServer,
+  Puy.Net.Sockets,
+  Puy.Tasks,
+  System.Classes,
+  System.SysUtils;
 
 type
   // The state of the service. The handler runs in one task per connection, but all the tasks
@@ -50,8 +55,10 @@ begin
   if Note = '' then
     Exit(THttpServerResponse.Text('the note is empty', 400));
   FNotes.Add(Note);
-  Result := THttpServerResponse.Text('added #' + IntToStr(FNotes.Count), 201)
-    .WithHeader('Location', '/notes/' + IntToStr(FNotes.Count));
+  Result := THttpServerResponse.Text('added #' + IntToStr(FNotes.Count), 201).WithHeader(
+    'Location',
+    '/notes/' + IntToStr(FNotes.Count)
+  );
 end;
 
 function TNotesService.Handle(const Request: THttpServerRequest): THttpServerResponse;
@@ -70,9 +77,11 @@ begin
     var Name := Request.QueryParam('name');
     if Name = '' then
       Name := 'stranger';
-    Exit(THttpServerResponse.Text(
-      Format('Hello, %s! (your visit %d, %d in total)', [Name, Seen, FVisits]))
-      .WithHeader('Set-Cookie', 'seen=' + IntToStr(Seen) + '; Path=/'));
+    Exit(
+      THttpServerResponse.Text(
+        Format('Hello, %s! (your visit %d, %d in total)', [Name, Seen, FVisits])
+      ).WithHeader('Set-Cookie', 'seen=' + IntToStr(Seen) + '; Path=/')
+    );
   end;
   if Request.Path = '/notes' then
   begin
@@ -98,10 +107,10 @@ begin
   // Port 0 asks the OS for a free port; LocalEndPoints tells which one it chose.
   Server.Listen(TIPEndPoint.Create(TIPAddress.Loopback, 0));
   Server.OnResponse :=
-    procedure(Request: THttpServerRequest; Info: THttpServerResponseInfo)
-    begin
-      WriteLn(Format('  [server] %s %s -> %d', [Request.Method, Request.Target, Info.Status]));
-    end;
+      procedure(Request: THttpServerRequest; Info: THttpServerResponseInfo)
+      begin
+        WriteLn(Format('  [server] %s %s -> %d', [Request.Method, Request.Target, Info.Status]));
+      end;
   var Base := 'http://' + Server.LocalEndPoints[0].ToString;
   WriteLn('serving on ', Base);
 
@@ -110,7 +119,8 @@ begin
     procedure
     begin
       Server.Run;
-    end);
+    end
+  );
 
   var Client := THTTPClient.Create;
   Client.UserAgent := 'notes-example';

@@ -1,0 +1,3 @@
+program Ok;
+BEGIN
+end.

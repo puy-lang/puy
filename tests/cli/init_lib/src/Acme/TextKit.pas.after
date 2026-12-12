@@ -1,0 +1,18 @@
+unit Acme.TextKit;
+
+interface
+
+// The greeting for Name (the world when it is empty).
+function Greeting(const Name: string): string;
+
+implementation
+
+function Greeting(const Name: string): string;
+begin
+  if Name = '' then
+    Result := 'Hello, world!'
+  else
+    Result := 'Hello, ' + Name + '!';
+end;
+
+end.

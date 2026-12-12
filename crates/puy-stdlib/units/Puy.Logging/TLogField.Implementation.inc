@@ -95,11 +95,11 @@ begin
   Text := '';
   case V.Kind of
     TTypeKind.tkClass, TTypeKind.tkRecord, TTypeKind.tkDynArray, TTypeKind.tkArray:
-      begin
-        SerialRttiUseJson<Integer>;
-        if Assigned(SerialJsonText) then
-          Exit(SerialJsonText(V, Text));
-      end;
+    begin
+      SerialRttiUseJson<Integer>;
+      if Assigned(SerialJsonText) then
+        Exit(SerialJsonText(V, Text));
+    end;
   end;
   Result := TSerialTextKind.stNone;
 end;

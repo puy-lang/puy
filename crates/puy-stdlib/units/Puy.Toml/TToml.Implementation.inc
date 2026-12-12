@@ -8,8 +8,17 @@ begin
     1: Result := TTomlInteger.Create(N.Int);
     2: Result := TTomlFloat.Create(N.Float);
     3: Result := TTomlBoolean.Create(N.Int <> 0);
-    4: Result := TTomlDateTime.Create(TTomlDateTimeKind(N.DateKind), N.Year, N.Month, N.Day,
-      N.Hour, N.Minute, N.Second, N.Nanosecond, N.Offset);
+    4: Result := TTomlDateTime.Create(
+      TTomlDateTimeKind(N.DateKind),
+      N.Year,
+      N.Month,
+      N.Day,
+      N.Hour,
+      N.Minute,
+      N.Second,
+      N.Nanosecond,
+      N.Offset
+    );
     5: Result := TTomlArray.Create;
   else
     begin
@@ -78,8 +87,17 @@ begin
       var Kind := TSerialErrorKind.sekSyntax;
       if Pos('maximum nesting depth of ', E.Message) = 1 then
         Kind := TSerialErrorKind.sekDepth;
-      Exception.RaiseOuterException(ESerializationError.Create([TSerialError.Create('', Kind,
-        E.Message)]));
+      Exception.RaiseOuterException(
+        ESerializationError.Create(
+          [
+            TSerialError.Create(
+              '',
+              Kind,
+              E.Message
+            )
+          ]
+        )
+      );
     end;
   end;
 end;

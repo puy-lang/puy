@@ -1,0 +1,6 @@
+# The suggestion for an unknown key is in the JSON as well
+[package]
+name = "demo"
+edition = "2027"
+
+[dependencis]

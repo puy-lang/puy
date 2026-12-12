@@ -7,8 +7,10 @@ function ParseIntRange(const S: string; Lo, Hi: Int64; const TypeName: string): 
 begin
   Result := StrToInt64(S);
   if (Result < Lo) or (Result > Hi) then
-    raise ERangeError.Create('value ' + IntToStr(Result) + ' is out of range for ' + TypeName +
-      ' (' + IntToStr(Lo) + '..' + IntToStr(Hi) + ')');
+    raise ERangeError.Create(
+      'value ' + IntToStr(Result) + ' is out of range for ' + TypeName +
+          ' (' + IntToStr(Lo) + '..' + IntToStr(Hi) + ')'
+    );
 end;
 
 // Whether S reads as an integer of Int64 in the range Lo..Hi (ParseIntRange without raising).
@@ -380,8 +382,10 @@ begin
   // Not a UInt64: StrToInt64 raises the EConvertError, or the value is negative
   V := StrToInt64(S);
   if V < 0 then
-    raise ERangeError.Create('value ' + IntToStr(V) + ' is out of range for UInt64 (0..' +
-      IntToStr(High(UInt64)) + ')');
+    raise ERangeError.Create(
+      'value ' + IntToStr(V) + ' is out of range for UInt64 (0..' +
+          IntToStr(High(UInt64)) + ')'
+    );
   Result := V;
 end;
 

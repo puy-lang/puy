@@ -1,0 +1,1 @@
+error[E2515]: the target `wasi` is not supported yet (planned for M6)

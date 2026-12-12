@@ -1,0 +1,13 @@
+# The extension crate of the test application. `puy-ext` is the one of the sources of puy
+# (`PUY_SOURCE_DIR` patches crates.io)
+[package]
+name = "greet"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+puy-ext = "*"
+
+# Not a member of the workspace of the repository
+[workspace]

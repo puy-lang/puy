@@ -1,0 +1,7 @@
+fr,ja
+lang/fr.po:6:16: unterminated PO string [lang/fr.po 6 16]
+'': Hello
+lang/ja.po: invalid UTF-8 at byte 18 [lang/ja.po 0 0]
+'': Hello
+lang/fr.po:6:16: unterminated PO string [lang/fr.po 6 16]
+'': Hello

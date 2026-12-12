@@ -51,36 +51,41 @@ type
     class procedure WriteAllBytes(const Path: string; const Bytes: TBytes); static;
     class function ReadAllText(const Path: string): string; overload; static;
     class function ReadAllText(const Path: string; const Encoding: TEncoding): string; overload;
-      static;
+        static;
     class procedure WriteAllText(const Path, Contents: string); overload; static;
     class procedure WriteAllText(const Path, Contents: string; const Encoding: TEncoding);
-      overload; static;
+        overload; static;
     class procedure AppendAllText(const Path, Contents: string); overload; static;
     class procedure AppendAllText(const Path, Contents: string; const Encoding: TEncoding);
-      overload; static;
+        overload; static;
     class function ReadAllLines(const Path: string): TArray<string>; overload; static;
     class function ReadAllLines(const Path: string; const Encoding: TEncoding): TArray<string>;
-      overload; static;
+        overload; static;
     class procedure WriteAllLines(const Path: string; const Contents: TArray<string>); overload;
-      static;
-    class procedure WriteAllLines(const Path: string; const Contents: TArray<string>;
-      const Encoding: TEncoding); overload; static;
+        static;
+    class procedure WriteAllLines(
+      const Path: string;
+      const Contents: TArray<string>;
+      const Encoding: TEncoding
+    ); overload; static;
     class function ReadLines(const Path: string): TFileLines; overload; static;
     class function ReadLines(const Path: string; const Encoding: TEncoding): TFileLines;
-      overload; static;
+        overload; static;
     class procedure Delete(const Path: string); static;
-    class procedure Copy(const SourceFileName, DestFileName: string;
-      Overwrite: Boolean = False); static;
+    class procedure Copy(
+      const SourceFileName, DestFileName: string;
+      Overwrite: Boolean = False
+    ); static;
     class procedure Move(const SourceFileName, DestFileName: string); static;
     class function Create(const Path: string): TFileStream; static;
     class function Open(const Path: string; Mode: TFileMode): TFileStream; overload; static;
     class function Open(const Path: string; Mode: TFileMode; Access: TFileAccess): TFileStream;
-      overload; static;
+        overload; static;
     class function OpenRead(const Path: string): TFileStream; static;
     class function OpenWrite(const Path: string): TFileStream; static;
     class function GetSize(const Path: string): Int64; static;
     class function GetAttributes(const Path: string; FollowLink: Boolean = True): TFileAttributes;
-      static;
+        static;
     class procedure SetAttributes(const Path: string; const Attributes: TFileAttributes); static;
     // The times in the local time as TDateTime (the time zone of System.SysUtils's Now)
     class function GetCreationTime(const Path: string): TDateTime; static;
@@ -88,7 +93,7 @@ type
     class function GetLastWriteTime(const Path: string): TDateTime; static;
     class procedure SetCreationTime(const Path: string; const CreationTime: TDateTime); static;
     class procedure SetLastAccessTime(const Path: string; const LastAccessTime: TDateTime);
-      static;
+        static;
     class procedure SetLastWriteTime(const Path: string; const LastWriteTime: TDateTime); static;
     // The times in UTC as TDateTime
     class function GetCreationTimeUtc(const Path: string): TDateTime; static;
@@ -96,17 +101,17 @@ type
     class function GetLastWriteTimeUtc(const Path: string): TDateTime; static;
     class procedure SetCreationTimeUtc(const Path: string; const CreationTime: TDateTime); static;
     class procedure SetLastAccessTimeUtc(const Path: string; const LastAccessTime: TDateTime);
-      static;
+        static;
     class procedure SetLastWriteTimeUtc(const Path: string; const LastWriteTime: TDateTime);
-      static;
+        static;
     // The times as TInstant, to the nanosecond
     class function GetCreationInstant(const Path: string): TInstant; static;
     class function GetLastAccessInstant(const Path: string): TInstant; static;
     class function GetLastWriteInstant(const Path: string): TInstant; static;
     class procedure SetCreationInstant(const Path: string; const CreationInstant: TInstant);
-      static;
+        static;
     class procedure SetLastAccessInstant(const Path: string; const LastAccessInstant: TInstant);
-      static;
+        static;
     class procedure SetLastWriteInstant(const Path: string; const LastWriteInstant: TInstant);
-      static;
+        static;
   end;

@@ -1,0 +1,15 @@
+# Every key of `[package]`, with an older toolchain: the program runs (the dependencies are in
+# the `deps_*` cases)
+[package]
+name = "@acme/demo"
+version = "1.2.3-beta.1+build.5"
+edition = "2027"
+toolchain = "0.0.1"
+license = "MIT"
+license-file = "LICENSE.txt"
+description = "A demo"
+repository = "https://example.com/demo.git"
+authors = ["A. Author"]
+include = ["src/**"]
+exclude = []
+

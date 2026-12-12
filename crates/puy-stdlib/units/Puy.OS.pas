@@ -13,10 +13,10 @@ type
   // The user the process runs as (GetCurrentUser).
   TUserInfo = record
     Name: string;
-    UserId: Int64;   // POSIX uid, or -1 if unavailable.
-    GroupId: Int64;  // POSIX primary gid, or -1 if unavailable.
+    UserId: Int64; // POSIX uid, or -1 if unavailable.
+    GroupId: Int64; // POSIX primary gid, or -1 if unavailable.
     HomeDir: string;
-    Sid: string;    // Windows SID as text, empty on other targets.
+    Sid: string; // Windows SID as text, empty on other targets.
   end;
 
   // One environment variable of GetEnvironmentVariables.

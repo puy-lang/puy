@@ -102,32 +102,31 @@ var
 begin
   Count := Start;
   Result := function: Integer
-    begin
-      Result := Count;
-      Inc(Count);
-    end;
+  begin
+    Result := Count;
+    Inc(Count);
+  end;
 end;
 
 // Captured parameters work the same way.
 function Adder(N: Integer): TIntFunc;
 begin
   Result := function(X: Integer): Integer
-    begin
-      Result := X + N;
-    end;
+  begin
+    Result := X + N;
+  end;
 end;
 
 function Compose(F, G: TIntFunc): TIntFunc;
 begin
   Result := function(X: Integer): Integer
-    begin
-      Result := G(F(X));
-    end;
+  begin
+    Result := G(F(X));
+  end;
 end;
 
 // A nested routine can also be returned as a reference to value.
 function Multiplier(Factor: Integer): TIntFunc;
-
   function Times(X: Integer): Integer;
   begin
     Result := X * Factor;
@@ -154,11 +153,18 @@ begin
   WriteLn('  descending ', Join(Numbers));
 
   WriteLn('anonymous methods:');
-  WriteLn('  squares    ', Join(Map(Numbers,
-    function(X: Integer): Integer
-    begin
-      Result := X * X;
-    end)));
+  WriteLn(
+    '  squares    ',
+    Join(
+      Map(
+        Numbers,
+        function(X: Integer): Integer
+        begin
+          Result := X * X;
+        end
+      )
+    )
+  );
   WriteLn('  plus 10    ', Join(Map(Numbers, Adder(10))));
   WriteLn('  times 3    ', Join(Map(Numbers, Multiplier(3))));
   WriteLn('  (x+1)*2    ', Join(Map(Numbers, Compose(Adder(1), Multiplier(2)))));
@@ -173,11 +179,13 @@ begin
   WriteLn('captured variables:');
   Total := 0;
   for var I := 1 to 3 do
-    Actions := Actions + [procedure
+    Actions := Actions + [
+      procedure
       begin
         Total := Total + I;
         WriteLn('  action ', I, ', total ', Total);
-      end];
+      end
+    ];
   for var Action in Actions do
     Action();
   WriteLn('  total after the loop: ', Total);

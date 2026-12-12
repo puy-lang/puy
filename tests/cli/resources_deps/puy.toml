@@ -1,0 +1,14 @@
+# The files of a path dependency (on the disk) and of a dependency from a repository (in its
+# archive), and the application's `overrides/`
+[package]
+name = "@acme/app"
+edition = "2027"
+resources = ["static/*"]
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/tz" = "^1.0"
+"@acme/ui" = { path = "ui" }

@@ -1,0 +1,13 @@
+Usage: puy check [options] <file|->
+
+Type-check a file without running it (`-` reads the source from stdin).
+
+Options:
+  --dump tokens|cst|hir|ir|bytecode
+                          Print a stage of the compiler
+  --locked                Fail instead of changing the lock file
+  --offline               Use only the cache, never the network, for the dependencies (also `PUY_OFFLINE=1`)
+  --dependency-warnings   Show the warnings of the dependency packages
+  --rebuild-extensions    Build the custom puy of `[extensions]` with Cargo even when it is up to date
+
+Run `puy --help` for the options common to every command.

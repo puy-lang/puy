@@ -1,0 +1,17 @@
+error[E3022]: `System.Classes.TThread` is not supported in Puy
+  --> tasks_unavailable.pas:9:6
+   |
+ 9 |   T: TThread;
+   |      ^^^^^^^
+   |
+   = note: use `TTask.Future` in `Puy.Tasks`, or `TIsolate.Run` in `Puy.Isolates` to use another core instead
+
+error[E3022]: `Puy.Tasks.TTask.Run` is not supported in Puy
+   --> tasks_unavailable.pas:12:9
+    |
+ 12 |   TTask.Run(procedure begin end);
+    |         ^^^
+    |
+    = note: use `TTask.Future` (the caller waits for it) or `TTask.Detached` (no one waits for it) instead
+
+error: aborting due to 2 errors

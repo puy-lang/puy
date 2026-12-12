@@ -7,13 +7,13 @@ error[E0707]: cannot assign to `P[0].X`
     = note: read the property into a variable, change it, and assign it back
 
 error[E0707]: cannot assign to `L[0..1]`
-   --> stdlib_collections_rule_errors.pas:32:3
-    |
- 32 |   L[0..1] := [1, 2];
-    |   ^^^^^^^ a read-only property
-   ::: <stdlib>/System.Generics.Collections/List.Interface.inc:98:14
- 98 |     property Items[const Range: TIndexRange]: TArray<T> read GetRange; default;
-    |              ----- declared here
+    --> stdlib_collections_rule_errors.pas:32:3
+     |
+  32 |   L[0..1] := [1, 2];
+     |   ^^^^^^^ a read-only property
+    ::: <stdlib>/System.Generics.Collections/List.Interface.inc:101:14
+ 101 |     property Items[const Range: TIndexRange]: TArray<T> read GetRange; default;
+     |              ----- declared here
 
 error[E0734]: ambiguous call to overloaded `TObjectDictionary<TFoo, TFoo>.Create`
     --> stdlib_collections_rule_errors.pas:33:8

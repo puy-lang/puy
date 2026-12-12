@@ -61,7 +61,9 @@ begin
     if FCreating then
       raise EInvalidOperation.Create('the value of a TLazy was read while it was being made');
     if not Assigned(FFactory) then
-      raise EInvalidOperation.Create('a TLazy made by CreateValue cannot make its value again after Reset');
+      raise EInvalidOperation.Create(
+        'a TLazy made by CreateValue cannot make its value again after Reset'
+      );
     FCreating := True;
     try
       // On an exception nothing is kept: the next read calls the function again.

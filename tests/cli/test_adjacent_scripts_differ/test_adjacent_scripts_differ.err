@@ -1,0 +1,2 @@
+error: the inline metadata of `one.pas` and of `two.pas` differ; run their tests with separate `puy test`
+Try `puy test --help` for more information.

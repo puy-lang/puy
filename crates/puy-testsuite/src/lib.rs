@@ -4,6 +4,7 @@
 //! which calls `puy-core`'s `compile` and `Isolate` directly (no process is spawned).
 
 pub mod ext;
+pub mod kept_formatted;
 pub mod loopback;
 pub mod memfs;
 pub mod pipes;
@@ -22,6 +23,25 @@ pub struct Case {
     pub package: bool,
     /// (file name, contents)
     pub files: &'static [(&'static str, &'static [u8])],
+}
+
+/// One case of the formatter (`tests/fmt/`; `docs/design/testing.md` 3.2): `<name>.pas` and its
+/// expectations.
+#[derive(Debug)]
+pub struct FmtCase {
+    pub name: &'static str,
+    /// The directory of the case under `tests/` (`fmt/program`).
+    pub dir: &'static str,
+    /// (file name, contents)
+    pub files: &'static [(&'static str, &'static [u8])],
+}
+
+impl FmtCase {
+    /// The file `<name>.<ext>`.
+    pub fn file(&self, ext: &str) -> Option<&'static [u8]> {
+        let want = format!("{}.{ext}", self.name);
+        self.files.iter().find(|(n, _)| *n == want).map(|(_, b)| *b)
+    }
 }
 
 include!(concat!(env!("OUT_DIR"), "/cases.rs"));
@@ -75,6 +95,10 @@ impl Case {
 
 pub fn find_case(name: &str) -> Option<&'static Case> {
     CASES.iter().find(|c| c.name == name)
+}
+
+pub fn find_fmt_case(name: &str) -> Option<&'static FmtCase> {
+    FMT_CASES.iter().find(|c| c.name == name)
 }
 
 /// Case settings (`// puy-test: item, …` at the top of the `.pas`; 3.2).

@@ -124,20 +124,28 @@ begin
   Result := Destination.GetBytes(Source.GetString(Bytes));
 end;
 
-class function TEncoding.Convert(Source, Destination: TEncoding; const Bytes: TBytes;
-  StartIndex, Count: Integer): TBytes;
+class function TEncoding.Convert(
+  Source, Destination: TEncoding;
+  const Bytes: TBytes;
+  StartIndex, Count: Integer
+): TBytes;
 begin
   Result := Destination.GetBytes(Source.GetString(Bytes, StartIndex, Count));
 end;
 
-class function TEncoding.GetBufferEncoding(const Buffer: TBytes;
-  var AEncoding: TEncoding): Integer;
+class function TEncoding.GetBufferEncoding(
+  const Buffer: TBytes;
+  var AEncoding: TEncoding
+): Integer;
 begin
   Result := GetBufferEncoding(Buffer, AEncoding, Default);
 end;
 
-class function TEncoding.GetBufferEncoding(const Buffer: TBytes; var AEncoding: TEncoding;
-  ADefaultEncoding: TEncoding): Integer;
+class function TEncoding.GetBufferEncoding(
+  const Buffer: TBytes;
+  var AEncoding: TEncoding;
+  ADefaultEncoding: TEncoding
+): Integer;
 begin
   if AEncoding <> nil then
   begin
@@ -171,16 +179,19 @@ begin
     1201: Result := TBigEndianUnicodeEncoding.Create;
     20127: Result := TASCIIEncoding.Create;
   else
-    raise ENotSupportedException.Create('code page ' + IntToStr(CodePage) +
-      ' is not supported');
+    raise ENotSupportedException.Create(
+      'code page ' + IntToStr(CodePage) +
+          ' is not supported'
+    );
   end;
 end;
 
 class function TEncoding.IsStandardEncoding(AEncoding: TEncoding): Boolean;
 begin
-  Result := (AEncoding <> nil) and ((AEncoding = FUTF8) or (AEncoding = FUTF8Strict) or
-    (AEncoding = FDefault) or (AEncoding = FUnicode) or (AEncoding = FBigEndianUnicode) or
-    (AEncoding = FASCII));
+  Result := (AEncoding <> nil) and
+      ((AEncoding = FUTF8) or (AEncoding = FUTF8Strict) or
+      (AEncoding = FDefault) or (AEncoding = FUnicode) or (AEncoding = FBigEndianUnicode) or
+      (AEncoding = FASCII));
 end;
 
 { TUTF8Encoding }

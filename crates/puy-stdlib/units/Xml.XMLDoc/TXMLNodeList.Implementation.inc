@@ -6,9 +6,11 @@ begin
   Result := nil;
 end;
 
-
-constructor TXMLNodeList.Create(const Owner: IXMLDocument; const Parent: IXMLNode;
-  IsAttribute: Boolean);
+constructor TXMLNodeList.Create(
+  const Owner: IXMLDocument;
+  const Parent: IXMLNode;
+  IsAttribute: Boolean
+);
 begin
   FLinks.Owner := Owner;
   FLinks.Parent := Parent;
@@ -105,7 +107,7 @@ begin
   if FIsAttributeList then
   begin
     if (Parent = nil) or (Parent.NodeType <> TNodeType.ntElement) or
-      (Kind <> TNodeType.ntAttribute) then
+        (Kind <> TNodeType.ntAttribute) then
       raise EXMLDocError.Create('only an XML element can have attributes');
     var Same := FindNode(Node.LocalName, Node.NamespaceURI);
     if (Same <> nil) and (Same <> Node) then
@@ -126,7 +128,7 @@ begin
       raise EXMLDocError.Create('invalid node at the XML document level');
   end
   else if (Parent = nil) or (Parent.NodeType <> TNodeType.ntElement) or
-    (Kind = TNodeType.ntAttribute) then
+      (Kind = TNodeType.ntAttribute) then
     raise EXMLDocError.Create('only an XML element can have child nodes');
   while Parent <> nil do
   begin

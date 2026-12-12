@@ -1,0 +1,13 @@
+[package]
+name = "app"
+edition = "2027"
+resources = ["shared/*"]
+
+[executable]
+resources = ["common.txt"]
+
+[executable.a]
+resources = ["a/*"]
+
+[executable.b]
+resources = ["b/*"]

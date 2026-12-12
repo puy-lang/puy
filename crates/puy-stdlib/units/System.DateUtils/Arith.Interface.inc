@@ -10,8 +10,10 @@ function IncDay(const AValue: TDateTime; const ANumberOfDays: Integer = 1): TDat
 function IncHour(const AValue: TDateTime; const ANumberOfHours: Int64 = 1): TDateTime;
 function IncMinute(const AValue: TDateTime; const ANumberOfMinutes: Int64 = 1): TDateTime;
 function IncSecond(const AValue: TDateTime; const ANumberOfSeconds: Int64 = 1): TDateTime;
-function IncMilliSecond(const AValue: TDateTime;
-  const ANumberOfMilliSeconds: Int64 = 1): TDateTime;
+function IncMilliSecond(
+  const AValue: TDateTime;
+  const ANumberOfMilliSeconds: Int64 = 1
+): TDateTime;
 
 // The whole periods between two values, whichever is first (never negative). Years and months
 // count by the calendar: the most months M with IncMonth(the first, M) not after the second.

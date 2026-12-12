@@ -1,0 +1,7 @@
+error[W0039]: the pattern `templates/**` of `resources` names no file (unmatched-resource-glob)
+  --> puy.toml:4:14
+   |
+ 4 | resources = ["templates/**"]
+   |              ^^^^^^^^^^^^^^
+
+error: aborting due to 1 error

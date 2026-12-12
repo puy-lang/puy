@@ -1,0 +1,6 @@
+log-format = text (argument)
+log-level = debug (environment)
+log-time = none (environment)
+random-seed = 7 (config)
+reap-orphans = 0 (config)
+shutdown-grace = 250 (config)

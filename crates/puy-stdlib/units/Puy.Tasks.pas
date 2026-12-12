@@ -11,7 +11,8 @@ unit Puy.Tasks;
 interface
 
 uses
-  System.SysUtils, System.TimeSpan;
+  System.SysUtils,
+  System.TimeSpan;
 
 type
   TTaskStatus = (Running, Completed, Failed, Canceled);
@@ -181,14 +182,26 @@ type
     class function Detached(const Proc: TProc): ITask; overload; static;
     class procedure Group(const Body: TProc<TTaskGroup>); overload; static;
     class function Group<T>(const Body: TFunc<TTaskGroup, T>): T; overload; static;
-    class procedure WithTimeout(Milliseconds: Cardinal; const Proc: TProc;
-      Options: TTimeoutOptions = []); overload; static;
-    class function WithTimeout<T>(Milliseconds: Cardinal; const Fn: TFunc<T>;
-      Options: TTimeoutOptions = []): T; overload; static;
-    class procedure WithTimeout(const Timeout: TTimeSpan; const Proc: TProc;
-      Options: TTimeoutOptions = []); overload; static;
-    class function WithTimeout<T>(const Timeout: TTimeSpan; const Fn: TFunc<T>;
-      Options: TTimeoutOptions = []): T; overload; static;
+    class procedure WithTimeout(
+      Milliseconds: Cardinal;
+      const Proc: TProc;
+      Options: TTimeoutOptions = []
+    ); overload; static;
+    class function WithTimeout<T>(
+      Milliseconds: Cardinal;
+      const Fn: TFunc<T>;
+      Options: TTimeoutOptions = []
+    ): T; overload; static;
+    class procedure WithTimeout(
+      const Timeout: TTimeSpan;
+      const Proc: TProc;
+      Options: TTimeoutOptions = []
+    ); overload; static;
+    class function WithTimeout<T>(
+      const Timeout: TTimeSpan;
+      const Fn: TFunc<T>;
+      Options: TTimeoutOptions = []
+    ): T; overload; static;
     class procedure WaitForAll(const Tasks: array of ITask); static;
     class function WaitForAny(const Tasks: array of ITask): Integer; static;
     class function Select(const Cases: array of ISelectCase): Integer; static;
@@ -272,9 +285,9 @@ const
   CurrentScope = -1;
   // Whether a task keeps all the frames of where it was started, for the warning of an
   // exception never retrieved (W0030; docs/spec/tasks.md 10.2): a debug build only
-{$IFDEF RELEASE}
+  {$IFDEF RELEASE}
   FullStartTrace = False;
-{$ELSE}
+  {$ELSE}
   FullStartTrace = True;
 {$ENDIF}
 
@@ -359,10 +372,10 @@ begin
   // The task holds the future until it finishes (docs/spec/tasks.md 4)
   Core := Self;
   Body :=
-    procedure
-    begin
-      Core.Run;
-    end;
+      procedure
+      begin
+        Core.Run;
+      end;
   FTask := TaskSpawn(Body, Parent, FullStartTrace);
 end;
 
@@ -875,26 +888,38 @@ begin
     Result := Timeout.Ticks * 100;
 end;
 
-class procedure TTask.WithTimeout(Milliseconds: Cardinal; const Proc: TProc;
-  Options: TTimeoutOptions);
+class procedure TTask.WithTimeout(
+  Milliseconds: Cardinal;
+  const Proc: TProc;
+  Options: TTimeoutOptions
+);
 begin
   RunInScope(Int64(Milliseconds) * 1000000, Options, Proc);
 end;
 
-class function TTask.WithTimeout<T>(Milliseconds: Cardinal; const Fn: TFunc<T>;
-  Options: TTimeoutOptions): T;
+class function TTask.WithTimeout<T>(
+  Milliseconds: Cardinal;
+  const Fn: TFunc<T>;
+  Options: TTimeoutOptions
+): T;
 begin
   Result := CallInScope<T>(Int64(Milliseconds) * 1000000, Options, Fn);
 end;
 
-class procedure TTask.WithTimeout(const Timeout: TTimeSpan; const Proc: TProc;
-  Options: TTimeoutOptions);
+class procedure TTask.WithTimeout(
+  const Timeout: TTimeSpan;
+  const Proc: TProc;
+  Options: TTimeoutOptions
+);
 begin
   RunInScope(TimeoutNanos(Timeout), Options, Proc);
 end;
 
-class function TTask.WithTimeout<T>(const Timeout: TTimeSpan; const Fn: TFunc<T>;
-  Options: TTimeoutOptions): T;
+class function TTask.WithTimeout<T>(
+  const Timeout: TTimeSpan;
+  const Fn: TFunc<T>;
+  Options: TTimeoutOptions
+): T;
 begin
   Result := CallInScope<T>(TimeoutNanos(Timeout), Options, Fn);
 end;
@@ -1089,8 +1114,11 @@ end;
 
 // Waits on all the cases at once until one is ready (docs/spec/tasks.md 7.3): the index of the
 // case chosen, its operation done; -1 if none turned out to be (the select looks again).
-function WaitCases(const Cases: array of ISelectCase; var Timed: Boolean;
-  var Start: Int64): Integer;
+function WaitCases(
+  const Cases: array of ISelectCase;
+  var Timed: Boolean;
+  var Start: Int64
+): Integer;
 var
   W: TCaseWait;
   Ids: TArray<Int64>;
@@ -1155,8 +1183,8 @@ begin
   SetLength(Ready, Length(Cases));
   N := 0;
   for I := 0 to High(Cases) do
-    if ((Cases[I] is TTaskCore) and TTaskCore(Cases[I]).IsDone)
-      or ((Cases[I] is TAfterCase) and (Now >= Start + TAfterCase(Cases[I]).FNanos)) then
+    if ((Cases[I] is TTaskCore) and TTaskCore(Cases[I]).IsDone) or
+        ((Cases[I] is TAfterCase) and (Now >= Start + TAfterCase(Cases[I]).FNanos)) then
     begin
       Ready[N] := I;
       Inc(N);
@@ -1183,8 +1211,10 @@ begin
     if Cases[I] = nil then
       raise EArgumentNilException.Create(Name + ': element ' + IntToStr(I) + ' is nil');
     if not ((Cases[I] is TTaskCore) or (Cases[I] is TSelectCaseBase)) then
-      raise EArgumentException.Create(Name + ': element ' + IntToStr(I) +
-        ' is not a case made by Puy.Tasks or Puy.Isolates');
+      raise EArgumentException.Create(
+        Name + ': element ' + IntToStr(I) +
+            ' is not a case made by Puy.Tasks or Puy.Isolates'
+      );
   end;
   for I := 0 to High(Cases) do
     if Cases[I] is TSelectCaseBase then
@@ -1496,8 +1526,10 @@ constructor TSemaphore.Create(Count: Integer);
 begin
   inherited Create;
   if Count < 0 then
-    raise EArgumentOutOfRangeException.Create('TSemaphore.Create: count ' + IntToStr(Count) +
-      ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      'TSemaphore.Create: count ' + IntToStr(Count) +
+          ' is negative'
+    );
   FCount := Count;
 end;
 

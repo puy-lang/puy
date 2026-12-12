@@ -1,0 +1,12 @@
+#!/usr/bin/env puy
+program Greet;
+
+// A script made into a package by `puy init --from`
+procedure Greet(const Name: string);
+begin
+  WriteLn('Hello, ', Name, '!');
+end;
+
+begin
+  Greet('world');
+end.

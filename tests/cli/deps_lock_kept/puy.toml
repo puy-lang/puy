@@ -1,0 +1,12 @@
+# `puy.lock` keeps `@acme/json` 1.2.0 though the repository has 1.3.0 (only the toolchain
+# line is rewritten)
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"

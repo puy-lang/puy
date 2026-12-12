@@ -7,7 +7,9 @@ unit Puy.Toml;
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections, Puy.Serialization;
+  Puy.Serialization,
+  System.Generics.Collections,
+  System.SysUtils;
 
 {$I Puy.Toml/TTomlValue.Interface.inc}
 {$I Puy.Toml/TTomlSerialWriter.Interface.inc}
@@ -17,7 +19,10 @@ uses
 implementation
 
 uses
-  System.Math, System.IOUtils, System.NetEncoding, Puy.Toml.Native;
+  Puy.Toml.Native,
+  System.IOUtils,
+  System.Math,
+  System.NetEncoding;
 
 {$I Puy.Toml/TTomlValue.Implementation.inc}
 {$I Puy.Toml/TTomlSerialWriter.Implementation.inc}

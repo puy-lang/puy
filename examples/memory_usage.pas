@@ -1,7 +1,8 @@
 program MemoryUsage;
 
 uses
-  System.SysUtils, Puy.Runtime;
+  Puy.Runtime,
+  System.SysUtils;
 
 type
   TSampleBuffer = class

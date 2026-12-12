@@ -14,7 +14,8 @@ unit Puy.Testing;
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.Generics.Collections,
+  System.SysUtils;
 
 type
   // Raised by Skip: the runner reports a test that ends with it (or a descendant) as SKIP, with

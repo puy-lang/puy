@@ -1,10 +1,14 @@
 type
   TNetEncoding = class abstract
   private
-    class var FBase64: TNetEncoding;
-    class var FBase64URL: TNetEncoding;
-    class var FURL: TNetEncoding;
-    class var FHTML: TNetEncoding;
+    class var
+      FBase64: TNetEncoding;
+    class var
+      FBase64URL: TNetEncoding;
+    class var
+      FURL: TNetEncoding;
+    class var
+      FHTML: TNetEncoding;
     class function GetBase64: TNetEncoding; static;
     class function GetBase64URL: TNetEncoding; static;
     class function GetURL: TNetEncoding; static;

@@ -801,13 +801,25 @@ impl<'a, 's> Sema<'a, 's> {
         self.lower_anon(an, Ty::Proc(id));
     }
 
+    /// Types an argument of a call whose callee has already been diagnosed (a name that is not
+    /// found, E3022, or overloads that do not take the arguments): an anonymous method is
+    /// analyzed with the type of its own signature (no E0729 on top; `docs/spec/objects.md` 9.6),
+    /// so its body is still checked.
+    pub(super) fn lower_arg_without_callee(&mut self, v: &ast::Expr) {
+        match v {
+            // In parentheses it is called (`docs/spec/objects.md` 9.4), and its E0729 is its own
+            ast::Expr::Anon(an) => self.lower_anon_own_type(an),
+            _ => self.lower_expr_unchecked_ctor(v),
+        }
+    }
+
     /// Types the arguments of a call that does not resolve, for their own diagnostics.
     fn lower_args_quietly(&mut self, args: &[ast::Arg]) {
         for a in args {
             match a.value() {
                 // Without a candidate it has no type: it is analyzed with the type of its own
                 // signature (no E0729), so its body is checked and its captures count as read
-                Some(ast::Expr::Anon(an)) => self.lower_anon_own_type(&an),
+                Some(v @ ast::Expr::Anon(_)) => self.lower_arg_without_callee(&v),
                 Some(v) if let ast::Expr::ArrayCtor(ac) = strip_parens(&v) => {
                     self.lower_ctor_elements(&ac, true);
                 }
@@ -815,7 +827,7 @@ impl<'a, 's> Sema<'a, 's> {
                 Some(v) if self.dry_run(|s| s.lower_value(&v)).ty.is_procedural() => {
                     self.lower_value(&v);
                 }
-                Some(v) => self.lower_expr_unchecked_ctor(&v),
+                Some(v) => self.lower_arg_without_callee(&v),
                 None => {}
             }
         }

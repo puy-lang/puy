@@ -3,7 +3,10 @@ program ApiTokens;
 // Register an account, issue an authenticated API token after login, and use
 // the verified token to retrieve the account's encrypted webhook secret.
 uses
-  System.SysUtils, System.NetEncoding, Puy.Crypto, Puy.Uuid;
+  Puy.Crypto,
+  Puy.Uuid,
+  System.NetEncoding,
+  System.SysUtils;
 
 const
   Account = 'build-bot';
@@ -83,7 +86,7 @@ begin
 
   // Attempt to upgrade the scope while keeping the original authentication tag.
   var Tampered := TNetEncoding.Base64URL.Encode(Subject + '|scope=write') +
-    Copy(Token, Pos('.', Token), Length(Token));
+      Copy(Token, Pos('.', Token), Length(Token));
   var Rejected := not VerifyToken(MacKey, Tampered, Claims);
   WriteLn('Token with changed scope rejected: ', Rejected);
   Assert(Rejected, 'A modified token passed verification');

@@ -1,0 +1,2 @@
+error: `--junit` writes the report of one package; at the root of a workspace, run `puy test --junit` in each member
+Try `puy test --help` for more information.

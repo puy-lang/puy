@@ -218,9 +218,7 @@ mod threads {
 
     /// The number of threads of the pool when it is not set: `max(4, available parallelism)`.
     pub fn default_io_threads() -> usize {
-        std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .max(4)
+        crate::available_parallelism().max(4)
     }
 
     /// The number of threads the environment variable [`IO_THREADS_VAR`] asks for (`value`, if
@@ -241,9 +239,12 @@ mod threads {
         };
         match v.to_str().and_then(|t| t.trim().parse::<usize>().ok()) {
             Some(n) if n > 0 => Ok(Some(n)),
-            _ => Err(format!(
-                "invalid runtime setting `{var}`: expected a positive integer, found `{}`",
-                v.to_string_lossy()
+            _ => Err(crate::settings::invalid_setting(
+                var,
+                format!(
+                    "expected a positive integer, found `{}`",
+                    v.to_string_lossy()
+                ),
             )),
         }
     }

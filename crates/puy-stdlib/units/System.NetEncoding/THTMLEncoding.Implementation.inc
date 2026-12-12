@@ -49,8 +49,12 @@ begin
   Result := True;
 end;
 
-function ReadNumericEntity(const Input: TBytes; At: Integer; out Next: Integer;
-  out CodePoint: Integer): Boolean;
+function ReadNumericEntity(
+  const Input: TBytes;
+  At: Integer;
+  out Next: Integer;
+  out CodePoint: Integer
+): Boolean;
 begin
   Next := At;
   var P := At + 2; // Skip '&#'.
@@ -79,8 +83,12 @@ begin
   Result := True;
 end;
 
-function ReadHtmlEntity(const Input: TBytes; At: Integer; out Next: Integer;
-  out CodePoint: Integer): Boolean;
+function ReadHtmlEntity(
+  const Input: TBytes;
+  At: Integer;
+  out Next: Integer;
+  out CodePoint: Integer
+): Boolean;
 begin
   if (At < High(Input)) and (Input[At + 1] = Ord('#')) then
     Exit(ReadNumericEntity(Input, At, Next, CodePoint));

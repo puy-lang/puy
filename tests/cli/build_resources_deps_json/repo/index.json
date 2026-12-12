@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "packages": {
+    "@acme/tz": [
+      {
+        "version": "1.0.0",
+        "archive": "packages/@acme/tz/1.0.0.tar.gz",
+        "sha256": "adec36b6c673bb2512d0f965aedb94f9aa9ee9d4054948fb14af1a757dfbd683",
+        "edition": "2027",
+        "dependencies": {},
+        "yanked": false,
+        "published": "2026-12-08T12:00:00Z"
+      }
+    ]
+  }
+}

@@ -164,6 +164,9 @@ fn wait_select(
                 libc::FD_SET(watch.handle, &mut write);
             }
         }
+        // `time_t` and `suseconds_t` are deprecated in `libc` for musl (they will become 64-bit
+        // there); the casts stay right for either width
+        #[allow(deprecated)]
         let mut timeout = limit.map(|d| {
             let (secs, micros) = select_timeout(d, libc::time_t::MAX as u128);
             libc::timeval {

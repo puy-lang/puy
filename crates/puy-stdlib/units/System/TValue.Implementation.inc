@@ -66,8 +66,13 @@ end;
 
 function TValue.IsOrdinal: Boolean;
 begin
-  Result := GetKind in [TTypeKind.tkInteger, TTypeKind.tkInt64, TTypeKind.tkWChar,
-    TTypeKind.tkEnumeration];
+  Result := GetKind in
+      [
+        TTypeKind.tkInteger,
+        TTypeKind.tkInt64,
+        TTypeKind.tkWChar,
+        TTypeKind.tkEnumeration
+      ];
 end;
 
 function TValue.IsArray: Boolean;
@@ -222,14 +227,22 @@ begin
   var TypeName := '';
   if N <> 0 then
     TypeName := RttiName(Integer(RttiTypeField(ATypeInfo, FieldName, 0)));
-  if not (TTypeKind(TypeKindOf(N)) in [TTypeKind.tkInteger, TTypeKind.tkInt64,
-    TTypeKind.tkWChar, TTypeKind.tkEnumeration]) then
+  if not (TTypeKind(TypeKindOf(N)) in
+      [
+        TTypeKind.tkInteger,
+        TTypeKind.tkInt64,
+        TTypeKind.tkWChar,
+        TTypeKind.tkEnumeration
+      ]) then
     raise EInvalidCast.Create('invalid type cast: ordinal to `' + TypeName + '`');
   var Lo := RttiTypeField(ATypeInfo, FieldMin, 0);
   var Hi := RttiTypeField(ATypeInfo, FieldMax, 0);
-  if (RttiTypeField(ATypeInfo, FieldShape, 0) <> ShapeUInt64) and ((AValue < Lo) or (AValue > Hi)) then
-    raise ERangeError.Create('value ' + IntToStr(AValue) + ' is out of range for ' + TypeName +
-      ' (' + IntToStr(Lo) + '..' + IntToStr(Hi) + ')');
+  if (RttiTypeField(ATypeInfo, FieldShape, 0) <> ShapeUInt64) and
+      ((AValue < Lo) or (AValue > Hi)) then
+    raise ERangeError.Create(
+      'value ' + IntToStr(AValue) + ' is out of range for ' + TypeName +
+          ' (' + IntToStr(Lo) + '..' + IntToStr(Hi) + ')'
+    );
   Result := Default(TValue);
   Result.FType := N;
   Result.FBits := AValue;

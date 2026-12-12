@@ -35,27 +35,32 @@ begin
   Result := AValue.Millisecond;
 end;
 
-procedure DecodeDateTime(const AValue: TDateTime; out AYear, AMonth, ADay, AHour, AMinute,
-  ASecond, AMilliSecond: Word);
+procedure DecodeDateTime(
+  const AValue: TDateTime;
+  out AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word
+);
 begin
   DecodeDate(AValue, AYear, AMonth, ADay);
   DecodeTime(AValue, AHour, AMinute, ASecond, AMilliSecond);
 end;
 
-function EncodeDateTime(const AYear, AMonth, ADay, AHour, AMinute, ASecond,
-  AMilliSecond: Word): TDateTime;
+function EncodeDateTime(
+  const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word
+): TDateTime;
 begin
   Result := EncodeDate(AYear, AMonth, ADay);
   ReplaceTime(Result, EncodeTime(AHour, AMinute, ASecond, AMilliSecond));
 end;
 
-function TryEncodeDateTime(const AYear, AMonth, ADay, AHour, AMinute, ASecond,
-  AMilliSecond: Word; out AValue: TDateTime): Boolean;
+function TryEncodeDateTime(
+  const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word;
+  out AValue: TDateTime
+): Boolean;
 var
   Time: TDateTime;
 begin
   Result := TryEncodeDate(AYear, AMonth, ADay, AValue) and
-    TryEncodeTime(AHour, AMinute, ASecond, AMilliSecond, Time);
+      TryEncodeTime(AHour, AMinute, ASecond, AMilliSecond, Time);
   if Result then
     ReplaceTime(AValue, Time)
   else
@@ -167,17 +172,18 @@ end;
 function IsValidDate(const AYear, AMonth, ADay: Word): Boolean;
 begin
   Result := (AYear >= 1) and (AYear <= 9999) and (AMonth >= 1) and (AMonth <= MonthsPerYear) and
-    (ADay >= 1) and (ADay <= DaysInAMonth(AYear, AMonth));
+      (ADay >= 1) and (ADay <= DaysInAMonth(AYear, AMonth));
 end;
 
 function IsValidTime(const AHour, AMinute, ASecond, AMilliSecond: Word): Boolean;
 begin
   Result := (AHour < HoursPerDay) and (AMinute < MinsPerHour) and (ASecond < SecsPerMin) and
-    (AMilliSecond < MSecsPerSec);
+      (AMilliSecond < MSecsPerSec);
 end;
 
-function IsValidDateTime(const AYear, AMonth, ADay, AHour, AMinute, ASecond,
-  AMilliSecond: Word): Boolean;
+function IsValidDateTime(
+  const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word
+): Boolean;
 begin
   Result := IsValidDate(AYear, AMonth, ADay) and IsValidTime(AHour, AMinute, ASecond, AMilliSecond);
 end;

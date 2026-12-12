@@ -31,12 +31,41 @@ type
   // (the key equality of the generated code; docs/spec/rtti.md 7.6), and a bridge calling a
   // property's method (7.3)
   TSerialIsDefault = function(const V: TValue): Boolean;
-  TSerialBridge = function(const Target: TProc; const Instance: TValue;
-    const Args: TArray<TValue>): TValue;
+  TSerialBridge = function(
+    const Target: TProc;
+    const Instance: TValue;
+    const Args: TArray<TValue>
+  ): TValue;
 
   // What a type is to the conversion (docs/spec/stdlib/Puy.Serialization/README.md 8.1, 8.2),
   // as the code the compiler generates sees it.
-  TSerialRttiKind = (rkBad, rkInt, rkUInt64, rkBool, rkSingle, rkDouble, rkCurrency, rkChar, rkStr, rkUtf8, rkDateTime, rkInstant, rkTimeSpan, rkGuid, rkBytes, rkEnum, rkSet, rkNullable, rkRecord, rkClass, rkStaticArray, rkDynArray, rkList, rkDict, rkJsonValue);
+  TSerialRttiKind = (
+    rkBad,
+    rkInt,
+    rkUInt64,
+    rkBool,
+    rkSingle,
+    rkDouble,
+    rkCurrency,
+    rkChar,
+    rkStr,
+    rkUtf8,
+    rkDateTime,
+    rkInstant,
+    rkTimeSpan,
+    rkGuid,
+    rkBytes,
+    rkEnum,
+    rkSet,
+    rkNullable,
+    rkRecord,
+    rkClass,
+    rkStaticArray,
+    rkDynArray,
+    rkList,
+    rkDict,
+    rkJsonValue
+  );
 
   // A member written and read (4.3) with its attributes (4.1, 4.2).
   TSerialRttiMember = record
@@ -183,28 +212,28 @@ begin
   M.Kind := TSerialRttiKind.rkBad;
   case T.TypeKind of
     TTypeKind.tkInteger, TTypeKind.tkInt64, TTypeKind.tkWChar, TTypeKind.tkEnumeration:
+    begin
+      var Root := SerialOrdRoot(T);
+      var RootName := Root.QualifiedName;
+      M.Lo := T.AsOrdinal.MinValue;
+      M.Hi := T.AsOrdinal.MaxValue;
+      M.Shown := T.Name;
+      if RootName = 'System.Boolean' then
+        M.Kind := TSerialRttiKind.rkBool
+      else if RootName = 'System.UInt64' then
+        M.Kind := TSerialRttiKind.rkUInt64
+      else if T.TypeKind = TTypeKind.tkWChar then
+        M.Kind := TSerialRttiKind.rkChar
+      else if T.TypeKind = TTypeKind.tkEnumeration then
       begin
-        var Root := SerialOrdRoot(T);
-        var RootName := Root.QualifiedName;
-        M.Lo := T.AsOrdinal.MinValue;
-        M.Hi := T.AsOrdinal.MaxValue;
-        M.Shown := T.Name;
-        if RootName = 'System.Boolean' then
-          M.Kind := TSerialRttiKind.rkBool
-        else if RootName = 'System.UInt64' then
-          M.Kind := TSerialRttiKind.rkUInt64
-        else if T.TypeKind = TTypeKind.tkWChar then
-          M.Kind := TSerialRttiKind.rkChar
-        else if T.TypeKind = TTypeKind.tkEnumeration then
-        begin
-          M.Kind := TSerialRttiKind.rkEnum;
-          M.Names := SerialEnumNames(Root, M.Lo, M.Hi);
-          M.Shown := Root.Name;
-          M.EnumOrdinal := Root.HasAttribute<SerialAsOrdinalAttribute>;
-        end
-        else
-          M.Kind := TSerialRttiKind.rkInt;
-      end;
+        M.Kind := TSerialRttiKind.rkEnum;
+        M.Names := SerialEnumNames(Root, M.Lo, M.Hi);
+        M.Shown := Root.Name;
+        M.EnumOrdinal := Root.HasAttribute<SerialAsOrdinalAttribute>;
+      end
+      else
+        M.Kind := TSerialRttiKind.rkInt;
+    end;
     TTypeKind.tkFloat:
       case (T as TRttiFloatType).FloatType of
         TFloatType.ftSingle: M.Kind := TSerialRttiKind.rkSingle;
@@ -220,24 +249,24 @@ begin
     TTypeKind.tkLString:
       M.Kind := TSerialRttiKind.rkUtf8;
     TTypeKind.tkSet:
+    begin
+      M.Kind := TSerialRttiKind.rkSet;
+      M.Elem := T.AsSet.ElementType;
+      M.Lo := M.Elem.AsOrdinal.MinValue;
+      M.Hi := M.Elem.AsOrdinal.MaxValue;
+      var Root := SerialOrdRoot(M.Elem);
+      if Root.TypeKind = TTypeKind.tkEnumeration then
       begin
-        M.Kind := TSerialRttiKind.rkSet;
-        M.Elem := T.AsSet.ElementType;
-        M.Lo := M.Elem.AsOrdinal.MinValue;
-        M.Hi := M.Elem.AsOrdinal.MaxValue;
-        var Root := SerialOrdRoot(M.Elem);
-        if Root.TypeKind = TTypeKind.tkEnumeration then
-        begin
-          M.Names := SerialEnumNames(Root, M.Lo, M.Hi);
-          M.Shown := Root.Name;
-          M.EnumOrdinal := Root.HasAttribute<SerialAsOrdinalAttribute>;
-        end
-        else
-        begin
-          M.Shown := M.Elem.Name;
-          M.EnumOrdinal := True;
-        end;
+        M.Names := SerialEnumNames(Root, M.Lo, M.Hi);
+        M.Shown := Root.Name;
+        M.EnumOrdinal := Root.HasAttribute<SerialAsOrdinalAttribute>;
+      end
+      else
+      begin
+        M.Shown := M.Elem.Name;
+        M.EnumOrdinal := True;
       end;
+    end;
     TTypeKind.tkRecord:
       if Q = 'System.TInstant' then
         M.Kind := TSerialRttiKind.rkInstant
@@ -255,19 +284,19 @@ begin
       else
         M.Kind := TSerialRttiKind.rkRecord;
     TTypeKind.tkArray:
-      begin
-        M.Kind := TSerialRttiKind.rkStaticArray;
-        M.Elem := (T as TRttiArrayType).ElementType;
-        M.Hi := (T as TRttiArrayType).TotalElementCount;
-      end;
+    begin
+      M.Kind := TSerialRttiKind.rkStaticArray;
+      M.Elem := (T as TRttiArrayType).ElementType;
+      M.Hi := (T as TRttiArrayType).TotalElementCount;
+    end;
     TTypeKind.tkDynArray:
-      begin
-        M.Elem := (T as TRttiDynamicArrayType).ElementType;
-        M.Kind := TSerialRttiKind.rkDynArray;
-        if M.Elem.IsOrdinal and (SerialOrdRoot(M.Elem).QualifiedName = 'System.Byte') and
+    begin
+      M.Elem := (T as TRttiDynamicArrayType).ElementType;
+      M.Kind := TSerialRttiKind.rkDynArray;
+      if M.Elem.IsOrdinal and (SerialOrdRoot(M.Elem).QualifiedName = 'System.Byte') and
           (M.Elem.AsOrdinal.MinValue = 0) and (M.Elem.AsOrdinal.MaxValue = 255) then
-          M.Kind := TSerialRttiKind.rkBytes;
-      end;
+        M.Kind := TSerialRttiKind.rkBytes;
+    end;
     TTypeKind.tkClass:
       if Q = 'System.TObject' then
         M.Kind := TSerialRttiKind.rkBad
@@ -279,23 +308,24 @@ begin
         var Args := T.GetGenericArguments;
         M.Kind := TSerialRttiKind.rkClass;
         if ((Def = 'System.Generics.Collections.TList') or
-          (Def = 'System.Generics.Collections.TObjectList') or
-          (Def = 'System.Generics.Collections.THashSet')) and (Length(Args) = 1) then
+            (Def = 'System.Generics.Collections.TObjectList') or
+            (Def = 'System.Generics.Collections.THashSet')) and (Length(Args) = 1) then
         begin
           M.Kind := TSerialRttiKind.rkList;
           M.Elem := Args[0];
           M.Owns := Def = 'System.Generics.Collections.TObjectList';
         end
         else if ((Def = 'System.Generics.Collections.TDictionary') or
-          (Def = 'System.Generics.Collections.TObjectDictionary')) and (Length(Args) = 2) then
+            (Def = 'System.Generics.Collections.TObjectDictionary')) and (Length(Args) = 2) then
         begin
           M.Kind := TSerialRttiKind.rkDict;
           M.KeyType := Args[0];
           M.Elem := Args[1];
           M.Owns := Def = 'System.Generics.Collections.TObjectDictionary';
         end
-        else if (Def <> '') and ((Pos('System.Generics.Collections.', Def) = 1) or
-          (Pos('Puy.Collections.', Def) = 1)) then
+        else if (Def <> '') and
+            ((Pos('System.Generics.Collections.', Def) = 1) or
+            (Pos('Puy.Collections.', Def) = 1)) then
           M.Kind := TSerialRttiKind.rkBad;
       end;
   end;
@@ -317,8 +347,13 @@ begin
 end;
 
 // A member with the attributes written on it (False for one with [SerialIgnore]).
-function SerialMemberOf(const Attrs: TArray<TCustomAttribute>; const Name: string;
-  MemberType: TRttiType; Owner: TRttiType; out Member: TSerialRttiMember): Boolean;
+function SerialMemberOf(
+  const Attrs: TArray<TCustomAttribute>;
+  const Name: string;
+  MemberType: TRttiType;
+  Owner: TRttiType;
+  out Member: TSerialRttiMember
+): Boolean;
 begin
   Member := Default(TSerialRttiMember);
   Member.Name := SerialBareName(Name);
@@ -436,8 +471,11 @@ begin
 end;
 
 // The key of a member in the format and naming of a writer or reader (4.2).
-function SerialMemberKey(const Member: TSerialRttiMember; Format: TSerialFormat;
-  Naming: TSerialNaming): string;
+function SerialMemberKey(
+  const Member: TSerialRttiMember;
+  Format: TSerialFormat;
+  Naming: TSerialNaming
+): string;
 begin
   var F := Ord(Format);
   if (F <= 4) and Member.HasFormat[F] then
@@ -449,8 +487,14 @@ end;
 
 // The keys of the members of M, and the message of two members (or a member and the type key)
 // written with the same key ('' when there are none).
-function SerialMemberKeys(M: TSerialRttiMeta; Format: TSerialFormat; Naming: TSerialNaming;
-  HasTypeKey: Boolean; const TypeKey: string; out Clash: string): TArray<string>;
+function SerialMemberKeys(
+  M: TSerialRttiMeta;
+  Format: TSerialFormat;
+  Naming: TSerialNaming;
+  HasTypeKey: Boolean;
+  const TypeKey: string;
+  out Clash: string
+): TArray<string>;
 begin
   SerialMembers(M);
   Clash := '';
@@ -544,7 +588,8 @@ end;
 procedure SerialSetProp(var Inst: TValue; const Member: TSerialRttiMember; const V: TValue);
 begin
   if (Inst.Kind <> TTypeKind.tkRecord) or
-    (RttiMemberField(SerialTableProps, Member.PropIndex, SerialPropWriteKind) < SerialTargetFunc) then
+      (RttiMemberField(SerialTableProps, Member.PropIndex, SerialPropWriteKind) <
+      SerialTargetFunc) then
   begin
     Member.Prop.SetValue(Inst, V);
     Exit;
@@ -570,8 +615,11 @@ begin
   Result := nil;
 end;
 
-function SerialInvoke(const Instance: TValue; const Name: string;
-  const Args: array of TValue): TValue;
+function SerialInvoke(
+  const Instance: TValue;
+  const Name: string;
+  const Args: array of TValue
+): TValue;
 begin
   var T := SerialRttiType(Instance.TypeInfo);
   Result := SerialMethod(T, Name, Length(Args)).Invoke(Instance, Args);
@@ -579,10 +627,19 @@ end;
 
 { Writing }
 
-procedure SerialRttiWriteValue(const W: TSerialWriter; const V: TValue; T: TRttiType; AsOrdinal: Boolean); forward;
+procedure SerialRttiWriteValue(
+  const W: TSerialWriter;
+  const V: TValue;
+  T: TRttiType;
+  AsOrdinal: Boolean
+); forward;
 
-procedure SerialRttiWriteMembers(const W: TSerialWriter; const Inst: TValue;
-  M: TSerialRttiMeta; const Keys: TArray<string>);
+procedure SerialRttiWriteMembers(
+  const W: TSerialWriter;
+  const Inst: TValue;
+  M: TSerialRttiMeta;
+  const Keys: TArray<string>
+);
 begin
   for var I := 0 to High(M.Members) do
   begin
@@ -604,8 +661,13 @@ end;
 
 // An object of M's members: BeginObject, the type key of [SerialSubtypes] (TypeName ''
 // without one), the members, EndObject.
-procedure SerialRttiWriteObject(const W: TSerialWriter; const Inst: TValue; M: TSerialRttiMeta;
-  HasTypeKey: Boolean; const TypeKey, TypeName: string);
+procedure SerialRttiWriteObject(
+  const W: TSerialWriter;
+  const Inst: TValue;
+  M: TSerialRttiMeta;
+  HasTypeKey: Boolean;
+  const TypeKey, TypeName: string
+);
 begin
   var Clash: string;
   var Keys := SerialMemberKeys(M, W.Format, W.Options.Naming, HasTypeKey, TypeKey, Clash);
@@ -633,8 +695,14 @@ begin
   for var I := 0 to High(M.Classes) do
     if O.ClassType = M.Classes[I] then
     begin
-      SerialRttiWriteObject(W, V, SerialMeta(SerialRttiClassType(M.Classes[I])),
-        M.HasSubtypes, M.TypeKey, M.ClassNames[I]);
+      SerialRttiWriteObject(
+        W,
+        V,
+        SerialMeta(SerialRttiClassType(M.Classes[I])),
+        M.HasSubtypes,
+        M.TypeKey,
+        M.ClassNames[I]
+      );
       Exit;
     end;
   TSerialGen.Unlisted(W, O.ClassName, M.TypeName, M.HasSubtypes);
@@ -666,12 +734,21 @@ end;
 
 function SerialIsDictKey(M: TSerialRttiMeta): Boolean;
 begin
-  Result := M.Kind in [TSerialRttiKind.rkStr, TSerialRttiKind.rkInt, TSerialRttiKind.rkUInt64,
-    TSerialRttiKind.rkEnum];
+  Result := M.Kind in
+      [
+        TSerialRttiKind.rkStr,
+        TSerialRttiKind.rkInt,
+        TSerialRttiKind.rkUInt64,
+        TSerialRttiKind.rkEnum
+      ];
 end;
 
-procedure SerialRttiWriteValue(const W: TSerialWriter; const V: TValue; T: TRttiType;
-  AsOrdinal: Boolean);
+procedure SerialRttiWriteValue(
+  const W: TSerialWriter;
+  const V: TValue;
+  T: TRttiType;
+  AsOrdinal: Boolean
+);
 begin
   var M := SerialMeta(T);
   case M.Kind of
@@ -704,17 +781,17 @@ begin
     TSerialRttiKind.rkEnum:
       TSerialGen.WriteEnum(W, V.AsOrdinal, M.Names, M.Lo, AsOrdinal or M.EnumOrdinal);
     TSerialRttiKind.rkSet:
-      begin
-        var N := 0;
-        for var O := M.Lo to M.Hi do
-          if ValueTest(SerialTestSetHas, SerialNoType, O, V) then
-            Inc(N);
-        W.BeginArray(N);
-        for var O := M.Lo to M.Hi do
-          if ValueTest(SerialTestSetHas, SerialNoType, O, V) then
-            TSerialGen.WriteEnum(W, O, M.Names, M.Lo, AsOrdinal or M.EnumOrdinal);
-        W.EndArray;
-      end;
+    begin
+      var N := 0;
+      for var O := M.Lo to M.Hi do
+        if ValueTest(SerialTestSetHas, SerialNoType, O, V) then
+          Inc(N);
+      W.BeginArray(N);
+      for var O := M.Lo to M.Hi do
+        if ValueTest(SerialTestSetHas, SerialNoType, O, V) then
+          TSerialGen.WriteEnum(W, O, M.Names, M.Lo, AsOrdinal or M.EnumOrdinal);
+      W.EndArray;
+    end;
     TSerialRttiKind.rkNullable:
       if T.GetProperty('HasValue').GetValue(V).AsBoolean then
         SerialRttiWriteValue(W, T.GetProperty('Value').GetValue(V), M.Elem, AsOrdinal)
@@ -732,57 +809,83 @@ begin
       else
         SerialRttiWriteArray(W, SerialInvoke(V, 'ToArray', []), M.Elem);
     TSerialRttiKind.rkDict:
+    begin
+      var KM := SerialMeta(M.KeyType);
+      if not SerialIsDictKey(KM) then
+        SerialFail(
+          TSerialErrorKind.sekNotSerializable,
+          W.Path,
+          'type `' + M.TypeName +
+              '` cannot be serialized'
+        );
+      if V.AsObject = nil then
       begin
-        var KM := SerialMeta(M.KeyType);
-        if not SerialIsDictKey(KM) then
-          SerialFail(TSerialErrorKind.sekNotSerializable, W.Path, 'type `' + M.TypeName +
-            '` cannot be serialized');
-        if V.AsObject = nil then
-        begin
-          W.WriteNull;
-          Exit;
-        end;
-        var Pairs := SerialInvoke(V, 'ToArray', []);
-        var PairType := (SerialRttiType(Pairs.TypeInfo) as TRttiDynamicArrayType).ElementType;
-        var KeyField := PairType.GetField('Key');
-        var ValueField := PairType.GetField('Value');
-        W.BeginObject(M.TypeName);
-        for var I := 0 to Pairs.GetArrayLength - 1 do
-        begin
-          var Pair := Pairs.GetArrayElement(I);
-          W.WriteName(SerialRttiKeyText(KeyField.GetValue(Pair), KM));
-          SerialRttiWriteValue(W, ValueField.GetValue(Pair), M.Elem, False);
-        end;
-        W.EndObject;
+        W.WriteNull;
+        Exit;
       end;
+      var Pairs := SerialInvoke(V, 'ToArray', []);
+      var PairType := (SerialRttiType(Pairs.TypeInfo) as TRttiDynamicArrayType).ElementType;
+      var KeyField := PairType.GetField('Key');
+      var ValueField := PairType.GetField('Value');
+      W.BeginObject(M.TypeName);
+      for var I := 0 to Pairs.GetArrayLength - 1 do
+      begin
+        var Pair := Pairs.GetArrayElement(I);
+        W.WriteName(SerialRttiKeyText(KeyField.GetValue(Pair), KM));
+        SerialRttiWriteValue(W, ValueField.GetValue(Pair), M.Elem, False);
+      end;
+      W.EndObject;
+    end;
     TSerialRttiKind.rkJsonValue:
       if not Assigned(TSerialRtti.JsonWrite) then
-        SerialFail(TSerialErrorKind.sekNotSerializable, W.Path, 'type `' + M.TypeName +
-          '` cannot be serialized')
+        SerialFail(
+          TSerialErrorKind.sekNotSerializable,
+          W.Path,
+          'type `' + M.TypeName +
+              '` cannot be serialized'
+        )
       else
         TSerialRtti.JsonWrite(W, V.AsObject);
   else
-    SerialFail(TSerialErrorKind.sekNotSerializable, W.Path, 'type `' + M.TypeName +
-      '` cannot be serialized');
+    SerialFail(
+      TSerialErrorKind.sekNotSerializable,
+      W.Path,
+      'type `' + M.TypeName +
+          '` cannot be serialized'
+    );
   end;
 end;
 
 { Reading }
 
-procedure SerialRttiReadValue(const R: TSerialReader; var V: TValue; T: TRttiType; AsOrdinal: Boolean); forward;
+procedure SerialRttiReadValue(
+  const R: TSerialReader;
+  var V: TValue;
+  T: TRttiType;
+  AsOrdinal: Boolean
+); forward;
 
 // The type could not be read: the error recorded, the value skipped.
 procedure SerialRttiNotReadable(const R: TSerialReader; M: TSerialRttiMeta);
 begin
-  R.AddError(TSerialErrorKind.sekNotSerializable, R.Path, 'type `' + M.TypeName +
-    '` cannot be deserialized');
+  R.AddError(
+    TSerialErrorKind.sekNotSerializable,
+    R.Path,
+    'type `' + M.TypeName +
+        '` cannot be deserialized'
+  );
   R.Skip;
 end;
 
 // The members read into the record or instance Inst (4.4–4.6): the keys matched in order, the
 // type key of [SerialSubtypes] skipped, the missing [Required] members after the object.
-procedure SerialRttiReadMembers(const R: TSerialReader; var Inst: TValue; M: TSerialRttiMeta;
-  HasTypeKey: Boolean; const TypeKey: string);
+procedure SerialRttiReadMembers(
+  const R: TSerialReader;
+  var Inst: TValue;
+  M: TSerialRttiMeta;
+  HasTypeKey: Boolean;
+  const TypeKey: string
+);
 begin
   var Clash: string;
   var Keys := SerialMemberKeys(M, R.Format, R.Options.Naming, HasTypeKey, TypeKey, Clash);
@@ -863,8 +966,13 @@ end;
 // A new instance of C made with its constructor without parameters (or the one taking the
 // ownership of the owning containers, with Arg); False with the error recorded and the value
 // skipped when it has none.
-function SerialRttiCreate(const R: TSerialReader; C: TClass; Owning: Boolean;
-  const Arg: TValue; out V: TValue): Boolean;
+function SerialRttiCreate(
+  const R: TSerialReader;
+  C: TClass;
+  Owning: Boolean;
+  const Arg: TValue;
+  out V: TValue
+): Boolean;
 begin
   var T := SerialRttiClassType(C);
   if Owning then
@@ -894,8 +1002,12 @@ begin
     end;
     Cur := Cur.BaseType;
   end;
-  R.AddError(TSerialErrorKind.sekNoConstructor, R.Path, '`' + SerialTypeName(T) +
-    '` has no constructor without parameters');
+  R.AddError(
+    TSerialErrorKind.sekNoConstructor,
+    R.Path,
+    '`' + SerialTypeName(T) +
+        '` has no constructor without parameters'
+  );
   R.Skip;
   V := TValue.Empty;
   Result := False;
@@ -903,8 +1015,14 @@ end;
 
 // V made again as an instance of C unless it already is one (8.4); False when C has no
 // constructor to call.
-function SerialRttiRenew(const R: TSerialReader; var V: TValue; T: TRttiType; C: TClass;
-  Owning: Boolean; const Arg: TValue): Boolean;
+function SerialRttiRenew(
+  const R: TSerialReader;
+  var V: TValue;
+  T: TRttiType;
+  C: TClass;
+  Owning: Boolean;
+  const Arg: TValue
+): Boolean;
 begin
   var O := V.AsObject;
   if (O <> nil) and (O.ClassType = C) then
@@ -956,8 +1074,11 @@ begin
 end;
 
 // The elements of an array read in order: each from the default value of Elem.
-function SerialRttiReadElements(const R: TSerialReader; Elem: TRttiType;
-  out Items: TArray<TValue>): Boolean;
+function SerialRttiReadElements(
+  const R: TSerialReader;
+  Elem: TRttiType;
+  out Items: TArray<TValue>
+): Boolean;
 begin
   Items := nil;
   if not R.BeginArray then
@@ -1020,20 +1141,28 @@ begin
       TSerialRttiKind.rkStr:
         Key := SerialRetype(TValue.From<string>(Name), M.KeyType);
       TSerialRttiKind.rkEnum:
-        begin
-          var O: Int64;
-          Ok := TSerialGen.DictKeyEnum(R, Name, KM.Names, KM.Lo, KM.Hi, M.TypeName,
-            KM.EnumOrdinal, O);
-          if Ok then
-            Key := TValue.FromOrdinal(M.KeyType.Handle, O);
-        end;
+      begin
+        var O: Int64;
+        Ok := TSerialGen.DictKeyEnum(
+          R,
+          Name,
+          KM.Names,
+          KM.Lo,
+          KM.Hi,
+          M.TypeName,
+          KM.EnumOrdinal,
+          O
+        );
+        if Ok then
+          Key := TValue.FromOrdinal(M.KeyType.Handle, O);
+      end;
       TSerialRttiKind.rkInt:
-        begin
-          var O: Int64;
-          Ok := TSerialGen.DictKeyInt(R, Name, KM.Lo, KM.Hi, M.TypeName, O);
-          if Ok then
-            Key := TValue.FromOrdinal(M.KeyType.Handle, O);
-        end;
+      begin
+        var O: Int64;
+        Ok := TSerialGen.DictKeyInt(R, Name, KM.Lo, KM.Hi, M.TypeName, O);
+        if Ok then
+          Key := TValue.FromOrdinal(M.KeyType.Handle, O);
+      end;
     else
       begin
         var U: UInt64;
@@ -1050,101 +1179,105 @@ begin
   end;
 end;
 
-procedure SerialRttiReadValue(const R: TSerialReader; var V: TValue; T: TRttiType;
-  AsOrdinal: Boolean);
+procedure SerialRttiReadValue(
+  const R: TSerialReader;
+  var V: TValue;
+  T: TRttiType;
+  AsOrdinal: Boolean
+);
 begin
   var M := SerialMeta(T);
   case M.Kind of
     TSerialRttiKind.rkInt:
-      begin
-        var I: Int64;
-        if TSerialGen.ReadInt(R, M.Lo, M.Hi, M.Shown, I) then
-          V := TValue.FromOrdinal(T.Handle, I);
-      end;
+    begin
+      var I: Int64;
+      if TSerialGen.ReadInt(R, M.Lo, M.Hi, M.Shown, I) then
+        V := TValue.FromOrdinal(T.Handle, I);
+    end;
     TSerialRttiKind.rkUInt64:
-      begin
-        var U: UInt64;
-        if R.ReadUInt64(U) then
-          V := SerialRetype(TValue.From<UInt64>(U), T);
-      end;
+    begin
+      var U: UInt64;
+      if R.ReadUInt64(U) then
+        V := SerialRetype(TValue.From<UInt64>(U), T);
+    end;
     TSerialRttiKind.rkBool:
-      begin
-        var B: Boolean;
-        if R.ReadBoolean(B) then
-          V := TValue.FromOrdinal(T.Handle, Ord(B));
-      end;
+    begin
+      var B: Boolean;
+      if R.ReadBoolean(B) then
+        V := TValue.FromOrdinal(T.Handle, Ord(B));
+    end;
     TSerialRttiKind.rkSingle:
-      begin
-        var S: Single;
-        if R.ReadSingle(S) then
-          V := SerialRetype(TValue.From<Single>(S), T);
-      end;
+    begin
+      var S: Single;
+      if R.ReadSingle(S) then
+        V := SerialRetype(TValue.From<Single>(S), T);
+    end;
     TSerialRttiKind.rkDouble:
-      begin
-        var D: Double;
-        if R.ReadDouble(D) then
-          V := SerialRetype(TValue.From<Double>(D), T);
-      end;
+    begin
+      var D: Double;
+      if R.ReadDouble(D) then
+        V := SerialRetype(TValue.From<Double>(D), T);
+    end;
     TSerialRttiKind.rkDateTime:
-      begin
-        var D: TDateTime;
-        if R.ReadDateTime(D) then
-          V := SerialRetype(TValue.From<TDateTime>(D), T);
-      end;
+    begin
+      var D: TDateTime;
+      if R.ReadDateTime(D) then
+        V := SerialRetype(TValue.From<TDateTime>(D), T);
+    end;
     TSerialRttiKind.rkCurrency:
-      begin
-        var C: Currency;
-        if R.ReadCurrency(C) then
-          V := SerialRetype(TValue.From<Currency>(C), T);
-      end;
+    begin
+      var C: Currency;
+      if R.ReadCurrency(C) then
+        V := SerialRetype(TValue.From<Currency>(C), T);
+    end;
     TSerialRttiKind.rkChar:
-      begin
-        var C: Char;
-        if TSerialGen.ReadChar(R, C) then
-          V := TValue.FromOrdinal(T.Handle, Ord(C));
-      end;
+    begin
+      var C: Char;
+      if TSerialGen.ReadChar(R, C) then
+        V := TValue.FromOrdinal(T.Handle, Ord(C));
+    end;
     TSerialRttiKind.rkStr:
-      begin
-        var S: string;
-        if R.ReadString(S) then
-          V := SerialRetype(TValue.From<string>(S), T);
-      end;
+    begin
+      var S: string;
+      if R.ReadString(S) then
+        V := SerialRetype(TValue.From<string>(S), T);
+    end;
     TSerialRttiKind.rkUtf8:
-      begin
-        var S: UTF8String;
-        if TSerialGen.ReadUtf8(R, S) then
-          V := SerialRetype(TValue.From<UTF8String>(S), T);
-      end;
+    begin
+      var S: UTF8String;
+      if TSerialGen.ReadUtf8(R, S) then
+        V := SerialRetype(TValue.From<UTF8String>(S), T);
+    end;
     TSerialRttiKind.rkInstant:
-      begin
-        var I: TInstant;
-        if R.ReadInstant(I) then
-          V := TValue.From<TInstant>(I);
-      end;
+    begin
+      var I: TInstant;
+      if R.ReadInstant(I) then
+        V := TValue.From<TInstant>(I);
+    end;
     TSerialRttiKind.rkTimeSpan:
-      begin
-        var S: TTimeSpan;
-        if TSerialGen.ReadTimeSpan(R, S) then
-          V := TValue.From<TTimeSpan>(S);
-      end;
+    begin
+      var S: TTimeSpan;
+      if TSerialGen.ReadTimeSpan(R, S) then
+        V := TValue.From<TTimeSpan>(S);
+    end;
     TSerialRttiKind.rkGuid:
-      begin
-        var G: TGUID;
-        if TSerialGen.ReadGuid(R, G) then
-          V := TValue.From<TGUID>(G);
-      end;
+    begin
+      var G: TGUID;
+      if TSerialGen.ReadGuid(R, G) then
+        V := TValue.From<TGUID>(G);
+    end;
     TSerialRttiKind.rkBytes:
-      begin
-        var B: TBytes;
-        if R.ReadBytes(B) then
-          V := SerialRetype(TValue.From<TBytes>(B), T);
-      end;
+    begin
+      var B: TBytes;
+      if R.ReadBytes(B) then
+        V := SerialRetype(TValue.From<TBytes>(B), T);
+    end;
     TSerialRttiKind.rkEnum:
-      begin
-        var O: Int64;
-        if TSerialGen.ReadEnum(R, M.Names, M.Lo, M.Hi, M.Shown, AsOrdinal or M.EnumOrdinal, O) then
-          V := TValue.FromOrdinal(T.Handle, O);
-      end;
+    begin
+      var O: Int64;
+      if TSerialGen.ReadEnum(R, M.Names, M.Lo, M.Hi, M.Shown, AsOrdinal or M.EnumOrdinal, O) then
+        V := TValue.FromOrdinal(T.Handle, O);
+    end;
     TSerialRttiKind.rkSet:
       if R.BeginArray then
       begin
@@ -1152,8 +1285,15 @@ begin
         while R.NextElement do
         begin
           var O: Int64;
-          if TSerialGen.ReadEnum(R, M.Names, M.Lo, M.Hi, M.Shown, AsOrdinal or M.EnumOrdinal,
-            O) then
+          if TSerialGen.ReadEnum(
+            R,
+            M.Names,
+            M.Lo,
+            M.Hi,
+            M.Shown,
+            AsOrdinal or M.EnumOrdinal,
+            O
+          ) then
             S := ValueMake(SerialMakeSetInclude, SerialNoType, O, S);
         end;
         V := S;
@@ -1197,16 +1337,16 @@ begin
           TSerialGen.WrongLength(R, M.Hi, N);
       end;
     TSerialRttiKind.rkDynArray:
+    begin
+      var Items: TArray<TValue>;
+      if SerialRttiReadElements(R, M.Elem, Items) then
       begin
-        var Items: TArray<TValue>;
-        if SerialRttiReadElements(R, M.Elem, Items) then
-        begin
-          var A := ValueMake(SerialMakeArray, T.Handle, Length(Items), TValue.Empty);
-          for var I := 0 to High(Items) do
-            A.SetArrayElement(I, Items[I]);
-          V := A;
-        end;
+        var A := ValueMake(SerialMakeArray, T.Handle, Length(Items), TValue.Empty);
+        for var I := 0 to High(Items) do
+          A.SetArrayElement(I, Items[I]);
+        V := A;
       end;
+    end;
     TSerialRttiKind.rkList:
       if R.TryReadNull then
         SerialRttiRelease(V, T)

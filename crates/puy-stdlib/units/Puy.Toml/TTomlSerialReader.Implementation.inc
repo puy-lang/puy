@@ -11,8 +11,15 @@ end;
 
 procedure TTomlSerialReader.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create([TSerialError.Create(Path,
-    TSerialErrorKind.sekInvalidValue, 'invalid reader call: ' + Reason)]);
+  raise ESerializationError.Create(
+    [
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid reader call: ' + Reason
+      )
+    ]
+  );
 end;
 
 function TTomlSerialReader.Current: TTomlValue;
@@ -52,16 +59,24 @@ end;
 // Records that the next value is not the one expected, skips it and returns False.
 function TTomlSerialReader.Mismatch(const Expected: string): Boolean;
 begin
-  AddError(TSerialErrorKind.sekTypeMismatch, Path, 'expected ' + Expected + ' but found ' +
-    Current.KindName);
+  AddError(
+    TSerialErrorKind.sekTypeMismatch,
+    Path,
+    'expected ' + Expected + ' but found ' +
+        Current.KindName
+  );
   Skip;
   Result := False;
 end;
 
 function TTomlSerialReader.OutOfRange(const Text, TypeName: string): Boolean;
 begin
-  AddError(TSerialErrorKind.sekOutOfRange, Path, ShownValue(Text) + ' is out of range for `' +
-    TypeName + '`');
+  AddError(
+    TSerialErrorKind.sekOutOfRange,
+    Path,
+    ShownValue(Text) + ' is out of range for `' +
+        TypeName + '`'
+  );
   Skip;
   Result := False;
 end;
@@ -174,7 +189,7 @@ begin
     Exit(True);
   end;
   if Options.LargeIntegersAsString and (FCurrent.Kind = TTomlKind.tkString) and
-    IsIntegerText(TTomlString(FCurrent).Value) then
+      IsIntegerText(TTomlString(FCurrent).Value) then
   begin
     var Text := TTomlString(FCurrent).Value;
     if not TryParseInteger(Text, Negative, Magnitude) then
@@ -250,29 +265,33 @@ begin
   V := 0;
   case Current.Kind of
     TTomlKind.tkInteger:
-      begin
-        var I := TTomlInteger(FCurrent).Value;
-        if (I > 922337203685477) or (I < -922337203685477) then
-          Exit(OutOfRange(IntToStr(I), 'Currency'));
-        V := I;
-      end;
+    begin
+      var I := TTomlInteger(FCurrent).Value;
+      if (I > 922337203685477) or (I < -922337203685477) then
+        Exit(OutOfRange(IntToStr(I), 'Currency'));
+      V := I;
+    end;
     TTomlKind.tkFloat:
+    begin
+      // Exact when the float is the nearest Double to a number of at most four decimals
+      var D := TTomlFloat(FCurrent).Value;
+      var Text := TomlFloatText(D);
+      if IsNan(D) or IsInfinite(D) or (Abs(D) >= 922337203685477.5807) then
+        Exit(OutOfRange(Text, 'Currency'));
+      var C: Currency := D;
+      if Double(C) <> D then
       begin
-        // Exact when the float is the nearest Double to a number of at most four decimals
-        var D := TTomlFloat(FCurrent).Value;
-        var Text := TomlFloatText(D);
-        if IsNan(D) or IsInfinite(D) or (Abs(D) >= 922337203685477.5807) then
-          Exit(OutOfRange(Text, 'Currency'));
-        var C: Currency := D;
-        if Double(C) <> D then
-        begin
-          AddError(TSerialErrorKind.sekOutOfRange, Path, ShownValue(Text) +
-            ' cannot be represented as `Currency`');
-          Skip;
-          Exit(False);
-        end;
-        V := C;
+        AddError(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(Text) +
+              ' cannot be represented as `Currency`'
+        );
+        Skip;
+        Exit(False);
       end;
+      V := C;
+    end;
   else
     Exit(Mismatch('a float'));
   end;
@@ -314,8 +333,9 @@ end;
 function TTomlSerialReader.ReadDateTime(out V: TDateTime): Boolean;
 begin
   V := 0;
-  if (Current.Kind <> TTomlKind.tkDateTime) or (TTomlDateTime(FCurrent).DateTimeKind =
-    TTomlDateTimeKind.dkOffsetDateTime) then
+  if (Current.Kind <> TTomlKind.tkDateTime) or
+      (TTomlDateTime(FCurrent).DateTimeKind =
+      TTomlDateTimeKind.dkOffsetDateTime) then
     Exit(Mismatch('a local date-time'));
   if TTomlDateTime(FCurrent).Year = 0 then
     if TTomlDateTime(FCurrent).DateTimeKind <> TTomlDateTimeKind.dkLocalTime then
@@ -328,8 +348,9 @@ end;
 function TTomlSerialReader.ReadInstant(out V: TInstant): Boolean;
 begin
   V := Default(TInstant);
-  if (Current.Kind <> TTomlKind.tkDateTime) or (TTomlDateTime(FCurrent).DateTimeKind <>
-    TTomlDateTimeKind.dkOffsetDateTime) then
+  if (Current.Kind <> TTomlKind.tkDateTime) or
+      (TTomlDateTime(FCurrent).DateTimeKind <>
+      TTomlDateTimeKind.dkOffsetDateTime) then
     Exit(Mismatch('an offset date-time'));
   var D := TTomlDateTime(FCurrent);
   if (D.Year < 1677) or (D.Year > 2262) then

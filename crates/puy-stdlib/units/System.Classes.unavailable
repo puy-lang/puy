@@ -2,5 +2,6 @@
 // (docs/spec/stdlib/System.Classes/README.md, which has the same table). One per line: the name
 // (or `<class>.<member>`), `:`, and what to use instead (the note of E3022 is `use … instead`).
 TList: `TList<T>` or `TObjectList`
+TThread: `TTask.Future` in `Puy.Tasks`, or `TIsolate.Run` in `Puy.Isolates` to use another core
 TMemoryStream.Memory: `Bytes` of `TBytesStream` or `ToBytes`
 TMemoryStream.Capacity: `Size` (the blocks grow by themselves)

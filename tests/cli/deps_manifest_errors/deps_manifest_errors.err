@@ -1,0 +1,57 @@
+error[E2513]: `sources.odd` needs `path` or `url`
+  --> puy.toml:9:1
+   |
+ 9 | odd = { paht = "../odd" }
+   | ^^^
+
+error[E2513]: unknown key `paht` in `sources.odd`
+  --> puy.toml:9:9
+   |
+ 9 | odd = { paht = "../odd" }
+   |         ^^^^
+
+error[E2513]: `url` of `sources.ftp` must start with `http://` or `https://`
+   --> puy.toml:10:15
+    |
+ 10 | ftp = { url = "ftp://packages.example.com/puy/" }
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E2513]: `sources.both` has both `path` and `url`
+   --> puy.toml:11:25
+    |
+ 11 | both = { path = "repo", url = "https://packages.example.com/puy/" }
+    |                         ^^^
+
+error[E2513]: unknown source `nowhere` in `sources.default`
+   --> puy.toml:12:11
+    |
+ 12 | default = "nowhere"
+    |           ^^^^^^^^^
+
+error[E2513]: invalid version range for dependency `@acme/a`: `||` is not supported; all comparators joined with `,` must hold
+   --> puy.toml:15:17
+    |
+ 15 | "@acme/a" = "^1 || ^2"
+    |                 ^
+
+error[E2513]: invalid version range for dependency `@acme/b`: wildcards such as `1.x` are not supported
+   --> puy.toml:16:28
+    |
+ 16 | "@acme/b" = { version = "1.x", source = "team" }
+    |                            ^
+
+error[E2513]: dependency `@acme/c` names the source `missing`, which `[sources]` does not have
+   --> puy.toml:17:1
+    |
+ 17 | "@acme/c" = { source = "missing" }
+    | ^^^^^^^^^
+    |
+    = note: name a local repository or an HTTP index in `[sources]` (`team = { path = "../repo" }` or `team = { url = "https://example.com/puy/" }`) and choose it with `source = "team"` or `default = "team"`
+
+error[E2513]: `git` of dependency `@acme/d` must be a URL such as `https://example.com/repo.git`
+   --> puy.toml:18:21
+    |
+ 18 | "@acme/d" = { git = "../d" }
+    |                     ^^^^^^
+
+error: aborting due to 9 errors

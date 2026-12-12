@@ -2,11 +2,11 @@
 
 use super::hash::HashKeys;
 use super::sort;
+use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{
     SLOT_OBJ, SLOT_PLAIN, SLOT_REF, STDLIB_EXCEPTIONS, TYPE_ARRAY, TYPE_CLASS, TYPE_DYNARRAY,
     TYPE_RECORD, TYPE_SET, TypeEntry,
 };
-use crate::sema::types::MAX_STRING_LEN;
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -690,7 +690,7 @@ impl PStr {
     pub fn compare(&self, other: &PStr) -> std::cmp::Ordering {
         match (self.view(), other.view()) {
             (View::Ascii(a), View::Ascii(b)) => a.cmp(b),
-            _ => crate::sema::compare_units(self.iter_units(), other.iter_units()),
+            _ => crate::vm::text::compare_units(self.iter_units(), other.iter_units()),
         }
     }
 

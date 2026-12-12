@@ -57,6 +57,11 @@ const BUILTIN_HELPERS: &[(Option<&str>, BuiltinHelper)] = &[
 /// The number of built-in helpers: their ids follow `TProc`.
 pub(super) const BUILTIN_HELPER_COUNT: u32 = BUILTIN_HELPERS.len() as u32;
 
+/// The names of the named built-in helpers, as declared.
+pub(super) fn builtin_helper_names() -> impl Iterator<Item = &'static str> {
+    BUILTIN_HELPERS.iter().filter_map(|(n, _)| *n)
+}
+
 pub(super) fn builtin_helper_id(lower: &str) -> Option<TypeId> {
     BUILTIN_HELPERS
         .iter()

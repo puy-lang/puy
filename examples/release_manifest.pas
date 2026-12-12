@@ -3,7 +3,10 @@ program ReleaseManifest;
 // Package release files into a Base64 manifest and check their SHA-256 digests
 // after unpacking them.
 uses
-  System.SysUtils, System.Hash, System.NetEncoding, System.ZLib;
+  System.Hash,
+  System.NetEncoding,
+  System.SysUtils,
+  System.ZLib;
 
 type
   TManifestEntry = record
@@ -46,18 +49,28 @@ end;
 
 begin
   var Readme := TEncoding.UTF8.GetBytes(
-    'Puy Tools 1.0'#10'Install: unpack the files and run the setup command.'#10);
+    'Puy Tools 1.0'#10'Install: unpack the files and run the setup command.'#10
+  );
   var Settings := TEncoding.UTF8.GetBytes(
     '[server]'#10'host = localhost'#10'port = 8080'#10 +
-    '[metrics]'#10'host = localhost'#10'port = 8081'#10);
+        '[metrics]'#10'host = localhost'#10'port = 8081'#10
+  );
   var Manifest: TArray<TManifestEntry> := [
-    PackFile('README.txt', Readme), PackFile('settings.ini', Settings)];
+    PackFile('README.txt', Readme),
+    PackFile('settings.ini', Settings)
+  ];
 
   WriteLn('Release manifest');
   for var Entry in Manifest do
   begin
-    WriteLn(Entry.FileName, ' (', Entry.FileSize, ' bytes, ',
-      Entry.CompressedSize, ' compressed bytes)');
+    WriteLn(
+      Entry.FileName,
+      ' (',
+      Entry.FileSize,
+      ' bytes, ',
+      Entry.CompressedSize,
+      ' compressed bytes)'
+    );
     WriteLn('  SHA-256: ', Entry.Digest);
     WriteLn('  Base64:  ', Entry.Payload);
   end;

@@ -1,5 +1,8 @@
-constructor TTlsStream.Create(const Inner: TStream; const Options: TTlsClientOptions;
-  OwnsInner: Boolean);
+constructor TTlsStream.Create(
+  const Inner: TStream;
+  const Options: TTlsClientOptions;
+  OwnsInner: Boolean
+);
 begin
   inherited Create;
   if Inner = nil then
@@ -7,16 +10,25 @@ begin
   var Trust: TTlsTrustData := nil;
   if Options.Trust <> nil then
     Trust := Options.Trust.FData;
-  FSession := TTlsSession.Create(Options.ServerName, Options.Alpn,
-    Options.MinVersion = TTlsVersion.Tls13, Options.DangerousAcceptAnyCertificate, Trust,
-    Options.ClientCertificatePem, Options.ClientPrivateKeyPem);
+  FSession := TTlsSession.Create(
+    Options.ServerName,
+    Options.Alpn,
+    Options.MinVersion = TTlsVersion.Tls13,
+    Options.DangerousAcceptAnyCertificate,
+    Trust,
+    Options.ClientCertificatePem,
+    Options.ClientPrivateKeyPem
+  );
   FPeerName := Options.ServerName;
   FInner := Inner;
   FOwnsInner := OwnsInner;
 end;
 
-constructor TTlsStream.CreateServer(const Inner: TStream; const Options: TTlsServerOptions;
-  OwnsInner: Boolean);
+constructor TTlsStream.CreateServer(
+  const Inner: TStream;
+  const Options: TTlsServerOptions;
+  OwnsInner: Boolean
+);
 begin
   inherited Create;
   if Inner = nil then
@@ -24,8 +36,14 @@ begin
   var Trust: TTlsTrustData := nil;
   if (Options.ClientAuth <> TTlsClientAuth.None) and (Options.ClientTrust <> nil) then
     Trust := Options.ClientTrust.FData;
-  FSession := TTlsSession.CreateServer(Options.CertificatePem, Options.PrivateKeyPem, Options.Alpn,
-    Options.MinVersion = TTlsVersion.Tls13, Ord(Options.ClientAuth), Trust);
+  FSession := TTlsSession.CreateServer(
+    Options.CertificatePem,
+    Options.PrivateKeyPem,
+    Options.Alpn,
+    Options.MinVersion = TTlsVersion.Tls13,
+    Ord(Options.ClientAuth),
+    Trust
+  );
   FPeerName := 'a client';
   FInner := Inner;
   FOwnsInner := OwnsInner;
@@ -37,8 +55,12 @@ begin
   Result := Connect(Host, Port, Options, Timeout);
 end;
 
-class function TTlsStream.Connect(const Host: string; Port: Word; const Options: TTlsClientOptions;
-  Timeout: Integer): TTlsStream;
+class function TTlsStream.Connect(
+  const Host: string;
+  Port: Word;
+  const Options: TTlsClientOptions;
+  Timeout: Integer
+): TTlsStream;
 begin
   var Client := TTcpClient.Connect(Host, Port, Timeout);
   var Effective := Options;
@@ -101,7 +123,11 @@ begin
   if Count = 0 then
   begin
     if FHandshakeComplete then
-      RaiseTlsError(TTlsErrorReason.Truncated, '', 'the peer closed the connection without close_notify');
+      RaiseTlsError(
+        TTlsErrorReason.Truncated,
+        '',
+        'the peer closed the connection without close_notify'
+      );
     RaiseTlsError(TTlsErrorReason.Other, '', 'the peer closed the connection during the handshake');
   end;
   var Failure := FSession.Receive(Bytes, Count);
@@ -113,8 +139,12 @@ begin
       FlushCiphertext;
     except
       // Keep the TLS failure for transport errors. Cancellation, deadlines and interrupts propagate.
-      on EStreamError do begin end;
-      on EInOutError do begin end;
+      on EStreamError do
+      begin
+      end;
+      on EInOutError do
+      begin
+      end;
     end;
     RaiseTlsError(TTlsErrorReason(Failure.Reason - 1), Failure.Fingerprint, Failure.Detail);
   end;
@@ -150,11 +180,13 @@ begin
     if ReadTimeout = -1 then
       HandshakeCore
     else
-      TTask.WithTimeout(Cardinal(ReadTimeout),
+      TTask.WithTimeout(
+        Cardinal(ReadTimeout),
         procedure
         begin
           HandshakeCore;
-        end);
+        end
+      );
   finally
     FBusy := False;
   end;
@@ -222,11 +254,13 @@ begin
         if CloseWriteTimeout = -1 then
           FlushCiphertext
         else
-          TTask.WithTimeout(Cardinal(CloseWriteTimeout),
+          TTask.WithTimeout(
+            Cardinal(CloseWriteTimeout),
             procedure
             begin
               FlushCiphertext;
-            end);
+            end
+          );
       except
         // Closing still releases the transport when the peer went away or the deadline expired.
       end;

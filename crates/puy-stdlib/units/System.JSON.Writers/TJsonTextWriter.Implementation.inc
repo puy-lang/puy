@@ -96,7 +96,7 @@ begin
       Take := Count;
     // Keep a surrogate pair in the same write, even when it straddles the buffer limit.
     if (Take > 0) and (Take < Count) and (Ord(Text[Index + Take]) >= $DC00) and
-      (Ord(Text[Index + Take]) <= $DFFF) then
+        (Ord(Text[Index + Take]) <= $DFFF) then
       Dec(Take);
     FBuffer := FBuffer + Copy(Text, Index, Take);
     Inc(Index, Take);

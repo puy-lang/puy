@@ -27,9 +27,24 @@ fn upper_ascii(u: u16) -> u16 {
     if (97..=122).contains(&u) { u - 32 } else { u }
 }
 
+/// `CompareStr` of code units read from iterators (the VM reads either representation of
+/// a string without copying it).
+pub(crate) fn compare_units(
+    a: impl IntoIterator<Item = u16>,
+    b: impl IntoIterator<Item = u16>,
+) -> std::cmp::Ordering {
+    let code = |r: Result<char, std::char::DecodeUtf16Error>| {
+        r.map(|c| c as u32)
+            .unwrap_or_else(|e| e.unpaired_surrogate() as u32)
+    };
+    char::decode_utf16(a)
+        .map(code)
+        .cmp(char::decode_utf16(b).map(code))
+}
+
 /// `CompareText`: the code point order (§5.11) after folding ASCII letters to uppercase.
 pub fn compare_text(a: &[u16], b: &[u16]) -> Ordering {
-    crate::sema::compare_units(
+    compare_units(
         a.iter().map(|u| upper_ascii(*u)),
         b.iter().map(|u| upper_ascii(*u)),
     )

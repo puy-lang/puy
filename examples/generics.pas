@@ -198,8 +198,11 @@ begin
       Result := Result + [Item];
 end;
 
-function Fold<T, TAcc>(const Items: TArray<T>; const Start: TAcc;
-  const Step: TFunc<TAcc, T, TAcc>): TAcc;
+function Fold<T, TAcc>(
+  const Items: TArray<T>;
+  const Start: TAcc;
+  const Step: TFunc<TAcc, T, TAcc>
+): TAcc;
 begin
   Result := Start;
   for var Item in Items do
@@ -269,10 +272,20 @@ begin
     while Numbers.Count > 0 do
       Write(' ', Numbers.Pop.OrElse(-1));
     WriteLn;
-    WriteLn('  pop from empty: ', Numbers.Pop.OrElse(-1), ', has value: ',
-      Numbers.Pop.HasValue);
-    WriteLn('  ', Words.Pop.OrElse('?'), ' / ', Words.Pop.OrElse('?'), ' / ',
-      Words.Pop.OrElse('?'));
+    WriteLn(
+      '  pop from empty: ',
+      Numbers.Pop.OrElse(-1),
+      ', has value: ',
+      Numbers.Pop.HasValue
+    );
+    WriteLn(
+      '  ',
+      Words.Pop.OrElse('?'),
+      ' / ',
+      Words.Pop.OrElse('?'),
+      ' / ',
+      Words.Pop.OrElse('?')
+    );
   finally
     Numbers.Free;
     Words.Free;
@@ -280,42 +293,59 @@ begin
 
   WriteLn('inferred type arguments:');
   var Prices: TArray<Double> := [12.5, 3.0, 8.25, 20.0];
-  var Labels := Map(Prices,
+  var Labels := Map(
+    Prices,
     function(Price: Double): string
     begin
       Result := Format('$%.2f', [Price]);
-    end);
+    end
+  );
   WriteLn('  map:    ', Join(Labels));
-  var Cheap := Filter(Prices,
+  var Cheap := Filter(
+    Prices,
     function(Price: Double): Boolean
     begin
       Result := Price < 10;
-    end);
+    end
+  );
   WriteLn('  filter: ', Length(Cheap), ' under $10');
-  var Sum := Fold(Prices, 0.0,
+  var Sum := Fold(
+    Prices,
+    0.0,
     function(Acc: Double; Price: Double): Double
     begin
       Result := Acc + Price;
-    end);
+    end
+  );
   WriteLn('  fold:   sum = ', Sum:0:2);
-  var Longest := Fold(['pear', 'fig', 'banana', 'kiwi'], '',
+  var Longest := Fold(
+    ['pear', 'fig', 'banana', 'kiwi'],
+    '',
     function(Best: string; Word: string): string
     begin
       if Length(Word) > Length(Best) then
         Result := Word
       else
         Result := Best;
-    end);
+    end
+  );
   WriteLn('  fold:   longest = ', Longest);
   Write('  each:  ');
-  ForEach(['a', 'b', 'c'],
+  ForEach(
+    ['a', 'b', 'c'],
     procedure(Item: string)
     begin
       Write(' <', Item, '>');
-    end);
+    end
+  );
   WriteLn;
-  WriteLn('  count:  ', CountOf([3, 1, 3, 3, 2], 3), ' threes, ',
-    CountOf(['x', 'y', 'x'], 'x'), ' x');
+  WriteLn(
+    '  count:  ',
+    CountOf([3, 1, 3, 3, 2], 3),
+    ' threes, ',
+    CountOf(['x', 'y', 'x'], 'x'),
+    ' x'
+  );
   var A := 'left';
   var B := 'right';
   Swap(A, B);

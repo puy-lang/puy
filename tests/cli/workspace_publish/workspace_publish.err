@@ -1,0 +1,9 @@
+error[E2512]: `@acme/core` 0.3.0 is not in `../repo/index.json`
+  --> puy.toml:8:1
+   |
+ 8 | "@acme/core" = { workspace = true }
+   | ^^^^^^^^^^^^
+   |
+   = note: a dependency on a member is published as its version (`^0.3.0`); publish the member `core` first
+
+error: aborting due to 1 error

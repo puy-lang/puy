@@ -60,8 +60,12 @@ type
   protected
     function GetCanSeek: Boolean; override;
   public
-    constructor Create(const Inner: TStream; const Connection: TClientConnection;
-      const Pool: TClientPool; Reusable: Boolean);
+    constructor Create(
+      const Inner: TStream;
+      const Connection: TClientConnection;
+      const Pool: TClientPool;
+      Reusable: Boolean
+    );
     destructor Destroy; override;
     function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
     function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
@@ -98,7 +102,8 @@ type
 // MaxBodySize is ENetHTTPClientException); other exceptions go on unchanged.
 procedure RaiseBodyFailure(const E: Exception);
 begin
-  if (E is EHttpProtocolError) and (EHttpProtocolError(E).StatusCode = THttpStatus.ContentTooLarge) then
+  if (E is EHttpProtocolError) and
+      (EHttpProtocolError(E).StatusCode = THttpStatus.ContentTooLarge) then
     raise ENetHTTPClientException.Create(E.Message);
 end;
 
@@ -134,8 +139,11 @@ end;
 
 { TClientConnection }
 
-constructor TClientConnection.Create(const Key: string; const Client: TIOStream;
-  const Limits: THttpLimits);
+constructor TClientConnection.Create(
+  const Key: string;
+  const Client: TIOStream;
+  const Limits: THttpLimits
+);
 begin
   inherited Create;
   Self.Key := Key;
@@ -242,8 +250,12 @@ end;
 
 { TClientBody }
 
-constructor TClientBody.Create(const Inner: TStream; const Connection: TClientConnection;
-  const Pool: TClientPool; Reusable: Boolean);
+constructor TClientBody.Create(
+  const Inner: TStream;
+  const Connection: TClientConnection;
+  const Pool: TClientPool;
+  Reusable: Boolean
+);
 begin
   inherited Create;
   FInner := Inner;
@@ -376,7 +388,8 @@ function THTTPResponse.ContentAsBytes: TBytes;
 begin
   if FPlace = TBodyPlace.Given then
     raise EInvalidOperation.Create(
-      'the response body was written to the stream given to the request; read that stream');
+      'the response body was written to the stream given to the request; read that stream'
+    );
   if not FHasContent then
   begin
     FContent := ReadToEnd(FStream);
@@ -400,8 +413,10 @@ begin
     else if CharSet = 'utf-16be' then
       Chosen := TEncoding.BigEndianUnicode
     else
-      raise ENetHTTPClientException.Create('the charset `' + ContentCharSet +
-        '` is not supported; read the body with ContentAsBytes');
+      raise ENetHTTPClientException.Create(
+        'the charset `' + ContentCharSet +
+            '` is not supported; read the body with ContentAsBytes'
+      );
   end;
   Result := Chosen.GetString(ContentAsBytes);
 end;
@@ -458,15 +473,15 @@ end;
 function IsRedirect(Status: Integer): Boolean;
 begin
   Result := (Status = THttpStatus.MovedPermanently) or (Status = THttpStatus.Found) or
-    (Status = THttpStatus.SeeOther) or (Status = THttpStatus.TemporaryRedirect) or
-    (Status = THttpStatus.PermanentRedirect);
+      (Status = THttpStatus.SeeOther) or (Status = THttpStatus.TemporaryRedirect) or
+      (Status = THttpStatus.PermanentRedirect);
 end;
 
 // The methods a request may be sent again for on a new connection (http.md 4.4).
 function IsIdempotent(const Method: string): Boolean;
 begin
   Result := (Method = 'GET') or (Method = 'HEAD') or (Method = 'OPTIONS') or (Method = 'PUT') or
-    (Method = 'DELETE');
+      (Method = 'DELETE');
 end;
 
 function ParseTarget(const URL: string): TURI;
@@ -547,8 +562,13 @@ end;
 // The value of Authorization or Proxy-Authorization for the user name and password of URI.
 function BasicCredentials(const URI: TURI): string;
 begin
-  Result := 'Basic ' + Base64(TEncoding.UTF8.GetBytes(TURI.URLDecode(URI.UserName) + ':' +
-    TURI.URLDecode(URI.Password)));
+  Result := 'Basic ' +
+      Base64(
+        TEncoding.UTF8.GetBytes(
+          TURI.URLDecode(URI.UserName) + ':' +
+              TURI.URLDecode(URI.Password)
+        )
+      );
 end;
 
 { TProxySettings }
@@ -561,7 +581,11 @@ begin
   BypassLoopback := False;
 end;
 
-constructor TProxySettings.Create(const Host: string; Port: Integer; const UserName, Password: string);
+constructor TProxySettings.Create(
+  const Host: string;
+  Port: Integer;
+  const UserName, Password: string
+);
 begin
   var UserInfo := '';
   if (UserName <> '') or (Password <> '') then
@@ -611,18 +635,23 @@ begin
     Result := TURI.Create(URL);
   except
     on E: EArgumentException do
-      raise ENetHTTPClientException.Create('the proxy URL `' + Text + '` is not valid: ' + E.Message);
+      raise ENetHTTPClientException.Create(
+        'the proxy URL `' + Text + '` is not valid: ' + E.Message
+      );
   end;
   if Result.Scheme <> 'http' then
-    raise ENetHTTPClientException.Create('the proxy scheme `' + Result.Scheme +
-      '` is not supported; the proxy must be an http:// URL');
+    raise ENetHTTPClientException.Create(
+      'the proxy scheme `' + Result.Scheme +
+          '` is not supported; the proxy must be an http:// URL'
+    );
   if Result.Host = '' then
     raise ENetHTTPClientException.Create('the proxy URL `' + Text + '` has no host');
 end;
 
 function IsLoopbackHost(const Host: string): Boolean;
 begin
-  if (Host = 'localhost') or ((Length(Host) > 10) and (Copy(Host, Length(Host) - 9, 10) = '.localhost')) then
+  if (Host = 'localhost') or
+      ((Length(Host) > 10) and (Copy(Host, Length(Host) - 9, 10) = '.localhost')) then
     Exit(True);
   var Address: TIPAddress;
   Result := TIPAddress.TryParse(Host, Address) and Address.IsLoopback;
@@ -666,7 +695,8 @@ begin
   begin
     var Bits := 0;
     Result := IsAddress and TIPAddress.TryParse(Copy(Entry, 1, Slash - 1), EntryAddress) and
-      TryStrToInt(Copy(Entry, Slash + 1, Length(Entry)), Bits) and InBlock(Address, EntryAddress, Bits);
+        TryStrToInt(Copy(Entry, Slash + 1, Length(Entry)), Bits) and
+        InBlock(Address, EntryAddress, Bits);
     Exit;
   end;
   var Port := -1;
@@ -702,8 +732,9 @@ begin
     Entry := Copy(Entry, 2, Length(Entry));
   if Entry = '' then
     Exit(False);
-  Result := (Host = Entry) or ((Length(Host) > Length(Entry)) and
-    (Copy(Host, Length(Host) - Length(Entry), Length(Entry) + 1) = '.' + Entry));
+  Result := (Host = Entry) or
+      ((Length(Host) > Length(Entry)) and
+      (Copy(Host, Length(Host) - Length(Entry), Length(Entry) + 1) = '.' + Entry));
 end;
 
 // Whether a request to URI goes without a proxy.
@@ -796,7 +827,9 @@ end;
 procedure THTTPClient.SetCookieManager(const Value: TCookieManager);
 begin
   if Value = nil then
-    raise EArgumentNilException.Create('THTTPClient.CookieManager must not be nil; set AllowCookies to False to use no cookies');
+    raise EArgumentNilException.Create(
+      'THTTPClient.CookieManager must not be nil; set AllowCookies to False to use no cookies'
+    );
   FCookieManager := Value;
 end;
 
@@ -841,14 +874,28 @@ type
     function Connect: TClientConnection;
     function TrySend(const Connection: TClientConnection; out Head: THttpResponseHead): Boolean;
   public
-    constructor Create(const Client: THTTPClient; const Method: string; const URI: TURI;
-      const Source: TStream; const Headers: THttpHeaders);
+    constructor Create(
+      const Client: THTTPClient;
+      const Method: string;
+      const URI: TURI;
+      const Source: TStream;
+      const Headers: THttpHeaders
+    );
     function RoundTrip(out Body: TClientBody): THttpResponseHead;
-    function Follow(const Head: THttpResponseHead; const Body: TClientBody; var Redirects: Integer): Boolean;
+    function Follow(
+      const Head: THttpResponseHead;
+      const Body: TClientBody;
+      var Redirects: Integer
+    ): Boolean;
   end;
 
-constructor TClientExchange.Create(const Client: THTTPClient; const Method: string; const URI: TURI;
-  const Source: TStream; const Headers: THttpHeaders);
+constructor TClientExchange.Create(
+  const Client: THTTPClient;
+  const Method: string;
+  const URI: TURI;
+  const Source: TStream;
+  const Headers: THttpHeaders
+);
 begin
   inherited Create;
   FClient := Client;
@@ -984,7 +1031,9 @@ begin
   if Head.StatusCode = ProxyAuthenticationRequired then
   begin
     if HasCredentials(FProxy) or (CallerProxyCredentials <> '') then
-      raise ENetHTTPClientException.Create(Name + ' did not accept the user name and password: ' + Status);
+      raise ENetHTTPClientException.Create(
+        Name + ' did not accept the user name and password: ' + Status
+      );
     raise ENetHTTPClientException.Create(Name + ' requires a user name and password: ' + Status);
   end;
   raise ENetHTTPClientException.Create(Name + ' refused ' + Action + ': ' + Status);
@@ -1047,11 +1096,13 @@ begin
   if FClient.FConnectionTimeout = -1 then
     Client := Open
   else
-    Client := TTask.WithTimeout<TIOStream>(Cardinal(FClient.FConnectionTimeout),
+    Client := TTask.WithTimeout<TIOStream>(
+      Cardinal(FClient.FConnectionTimeout),
       function: TIOStream
       begin
         Result := Open;
-      end);
+      end
+    );
   Result := TClientConnection.Create(ConnectionKey, Client, FClient.FLimits);
   Result.Version := FClient.FConnectionVersion;
 end;
@@ -1060,7 +1111,10 @@ end;
 // False when a connection from the pool turned out to be closed before the head of the answer:
 // an ESocketError of the connection while writing or reading, or its end before any byte. An
 // exception of the caller's Source is not a closed connection and goes on unchanged.
-function TClientExchange.TrySend(const Connection: TClientConnection; out Head: THttpResponseHead): Boolean;
+function TClientExchange.TrySend(
+  const Connection: TClientConnection;
+  out Head: THttpResponseHead
+): Boolean;
 begin
   Head := nil;
   Connection.Client.WriteTimeout := FClient.FSendTimeout;
@@ -1104,8 +1158,10 @@ begin
   begin
     Inc(Informational);
     if Informational > MaxInformationalResponses then
-      raise EHttpProtocolError.Create('the server sent more than ' +
-        IntToStr(MaxInformationalResponses) + ' informational (1xx) responses');
+      raise EHttpProtocolError.Create(
+        'the server sent more than ' +
+            IntToStr(MaxInformationalResponses) + ' informational (1xx) responses'
+      );
     Head := Connection.Reader.ReadResponseHead;
     if Head = nil then
       raise EHttpProtocolError.Create('the server closed the connection before sending a response');
@@ -1131,12 +1187,14 @@ begin
       // A pooled connection the server had closed: once more on a new one, when that is safe.
       Connection.Close;
       if not (IsIdempotent(FMethod) and Rewind) then
-        raise EHttpProtocolError.Create('the server closed the connection before sending a response');
+        raise EHttpProtocolError.Create(
+          'the server closed the connection before sending a response'
+        );
       Connection := Connect;
       TrySend(Connection, Result);
     end;
     if FProxied and (FURI.Scheme = 'http') and
-      (Result.StatusCode = ProxyAuthenticationRequired) then
+        (Result.StatusCode = ProxyAuthenticationRequired) then
       ProxyFailure(Result, 'the request');
     if FClient.FAllowCookies then
       FClient.FCookieManager.StoreResponse(FURI, Result.Headers.Values('Set-Cookie'));
@@ -1151,12 +1209,13 @@ begin
       end;
     end;
     var NoBody := (FMethod = 'HEAD') or (Result.StatusCode < 200) or
-      (Result.StatusCode = THttpStatus.NoContent) or (Result.StatusCode = THttpStatus.NotModified);
+        (Result.StatusCode = THttpStatus.NoContent) or
+        (Result.StatusCode = THttpStatus.NotModified);
     var Delimited := Result.Headers.Contains('Content-Length') or
-      Result.Headers.Contains('Transfer-Encoding');
+        Result.Headers.Contains('Transfer-Encoding');
     var Reusable := Result.KeepAlive and (NoBody or Delimited) and
-      (Result.StatusCode <> THttpStatus.SwitchingProtocols) and
-      (Pos('close', LowerCase(FUserHeaders.Value('Connection'))) = 0);
+        (Result.StatusCode <> THttpStatus.SwitchingProtocols) and
+        (Pos('close', LowerCase(FUserHeaders.Value('Connection'))) = 0);
     Body := TClientBody.Create(Inner, Connection, FPool, Reusable);
   except
     Connection.Close;
@@ -1166,15 +1225,19 @@ end;
 
 // Follows a redirect when the client handles it: drops the body of Head and moves the request
 // to the next target. False when Head is the response to return.
-function TClientExchange.Follow(const Head: THttpResponseHead; const Body: TClientBody;
-  var Redirects: Integer): Boolean;
+function TClientExchange.Follow(
+  const Head: THttpResponseHead;
+  const Body: TClientBody;
+  var Redirects: Integer
+): Boolean;
 begin
   var Status := Head.StatusCode;
   var Location := Head.Headers.Value('Location');
   if not FClient.FHandleRedirects or not IsRedirect(Status) or (Location = '') then
     Exit(False);
   var DropBody := ((Status = THttpStatus.SeeOther) and (FMethod <> 'HEAD')) or
-    (((Status = THttpStatus.MovedPermanently) or (Status = THttpStatus.Found)) and (FMethod = 'POST'));
+      (((Status = THttpStatus.MovedPermanently) or (Status = THttpStatus.Found)) and
+      (FMethod = 'POST'));
   if not DropBody and not Rewind then
     Exit(False);
   var Next: TURI;
@@ -1189,8 +1252,10 @@ begin
     Exit(False);
   Body.Discard;
   if Redirects >= FClient.FMaxRedirects then
-    raise ENetHTTPClientException.Create('stopped after ' + IntToStr(FClient.FMaxRedirects) +
-      ' redirects');
+    raise ENetHTTPClientException.Create(
+      'stopped after ' + IntToStr(FClient.FMaxRedirects) +
+          ' redirects'
+    );
   Next := ParseTarget(Next.ToString);
   if DropBody then
   begin
@@ -1204,8 +1269,12 @@ begin
   Result := True;
 end;
 
-function THTTPClient.Send(const Method, URL: string; const Source, ResponseContent: TStream;
-  const Headers: THttpHeaders; Streaming: Boolean): IHTTPResponse;
+function THTTPClient.Send(
+  const Method, URL: string;
+  const Source, ResponseContent: TStream;
+  const Headers: THttpHeaders;
+  Streaming: Boolean
+): IHTTPResponse;
 begin
   var Exchange := TClientExchange.Create(Self, Method, ParseTarget(URL), Source, Headers);
   var Redirects := 0;
@@ -1240,40 +1309,76 @@ begin
   Result := Send('GET', URL, nil, nil, Headers, False);
 end;
 
-function THTTPClient.Get(const URL: string; const ResponseContent: TStream;
-  const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Get(
+  const URL: string;
+  const ResponseContent: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send('GET', URL, nil, ResponseContent, Headers, False);
 end;
 
-function THTTPClient.Post(const URL: string; const Source: TStream; const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Post(
+  const URL: string;
+  const Source: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send('POST', URL, Source, nil, Headers, False);
 end;
 
 function THTTPClient.Post(const URL, Source: string; const Headers: THttpHeaders): IHTTPResponse;
 begin
-  Result := Send('POST', URL, TBytesStream.Create(TEncoding.UTF8.GetBytes(Source)), nil, Headers, False);
+  Result := Send(
+    'POST',
+    URL,
+    TBytesStream.Create(TEncoding.UTF8.GetBytes(Source)),
+    nil,
+    Headers,
+    False
+  );
 end;
 
-function THTTPClient.Put(const URL: string; const Source: TStream; const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Put(
+  const URL: string;
+  const Source: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send('PUT', URL, Source, nil, Headers, False);
 end;
 
 function THTTPClient.Put(const URL, Source: string; const Headers: THttpHeaders): IHTTPResponse;
 begin
-  Result := Send('PUT', URL, TBytesStream.Create(TEncoding.UTF8.GetBytes(Source)), nil, Headers, False);
+  Result := Send(
+    'PUT',
+    URL,
+    TBytesStream.Create(TEncoding.UTF8.GetBytes(Source)),
+    nil,
+    Headers,
+    False
+  );
 end;
 
-function THTTPClient.Patch(const URL: string; const Source: TStream; const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Patch(
+  const URL: string;
+  const Source: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send('PATCH', URL, Source, nil, Headers, False);
 end;
 
 function THTTPClient.Patch(const URL, Source: string; const Headers: THttpHeaders): IHTTPResponse;
 begin
-  Result := Send('PATCH', URL, TBytesStream.Create(TEncoding.UTF8.GetBytes(Source)), nil, Headers, False);
+  Result := Send(
+    'PATCH',
+    URL,
+    TBytesStream.Create(TEncoding.UTF8.GetBytes(Source)),
+    nil,
+    Headers,
+    False
+  );
 end;
 
 function THTTPClient.Delete(const URL: string; const Headers: THttpHeaders): IHTTPResponse;
@@ -1281,8 +1386,11 @@ begin
   Result := Send('DELETE', URL, nil, nil, Headers, False);
 end;
 
-function THTTPClient.Delete(const URL: string; const ResponseContent: TStream;
-  const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Delete(
+  const URL: string;
+  const ResponseContent: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send('DELETE', URL, nil, ResponseContent, Headers, False);
 end;
@@ -1292,8 +1400,11 @@ begin
   Result := Send('OPTIONS', URL, nil, nil, Headers, False);
 end;
 
-function THTTPClient.Options(const URL: string; const ResponseContent: TStream;
-  const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Options(
+  const URL: string;
+  const ResponseContent: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send('OPTIONS', URL, nil, ResponseContent, Headers, False);
 end;
@@ -1303,14 +1414,20 @@ begin
   Result := Send('HEAD', URL, nil, nil, Headers, False);
 end;
 
-function THTTPClient.Execute(const Method, URL: string; const Source, ResponseContent: TStream;
-  const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.Execute(
+  const Method, URL: string;
+  const Source, ResponseContent: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send(Method, URL, Source, ResponseContent, Headers, False);
 end;
 
-function THTTPClient.OpenStream(const Method, URL: string; const Source: TStream;
-  const Headers: THttpHeaders): IHTTPResponse;
+function THTTPClient.OpenStream(
+  const Method, URL: string;
+  const Source: TStream;
+  const Headers: THttpHeaders
+): IHTTPResponse;
 begin
   Result := Send(Method, URL, Source, nil, Headers, True);
 end;

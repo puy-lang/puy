@@ -1,0 +1,2 @@
+error: unknown option `--nosuch`
+Try `puy build --help` for more information.

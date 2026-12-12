@@ -97,8 +97,12 @@ begin
   Result := (Code div 100 = 1) or (Code = THttpStatus.NoContent);
 end;
 
-procedure ValidateFraming(const Headers: THttpHeaders; Version: THttpVersion;
-  out BodyLength: Int64; out Chunked: Boolean);
+procedure ValidateFraming(
+  const Headers: THttpHeaders;
+  Version: THttpVersion;
+  out BodyLength: Int64;
+  out Chunked: Boolean
+);
 begin
   var Lengths := Headers.Values(ContentLengthName);
   var Encodings := Headers.Values(TransferEncodingName);
@@ -109,9 +113,13 @@ begin
   if Length(Lengths) = 1 then
   begin
     if not ReadDecimal(Lengths[0], High(Int64), BodyLength) then
-      raise EHttpProtocolError.Create('the Content-Length `' + Lengths[0] + '` is not a valid length');
+      raise EHttpProtocolError.Create(
+        'the Content-Length `' + Lengths[0] + '` is not a valid length'
+      );
     if Chunked then
-      raise EHttpProtocolError.Create('the HTTP message has both Content-Length and Transfer-Encoding');
+      raise EHttpProtocolError.Create(
+        'the HTTP message has both Content-Length and Transfer-Encoding'
+      );
   end;
   if not Chunked then
     Exit;
@@ -127,8 +135,10 @@ begin
       if Item <> '' then
       begin
         if not SameAscii(Item, 'chunked') then
-          raise EHttpProtocolError.Create('the transfer coding `' + Item + '` is not supported',
-            THttpStatus.NotImplemented);
+          raise EHttpProtocolError.Create(
+            'the transfer coding `' + Item + '` is not supported',
+            THttpStatus.NotImplemented
+          );
         Inc(Count);
       end;
     end;
@@ -141,15 +151,19 @@ end;
 
 procedure BodyTooLarge(Limit: Int64);
 begin
-  raise EHttpProtocolError.Create('the HTTP message body is larger than ' + IntToStr(Limit) + ' bytes',
-    THttpStatus.ContentTooLarge);
+  raise EHttpProtocolError.Create(
+    'the HTTP message body is larger than ' + IntToStr(Limit) + ' bytes',
+    THttpStatus.ContentTooLarge
+  );
 end;
 
 procedure CheckLimit(const Field: string; Value, Minimum: Int64);
 begin
   if Value < Minimum then
-    raise EArgumentOutOfRangeException.Create('THttpLimits.' + Field + ' must be ' +
-      IntToStr(Minimum) + ' or more');
+    raise EArgumentOutOfRangeException.Create(
+      'THttpLimits.' + Field + ' must be ' +
+          IntToStr(Minimum) + ' or more'
+    );
 end;
 
 constructor THttpReader.Create(const Inner: TStream; const Limits: THttpLimits);
@@ -200,41 +214,69 @@ begin
   Inc(FStart, Result);
 end;
 
-procedure RaiseParseError(Error: Integer; const Detail: string; const Limits: THttpLimits;
-  Kind: TParseKind);
+procedure RaiseParseError(
+  Error: Integer;
+  const Detail: string;
+  const Limits: THttpLimits;
+  Kind: TParseKind
+);
 begin
   case Error of
     StartLineTooLong:
       if Kind = TParseKind.RequestHead then
-        raise EHttpProtocolError.Create('the HTTP request line is longer than ' +
-          IntToStr(Limits.MaxStartLine) + ' bytes', THttpStatus.URITooLong)
+        raise EHttpProtocolError.Create(
+          'the HTTP request line is longer than ' +
+              IntToStr(Limits.MaxStartLine) + ' bytes',
+          THttpStatus.URITooLong
+        )
       else
-        raise EHttpProtocolError.Create('the HTTP status line is longer than ' +
-          IntToStr(Limits.MaxStartLine) + ' bytes', THttpStatus.URITooLong);
+        raise EHttpProtocolError.Create(
+          'the HTTP status line is longer than ' +
+              IntToStr(Limits.MaxStartLine) + ' bytes',
+          THttpStatus.URITooLong
+        );
     HeaderLineTooLong:
-      raise EHttpProtocolError.Create('an HTTP header line is longer than ' +
-        IntToStr(Limits.MaxHeaderLine) + ' bytes', THttpStatus.RequestHeaderFieldsTooLarge);
+      raise EHttpProtocolError.Create(
+        'an HTTP header line is longer than ' +
+            IntToStr(Limits.MaxHeaderLine) + ' bytes',
+        THttpStatus.RequestHeaderFieldsTooLarge
+      );
     HeadTooLarge:
-      raise EHttpProtocolError.Create('the HTTP message head is larger than ' +
-        IntToStr(Limits.MaxHeaderBytes) + ' bytes', THttpStatus.RequestHeaderFieldsTooLarge);
+      raise EHttpProtocolError.Create(
+        'the HTTP message head is larger than ' +
+            IntToStr(Limits.MaxHeaderBytes) + ' bytes',
+        THttpStatus.RequestHeaderFieldsTooLarge
+      );
     TooManyHeaders:
-      raise EHttpProtocolError.Create('the HTTP message has more than ' +
-        IntToStr(Limits.MaxHeaderCount) + ' headers', THttpStatus.RequestHeaderFieldsTooLarge);
+      raise EHttpProtocolError.Create(
+        'the HTTP message has more than ' +
+            IntToStr(Limits.MaxHeaderCount) + ' headers',
+        THttpStatus.RequestHeaderFieldsTooLarge
+      );
     LineEndingError: raise EHttpProtocolError.Create(BadLineEnding);
-    ObsoleteFolding: raise EHttpProtocolError.Create('the HTTP message has an obsolete line folding');
+    ObsoleteFolding: raise EHttpProtocolError.Create(
+      'the HTTP message has an obsolete line folding'
+    );
     MalformedHeader: raise EHttpProtocolError.Create('the HTTP header line is malformed');
     HeaderControl:
       raise EHttpProtocolError.Create('the HTTP header `' + Detail + '` has a control character');
     RequestLineError: raise EHttpProtocolError.Create(BadRequestLine);
     StatusLineError: raise EHttpProtocolError.Create(BadStatusLine);
     UnsupportedVersion:
-      raise EHttpProtocolError.Create('HTTP version `' + Detail + '` is not supported',
-        THttpStatus.HTTPVersionNotSupported);
+      raise EHttpProtocolError.Create(
+        'HTTP version `' + Detail + '` is not supported',
+        THttpStatus.HTTPVersionNotSupported
+      );
     HeadEnded: raise EHttpProtocolError.Create(BrokenHead);
     ChunkLineTooLong:
-      raise EHttpProtocolError.Create('an HTTP chunk size line is longer than ' +
-        IntToStr(Limits.MaxChunkLine) + ' bytes', THttpStatus.BadRequest);
-    ChunkSizeError: raise EHttpProtocolError.Create('the HTTP chunk size `' + Detail + '` is not valid');
+      raise EHttpProtocolError.Create(
+        'an HTTP chunk size line is longer than ' +
+            IntToStr(Limits.MaxChunkLine) + ' bytes',
+        THttpStatus.BadRequest
+      );
+    ChunkSizeError: raise EHttpProtocolError.Create(
+      'the HTTP chunk size `' + Detail + '` is not valid'
+    );
     ChunkSizeTooLarge:
       raise EHttpProtocolError.Create('the HTTP chunk size `' + Detail + '` is too large');
     ChunkEnded: raise EHttpProtocolError.Create(BrokenChunk);
@@ -261,13 +303,29 @@ begin
     if Reader.FStart < Reader.FStop then
     begin
       if Kind in [TParseKind.RequestHead, TParseKind.ResponseHead] then
-        Result := Puy.Net.Http.Native.ParseHead(Reader.FBuffer, Reader.FStart, Reader.FStop,
-          Kind = TParseKind.RequestHead, Limits.MaxStartLine, Limits.MaxHeaderLine,
-          Limits.MaxHeaderBytes, Limits.MaxHeaderCount, Resume)
+        Result := Puy.Net.Http.Native.ParseHead(
+          Reader.FBuffer,
+          Reader.FStart,
+          Reader.FStop,
+          Kind = TParseKind.RequestHead,
+          Limits.MaxStartLine,
+          Limits.MaxHeaderLine,
+          Limits.MaxHeaderBytes,
+          Limits.MaxHeaderCount,
+          Resume
+        )
       else
-        Result := Puy.Net.Http.Native.ParseChunk(Reader.FBuffer, Reader.FStart, Reader.FStop,
-          Kind = TParseKind.ChunkLineAfterData, Limits.MaxChunkLine, Limits.MaxHeaderLine,
-          Limits.MaxHeaderBytes, Limits.MaxHeaderCount, Resume);
+        Result := Puy.Net.Http.Native.ParseChunk(
+          Reader.FBuffer,
+          Reader.FStart,
+          Reader.FStop,
+          Kind = TParseKind.ChunkLineAfterData,
+          Limits.MaxChunkLine,
+          Limits.MaxHeaderLine,
+          Limits.MaxHeaderBytes,
+          Limits.MaxHeaderCount,
+          Resume
+        );
       if Result.State = ParseDone then
       begin
         Inc(Reader.FStart, Result.Consumed);
@@ -287,7 +345,11 @@ end;
 
 // Framed says the head has a Content-Length or a Transfer-Encoding line: without one, the
 // headers need no look-up.
-procedure THttpReader.TakeFraming(const Headers: THttpHeaders; Version: THttpVersion; Framed: Boolean);
+procedure THttpReader.TakeFraming(
+  const Headers: THttpHeaders;
+  Version: THttpVersion;
+  Framed: Boolean
+);
 begin
   if Framed then
     ValidateFraming(Headers, Version, FLength, FChunked)
@@ -327,7 +389,11 @@ begin
   Result.Target := NextPart(Parsed.Text, Parsed.Spans, Span, Pos);
   Result.Version := Version;
   Result.Headers.AssignParts(Parsed.Text, Parsed.Spans, Span, Pos);
-  TakeFraming(Result.Headers, Version, (Parsed.ContentLengths > 0) or (Parsed.TransferEncodings > 0));
+  TakeFraming(
+    Result.Headers,
+    Version,
+    (Parsed.ContentLengths > 0) or (Parsed.TransferEncodings > 0)
+  );
   if Parsed.Hosts > 1 then
     raise EHttpProtocolError.Create('the HTTP request has more than one Host header');
   if (Version = THttpVersion.Http11) and (Parsed.Hosts = 0) then
@@ -352,7 +418,11 @@ begin
   var Pos := 1;
   Result.ReasonPhrase := NextPart(Parsed.Text, Parsed.Spans, Span, Pos);
   Result.Headers.AssignParts(Parsed.Text, Parsed.Spans, Span, Pos);
-  TakeFraming(Result.Headers, Version, (Parsed.ContentLengths > 0) or (Parsed.TransferEncodings > 0));
+  TakeFraming(
+    Result.Headers,
+    Version,
+    (Parsed.ContentLengths > 0) or (Parsed.TransferEncodings > 0)
+  );
   FHead := Result;
   FStatusCode := Result.StatusCode;
   FBodyPending := not StatusHasNoPayload(FStatusCode) and (FStatusCode <> THttpStatus.NotModified);
@@ -390,10 +460,17 @@ begin
   Result := OpenBody(Head, not FChunked and (FLength < 0));
 end;
 
-function THttpReader.OpenResponseBody(const Head: THttpResponseHead; const RequestMethod: string): TStream;
+function THttpReader.OpenResponseBody(
+  const Head: THttpResponseHead;
+  const RequestMethod: string
+): TStream;
 begin
-  Result := OpenBody(Head, (RequestMethod = 'HEAD') or StatusHasNoPayload(FStatusCode) or
-    (FStatusCode = THttpStatus.NotModified) or ((RequestMethod = 'CONNECT') and (FStatusCode div 100 = 2)));
+  Result := OpenBody(
+    Head,
+    (RequestMethod = 'HEAD') or StatusHasNoPayload(FStatusCode) or
+        (FStatusCode = THttpStatus.NotModified) or
+        ((RequestMethod = 'CONNECT') and (FStatusCode div 100 = 2))
+  );
 end;
 
 function THttpReader.DiscardBody(const Body: TStream): Boolean;
@@ -428,12 +505,17 @@ begin
   raise EStreamError.Create('the stream cannot seek');
 end;
 
-constructor THttpReadBody.Create(const Reader: THttpReader; Framing: TBodyFraming; BodyLength: Int64);
+constructor THttpReadBody.Create(
+  const Reader: THttpReader;
+  Framing: TBodyFraming;
+  BodyLength: Int64
+);
 begin
   inherited Create;
   FReader := Reader;
   FFraming := Framing;
-  FDone := (Framing = TBodyFraming.NoBody) or ((Framing = TBodyFraming.FixedLength) and (BodyLength = 0));
+  FDone := (Framing = TBodyFraming.NoBody) or
+      ((Framing = TBodyFraming.FixedLength) and (BodyLength = 0));
   if Framing = TBodyFraming.FixedLength then
     FRemaining := BodyLength;
 end;
@@ -469,7 +551,9 @@ begin
   if not FReader.FillBuffer then
   begin
     case FFraming of
-      TBodyFraming.FixedLength: raise EHttpProtocolError.Create('the message body ended before Content-Length');
+      TBodyFraming.FixedLength: raise EHttpProtocolError.Create(
+        'the message body ended before Content-Length'
+      );
       TBodyFraming.ChunkedBody: raise EHttpProtocolError.Create(BrokenChunk);
     end;
     Finish;
@@ -564,8 +648,13 @@ begin
     raise EArgumentOutOfRangeException.Create('the HTTP body length must be -1 or more');
 end;
 
-function THttpWriter.WriteHead(const StartLine: string; const Headers: THttpHeaders;
-  Version: THttpVersion; BodyLength: Int64; NoBody, WriteLength: Boolean): TStream;
+function THttpWriter.WriteHead(
+  const StartLine: string;
+  const Headers: THttpHeaders;
+  Version: THttpVersion;
+  BodyLength: Int64;
+  NoBody, WriteLength: Boolean
+): TStream;
 begin
   var Text := StartLine + CRLF;
   // The fields in place of the enumerator: no enumerator object and no copy of each field
@@ -614,18 +703,30 @@ begin
     raise EArgumentException.Create('`' + Target + '` is not a valid HTTP request target');
   if (BodyLength < 0) and (Head.Version = THttpVersion.Http10) then
     raise EArgumentException.Create('an HTTP/1.0 request needs a known body length');
-  var NoBody := (BodyLength = 0) and (Method <> 'POST') and (Method <> 'PUT') and (Method <> 'PATCH');
-  Result := WriteHead(Method + ' ' + Target + ' ' + VersionText(Head.Version), Head.Headers,
-    Head.Version, BodyLength, NoBody, (BodyLength >= 0) and not NoBody);
+  var NoBody := (BodyLength = 0) and (Method <> 'POST') and (Method <> 'PUT') and
+      (Method <> 'PATCH');
+  Result := WriteHead(
+    Method + ' ' + Target + ' ' + VersionText(Head.Version),
+    Head.Headers,
+    Head.Version,
+    BodyLength,
+    NoBody,
+    (BodyLength >= 0) and not NoBody
+  );
 end;
 
-function THttpWriter.WriteResponseHead(const Head: THttpResponseHead; BodyLength: Int64;
-  const RequestMethod: string): TStream;
+function THttpWriter.WriteResponseHead(
+  const Head: THttpResponseHead;
+  BodyLength: Int64;
+  const RequestMethod: string
+): TStream;
 begin
   CheckCanWrite(BodyLength);
   var Code := Head.StatusCode;
   if (Code < 100) or (Code > 599) then
-    raise EArgumentOutOfRangeException.Create('the HTTP status code ' + IntToStr(Code) + ' is not in 100..599');
+    raise EArgumentOutOfRangeException.Create(
+      'the HTTP status code ' + IntToStr(Code) + ' is not in 100..599'
+    );
   var Reason := Head.ReasonPhrase;
   if HasControl(Reason) then
     raise EArgumentException.Create('the HTTP reason phrase contains a control character');
@@ -633,11 +734,21 @@ begin
     Reason := THttpStatus.ReasonPhrase(Code);
   var Forbidden := StatusHasNoPayload(Code);
   var NoBody := Forbidden or (Code = THttpStatus.NotModified) or (RequestMethod = 'HEAD');
-  Result := WriteHead(VersionText(Head.Version) + ' ' + IntToStr(Code) + ' ' + Reason,
-    Head.Headers, Head.Version, BodyLength, NoBody, (BodyLength >= 0) and not Forbidden);
+  Result := WriteHead(
+    VersionText(Head.Version) + ' ' + IntToStr(Code) + ' ' + Reason,
+    Head.Headers,
+    Head.Version,
+    BodyLength,
+    NoBody,
+    (BodyLength >= 0) and not Forbidden
+  );
 end;
 
-constructor THttpWriteBody.Create(const Writer: THttpWriter; Framing: TBodyFraming; BodyLength: Int64);
+constructor THttpWriteBody.Create(
+  const Writer: THttpWriter;
+  Framing: TBodyFraming;
+  BodyLength: Int64
+);
 begin
   inherited Create;
   FWriter := Writer;
@@ -680,19 +791,21 @@ begin
     TBodyFraming.NoBody: raise EStreamError.Create('the HTTP message has no body');
     TBodyFraming.FixedLength:
       if Count > FLength - FWritten then
-        raise EStreamError.Create('the HTTP body is longer than its Content-Length of ' +
-          IntToStr(FLength) + ' bytes');
+        raise EStreamError.Create(
+          'the HTTP body is longer than its Content-Length of ' +
+              IntToStr(FLength) + ' bytes'
+        );
   end;
   try
     case FFraming of
       TBodyFraming.ChunkedBody: WriteChunk(Buffer, Offset, Count);
       TBodyFraming.UntilEof: Exit(FWriter.FInner.Write(Buffer, Offset, Count));
       TBodyFraming.FixedLength:
-        begin
-          Result := FWriter.FInner.Write(Buffer, Offset, Count);
-          FWritten := FWritten + Result;
-          Exit;
-        end;
+      begin
+        Result := FWriter.FInner.Write(Buffer, Offset, Count);
+        FWritten := FWritten + Result;
+        Exit;
+      end;
     end;
   except
     FWriter.FState := THttpWriter.TState.Broken;
@@ -707,8 +820,10 @@ begin
     Exit;
   CheckWritable;
   if (FFraming = TBodyFraming.FixedLength) and (FWritten <> FLength) then
-    raise EStreamError.Create('the HTTP body ended after ' + IntToStr(FWritten) + ' of its ' +
-      IntToStr(FLength) + ' bytes');
+    raise EStreamError.Create(
+      'the HTTP body ended after ' + IntToStr(FWritten) + ' of its ' +
+          IntToStr(FLength) + ' bytes'
+    );
   if FFraming = TBodyFraming.ChunkedBody then
   begin
     var Bytes := TEncoding.UTF8.GetBytes('0' + CRLF + CRLF);

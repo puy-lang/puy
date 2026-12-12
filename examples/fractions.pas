@@ -185,8 +185,14 @@ begin
   WriteLn('2/4 = 1/2: ', F(2, 4) = A, ', 6/3 = 2: ', F(6, 3) = 2);
 
   X := F(7, 3);
-  WriteLn('x = ', X.ToString, ', Trunc(x) = ', Trunc(X), ', as a Double ',
-    Double(X):0:4);
+  WriteLn(
+    'x = ',
+    X.ToString,
+    ', Trunc(x) = ',
+    Trunc(X),
+    ', as a Double ',
+    Double(X):0:4
+  );
   Inc(X);
   WriteLn('after Inc: ', X.ToString);
   Dec(X);

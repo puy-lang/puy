@@ -1,0 +1,9 @@
+# Without translations of the application, `Languages`, `IsAvailable` and `Negotiate` see the
+# translations of the dependency packages
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[dependencies]
+"@acme/ui" = { path = "ui" }

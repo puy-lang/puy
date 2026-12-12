@@ -1,0 +1,43 @@
+error[E2513]: invalid package name `My_App`
+  --> puy.toml:4:8
+   |
+ 4 | name = "My_App"
+   |        ^^^^^^^^
+   |
+   = note: a package name is `@owner/name` or `name`: each of 1 to 64 lowercase ASCII letters, digits and `-`, in words joined by single `-`, each word starting with a letter
+   = suggestion: replace with `my-app`
+
+error[E2513]: invalid package name `@Acme/Json`
+   --> puy.toml:12:1
+    |
+ 12 | "@Acme/Json" = "^1.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: a package name is `@owner/name` or `name`: each of 1 to 64 lowercase ASCII letters, digits and `-`, in words joined by single `-`, each word starting with a letter
+    = suggestion: replace with `@acme/json`
+
+error[E2513]: package name `puy` is reserved
+   --> puy.toml:14:1
+    |
+ 14 | puy = "^1.0"
+    | ^^^
+    |
+    = note: `puy`, `system` and `xml` name the standard library
+
+error[E2513]: package name `@xml/tools` is reserved
+   --> puy.toml:15:1
+    |
+ 15 | "@xml/tools" = "^1.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: `puy`, `system` and `xml` name the standard library
+
+error[E2513]: invalid package name `bad--name`
+   --> puy.toml:16:1
+    |
+ 16 | bad--name = "^1.0"
+    | ^^^^^^^^^
+    |
+    = note: a package name is `@owner/name` or `name`: each of 1 to 64 lowercase ASCII letters, digits and `-`, in words joined by single `-`, each word starting with a letter
+
+error: aborting due to 5 errors

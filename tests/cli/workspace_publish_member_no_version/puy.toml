@@ -1,0 +1,8 @@
+# The member `cli` depends on `core`, which has no `version` to publish it with
+[workspace]
+members = ["core", "cli"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2027"
+license = "MIT"

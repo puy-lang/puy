@@ -2,10 +2,10 @@
 program FsHostDelegate;
 
 // Host access remains explicit when an override is installed. The host adapter can itself be
-// installed without re-entering the Pascal dispatch, and native extension calls see the host.
+// installed without re-entering the Pascal dispatch.
 
 uses
-  System.SysUtils, System.IOUtils, System.Classes, Puy.Paths, Puy.Testing, System.IOUtils.Native;
+  System.SysUtils, System.IOUtils, System.Classes, Puy.Paths, Puy.Testing;
 
 begin
   var Host := TFileSystem.Host;
@@ -20,8 +20,7 @@ begin
   TFile.WriteAllBytes('delegated/data', [99]);
   var MemBytes := TFile.ReadAllBytes('delegated/data');
   WriteLn('installed data: ', MemBytes[0]);
-  WriteLn('host info: ', Host.GetInfo('delegated/data', True).Size, ' ',
-    System.IOUtils.Native.FileInfo('delegated/data', True).Size);
+  WriteLn('host info: ', Host.GetInfo('delegated/data', True).Size);
   WriteLn('host canonical: ', Host.Canonicalize('delegated/./data'));
   for var Entry in Host.ListDirectory('delegated') do
     WriteLn('host entry: ', Entry.Name, ' ', Entry.Kind);

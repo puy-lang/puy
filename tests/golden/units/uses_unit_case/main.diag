@@ -1,0 +1,28 @@
+error[E2511]: unit name `models.user` differs in case from the unit `Models.User`
+  --> main.pas:6:6
+   |
+ 6 | uses models.user, system.sysutils, Greeting as G;
+   |      ^^^^^^^^^^^
+   |
+   = note: write the name of a unit as its file is named: `src/Models/User.pas`
+   = fix: replace with `Models.User`
+
+error[E2511]: unit name `system.sysutils` differs in case from the unit `System.SysUtils`
+  --> main.pas:6:19
+   |
+ 6 | uses models.user, system.sysutils, Greeting as G;
+   |                   ^^^^^^^^^^^^^^^
+   |
+   = note: write the name of a unit of the standard library as it is declared
+   = fix: replace with `System.SysUtils`
+
+error[E2511]: unit name `GREETING` differs in case from the unit `Greeting`
+  --> src/Models/User.pas:5:6
+   |
+ 5 | uses GREETING;
+   |      ^^^^^^^^
+   |
+   = note: write the name of a unit as its file is named: `src/Greeting.pas`
+   = fix: replace with `Greeting`
+
+error: aborting due to 3 errors

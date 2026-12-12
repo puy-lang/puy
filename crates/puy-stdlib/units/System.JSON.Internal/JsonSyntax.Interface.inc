@@ -1,7 +1,19 @@
 type
   TJsonNumberSyntax = record
-  private type
-    TState = (Start, Sign, Zero, Digits, Point, Fraction, Exponent, ExponentSign, ExponentDigits, Invalid);
+  private
+    type
+      TState = (
+        Start,
+        Sign,
+        Zero,
+        Digits,
+        Point,
+        Fraction,
+        Exponent,
+        ExponentSign,
+        ExponentDigits,
+        Invalid
+      );
   private
     FState: TState;
   public

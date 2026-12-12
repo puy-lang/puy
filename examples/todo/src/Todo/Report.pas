@@ -25,8 +25,17 @@ procedure PrintTasks(const Title: string; const Items: array of TTask);
 begin
   WriteLn(Title);
   for var T in Items do
-    WriteLn(Format('  %s %d. %-20s %s', [Marks[T.Done], T.Id, T.Title,
-      PriorityNames[T.Priority]]));
+    WriteLn(
+      Format(
+        '  %s %d. %-20s %s',
+        [
+          Marks[T.Done],
+          T.Id,
+          T.Title,
+          PriorityNames[T.Priority]
+        ]
+      )
+    );
 end;
 
 function Pending(const Items: array of TTask): TArray<TTask>;

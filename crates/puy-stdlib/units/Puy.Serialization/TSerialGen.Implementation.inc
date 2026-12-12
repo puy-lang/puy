@@ -39,8 +39,12 @@ begin
 end;
 
 // The ordinal named Name among Names (Low first), as Options.CaseInsensitiveKeys compares.
-function SerialEnumOrdinal(const R: TSerialReader; const Names, Name: string; Low: Int64;
-  out Ord: Int64): Boolean;
+function SerialEnumOrdinal(
+  const R: TSerialReader;
+  const Names, Name: string;
+  Low: Int64;
+  out Ord: Int64
+): Boolean;
 begin
   var Index := Low;
   var Start := 1;
@@ -85,8 +89,10 @@ begin
   Result := R.Format;
 end;
 
-class function TSerialGen.Choose(Naming: TSerialNaming; const AsDeclared, Camel, Snake, Kebab,
-  UpperSnake: string): string;
+class function TSerialGen.Choose(
+  Naming: TSerialNaming;
+  const AsDeclared, Camel, Snake, Kebab, UpperSnake: string
+): string;
 begin
   case Naming of
     TSerialNaming.snCamelCase: Result := Camel;
@@ -98,8 +104,12 @@ begin
   end;
 end;
 
-class function TSerialGen.EnumText(Ord: Int64; const Names: string; Low: Int64;
-  AsOrdinal: Boolean): string;
+class function TSerialGen.EnumText(
+  Ord: Int64;
+  const Names: string;
+  Low: Int64;
+  AsOrdinal: Boolean
+): string;
 begin
   if AsOrdinal then
     Exit(IntToStr(Ord));
@@ -108,8 +118,13 @@ begin
     Result := IntToStr(Ord);
 end;
 
-class procedure TSerialGen.WriteEnum(const W: TSerialWriter; Ord: Int64; const Names: string;
-  Low: Int64; AsOrdinal: Boolean);
+class procedure TSerialGen.WriteEnum(
+  const W: TSerialWriter;
+  Ord: Int64;
+  const Names: string;
+  Low: Int64;
+  AsOrdinal: Boolean
+);
 begin
   if AsOrdinal then
     W.WriteInt64(Ord)
@@ -137,25 +152,44 @@ begin
   W.WriteString(TSerialRules.GuidToString(V));
 end;
 
-class procedure TSerialGen.Unlisted(const W: TSerialWriter; const Actual, Declared: string;
-  Listed: Boolean);
+class procedure TSerialGen.Unlisted(
+  const W: TSerialWriter;
+  const Actual, Declared: string;
+  Listed: Boolean
+);
 begin
   if Listed then
-    SerialFail(TSerialErrorKind.sekUnlistedSubtype, W.Path, 'the actual class `' + Actual +
-      '` is not listed in [SerialSubtypes] of `' + Declared + '`')
+    SerialFail(
+      TSerialErrorKind.sekUnlistedSubtype,
+      W.Path,
+      'the actual class `' + Actual +
+          '` is not listed in [SerialSubtypes] of `' + Declared + '`'
+    )
   else
-    SerialFail(TSerialErrorKind.sekUnlistedSubtype, W.Path, 'the actual class `' + Actual +
-      '` differs from the declared type `' + Declared + '`; list it in [SerialSubtypes]');
+    SerialFail(
+      TSerialErrorKind.sekUnlistedSubtype,
+      W.Path,
+      'the actual class `' + Actual +
+          '` differs from the declared type `' + Declared + '`; list it in [SerialSubtypes]'
+    );
 end;
 
-class function TSerialGen.ReadInt(const R: TSerialReader; Low, High: Int64;
-  const TypeName: string; out V: Int64): Boolean;
+class function TSerialGen.ReadInt(
+  const R: TSerialReader;
+  Low, High: Int64;
+  const TypeName: string;
+  out V: Int64
+): Boolean;
 begin
   Result := R.ReadInt64(V);
   if Result and ((V < Low) or (V > High)) then
   begin
-    R.AddError(TSerialErrorKind.sekOutOfRange, R.Path, IntToStr(V) + ' is out of range for `' +
-      TypeName + '`');
+    R.AddError(
+      TSerialErrorKind.sekOutOfRange,
+      R.Path,
+      IntToStr(V) + ' is out of range for `' +
+          TypeName + '`'
+    );
     V := 0;
     Result := False;
   end;
@@ -170,8 +204,11 @@ begin
     Exit;
   if Length(S) <> 1 then
   begin
-    R.AddError(TSerialErrorKind.sekInvalidValue, R.Path,
-      'expected a single character but found ' + IntToStr(Length(S)) + ' characters');
+    R.AddError(
+      TSerialErrorKind.sekInvalidValue,
+      R.Path,
+      'expected a single character but found ' + IntToStr(Length(S)) + ' characters'
+    );
     Exit(False);
   end;
   V := S[1];
@@ -193,8 +230,12 @@ begin
     Exit;
   if not TSerialRules.TryStringToTimeSpan(S, V) then
   begin
-    R.AddError(TSerialErrorKind.sekInvalidValue, R.Path, '''' + SerialShownValue(S) +
-      ''' is not a valid ISO 8601 duration');
+    R.AddError(
+      TSerialErrorKind.sekInvalidValue,
+      R.Path,
+      '''' + SerialShownValue(S) +
+          ''' is not a valid ISO 8601 duration'
+    );
     V := System.Default(TTimeSpan);
     Result := False;
   end;
@@ -209,15 +250,25 @@ begin
     Exit;
   if not TSerialRules.TryStringToGuid(S, V) then
   begin
-    R.AddError(TSerialErrorKind.sekInvalidValue, R.Path, '''' + SerialShownValue(S) +
-      ''' is not a valid GUID');
+    R.AddError(
+      TSerialErrorKind.sekInvalidValue,
+      R.Path,
+      '''' + SerialShownValue(S) +
+          ''' is not a valid GUID'
+    );
     V := System.Default(TGUID);
     Result := False;
   end;
 end;
 
-class function TSerialGen.ReadEnum(const R: TSerialReader; const Names: string; Low,
-  High: Int64; const TypeName: string; AsOrdinal: Boolean; out V: Int64): Boolean;
+class function TSerialGen.ReadEnum(
+  const R: TSerialReader;
+  const Names: string;
+  Low, High: Int64;
+  const TypeName: string;
+  AsOrdinal: Boolean;
+  out V: Int64
+): Boolean;
 begin
   V := 0;
   if AsOrdinal then
@@ -228,8 +279,12 @@ begin
     Exit;
   if not SerialEnumOrdinal(R, Names, S, Low, V) then
   begin
-    R.AddError(TSerialErrorKind.sekInvalidValue, R.Path, '''' + SerialShownValue(S) +
-      ''' is not a value of `' + TypeName + '`');
+    R.AddError(
+      TSerialErrorKind.sekInvalidValue,
+      R.Path,
+      '''' + SerialShownValue(S) +
+          ''' is not a value of `' + TypeName + '`'
+    );
     Result := False;
   end;
 end;
@@ -242,8 +297,11 @@ begin
     Result := Name = Key;
 end;
 
-class procedure TSerialGen.UnknownKey(const R: TSerialReader; const Name: string;
-  Deny: Boolean);
+class procedure TSerialGen.UnknownKey(
+  const R: TSerialReader;
+  const Name: string;
+  Deny: Boolean
+);
 begin
   if Deny or (R.Options.UnknownKeys = TSerialUnknownKeys.ukError) then
     R.AddError(TSerialErrorKind.sekUnknownKey, R.Path, 'unknown key ' + SerialQuotedKey(Name));
@@ -252,42 +310,64 @@ end;
 
 class procedure TSerialGen.Missing(const R: TSerialReader; const Path, Key: string);
 begin
-  R.AddError(TSerialErrorKind.sekMissingRequired, Path + '/' + SerialPointerSegment(Key),
-    'missing required key ' + SerialQuotedKey(Key));
+  R.AddError(
+    TSerialErrorKind.sekMissingRequired,
+    Path + '/' + SerialPointerSegment(Key),
+    'missing required key ' + SerialQuotedKey(Key)
+  );
 end;
 
 class procedure TSerialGen.WrongLength(const R: TSerialReader; Expected, Found: Int64);
 begin
-  R.AddError(TSerialErrorKind.sekInvalidValue, R.Path, 'expected ' + IntToStr(Expected) +
-    ' elements but found ' + IntToStr(Found));
+  R.AddError(
+    TSerialErrorKind.sekInvalidValue,
+    R.Path,
+    'expected ' + IntToStr(Expected) +
+        ' elements but found ' + IntToStr(Found)
+  );
 end;
 
-class procedure TSerialGen.UnknownSubtype(const R: TSerialReader; const Value,
-  TypeName: string);
+class procedure TSerialGen.UnknownSubtype(const R: TSerialReader; const Value, TypeName: string);
 begin
-  R.AddError(TSerialErrorKind.sekUnknownSubtype, R.Path, 'unknown type name ' +
-    SerialQuotedKey(Value) + ' for `' + TypeName + '`');
+  R.AddError(
+    TSerialErrorKind.sekUnknownSubtype,
+    R.Path,
+    'unknown type name ' +
+        SerialQuotedKey(Value) + ' for `' + TypeName + '`'
+  );
   R.Skip;
 end;
 
-class procedure TSerialGen.MissingTypeKey(const R: TSerialReader; const Key,
-  TypeName: string);
+class procedure TSerialGen.MissingTypeKey(const R: TSerialReader; const Key, TypeName: string);
 begin
-  R.AddError(TSerialErrorKind.sekUnknownSubtype, R.Path, 'missing type key ' +
-    SerialQuotedKey(Key) + ' for abstract class `' + TypeName + '`');
+  R.AddError(
+    TSerialErrorKind.sekUnknownSubtype,
+    R.Path,
+    'missing type key ' +
+        SerialQuotedKey(Key) + ' for abstract class `' + TypeName + '`'
+  );
   R.Skip;
 end;
 
 function SerialNotKey(const R: TSerialReader; const Name, DictName: string): Boolean;
 begin
-  R.AddError(TSerialErrorKind.sekInvalidValue, R.Path, '''' + SerialShownValue(Name) +
-    ''' is not a valid key of `' + DictName + '`');
+  R.AddError(
+    TSerialErrorKind.sekInvalidValue,
+    R.Path,
+    '''' + SerialShownValue(Name) +
+        ''' is not a valid key of `' + DictName + '`'
+  );
   R.Skip;
   Result := False;
 end;
 
-class function TSerialGen.DictKeyInt(const R: TSerialReader; const Name: string; Low,
-  High: Int64; const DictName: string; out V: Int64): Boolean;
+class function TSerialGen.DictKeyInt(
+  const R: TSerialReader;
+  const Name: string;
+  Low, High: Int64;
+  const DictName: string;
+  out V: Int64
+): Boolean;
 begin
   V := 0;
   var Negative: Boolean;
@@ -318,8 +398,11 @@ begin
   Result := True;
 end;
 
-class function TSerialGen.DictKeyUInt(const R: TSerialReader; const Name, DictName: string;
-  out V: UInt64): Boolean;
+class function TSerialGen.DictKeyUInt(
+  const R: TSerialReader;
+  const Name, DictName: string;
+  out V: UInt64
+): Boolean;
 begin
   V := 0;
   var Negative: Boolean;
@@ -335,8 +418,14 @@ begin
   Result := IntToStr(V);
 end;
 
-class function TSerialGen.DictKeyEnum(const R: TSerialReader; const Name, Names: string; Low,
-  High: Int64; const DictName: string; AsOrdinal: Boolean; out V: Int64): Boolean;
+class function TSerialGen.DictKeyEnum(
+  const R: TSerialReader;
+  const Name, Names: string;
+  Low, High: Int64;
+  const DictName: string;
+  AsOrdinal: Boolean;
+  out V: Int64
+): Boolean;
 begin
   if AsOrdinal then
     Exit(DictKeyInt(R, Name, Low, High, DictName, V));

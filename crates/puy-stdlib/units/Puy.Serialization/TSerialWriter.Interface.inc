@@ -4,16 +4,17 @@ type
   // elements and EndArray. The base class keeps the place of the next value (Path) and the
   // limit of the depth; a format calls the protected methods around its own writing.
   TSerialWriter = class abstract(TRefObject)
-  private type
-    // An object or array being written and the place of its next value in it: the element
-    // Count of an array, the key Name just written in an object (none after its value). The text
-    // of the path is built from the frames only when Path is read.
-    TFrame = record
-      IsObject: Boolean;
-      Count: Int64;
-      HasName: Boolean;
-      Name: string;
-    end;
+  private
+    type
+      // An object or array being written and the place of its next value in it: the element
+      // Count of an array, the key Name just written in an object (none after its value). The text
+      // of the path is built from the frames only when Path is read.
+      TFrame = record
+        IsObject: Boolean;
+        Count: Int64;
+        HasName: Boolean;
+        Name: string;
+      end;
   private
     FOptions: TSerialOptions;
     FFrames: TArray<TFrame>;

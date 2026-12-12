@@ -1,0 +1,13 @@
+# A package with a dependency from a local repository (which brings one of its own) and a path
+# dependency
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"
+"@acme/util" = { path = "util" }

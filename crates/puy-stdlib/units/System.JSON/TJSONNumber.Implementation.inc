@@ -71,8 +71,10 @@ end;
 
 function JsonNumberRangeError(const Text, TargetName: string): EJSONException;
 begin
-  Result := EJSONException.Create('JSON number ' + Text + ' is out of range for `' +
-    TargetName + '`');
+  Result := EJSONException.Create(
+    'JSON number ' + Text + ' is out of range for `' +
+        TargetName + '`'
+  );
 end;
 
 function TJSONNumber.ReadInt64(const TargetName: string; MinValue, MaxValue: Int64): Int64;

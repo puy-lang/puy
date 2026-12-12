@@ -1,7 +1,10 @@
 program AppSettings;
 
 uses
-  System.SysUtils, Puy.Toml, Puy.DotEnv, Puy.Serialization;
+  Puy.DotEnv,
+  Puy.Serialization,
+  Puy.Toml,
+  System.SysUtils;
 
 // Load application settings from TOML, let a .env file override a few of them,
 // and report the mistyped values of a broken settings file.
@@ -40,37 +43,37 @@ type
 
 const
   SettingsFile =
-    '# Settings shipped with the application'#10 +
-    'name = "order-desk"'#10 +
-    'debug = false'#10 +
-    'features = ["csv-import", "reports"]'#10 +
-    'maintenance-window = 2026-01-04T02:30:00'#10 +
-    'released-at = 2025-12-15T09:00:00+09:00'#10 +
-    #10 +
-    '[server]'#10 +
-    'host = "0.0.0.0"'#10 +
-    'port = 8080'#10 +
-    'max-connections = 64'#10 +
-    #10 +
-    '[database]'#10 +
-    'url = "postgres://localhost:5432/orders"'#10 +
-    'pool-size = 4'#10 +
-    'replicas = ["db-replica-1", "db-replica-2"]'#10;
+      '# Settings shipped with the application'#10 +
+      'name = "order-desk"'#10 +
+      'debug = false'#10 +
+      'features = ["csv-import", "reports"]'#10 +
+      'maintenance-window = 2026-01-04T02:30:00'#10 +
+      'released-at = 2025-12-15T09:00:00+09:00'#10 +
+      #10 +
+      '[server]'#10 +
+      'host = "0.0.0.0"'#10 +
+      'port = 8080'#10 +
+      'max-connections = 64'#10 +
+      #10 +
+      '[database]'#10 +
+      'url = "postgres://localhost:5432/orders"'#10 +
+      'pool-size = 4'#10 +
+      'replicas = ["db-replica-1", "db-replica-2"]'#10;
 
   EnvFile =
-    '# Overrides for the staging deployment'#10 +
-    'APP_PORT=9090'#10 +
-    'APP_DEBUG=true'#10 +
-    'APP_FEATURES=csv-import, reports, audit-log'#10 +
-    'DB_HOST=staging-db'#10 +
-    'DATABASE_URL="postgres://${DB_HOST}:5432/orders"   # expanded from DB_HOST'#10;
+      '# Overrides for the staging deployment'#10 +
+      'APP_PORT=9090'#10 +
+      'APP_DEBUG=true'#10 +
+      'APP_FEATURES=csv-import, reports, audit-log'#10 +
+      'DB_HOST=staging-db'#10 +
+      'DATABASE_URL="postgres://${DB_HOST}:5432/orders"   # expanded from DB_HOST'#10;
 
   BrokenFile =
-    'name = "order-desk"'#10 +
-    'debug = "yes"'#10 +
-    '[server]'#10 +
-    'host = "0.0.0.0"'#10 +
-    'port = "eighty"'#10;
+      'name = "order-desk"'#10 +
+      'debug = "yes"'#10 +
+      '[server]'#10 +
+      'host = "0.0.0.0"'#10 +
+      'port = "eighty"'#10;
 
 function TomlOptions: TSerialOptions;
 begin
@@ -102,8 +105,15 @@ begin
   WriteLn('  features:     ', string.Join(', ', Settings.Features));
   WriteLn('  maintenance:  ', Settings.MaintenanceWindow.ToString);
   WriteLn('  released at:  ', Settings.ReleasedAt.ToString);
-  WriteLn('  listen on:    ', Settings.Server.Host, ':', Settings.Server.Port,
-    ' (up to ', Settings.Server.Connections, ' connections)');
+  WriteLn(
+    '  listen on:    ',
+    Settings.Server.Host,
+    ':',
+    Settings.Server.Port,
+    ' (up to ',
+    Settings.Server.Connections,
+    ' connections)'
+  );
   WriteLn('  database:     ', Settings.Database.Url, ', pool of ', Settings.Database.PoolSize);
   WriteLn('  replicas:     ', string.Join(', ', Settings.Database.Replicas));
 end;

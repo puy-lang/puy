@@ -1,0 +1,7 @@
+# No `[sources]`: the default source comes from `config.toml` in `PUY_HOME`
+[package]
+name = "my-app"
+edition = "2027"
+
+[dependencies]
+"@acme/json" = "^1.0"

@@ -1,0 +1,11 @@
+# The test units use the dependencies of the package
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"

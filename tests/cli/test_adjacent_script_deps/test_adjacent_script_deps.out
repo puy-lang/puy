@@ -1,0 +1,8 @@
+running 1 test (seed 1)
+ok    greet_test.Doubles (Nms)
+
+---- greet_test.Doubles ----
+stderr:
+DEBUG debug is on
+
+test result: ok. 1 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

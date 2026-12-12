@@ -7,8 +7,15 @@ end;
 
 procedure TJSONValueSerialWriter.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create([TSerialError.Create(Path,
-    TSerialErrorKind.sekInvalidValue, 'invalid writer call: ' + Reason)]);
+  raise ESerializationError.Create(
+    [
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid writer call: ' + Reason
+      )
+    ]
+  );
 end;
 
 // Puts V where the next value goes: the top-level value, the value of the name just written,
@@ -211,8 +218,17 @@ begin
     Number := TJSONNumber.Create(Text);
   except
     on E: EJSONException do
-      Exception.RaiseOuterException(ESerializationError.Create([TSerialError.Create(Path,
-        TSerialErrorKind.sekInvalidValue, 'invalid writer call: ' + E.Message)]));
+      Exception.RaiseOuterException(
+        ESerializationError.Create(
+          [
+            TSerialError.Create(
+              Path,
+              TSerialErrorKind.sekInvalidValue,
+              'invalid writer call: ' + E.Message
+            )
+          ]
+        )
+      );
   end;
   Add(Number);
   Written;
@@ -234,9 +250,11 @@ end;
 { TJSONValueSerialReader }
 
 // The tokens of the JSON text of a tree, in order.
-procedure JsonDomTokens(const V: TJSONValue; var Tokens: TArray<TJsonSerialReader.TToken>;
-  var Count: Integer);
-
+procedure JsonDomTokens(
+  const V: TJSONValue;
+  var Tokens: TArray<TJsonSerialReader.TToken>;
+  var Count: Integer
+);
   procedure Put(Kind: TJsonToken; const Text: string);
   begin
     if Count = Length(Tokens) then
@@ -285,8 +303,10 @@ begin
   end;
 end;
 
-constructor TJSONValueSerialReader.Create(const Value: TJSONValue;
-  const Options: TSerialOptions);
+constructor TJSONValueSerialReader.Create(
+  const Value: TJSONValue;
+  const Options: TSerialOptions
+);
 begin
   inherited CreateTokens(Options);
   var Count := 0;
@@ -361,39 +381,39 @@ function JsonDomRead(const R: TSerialReader): TJSONValue;
 begin
   case R.Peek of
     TSerialKind.skNull:
-      begin
-        R.TryReadNull;
-        Result := TJSONNull.Create;
-      end;
+    begin
+      R.TryReadNull;
+      Result := TJSONNull.Create;
+    end;
     TSerialKind.skBoolean:
-      begin
-        var B: Boolean;
-        R.ReadBoolean(B);
-        if B then
-          Result := TJSONTrue.Create
-        else
-          Result := TJSONFalse.Create;
-      end;
+    begin
+      var B: Boolean;
+      R.ReadBoolean(B);
+      if B then
+        Result := TJSONTrue.Create
+      else
+        Result := TJSONFalse.Create;
+    end;
     TSerialKind.skNumber:
-      begin
-        var Text: string;
-        R.ReadNumberText(Text);
-        Result := TJSONNumber.Create(Text);
-      end;
+    begin
+      var Text: string;
+      R.ReadNumberText(Text);
+      Result := TJSONNumber.Create(Text);
+    end;
     TSerialKind.skString:
-      begin
-        var S: string;
-        R.ReadString(S);
-        Result := TJSONString.Create(S);
-      end;
+    begin
+      var S: string;
+      R.ReadString(S);
+      Result := TJSONString.Create(S);
+    end;
     TSerialKind.skArray:
-      begin
-        var A := TJSONArray.Create;
-        R.BeginArray;
-        while R.NextElement do
-          A.AddElement(JsonDomRead(R));
-        Result := A;
-      end;
+    begin
+      var A := TJSONArray.Create;
+      R.BeginArray;
+      while R.NextElement do
+        A.AddElement(JsonDomRead(R));
+      Result := A;
+    end;
   else
     begin
       var O := TJSONObject.Create;
@@ -406,8 +426,11 @@ begin
   end;
 end;
 
-class function TJsonDom.ReadValue(const R: TSerialReader; StaticClass: TClass;
-  out V: TJSONValue): Boolean;
+class function TJsonDom.ReadValue(
+  const R: TSerialReader;
+  StaticClass: TClass;
+  out V: TJSONValue
+): Boolean;
 begin
   V := nil;
   var Kind := R.Peek;
@@ -426,8 +449,12 @@ begin
     Expected := 'null';
   if Expected <> '' then
   begin
-    R.AddError(TSerialErrorKind.sekTypeMismatch, R.Path, 'expected ' + Expected +
-      ' but found ' + JsonDomKindText(Kind));
+    R.AddError(
+      TSerialErrorKind.sekTypeMismatch,
+      R.Path,
+      'expected ' + Expected +
+          ' but found ' + JsonDomKindText(Kind)
+    );
     R.Skip;
     Exit(False);
   end;

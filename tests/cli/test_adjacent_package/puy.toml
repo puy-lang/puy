@@ -1,0 +1,4 @@
+# `puy test` also runs the tests next to the programs and scripts of the package
+[package]
+name = "my-app"
+edition = "2027"

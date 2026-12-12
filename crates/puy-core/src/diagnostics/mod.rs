@@ -4,6 +4,7 @@
 //! (`docs/design/compiler-pipeline.md` 3.6).
 
 pub mod codes;
+#[cfg(feature = "compiler")]
 pub mod explain;
 pub mod json;
 pub mod render;

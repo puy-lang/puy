@@ -1,0 +1,1 @@
+{"schema":"puy.build/1","kind":"debug","target":null,"emit":"bytecode","compressed":false,"defines":[],"extensions":[],"outputs":[{"program":"a","path":"dist/debug/a.puyc","executable":{"applied":false,"keys":[]},"settings":[{"name":"log-level","value":"warn"},{"name":"stdout-buffering","value":"line"}],"resources":[]}]}

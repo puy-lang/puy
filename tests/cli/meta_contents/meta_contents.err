@@ -1,0 +1,43 @@
+error[E2513]: expected a version such as `1.2.3` for `toolchain`, found `0.1`
+  --> meta_contents.pas:3:13
+   |
+ 3 | toolchain = "0.1"
+   |             ^^^^^
+
+error[E2513]: expected a string for `edition`, found an integer
+  --> meta_contents.pas:4:11
+   |
+ 4 | edition = 2027
+   |           ^^^^
+
+error[E2513]: `tag` of dependency `@acme/a` needs `git`
+  --> meta_contents.pas:7:15
+   |
+ 7 | "@acme/a" = { tag = "v1" }
+   |               ^^^
+
+error[E2513]: unknown key `workspace` in dependency `@acme/b`
+  --> meta_contents.pas:8:15
+   |
+ 8 | "@acme/b" = { workspace = true }
+   |               ^^^^^^^^^
+
+error[E2513]: invalid value for `runtime.log-level`: expected a level (`trace`, `debug`, `info`, `warn` or `error`) and `name=level` items, separated by `,`, found `loud`
+   --> meta_contents.pas:11:13
+    |
+ 11 | log-level = "loud"
+    |             ^^^^^^
+
+error[E2513]: expected a string for `runtime.stdout-buffering`, found an integer
+   --> meta_contents.pas:12:20
+    |
+ 12 | stdout-buffering = 1
+    |                    ^
+
+error[E2513]: unknown key `name` in `[executable]`
+   --> meta_contents.pas:15:1
+    |
+ 15 | name = "x"
+    | ^^^^
+
+error: aborting due to 7 errors

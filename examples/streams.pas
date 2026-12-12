@@ -1,7 +1,9 @@
 program Streams;
 
 uses
-  System.SysUtils, System.Classes, Puy.Console;
+  Puy.Console,
+  System.Classes,
+  System.SysUtils;
 
 // Read name=value settings from UTF-8 and write the chosen values to a binary stream.
 procedure RoundTrip;

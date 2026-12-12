@@ -19,8 +19,15 @@ end;
 
 procedure TDotEnvSerialReader.Invalid(const Call: string);
 begin
-  raise ESerializationError.Create(ErrorsAnd(TSerialError.Create(Path,
-    TSerialErrorKind.sekInvalidValue, 'invalid reader call: ' + Call)));
+  raise ESerializationError.Create(
+    ErrorsAnd(
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid reader call: ' + Call
+      )
+    )
+  );
 end;
 
 function TDotEnvSerialReader.Bad(Kind: TSerialErrorKind; const At, Message: string): Boolean;
@@ -91,26 +98,26 @@ function TDotEnvSerialReader.BeginArray: Boolean;
 begin
   case FState of
     TDotEnvReaderState.dersTop:
-      begin
-        Skip;
-        Exit(Bad(TSerialErrorKind.sekTypeMismatch, '', 'expected an object but found a .env file'));
-      end;
+    begin
+      Skip;
+      Exit(Bad(TSerialErrorKind.sekTypeMismatch, '', 'expected an object but found a .env file'));
+    end;
     TDotEnvReaderState.dersElement:
-      begin
-        var At := Path;
-        Skip;
-        Exit(Bad(TSerialErrorKind.sekTypeMismatch, At, 'a .env value cannot hold a nested array'));
-      end;
+    begin
+      var At := Path;
+      Skip;
+      Exit(Bad(TSerialErrorKind.sekTypeMismatch, At, 'a .env value cannot hold a nested array'));
+    end;
     TDotEnvReaderState.dersValue:
-      begin
-        FArrayText := DotEnvTrimPart(FValue, 1, Length(FValue) + 1);
-        FValue := '';
-        FNextPart := 0;
-        if FArrayText <> '' then
-          FNextPart := 1;
-        Entered(False);
-        FState := TDotEnvReaderState.dersArray;
-      end;
+    begin
+      FArrayText := DotEnvTrimPart(FValue, 1, Length(FValue) + 1);
+      FValue := '';
+      FNextPart := 0;
+      if FArrayText <> '' then
+        FNextPart := 1;
+      Entered(False);
+      FState := TDotEnvReaderState.dersArray;
+    end;
   else
     Invalid('BeginArray');
   end;
@@ -155,8 +162,14 @@ begin
   if SameText(S, 'true') then
     V := True
   else if not SameText(S, 'false') then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected true or false but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected true or false but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   Result := True;
 end;
 
@@ -171,16 +184,34 @@ begin
   if not TryParseInteger(S, Negative, Magnitude) then
   begin
     if IsIntegerText(S) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `Int64`'));
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ''' +
-      ShownValue(S) + ''''));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `Int64`'
+        )
+      );
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   end;
   if Negative then
   begin
     if Magnitude > UInt64(9223372036854775808) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `Int64`'));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `Int64`'
+        )
+      );
     // 2^63 is the only magnitude that does not fit Int64 (Low(Int64))
     if Magnitude = UInt64(9223372036854775808) then
       V := Low(Int64)
@@ -188,8 +219,14 @@ begin
       V := -Int64(Magnitude);
   end
   else if Magnitude > UInt64(High(Int64)) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `Int64`'))
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `Int64`'
+      )
+    )
   else
     V := Int64(Magnitude);
   Result := True;
@@ -206,14 +243,32 @@ begin
   if not TryParseInteger(S, Negative, Magnitude) then
   begin
     if IsIntegerText(S) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `UInt64`'));
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ''' +
-      ShownValue(S) + ''''));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `UInt64`'
+        )
+      );
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   end;
   if Negative and (Magnitude <> 0) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `UInt64`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `UInt64`'
+      )
+    );
   V := Magnitude;
   Result := True;
 end;
@@ -243,14 +298,26 @@ begin
     end;
   end;
   if not IsNumberText(S) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected a number but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   V := StrToFloat(S);
   if IsInfinite(V) or ((TypeName = 'Single') and (Abs(V) > MaxSingle)) then
   begin
     V := 0;
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `' + TypeName + '`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `' + TypeName + '`'
+      )
+    );
   end;
   Result := True;
 end;
@@ -274,11 +341,23 @@ begin
   if not TakeText(S) then
     Exit(False);
   if not IsNumberText(S) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected a number but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   if not TryParseCurrency(S, V) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' cannot be represented as `Currency`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' cannot be represented as `Currency`'
+      )
+    );
   Result := True;
 end;
 
@@ -317,8 +396,14 @@ begin
   if not TSerialRules.TryStringToDateTime(S, V) then
   begin
     V := 0;
-    Exit(Bad(TSerialErrorKind.sekInvalidValue, Path, '''' + ShownValue(S) +
-      ''' is not a valid date and time'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekInvalidValue,
+        Path,
+        '''' + ShownValue(S) +
+            ''' is not a valid date and time'
+      )
+    );
   end;
   Result := True;
 end;
@@ -332,8 +417,14 @@ begin
   if not TInstant.TryParse(S, V) then
   begin
     V := System.Default(TInstant);
-    Exit(Bad(TSerialErrorKind.sekInvalidValue, Path, '''' + ShownValue(S) +
-      ''' is not a valid RFC 3339 date and time'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekInvalidValue,
+        Path,
+        '''' + ShownValue(S) +
+            ''' is not a valid RFC 3339 date and time'
+      )
+    );
   end;
   Result := True;
 end;
@@ -344,8 +435,12 @@ begin
     Exit(False);
   if not IsNumberText(Text) then
   begin
-    Result := Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(Text) + '''');
+    Result := Bad(
+      TSerialErrorKind.sekTypeMismatch,
+      Path,
+      'expected a number but found ''' +
+          ShownValue(Text) + ''''
+    );
     Text := '';
     Exit;
   end;

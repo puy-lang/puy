@@ -67,8 +67,11 @@ begin
   Modified := AtTime;
 end;
 
-constructor TMemoryFile.Create(Node: TMemoryFileSystem.TNode; const Path: string;
-  Mode: TFileOpenMode);
+constructor TMemoryFile.Create(
+  Node: TMemoryFileSystem.TNode;
+  const Path: string;
+  Mode: TFileOpenMode
+);
 begin
   inherited Create;
   FNode := Node;
@@ -202,8 +205,12 @@ begin
   SetLength(Result, Count);
 end;
 
-function TMemoryFileSystem.DirectoryAt(const Parts: TArray<string>; Count: Integer;
-  const Path: string; CreateMissing: Boolean): TNode;
+function TMemoryFileSystem.DirectoryAt(
+  const Parts: TArray<string>;
+  Count: Integer;
+  const Path: string;
+  CreateMissing: Boolean
+): TNode;
 begin
   Result := FRoot;
   for var I := 0 to Count - 1 do
@@ -345,8 +352,11 @@ procedure TMemoryFileSystem.RemoveDirectory(const Path: string);
 begin
   var Parts := PathParts(Path);
   if IsWithin(PathParts(FWorkingDirectory), Parts) then
-    raise MemoryFileError('cannot remove the working directory or an ancestor', Path,
-      TIOErrorKind.ekPermissionDenied);
+    raise MemoryFileError(
+      'cannot remove the working directory or an ancestor',
+      Path,
+      TIOErrorKind.ekPermissionDenied
+    );
   var Parent := DirectoryAt(Parts, High(Parts), Path);
   var Name := Parts[High(Parts)];
   var Node := Parent.FindChild(Name);
@@ -383,8 +393,11 @@ begin
   var OldParts := PathParts(OldPath);
   var NewParts := PathParts(NewPath);
   if IsWithin(PathParts(FWorkingDirectory), OldParts) then
-    raise MemoryFileError('cannot move the working directory or an ancestor', OldPath,
-      TIOErrorKind.ekPermissionDenied);
+    raise MemoryFileError(
+      'cannot move the working directory or an ancestor',
+      OldPath,
+      TIOErrorKind.ekPermissionDenied
+    );
   var OldParent := DirectoryAt(OldParts, High(OldParts), OldPath);
   var OldName := OldParts[High(OldParts)];
   var Node := OldParent.FindChild(OldName);

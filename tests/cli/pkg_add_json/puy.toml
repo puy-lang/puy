@@ -1,0 +1,10 @@
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/text" = { version = "^1.0", source = "team" }

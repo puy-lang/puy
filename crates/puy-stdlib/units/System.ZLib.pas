@@ -3,7 +3,9 @@ unit System.ZLib;
 interface
 
 uses
-  System.Classes, System.SysUtils, System.ZLib.Native;
+  System.Classes,
+  System.SysUtils,
+  System.ZLib.Native;
 
 type
   TZCompressionLevel = (zcNone, zcFastest, zcDefault, zcMax);
@@ -13,13 +15,21 @@ type
 
 {$I System.ZLib/Streams.Interface.inc}
 
-procedure ZCompress(const InBuffer: TBytes; out OutBuffer: TBytes;
-  Level: TZCompressionLevel = TZCompressionLevel.zcDefault);
+procedure ZCompress(
+  const InBuffer: TBytes;
+  out OutBuffer: TBytes;
+  Level: TZCompressionLevel = TZCompressionLevel.zcDefault
+);
 procedure ZDecompress(const InBuffer: TBytes; out OutBuffer: TBytes);
-function ZCompressStr(const S: string; Level: TZCompressionLevel = TZCompressionLevel.zcDefault): TBytes;
+function ZCompressStr(
+  const S: string;
+  Level: TZCompressionLevel = TZCompressionLevel.zcDefault
+): TBytes;
 function ZDecompressStr(const B: TBytes): string;
-procedure ZCompressStream(InStream, OutStream: TStream;
-  Level: TZCompressionLevel = TZCompressionLevel.zcDefault);
+procedure ZCompressStream(
+  InStream, OutStream: TStream;
+  Level: TZCompressionLevel = TZCompressionLevel.zcDefault
+);
 procedure ZDecompressStream(InStream, OutStream: TStream);
 
 implementation

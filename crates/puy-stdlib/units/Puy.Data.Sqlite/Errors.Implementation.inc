@@ -10,26 +10,26 @@ function SqliteException(const Msg: string; Code, ExtendedCode: Integer): Except
 begin
   case Code of
     SqliteConstraint:
-      begin
-        var E := ESqliteConstraintError.Create(Msg);
-        E.FCode := Code;
-        E.FExtendedCode := ExtendedCode;
-        Result := E;
-      end;
+    begin
+      var E := ESqliteConstraintError.Create(Msg);
+      E.FCode := Code;
+      E.FExtendedCode := ExtendedCode;
+      Result := E;
+    end;
     SqliteBusy:
-      begin
-        var E := ESqliteBusyError.Create(Msg);
-        E.FCode := Code;
-        E.FExtendedCode := ExtendedCode;
-        Result := E;
-      end;
+    begin
+      var E := ESqliteBusyError.Create(Msg);
+      E.FCode := Code;
+      E.FExtendedCode := ExtendedCode;
+      Result := E;
+    end;
     SqliteCantOpen, SqliteNotADb:
-      begin
-        var E := ESqliteConnectionError.Create(Msg);
-        E.FCode := Code;
-        E.FExtendedCode := ExtendedCode;
-        Result := E;
-      end;
+    begin
+      var E := ESqliteConnectionError.Create(Msg);
+      E.FCode := Code;
+      E.FExtendedCode := ExtendedCode;
+      Result := E;
+    end;
   else
     var E := ESqliteError.Create(Msg);
     E.FCode := Code;

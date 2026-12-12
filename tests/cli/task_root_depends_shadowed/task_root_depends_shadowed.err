@@ -1,0 +1,2 @@
+task `build`: puy run tools/hello.pas
+task `release`: puy run tools/hello.pas release

@@ -1,0 +1,7 @@
+warning[W0039]: the pattern `nothing/*` of `resources` names no file (unmatched-resource-glob)
+  --> app.pas:2:28
+   |
+ 2 | resources = ["data/*.txt", "nothing/*"]
+   |                            ^^^^^^^^^^^
+
+warning: 1 warning emitted

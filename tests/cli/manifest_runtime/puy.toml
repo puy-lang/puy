@@ -1,0 +1,13 @@
+# `[runtime]` gives the runtime settings below the environment variables (manifest_runtime.env)
+# and the arguments and above the defaults (requirements §9.8): integers and booleans are written
+# as the environment variables take them.
+[package]
+name = "runtime"
+edition = "2027"
+
+[runtime]
+shutdown-grace = 250
+reap-orphans = false
+random-seed = "7"
+log-level = "warn"
+log-format = "json"

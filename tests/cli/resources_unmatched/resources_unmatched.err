@@ -1,0 +1,25 @@
+warning[W0039]: the pattern `templates/**` of `resources` names no file (unmatched-resource-glob)
+  --> puy.toml:4:28
+   |
+ 4 | resources = ["data/*.txt", "templates/**", "*.env", "data/.cache/*"]
+   |                            ^^^^^^^^^^^^^^
+   |
+   = note: disable with `unmatched-resource-glob = "off"` in `[warnings]`
+
+warning[W0039]: the pattern `*.env` of `resources` names no file (unmatched-resource-glob)
+  --> puy.toml:4:44
+   |
+ 4 | resources = ["data/*.txt", "templates/**", "*.env", "data/.cache/*"]
+   |                                            ^^^^^^^
+   |
+   = note: disable with `unmatched-resource-glob = "off"` in `[warnings]`
+
+warning[W0039]: the pattern `missing.bin` of `resources` names no file (unmatched-resource-glob)
+  --> puy.toml:7:14
+   |
+ 7 | resources = ["missing.bin"]
+   |              ^^^^^^^^^^^^^
+   |
+   = note: disable with `unmatched-resource-glob = "off"` in `[warnings]`
+
+warning: 3 warnings emitted

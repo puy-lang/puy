@@ -6,7 +6,9 @@ unit Puy.DotEnv;
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections, Puy.Serialization;
+  Puy.Serialization,
+  System.Generics.Collections,
+  System.SysUtils;
 
 {$I Puy.DotEnv/TDotEnv.Interface.inc}
 {$I Puy.DotEnv/TDotEnvSerialReader.Interface.inc}
@@ -14,7 +16,11 @@ uses
 implementation
 
 uses
-  System.IOUtils, System.Math, System.NetEncoding, System.Rtti, Puy.OS;
+  Puy.OS,
+  System.IOUtils,
+  System.Math,
+  System.NetEncoding,
+  System.Rtti;
 
 {$I Puy.DotEnv/TDotEnv.Implementation.inc}
 {$I Puy.DotEnv/TDotEnvSerialReader.Implementation.inc}

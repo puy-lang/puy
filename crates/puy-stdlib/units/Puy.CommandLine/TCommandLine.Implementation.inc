@@ -12,8 +12,12 @@ end;
 
 // Reads the value the help shows the defaults of (Initial, or the value made from no
 // arguments) and writes it with W; an instance made here is freed.
-class procedure TCommandLine.Defaults<T>(const R: TSerialReader; const W: TSerialWriter;
-  const Initial: T; HasInitial: Boolean);
+class procedure TCommandLine.Defaults<T>(
+  const R: TSerialReader;
+  const W: TSerialWriter;
+  const Initial: T;
+  HasInitial: Boolean
+);
 begin
   var V := System.Default(T);
   if HasInitial then
@@ -22,9 +26,9 @@ begin
     SerialRead<T>(R, V, CommandLineShapes);
   except
     on ESerializationError do
-      begin
-        // The errors are those the reader recorded
-      end;
+    begin
+      // The errors are those the reader recorded
+    end;
   end;
   try
     SerialWrite<T>(W, V, CommandLineShapes);
@@ -34,8 +38,13 @@ begin
   end;
 end;
 
-class function TCommandLine.Run<T>(const Args: TArray<string>; const Initial: T;
-  HasInitial: Boolean; out Value: T; out Res: TCommandLineResult): Boolean;
+class function TCommandLine.Run<T>(
+  const Args: TArray<string>;
+  const Initial: T;
+  HasInitial: Boolean;
+  out Value: T;
+  out Res: TCommandLineResult
+): Boolean;
 begin
   Value := System.Default(T);
   Res := System.Default(TCommandLineResult);
@@ -64,9 +73,9 @@ begin
     SerialRead<T>(R, Value, CommandLineShapes);
   except
     on ESerializationError do
-      begin
-        // The errors are those the reader recorded
-      end;
+    begin
+      // The errors are those the reader recorded
+    end;
   end;
   Def.Observe(R);
   Res.Errors := Def.Errors(P, R);
@@ -109,14 +118,21 @@ begin
     Finish(Res);
 end;
 
-class function TCommandLine.TryParse<T>(const Args: TArray<string>; out Value: T;
-  out Res: TCommandLineResult): Boolean;
+class function TCommandLine.TryParse<T>(
+  const Args: TArray<string>;
+  out Value: T;
+  out Res: TCommandLineResult
+): Boolean;
 begin
   Result := Run<T>(Args, System.Default(T), False, Value, Res);
 end;
 
-class function TCommandLine.TryParse<T>(const Args: TArray<string>; const Initial: T;
-  out Value: T; out Res: TCommandLineResult): Boolean;
+class function TCommandLine.TryParse<T>(
+  const Args: TArray<string>;
+  const Initial: T;
+  out Value: T;
+  out Res: TCommandLineResult
+): Boolean;
 begin
   Result := Run<T>(Args, Initial, True, Value, Res);
 end;

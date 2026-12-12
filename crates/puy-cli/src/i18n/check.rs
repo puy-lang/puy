@@ -156,6 +156,18 @@ fn check(args: &I18nArgs, opts: &Options, warnings: &mut Vec<String>) -> Res<Vec
         .collect())
 }
 
+/// The errors of the translation `path` as `puy i18n check` reports them without a template
+/// (`puy publish` refuses a translation with errors; `docs/spec/packages.md` 10.4): its line and
+/// column (0 without a position) and the message.
+pub(crate) fn translation_errors(path: &str) -> Vec<(usize, usize, String)> {
+    check_file(path, None)
+        .problems
+        .into_iter()
+        .filter(|p| p.severity == Severity::Error)
+        .map(|p| (p.line, p.column, p.message))
+        .collect()
+}
+
 /// `1 error`, `2 errors`.
 fn count(n: usize, what: &str) -> String {
     if n == 1 {

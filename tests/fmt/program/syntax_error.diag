@@ -1,0 +1,11 @@
+error[E0400]: expected `;`, found `begin`
+  --> syntax_error.pas:1:14
+   |
+ 1 | program Hello
+   |              ^
+ 2 | begin
+   | ----- found here
+   |
+   = fix: insert `;`
+
+error: aborting due to 1 error

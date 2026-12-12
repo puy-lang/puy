@@ -1,0 +1,9 @@
+error[E2513]: `puy publish` cannot publish a package with `[extensions]`
+  --> puy.toml:8:2
+   |
+ 8 | [extensions]
+   |  ^^^^^^^^^^
+   |
+   = note: a published package is Pascal only: the native extension crates belong in the `puy.toml` of the application that uses it
+
+error: aborting due to 1 error

@@ -8,7 +8,7 @@ begin
     if Points = 100 then
       Exit('''' + Copy(S, 1, I - 1) + #$2026 + '''');
     if (Ord(S[I]) >= $D800) and (Ord(S[I]) <= $DBFF) and (I < Length(S)) and
-      (Ord(S[I + 1]) >= $DC00) and (Ord(S[I + 1]) <= $DFFF) then
+        (Ord(S[I + 1]) >= $DC00) and (Ord(S[I + 1]) <= $DFFF) then
       Inc(I);
     Inc(I);
     Inc(Points);

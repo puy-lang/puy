@@ -14,5 +14,5 @@ type
     class function Compute(Algorithm: THashAlgorithm; const Key, Data: TBytes): TBytes; static;
     // Compares in constant time: check a tag with this, not with `=` on the bytes
     class function Verify(Algorithm: THashAlgorithm; const Key, Data, Tag: TBytes): Boolean;
-      static;
+        static;
   end;

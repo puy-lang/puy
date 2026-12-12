@@ -1,0 +1,1 @@
+error[E2515]: the name `greet` names more than one program of the workspace

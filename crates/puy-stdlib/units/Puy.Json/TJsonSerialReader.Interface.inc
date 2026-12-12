@@ -3,11 +3,12 @@ type
   // options (DuplicateKeys, MaxDepth) are as the caller made them. A token read ahead (for
   // Peek, and for PeekObjectKey the rest of an object) is kept and returned in order.
   TJsonSerialReader = class(TSerialReader)
-  protected type
-    TToken = record
-      Kind: TJsonToken;
-      Text: string;
-    end;
+  protected
+    type
+      TToken = record
+        Kind: TJsonToken;
+        Text: string;
+      end;
   private
     FReader: TJsonTextReader;
     // The tokens after the current one read ahead are Pending[First..Last-1]

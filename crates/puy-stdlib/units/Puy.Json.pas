@@ -12,8 +12,14 @@ unit Puy.Json;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Rtti, System.JSON, System.JSON.Types,
-  System.JSON.Readers, System.JSON.Writers, Puy.Serialization;
+  Puy.Serialization,
+  System.Classes,
+  System.JSON,
+  System.JSON.Readers,
+  System.JSON.Types,
+  System.JSON.Writers,
+  System.Rtti,
+  System.SysUtils;
 
 {$I Puy.Json/TJsonSerialWriter.Interface.inc}
 {$I Puy.Json/TJsonSerialReader.Interface.inc}
@@ -23,7 +29,8 @@ uses
 implementation
 
 uses
-  System.Math, System.NetEncoding;
+  System.Math,
+  System.NetEncoding;
 
 {$I Puy.Json/TJsonSerialWriter.Implementation.inc}
 {$I Puy.Json/TJsonSerialReader.Implementation.inc}

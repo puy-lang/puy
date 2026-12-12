@@ -1,0 +1,33 @@
+error[E2513]: expected a string for `executable.icon`, found an integer
+  --> puy.toml:6:8
+   |
+ 6 | icon = 1
+   |        ^
+
+error[E2513]: `subsystem = "gui"` is not supported yet (planned for M7)
+  --> puy.toml:7:13
+   |
+ 7 | subsystem = "gui"
+   |             ^^^^^
+
+error[E2513]: unknown key `dpi-awar` in `[executable]`
+  --> puy.toml:8:1
+   |
+ 8 | dpi-awar = true
+   | ^^^^^^^^
+   |
+   = suggestion: replace with `dpi-aware`
+
+error[E2513]: expected a boolean for `executable.require-admin`, found a string
+  --> puy.toml:9:17
+   |
+ 9 | require-admin = "yes"
+   |                 ^^^^^
+
+error[E2513]: invalid value for `executable.a.subsystem`: expected `"console"` or `"gui"`, found `"window"`
+   --> puy.toml:12:13
+    |
+ 12 | subsystem = "window"
+    |             ^^^^^^^^
+
+error: aborting due to 5 errors

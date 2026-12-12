@@ -51,9 +51,12 @@ impl RuntimeInfoWhen {
 /// message of F0006.
 pub fn runtime_info_when_from(v: &OsStr) -> Result<RuntimeInfoWhen, String> {
     v.to_str().and_then(RuntimeInfoWhen::parse).ok_or_else(|| {
-        format!(
-            "invalid runtime setting `{RUNTIME_INFO_VAR}`: expected `startup`, `exit` or `both`, found `{}`",
-            v.to_string_lossy()
+        crate::settings::invalid_setting(
+            RUNTIME_INFO_VAR,
+            format!(
+                "expected `startup`, `exit` or `both`, found `{}`",
+                v.to_string_lossy()
+            ),
         )
     })
 }

@@ -6,7 +6,10 @@ unit Puy.Net.Sockets;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.IO, Puy.Net.Sockets.Native;
+  Puy.IO,
+  Puy.Net.Sockets.Native,
+  System.Classes,
+  System.SysUtils;
 
 {$I Puy.Net.Sockets/TIPAddress.Interface.inc}
 {$I Puy.Net.Sockets/TDns.Interface.inc}

@@ -168,8 +168,14 @@ begin
   for var N := 1 to Count do
     if N.IsPrime then
       Primes := Primes + [N];
-  WriteLn('  ', Primes.Length, ' primes up to ', Count.ToString, ', the last is ',
-    Primes[High(Primes)]);
+  WriteLn(
+    '  ',
+    Primes.Length,
+    ' primes up to ',
+    Count.ToString,
+    ', the last is ',
+    Primes[High(Primes)]
+  );
   WriteLn('  digits of 2026: ', JoinDigits(2026.Digits));
   // The helper can be named explicitly; the receiver becomes the first argument.
   WriteLn('  TIntegerTools.IsPrime(97): ', TIntegerTools.IsPrime(97).ToString);

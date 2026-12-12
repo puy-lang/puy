@@ -20,8 +20,8 @@ use super::ext::CallWait;
 use super::heap::{OutOfMemory, PStr};
 use super::task::{HostWait, Pending, Watch};
 use super::{Extra, HostFn, Isolate, PollError, RtError, Slot, Step, oom, rt};
+use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::exc;
-use crate::sema::types::MAX_STRING_LEN;
 
 /// The message of a suspendable call that would wait inside a callback from an extension
 /// (`docs/spec/extensions.md` 5.2).

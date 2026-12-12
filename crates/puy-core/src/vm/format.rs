@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use super::heap::{OutOfMemory, TextBuf};
+use crate::bytecode::MAX_STRING_LEN;
 use crate::numfmt;
-use crate::sema::types::MAX_STRING_LEN;
 
 /// An element of the `array of const`, read from its register by its kind
 /// (`docs/spec/bytecode.md` 2.16).

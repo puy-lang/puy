@@ -5430,73 +5430,8 @@ impl<'a> Parser<'a> {
     fn check_placements(&self, root: &SyntaxNode) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let mut reported_blocks: Vec<TextSize> = Vec::new();
-        // Visit the directive tokens with a placement in file order (the placements are sorted by
-        // position) instead of walking every token of the tree
-        for &(pos, placement) in &self.directives.placements {
-            let Some(tok) = root.token_at_offset(pos).find(|t| {
-                matches!(t.kind(), DIRECTIVE | INACTIVE) && t.text_range().start() == pos
-            }) else {
-                continue;
-            };
-            let Some(parent) = tok.parent() else { continue };
-            let boundary = match parent.kind() {
-                SOURCE_FILE | PROGRAM | SCRIPT | USES_CLAUSE | CONST_SECTION | VAR_SECTION
-                | TYPE_SECTION | RESOURCESTRING_SECTION | PARAM_LIST | ROUTINE_DECL | ROUTINE_BODY | COMPOUND_STMT
-                // Between the statements of a `try` and the handlers of an `except` block
-                // (`docs/spec/directives.md` 3.1)
-                | TRY_STMT | EXCEPT_BLOCK | FINALLY_BLOCK | HANDLER_ELSE
-                // The statements of the `else` part of a `case`
-                | CASE_ELSE
-                // Around the sections of a unit and between the declarations of its sections
-                // (`docs/spec/directives.md` 3.1)
-                | UNIT | INTERFACE_SECTION | IMPLEMENTATION_SECTION | INIT_SECTION | FINAL_SECTION
-                | ROUTINE_HEADER_DECL
-                // Between the members of a class, interface or helper
-                | CLASS_BODY | INTERFACE_BODY => true,
-                CLASS_TYPE | INTERFACE_TYPE | HELPER_TYPE => {
-                    // Before the first member or `end` (`docs/spec/directives.md` 3.1); the body
-                    // starts at its first member, so the directives before it are here
-                    let next = tok
-                        .siblings_with_tokens(rowan::Direction::Next)
-                        .skip(1)
-                        .find(|e| !e.kind().is_trivia() && !matches!(e.kind(), DIRECTIVE | INACTIVE));
-                    next.is_some_and(|e| matches!(e.kind(), CLASS_BODY | INTERFACE_BODY | END_KW))
-                }
-                CLASS_VAR_SECTION => {
-                    // Between the fields: after `var`
-                    let var = parent
-                        .children_with_tokens()
-                        .filter_map(|e| e.into_token())
-                        .find(|t| t.kind() == VAR_KW);
-                    var.is_some_and(|v| v.text_range().end() <= tok.text_range().start())
-                }
-                CASE_STMT => {
-                    // Between the arms: after `of` (`docs/spec/directives.md` 3.1)
-                    let of = parent
-                        .children_with_tokens()
-                        .filter_map(|e| e.into_token())
-                        .find(|t| t.kind() == OF_KW);
-                    of.is_some_and(|o| o.text_range().end() <= tok.text_range().start())
-                }
-                RECORD_TYPE => {
-                    // Between the fields: after `record` (`docs/spec/types.md` chapter 1)
-                    let record = parent
-                        .children_with_tokens()
-                        .filter_map(|e| e.into_token())
-                        .find(|t| t.kind() == RECORD_KW);
-                    record.is_some_and(|r| r.text_range().end() <= tok.text_range().start())
-                }
-                REPEAT_STMT => {
-                    // Before `until` counts as between statements
-                    let until = parent
-                        .children_with_tokens()
-                        .filter_map(|e| e.into_token())
-                        .find(|t| t.kind() == UNTIL_KW);
-                    until.is_none_or(|u| tok.text_range().start() < u.text_range().start())
-                }
-                _ => false,
-            };
-            if boundary {
+        for (placement, tok) in placed_tokens(root, &self.directives.placements) {
+            if at_directive_boundary(&tok) {
                 continue;
             }
             match placement {
@@ -5778,6 +5713,108 @@ enum ExprShape {
     NotCallable,
     /// No expression (supplied).
     Hole,
+}
+
+/// The directive and inactive tokens of `root` that have a placement, with it, in file order.
+/// `placements` is sorted by position. One walk of the tree that skips the nodes ending before
+/// the next position, instead of a search from the root for each directive, which is quadratic
+/// when many directives are among the children of one node (the statements of a `begin`).
+fn placed_tokens(
+    root: &SyntaxNode,
+    placements: &[(TextSize, Placement)],
+) -> Vec<(Placement, crate::syntax::SyntaxToken)> {
+    let mut out = Vec::new();
+    let mut next = placements.iter().peekable();
+    let mut walk = root.preorder_with_tokens();
+    while let Some(event) = walk.next() {
+        let Some(&&(pos, _)) = next.peek() else {
+            break;
+        };
+        match event {
+            rowan::WalkEvent::Enter(rowan::NodeOrToken::Node(n)) if n.text_range().end() <= pos => {
+                walk.skip_subtree();
+            }
+            rowan::WalkEvent::Enter(rowan::NodeOrToken::Token(t)) => {
+                let start = t.text_range().start();
+                // The positions before this token have no token: none comes later
+                while next.next_if(|(p, _)| *p < start).is_some() {}
+                if matches!(t.kind(), DIRECTIVE | INACTIVE)
+                    && let Some((_, placement)) = next.next_if(|(p, _)| *p == start)
+                {
+                    out.push((*placement, t));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether the trivia token `tok` (a directive, an inactive range, a comment) is at a boundary
+/// for directives (`docs/spec/directives.md` 3.1): between declarations or statements, where a
+/// conditional or switch directive raises no W0005. The formatter takes the markers that turn
+/// formatting off at the same positions (`docs/spec/fmt.md` 5.4).
+pub fn at_directive_boundary(tok: &crate::syntax::SyntaxToken) -> bool {
+    let Some(parent) = tok.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        SOURCE_FILE | PROGRAM | SCRIPT | USES_CLAUSE | CONST_SECTION | VAR_SECTION
+        | TYPE_SECTION | RESOURCESTRING_SECTION | PARAM_LIST | ROUTINE_DECL | ROUTINE_BODY | COMPOUND_STMT
+        // Between the statements of a `try` and the handlers of an `except` block
+        // (`docs/spec/directives.md` 3.1)
+        | TRY_STMT | EXCEPT_BLOCK | FINALLY_BLOCK | HANDLER_ELSE
+        // The statements of the `else` part of a `case`
+        | CASE_ELSE
+        // Around the sections of a unit and between the declarations of its sections
+        // (`docs/spec/directives.md` 3.1)
+        | UNIT | INTERFACE_SECTION | IMPLEMENTATION_SECTION | INIT_SECTION | FINAL_SECTION
+        | ROUTINE_HEADER_DECL
+        // Between the members of a class, interface or helper
+        | CLASS_BODY | INTERFACE_BODY => true,
+        CLASS_TYPE | INTERFACE_TYPE | HELPER_TYPE => {
+            // Before the first member or `end` (`docs/spec/directives.md` 3.1); the body
+            // starts at its first member, so the directives before it are here
+            let next = tok
+                .siblings_with_tokens(rowan::Direction::Next)
+                .skip(1)
+                .find(|e| !e.kind().is_trivia() && !matches!(e.kind(), DIRECTIVE | INACTIVE));
+            next.is_some_and(|e| matches!(e.kind(), CLASS_BODY | INTERFACE_BODY | END_KW))
+        }
+        CLASS_VAR_SECTION => {
+            // Between the fields: after `var`
+            let var = parent
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == VAR_KW);
+            var.is_some_and(|v| v.text_range().end() <= tok.text_range().start())
+        }
+        CASE_STMT => {
+            // Between the arms: after `of` (`docs/spec/directives.md` 3.1)
+            let of = parent
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == OF_KW);
+            of.is_some_and(|o| o.text_range().end() <= tok.text_range().start())
+        }
+        RECORD_TYPE => {
+            // Between the fields: after `record` (`docs/spec/types.md` chapter 1)
+            let record = parent
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == RECORD_KW);
+            record.is_some_and(|r| r.text_range().end() <= tok.text_range().start())
+        }
+        REPEAT_STMT => {
+            // Before `until` counts as between statements
+            let until = parent
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == UNTIL_KW);
+            until.is_none_or(|u| tok.text_range().start() < u.text_range().start())
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,4 @@
+b/b.txt
+common.txt
+shared/s.txt
+resource `a/a.txt` not found: the file is on the disk, but no pattern of `resources` in `puy.toml` names it

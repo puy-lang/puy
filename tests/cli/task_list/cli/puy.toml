@@ -1,0 +1,10 @@
+[package]
+name = "@acme/cli"
+version = { workspace = true }
+edition = { workspace = true }
+
+[dependencies]
+"@acme/core" = { workspace = true }
+
+[tasks]
+greet = ["puy", "run", "bin/greet.pas"]

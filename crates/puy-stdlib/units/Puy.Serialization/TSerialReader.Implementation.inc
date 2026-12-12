@@ -114,8 +114,11 @@ begin
     raise ESerializationError.Create(GetErrors);
 end;
 
-class function TSerialReader.TryParseInteger(const Text: string; out Negative: Boolean;
-  out Magnitude: UInt64): Boolean;
+class function TSerialReader.TryParseInteger(
+  const Text: string;
+  out Negative: Boolean;
+  out Magnitude: UInt64
+): Boolean;
 begin
   Result := SerialTryParseInteger(Text, Negative, Magnitude);
 end;

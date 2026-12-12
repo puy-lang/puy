@@ -1,0 +1,2 @@
+error[E2515]: this puy is a development build, and building its extension crates needs `PUY_SOURCE_DIR`
+  = note: set `PUY_SOURCE_DIR` to the folder of the sources this puy was built from; a released puy takes its crates from crates.io

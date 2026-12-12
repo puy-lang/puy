@@ -33,7 +33,8 @@ rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-a
 # `libsqlite3-sys` but loading extensions, so that a statically linked binary has no way to load a
 # shared library (dynamic loading is LATER; requirements §6). Set here so that local and CI
 # builds use the same options; `force` overrides a LIBSQLITE3_FLAGS already in the environment.
-# Like the rest of this file, it does not reach `cargo install puy` from crates.io
-# (docs/todo/found/20261119-cargo-install-profile.md).
+# Like the rest of this file, it does not reach `cargo install puy` from crates.io: the export
+# copies the release profile into the installed crates, but no crate can pass this variable to
+# the build script of `libsqlite3-sys` (docs/spec/build.md 8.4).
 [env]
 LIBSQLITE3_FLAGS = { value = "-USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION", force = true }

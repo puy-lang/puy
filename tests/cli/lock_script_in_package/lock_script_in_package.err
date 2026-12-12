@@ -1,0 +1,2 @@
+error: `tool.pas` is in a package; run `puy lock` for the dependencies of the package
+Try `puy lock --help` for more information.

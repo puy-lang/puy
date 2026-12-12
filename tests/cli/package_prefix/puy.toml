@@ -1,0 +1,5 @@
+# The units under `src/` of a package with a namespace are named under its prefix (E2509):
+# `@acme/json` is `Acme.Json`
+[package]
+name = "@acme/json"
+edition = "2027"

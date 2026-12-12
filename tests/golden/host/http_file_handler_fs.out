@@ -1,0 +1,8 @@
+/hello.txt -> HTTP/1.1 200 OK | Content-Type: text/plain; charset=utf-8 | ETag: W/"5-18e9c0f790a46000" | "hello"
+/other.txt -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+/docs -> HTTP/1.1 301 Moved Permanently | Location: /docs/ | ""
+/docs/ -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"b-18e9c0f790a46000" | "<p>docs</p>"
+/missing.txt -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+/../site/hello.txt -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+/hello.txt -> HTTP/1.1 304 Not Modified | ETag: W/"5-18e9c0f790a46000" | ""
+EArgumentException: THttpFileHandler.Create: the file system is nil

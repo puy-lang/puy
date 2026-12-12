@@ -24,8 +24,11 @@ type
     function Bad(Kind: TSerialErrorKind; const At, Message: string): Boolean;
     function TryReadReal(const TypeName: string; out V: Double): Boolean;
   public
-    constructor Create(const Reader: TCsvReader; const Names: TArray<string>;
-      const Options: TSerialOptions);
+    constructor Create(
+      const Reader: TCsvReader;
+      const Names: TArray<string>;
+      const Options: TSerialOptions
+    );
     // A reader of one row with no fields (the value made from nothing)
     constructor CreateEmpty(const Options: TSerialOptions);
     // Moves to the next row; ECsvParseError when its number of fields is not the number of

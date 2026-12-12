@@ -4,7 +4,17 @@
 // form. Verify answers False for a wrong signature; a key that cannot be read raises ECryptoError.
 
 type
-  TSignatureAlgorithm = (saEd25519, saEcdsaP256Sha256, saEcdsaP384Sha384, saRsaPkcs1Sha256, saRsaPkcs1Sha384, saRsaPkcs1Sha512, saRsaPssSha256, saRsaPssSha384, saRsaPssSha512);
+  TSignatureAlgorithm = (
+    saEd25519,
+    saEcdsaP256Sha256,
+    saEcdsaP384Sha384,
+    saRsaPkcs1Sha256,
+    saRsaPkcs1Sha384,
+    saRsaPkcs1Sha512,
+    saRsaPssSha256,
+    saRsaPssSha384,
+    saRsaPssSha512
+  );
 
   TVerifyingKey = class(TRefObject)
   private
@@ -13,11 +23,11 @@ type
     constructor Create(Algorithm: TSignatureAlgorithm; Key: TVerifierState);
   public
     class function FromSpki(Algorithm: TSignatureAlgorithm; const Der: TBytes): TVerifyingKey;
-      static;
+        static;
     class function FromPem(Algorithm: TSignatureAlgorithm; const Pem: string): TVerifyingKey;
-      static;
+        static;
     class function FromRaw(Algorithm: TSignatureAlgorithm; const Bytes: TBytes): TVerifyingKey;
-      static;
+        static;
     function Verify(const Message, Signature: TBytes): Boolean;
     function ExportSpki: TBytes;
     function ExportPem: string;
@@ -33,9 +43,9 @@ type
     // A new key from the source of random numbers; RSA keys cannot be generated
     class function Generate(Algorithm: TSignatureAlgorithm): TSigningKey; static;
     class function FromPkcs8(Algorithm: TSignatureAlgorithm; const Der: TBytes): TSigningKey;
-      static;
+        static;
     class function FromPem(Algorithm: TSignatureAlgorithm; const Pem: string): TSigningKey;
-      static;
+        static;
     function Sign(const Message: TBytes): TBytes;
     function PublicKey: TVerifyingKey;
     function ExportPkcs8: TBytes;

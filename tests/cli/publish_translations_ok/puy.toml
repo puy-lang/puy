@@ -1,0 +1,8 @@
+# `puy publish` puts the translations of `[translations]` in the archive
+[package]
+name = "@acme/ui"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"
+
+[translations]

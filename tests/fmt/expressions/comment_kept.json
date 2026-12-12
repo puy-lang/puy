@@ -1,0 +1,16 @@
+[
+  {
+    "reason": "unsupported",
+    "line": 4,
+    "column": 3,
+    "end_line": 5,
+    "end_column": 10
+  },
+  {
+    "reason": "unsupported",
+    "line": 6,
+    "column": 3,
+    "end_line": 7,
+    "end_column": 10
+  }
+]

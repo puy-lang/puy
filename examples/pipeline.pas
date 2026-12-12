@@ -6,7 +6,9 @@ program Pipeline;
 // deadlines with TTask.WithTimeout.
 
 uses
-  System.SysUtils, Puy.Tasks, Puy.Isolates;
+  Puy.Isolates,
+  Puy.Tasks,
+  System.SysUtils;
 
 type
   TOrder = record
@@ -52,7 +54,8 @@ begin
       end;
       // Closing ends the workers' for..in once the buffered orders are taken.
       Orders.Close;
-    end);
+    end
+  );
 
   // The workers run in a group; once all of them are done, the results channel is closed.
   var Pricing := TTask.Future(
@@ -72,10 +75,13 @@ begin
                   P.Total := PriceOf(Order.Item) * Order.Quantity;
                   Priced.Send(P);
                 end;
-              end);
-        end);
+              end
+            );
+        end
+      );
       Priced.Close;
-    end);
+    end
+  );
 
   // Meanwhile the main task sums up the results as they come.
   var Sum: Currency := 0;
@@ -107,13 +113,16 @@ begin
               on E: ECanceledError do
                 WriteLn('slow child was canceled');
             end;
-          end);
+          end
+        );
         G.Future(
           procedure
           begin
             WriteLn('price of fish: ', PriceOf('fish'));
-          end);
-      end);
+          end
+        );
+      end
+    );
   except
     on E: EArgumentException do
       WriteLn('group failed: ', E.Message);
@@ -128,14 +137,27 @@ begin
     begin
       Sleep(5);
       Result := 12 * 12;
-    end);
+    end
+  );
   WriteLn('12 squared is ', Square.Value);
 
   // Select waits for whichever case is ready first: a value on either channel, or the timer.
   var Fast := TChannel<string>.Create;
   var Slow := TChannel<string>.Create;
-  TTask.Future(procedure begin Sleep(10); Fast.Send('fast reply') end);
-  TTask.Future(procedure begin Sleep(500); Slow.Send('slow reply') end);
+  TTask.Future(
+    procedure
+    begin
+      Sleep(10);
+      Fast.Send('fast reply')
+    end
+  );
+  TTask.Future(
+    procedure
+    begin
+      Sleep(500);
+      Slow.Send('slow reply')
+    end
+  );
   var RFast := Fast.Receiving;
   var RSlow := Slow.Receiving;
   for var Round := 1 to 2 do
@@ -147,11 +169,13 @@ begin
 
   // WithTimeout cancels the work when the deadline passes.
   try
-    TTask.WithTimeout(20,
+    TTask.WithTimeout(
+      20,
       procedure
       begin
         Slow.Receive;
-      end);
+      end
+    );
   except
     on E: ETimeoutError do
       WriteLn('timed out: ', E.ClassName);

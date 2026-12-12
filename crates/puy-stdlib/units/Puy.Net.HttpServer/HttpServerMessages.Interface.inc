@@ -13,8 +13,14 @@ type
     function GetTarget: string;
     function GetVersion: THttpVersion;
     function GetHeaders: THttpHeaders;
-    constructor Create(const Head: THttpRequestHead; const Path, Query: string;
-      const Body: TStream; const Remote, Local: TIPEndPoint; IsTls: Boolean; const Id: string);
+    constructor Create(
+      const Head: THttpRequestHead;
+      const Path, Query: string;
+      const Body: TStream;
+      const Remote, Local: TIPEndPoint;
+      IsTls: Boolean;
+      const Id: string
+    );
   public
     function QueryParam(const Name: string): string;
     function ContentAsString(const Encoding: TEncoding = nil): string;
@@ -48,14 +54,24 @@ type
   public
     class function Text(const S: string; Status: Integer = 200): THttpServerResponse; static;
     class function Html(const S: string; Status: Integer = 200): THttpServerResponse; static;
-    class function Bytes(const B: TBytes; const ContentType: string;
-      Status: Integer = 200): THttpServerResponse; static;
-    class function Stream(const S: TStream; const ContentType: string;
-      Status: Integer = 200): THttpServerResponse; static;
-    class function Writer(const Write: TProc<TStream>; const ContentType: string;
-      Status: Integer = 200): THttpServerResponse; static;
+    class function Bytes(
+      const B: TBytes;
+      const ContentType: string;
+      Status: Integer = 200
+    ): THttpServerResponse; static;
+    class function Stream(
+      const S: TStream;
+      const ContentType: string;
+      Status: Integer = 200
+    ): THttpServerResponse; static;
+    class function Writer(
+      const Write: TProc<TStream>;
+      const ContentType: string;
+      Status: Integer = 200
+    ): THttpServerResponse; static;
     class function Empty(Status: Integer = 204): THttpServerResponse; static;
-    class function Redirect(const Location: string; Status: Integer = 302): THttpServerResponse; static;
+    class function Redirect(const Location: string; Status: Integer = 302): THttpServerResponse;
+        static;
     function WithHeader(const Name, Value: string): THttpServerResponse;
     property Status: Integer read FStatus write SetStatus;
     property Headers: THttpHeaders read FHeaders;

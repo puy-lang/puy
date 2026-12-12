@@ -15,8 +15,11 @@ type
     constructor Create(const S: string);
     function ToString: string;
     function Resolve(const Reference: string): TURI;
-    class function ComposeURI(const Scheme, UserName, Password, Host: string; Port: Integer;
-      const Path, Query, Fragment: string): string; static;
+    class function ComposeURI(
+      const Scheme, UserName, Password, Host: string;
+      Port: Integer;
+      const Path, Query, Fragment: string
+    ): string; static;
     class function URLEncode(const S: string; SpaceAsPlus: Boolean = False): string; static;
     class function URLDecode(const S: string; PlusAsSpace: Boolean = False): string; static;
   end;

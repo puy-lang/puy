@@ -7,8 +7,15 @@ end;
 
 procedure TTomlSerialWriter.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create([TSerialError.Create(Path,
-    TSerialErrorKind.sekInvalidValue, 'invalid writer call: ' + Reason)]);
+  raise ESerializationError.Create(
+    [
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid writer call: ' + Reason
+      )
+    ]
+  );
 end;
 
 // Puts V where the next value goes: the top-level table, the value of the name just written,
@@ -20,8 +27,11 @@ begin
     if FDone then
       InvalidCall('the top-level value is already written');
     if V.Kind <> TTomlKind.tkTable then
-      Fail(TSerialErrorKind.sekTypeMismatch, 'the top-level value of a TOML document must be ' +
-        'a table, not ' + V.KindName);
+      Fail(
+        TSerialErrorKind.sekTypeMismatch,
+        'the top-level value of a TOML document must be ' +
+            'a table, not ' + V.KindName
+      );
     FRoot := TTomlTable(V);
     FDone := True;
     Exit;
@@ -108,8 +118,11 @@ end;
 procedure TTomlSerialWriter.WriteNull;
 begin
   if FDepth = 0 then
-    Fail(TSerialErrorKind.sekTypeMismatch, 'the top-level value of a TOML document must be ' +
-      'a table, not null');
+    Fail(
+      TSerialErrorKind.sekTypeMismatch,
+      'the top-level value of a TOML document must be ' +
+          'a table, not null'
+    );
   if FStack[FDepth - 1].Kind <> TTomlKind.tkTable then
     Fail(TSerialErrorKind.sekInvalidValue, 'a TOML array cannot hold null');
   if FNames[FDepth - 1] = '' then

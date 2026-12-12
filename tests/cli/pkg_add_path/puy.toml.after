@@ -1,0 +1,6 @@
+[package]
+name = "my-app"
+edition = "2027"
+
+[dependencies]
+"@acme/util" = { path = "util" }

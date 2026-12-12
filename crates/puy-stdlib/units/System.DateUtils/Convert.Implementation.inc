@@ -41,8 +41,11 @@ begin
     Inc(Index);
 end;
 
-function TryISO8601ToDate(const AISODate: string; out Value: TDateTime;
-  AReturnUTC: Boolean): Boolean;
+function TryISO8601ToDate(
+  const AISODate: string;
+  out Value: TDateTime;
+  AReturnUTC: Boolean
+): Boolean;
 var
   Year, Month, Day, Hour, Minute, Second, Fraction, OffsetHours, OffsetMinutes: Int64;
   Date: TDateTime;
@@ -51,7 +54,7 @@ begin
   var S := AISODate;
   var I := 1;
   if not (DuDigits(S, I, 4, Year) and DuChar(S, I, '-') and DuDigits(S, I, 2, Month) and
-    DuChar(S, I, '-') and DuDigits(S, I, 2, Day)) then
+      DuChar(S, I, '-') and DuDigits(S, I, 2, Day)) then
     Exit(False);
   if not TryEncodeDate(Year, Month, Day, Date) then
     Exit(False);
@@ -147,7 +150,7 @@ function UnixToDateTime(const AValue: Int64; AReturnUTC: Boolean): TDateTime;
 begin
   // The whole range is below 2^49 milliseconds
   if (AValue > (Int64(1) shl 50) div MSecsPerSec) or
-    (AValue < -((Int64(1) shl 50) div MSecsPerSec)) then
+      (AValue < -((Int64(1) shl 50) div MSecsPerSec)) then
     raise ERangeError.Create('the resulting date is out of range (the years 1 to 9999)');
   var Millis := AValue * MSecsPerSec + Int64(UnixDateDelta) * MSecsPerDay;
   if not AReturnUTC then

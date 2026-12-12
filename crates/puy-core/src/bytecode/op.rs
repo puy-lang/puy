@@ -85,6 +85,18 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// Whether an instruction of this shape ends with a type word (1.2).
+    const fn has_type_word(self) -> bool {
+        matches!(
+            self,
+            Shape::ASlotCType
+                | Shape::ABPathType
+                | Shape::ABCursorType
+                | Shape::ACursorBType
+                | Shape::ACursorBCursorType
+        )
+    }
+
     /// The second register of the cursor (`docs/spec/bytecode.md` 2.8) among the operands `a` and
     /// `b` of an instruction of this shape, or `None` for a shape without a cursor. The short form
     /// holds a cursor only when this register fits in 8 bits (1.2): the fast path of the VM reads
@@ -472,7 +484,7 @@ pub mod intr {
         NEW_CELL_REF = 55, "NewCellRef", A;
         NEW_CELL_OBJ = 56, "NewCellObj", A;
         CELL_REF = 57, "CellRef", AB;
-        MAKE_CLOSURE = 58, "MakeClosure", AB;
+        MAKE_CLOSURE = 58, "MakeClosure", ABRange2;
         CLOSURE_WITH = 59, "ClosureWith", ABRange2;
         // `docs/spec/objects.md` 14.9
         METHOD_REF = 60, "MethodRef", ABRange2;
@@ -690,6 +702,18 @@ static LOOKUP: [Option<usize>; LIMIT as usize] = {
         i += 1;
     }
     t
+};
+
+/// Type word presence by opcode, derived from the shapes in the instruction table.
+pub(super) static HAS_TYPE_WORD: [bool; LIMIT as usize] = {
+    let mut table = [false; LIMIT as usize];
+    let mut i = 0;
+    while i < TABLE.len() {
+        let info = TABLE[i];
+        table[info.code as usize] = info.shape.has_type_word();
+        i += 1;
+    }
+    table
 };
 
 /// An instruction past 255 for the unit tests of the `Ext` path (`docs/spec/bytecode.md` 1.2;

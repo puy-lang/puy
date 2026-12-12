@@ -19,9 +19,13 @@ use std::task::{Context, Poll};
 mod fs;
 mod handle;
 mod io;
+mod macos_payload;
 mod os;
+pub mod payload;
+mod resources;
 mod runtime_info;
 mod settings;
+mod windows_manifest;
 
 pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenOptions, SeekFrom};
 pub use handle::{BorrowedOsHandle, OsHandlePin, OsHandleSource, OwnedOsHandle, RawOsHandle};
@@ -33,13 +37,19 @@ pub use io::{
     TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings, TlsVerifyError,
     UdpSocket, UnixListener, UnixStream, signal_watch_closed,
 };
+pub use macos_payload::{MACOS_PAYLOAD_RESERVED, link_macos_payload_section};
 pub use os::{Os, OsVersion, UserInfo};
+pub use resources::{
+    NO_PACKAGE, PackageTranslations, ResourceInfo, Resources, check_name as check_resource_name,
+    is_under as resource_is_under,
+};
 pub use runtime_info::{
-    IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA,
+    BuildInfo, IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA,
     RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo, RuntimeSection, SHUTDOWN_GRACE_SETTING, TlsSection,
     byte_count, grace_millis, hex, runtime_build, runtime_target,
 };
 pub use settings::{RuntimeSetting, RuntimeSettings, SettingSource};
+pub use windows_manifest::{link_windows_manifest, windows_manifest};
 
 /// Kinds of host errors (`docs/design/host-interface.md` 3.3).
 ///

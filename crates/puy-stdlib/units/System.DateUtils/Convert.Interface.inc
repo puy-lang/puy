@@ -10,8 +10,11 @@ function DateToISO8601(const ADate: TDateTime; AInputIsUTC: Boolean = True): str
 // without one it is the time as written. EConvertError when the text is not one of these, or the
 // result is outside the years 1 to 9999.
 function ISO8601ToDate(const AISODate: string; AReturnUTC: Boolean = True): TDateTime;
-function TryISO8601ToDate(const AISODate: string; out Value: TDateTime;
-  AReturnUTC: Boolean = True): Boolean;
+function TryISO8601ToDate(
+  const AISODate: string;
+  out Value: TDateTime;
+  AReturnUTC: Boolean = True
+): Boolean;
 
 // The seconds since 1970-01-01T00:00:00Z (toward minus infinity).
 function DateTimeToUnix(const AValue: TDateTime; AInputIsUTC: Boolean = True): Int64;

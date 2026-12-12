@@ -1,0 +1,7 @@
+# W0038 is shown and does not stop it; `license-file` goes into the archive
+[package]
+name = "@acme/kit"
+version = "1.0.0"
+edition = "2027"
+license = "GPL-3.0 AND LicenseRef-acme-eula"
+license-file = "legal/EULA.txt"

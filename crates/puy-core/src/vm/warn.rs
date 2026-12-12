@@ -30,6 +30,16 @@ impl Isolate {
         }
     }
 
+    /// W0043: the translation `place` (its name, with the line and column of a parse error) of
+    /// the dependency package `package` cannot be used, for `why`
+    /// (`docs/spec/packages.md` 10.4).
+    pub(super) fn warn_package_translation(&mut self, package: &str, place: &str, why: &str) {
+        let (stack, omitted, serial) = self.task_stack(self.sched.current);
+        self.write_warning(&package_translation(
+            package, place, why, stack, omitted, serial,
+        ));
+    }
+
     /// The time on the host's monotonic clock to warn of a call starting to wait now at (`None`:
     /// the warning is off, or the host has no clock).
     pub(super) fn watch_due(&mut self) -> Option<u64> {
@@ -355,6 +365,32 @@ fn tls_verification_disabled(
         message: format!("TLS certificate verification is disabled for {server_name}"),
         fields: vec![
             ("server_name", WarningField::Str(Some(server_name))),
+            ("task", WarningField::Int(task)),
+        ],
+        stack,
+        omitted,
+        exception: None,
+        started: Vec::new(),
+        started_by: None,
+    }
+}
+
+fn package_translation(
+    package: &str,
+    place: &str,
+    why: &str,
+    stack: Vec<StackFrame>,
+    omitted: usize,
+    task: u64,
+) -> RuntimeWarning {
+    RuntimeWarning {
+        code: "W0043",
+        name: "invalid-package-translation",
+        message: format!(
+            "the translation `{place}` of `{package}` cannot be used: {why}; its strings are not translated"
+        ),
+        fields: vec![
+            ("package", WarningField::Str(Some(package.to_string()))),
             ("task", WarningField::Int(task)),
         ],
         stack,

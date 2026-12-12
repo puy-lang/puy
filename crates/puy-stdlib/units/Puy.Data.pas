@@ -12,7 +12,10 @@ unit Puy.Data;
 interface
 
 uses
-  System.SysUtils, System.TimeSpan, Puy.Tasks, Puy.Serialization;
+  Puy.Serialization,
+  Puy.Tasks,
+  System.SysUtils,
+  System.TimeSpan;
 
 {$I Puy.Data/Errors.Interface.inc}
 {$I Puy.Data/TDbValue.Interface.inc}
@@ -23,7 +26,9 @@ uses
 implementation
 
 uses
-  System.Diagnostics, System.Math, System.Rtti;
+  System.Diagnostics,
+  System.Math,
+  System.Rtti;
 
 {$I Puy.Data/Errors.Implementation.inc}
 {$I Puy.Data/TDbValue.Implementation.inc}

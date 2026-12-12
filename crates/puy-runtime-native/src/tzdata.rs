@@ -21,16 +21,13 @@ pub fn tzdata_setting(value: Option<&OsStr>) -> Result<Option<PathBuf>, String> 
     };
     let path = Path::new(value);
     if value.is_empty() || !fs::metadata(path).is_ok_and(|m| m.is_dir()) {
-        return Err(format!(
-            "invalid runtime setting `{TZDATA_VAR}`: `{}` is not a directory",
-            value.to_string_lossy()
+        return Err(crate::settings::invalid_setting(
+            TZDATA_VAR,
+            format!("`{}` is not a directory", value.to_string_lossy()),
         ));
     }
     let path = std::path::absolute(path).map_err(|e| {
-        format!(
-            "invalid runtime setting `{TZDATA_VAR}`: `{}`: {e}",
-            value.to_string_lossy()
-        )
+        crate::settings::invalid_setting(TZDATA_VAR, format!("`{}`: {e}", value.to_string_lossy()))
     })?;
     Ok(Some(path))
 }

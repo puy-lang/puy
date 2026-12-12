@@ -5,6 +5,7 @@ const
   TrInfoLanguages = 2;
   TrInfoCurrent = 3;
   TrInfoDefault = 4;
+  TrInfoLoad = 5;
   TrSelectDefault = 0;
   TrSelectTask = 1;
   TrSelectRestore = 2;
@@ -30,11 +31,35 @@ begin
     Result := ETranslationError.Create(FileName + ':' + Error, FileName, Line, Column);
 end;
 
-// Parses the file of the registration Language resolves to, if it is not parsed yet.
+// The ETranslationError of the error of a translation among the files of the package (TrInfoLoad:
+// the name, the line, the column and the message on four lines; the line is 0 when the file
+// cannot be read).
+function LoadError(const Error: string): ETranslationError;
+begin
+  var Parts := Error.Split([#10]);
+  var Name := Parts[0];
+  var Line := StrToIntDef(Parts[1], 0);
+  var Column := StrToIntDef(Parts[2], 0);
+  if Line = 0 then
+    Result := ETranslationError.Create(Name + ': ' + Parts[3], Name, 0, 0)
+  else
+    Result := ETranslationError.Create(
+      Name + ':' + Parts[1] + ':' + Parts[2] + ': ' + Parts[3],
+      Name,
+      Line,
+      Column
+    );
+end;
+
+// Parses the translations Language resolves to, if they are not parsed yet: those among the files
+// of the packages ([translations]), then the file of the registration.
 class procedure TTranslations.Activate(const Language: string);
 begin
   if Language = '' then
     Exit;
+  var Loaded := TrInfo(TrInfoLoad, Language);
+  if Loaded <> '' then
+    raise LoadError(Loaded);
   var Path := TrInfo(TrInfoPath, Language);
   if Path = '' then
     Exit;
@@ -68,8 +93,10 @@ begin
   if Tag = '' then
     Tag := TPath.GetFileNameWithoutExtension(Path);
   if Tag = '' then
-    raise EArgumentException.Create('the language of translation file ''' + Path +
-      ''' is empty');
+    raise EArgumentException.Create(
+      'the language of translation file ''' + Path +
+          ''' is empty'
+    );
   TrRegister(Tag, Path, '', False);
 end;
 
@@ -145,7 +172,7 @@ begin
     Exit(False);
   for var C in S do
     if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
-      ((C >= '0') and (C <= '9')) or (C = '-') or (C = '_')) then
+        ((C >= '0') and (C <= '9')) or (C = '-') or (C = '_')) then
       Exit(False);
   Result := True;
 end;
@@ -183,8 +210,10 @@ begin
   end;
 end;
 
-class function TTranslations.Negotiate(const AcceptLanguage: string;
-  const Fallback: string): string;
+class function TTranslations.Negotiate(
+  const AcceptLanguage: string;
+  const Fallback: string
+): string;
 type
   TItem = record
     Tag: string;

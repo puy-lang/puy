@@ -93,7 +93,8 @@ begin
         Handle.SendTo(Data, Address, Port);
     end
     else
-      TTask.WithTimeout<Boolean>(Cardinal(FWriteTimeout),
+      TTask.WithTimeout<Boolean>(
+        Cardinal(FWriteTimeout),
         function: Boolean
         begin
           if ToPeer then
@@ -101,7 +102,8 @@ begin
           else
             Handle.SendTo(Data, Address, Port);
           Result := True;
-        end);
+        end
+      );
   except
     on E: ESocketHandleClosed do
       raise EInOutError.Create(E.Message);
@@ -135,11 +137,13 @@ begin
     if FReadTimeout = -1 then
       Result := Handle.ReceiveFrom(MaxSize)
     else
-      Result := TTask.WithTimeout<TNativeDatagram>(Cardinal(FReadTimeout),
+      Result := TTask.WithTimeout<TNativeDatagram>(
+        Cardinal(FReadTimeout),
         function: TNativeDatagram
         begin
           Result := Handle.ReceiveFrom(MaxSize);
-        end);
+        end
+      );
   except
     on E: ESocketHandleClosed do
       raise EInOutError.Create(E.Message);
@@ -164,19 +168,31 @@ begin
   Result := ReceiveDatagram(MaxSize, 'TUdpSocket.Receive').Data;
 end;
 
-procedure TUdpSocket.ChangeGroup(const Group: TIPAddress; InterfaceIndex: Integer; Join: Boolean;
-  const Caller: string);
+procedure TUdpSocket.ChangeGroup(
+  const Group: TIPAddress;
+  InterfaceIndex: Integer;
+  Join: Boolean;
+  const Caller: string
+);
 begin
   if InterfaceIndex < 0 then
     raise EArgumentOutOfRangeException.Create(Caller + ': the interface index must be 0 or more');
   if not IsMulticastAddress(Group) then
-    raise EArgumentException.Create(Format('%s: %s is not a multicast address',
-      [Caller, Group.ToString]));
+    raise EArgumentException.Create(
+      Format(
+        '%s: %s is not a multicast address',
+        [Caller, Group.ToString]
+      )
+    );
   CheckOpen;
   var Family := GetLocalEndPoint.Address.Family;
   if Group.Family <> Family then
-    raise EArgumentException.Create(Format('%s: an %s group needs an %s socket',
-      [Caller, FamilyName(Group.Family), FamilyName(Group.Family)]));
+    raise EArgumentException.Create(
+      Format(
+        '%s: an %s group needs an %s socket',
+        [Caller, FamilyName(Group.Family), FamilyName(Group.Family)]
+      )
+    );
   try
     FHandle.ChangeGroup(Group.GetBytes, InterfaceIndex, Join);
   except
@@ -293,7 +309,8 @@ procedure TUdpSocket.SetMulticastTtl(Value: Integer);
 begin
   if (Value < 0) or (Value > 255) then
     raise EArgumentOutOfRangeException.Create(
-      'TUdpSocket.MulticastTtl: the value must be from 0 to 255');
+      'TUdpSocket.MulticastTtl: the value must be from 0 to 255'
+    );
   SetOption(OptionMulticastTtl, Value);
 end;
 
@@ -317,7 +334,9 @@ procedure TUdpSocket.SetReadTimeout(Value: Integer);
 begin
   CheckOpen;
   if Value < -1 then
-    raise EArgumentOutOfRangeException.Create('TUdpSocket.ReadTimeout: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TUdpSocket.ReadTimeout: the timeout must be -1 or more'
+    );
   FReadTimeout := Value;
 end;
 
@@ -331,6 +350,8 @@ procedure TUdpSocket.SetWriteTimeout(Value: Integer);
 begin
   CheckOpen;
   if Value < -1 then
-    raise EArgumentOutOfRangeException.Create('TUdpSocket.WriteTimeout: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TUdpSocket.WriteTimeout: the timeout must be -1 or more'
+    );
   FWriteTimeout := Value;
 end;

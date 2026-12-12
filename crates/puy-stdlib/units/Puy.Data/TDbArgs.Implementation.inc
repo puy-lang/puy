@@ -23,15 +23,19 @@ end;
 function TDbArgs.GetName(Index: Integer): string;
 begin
   if (Index < 0) or (Index >= FCount) then
-    raise EArgumentOutOfRangeException.Create('TDbArgs.Names: index ' + IntToStr(Index) +
-      ' is out of range');
+    raise EArgumentOutOfRangeException.Create(
+      'TDbArgs.Names: index ' + IntToStr(Index) +
+          ' is out of range'
+    );
   Result := FNames[Index];
 end;
 
 function TDbArgs.GetValue(Index: Integer): TDbValue;
 begin
   if (Index < 0) or (Index >= FCount) then
-    raise EArgumentOutOfRangeException.Create('TDbArgs.Values: index ' + IntToStr(Index) +
-      ' is out of range');
+    raise EArgumentOutOfRangeException.Create(
+      'TDbArgs.Values: index ' + IntToStr(Index) +
+          ' is out of range'
+    );
   Result := FValues[Index];
 end;

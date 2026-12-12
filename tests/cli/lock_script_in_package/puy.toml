@@ -1,0 +1,3 @@
+[package]
+name = "my-app"
+edition = "2027"

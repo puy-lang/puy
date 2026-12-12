@@ -25,7 +25,7 @@ type
   public
     class function ToHtml(const Source: string): string; overload; static;
     class function ToHtml(const Source: string; const Options: TMarkdownOptions): string;
-      overload; static;
+        overload; static;
   end;
 
 implementation
@@ -50,8 +50,14 @@ end;
 
 class function TMarkdown.ToHtml(const Source: string; const Options: TMarkdownOptions): string;
 begin
-  Result := Puy.Markdown.Native.ToHtml(Source, Options.AllowRawHtml, Options.AllowUnsafeUrls,
-    Options.Gfm, Options.HardBreaks, Options.MaxNesting);
+  Result := Puy.Markdown.Native.ToHtml(
+    Source,
+    Options.AllowRawHtml,
+    Options.AllowUnsafeUrls,
+    Options.Gfm,
+    Options.HardBreaks,
+    Options.MaxNesting
+  );
 end;
 
 end.

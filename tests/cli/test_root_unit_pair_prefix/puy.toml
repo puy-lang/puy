@@ -1,0 +1,5 @@
+# Only the test unit named the prefix and `_test` is paired with the root unit; other units not
+# under the prefix are E2509 (docs/spec/packages.md 3.2)
+[package]
+name = "@acme/kit"
+edition = "2027"

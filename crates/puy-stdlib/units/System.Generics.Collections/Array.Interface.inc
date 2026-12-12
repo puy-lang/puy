@@ -1,4 +1,4 @@
-  // ===== TArray (10.4) =====
+// ===== TArray (10.4) =====
 type
   // Sorting and binary search of arrays (10.3, 10.4). Only class methods; never instantiated.
   TArray = class
@@ -14,16 +14,31 @@ type
     class procedure SortItems<T>(var Items: TArray<T>; const Comparer: IComparer<T>); static;
     // The binary search of Values[0 .. Count - 1] (10.3): the smallest index of an item equal to
     // Item, else the index Item would be inserted at.
-    class function SearchItems<T>(const Values: array of T; Count: Integer; const Item: T;
-      out FoundIndex: Integer; const Comparer: IComparer<T>): Boolean; static;
+    class function SearchItems<T>(
+      const Values: array of T;
+      Count: Integer;
+      const Item: T;
+      out FoundIndex: Integer;
+      const Comparer: IComparer<T>
+    ): Boolean; static;
   public
     class procedure Sort<T>(var Values: array of T); overload; static;
     class procedure Sort<T>(var Values: array of T; const Comparer: IComparer<T>); overload;
-      static;
-    class procedure Sort<T>(var Values: array of T; const Comparer: IComparer<T>;
-      Index, Count: Integer); overload; static;
-    class function BinarySearch<T>(const Values: array of T; const Item: T;
-      out FoundIndex: Integer): Boolean; overload; static;
-    class function BinarySearch<T>(const Values: array of T; const Item: T;
-      out FoundIndex: Integer; const Comparer: IComparer<T>): Boolean; overload; static;
+        static;
+    class procedure Sort<T>(
+      var Values: array of T;
+      const Comparer: IComparer<T>;
+      Index, Count: Integer
+    ); overload; static;
+    class function BinarySearch<T>(
+      const Values: array of T;
+      const Item: T;
+      out FoundIndex: Integer
+    ): Boolean; overload; static;
+    class function BinarySearch<T>(
+      const Values: array of T;
+      const Item: T;
+      out FoundIndex: Integer;
+      const Comparer: IComparer<T>
+    ): Boolean; overload; static;
   end;

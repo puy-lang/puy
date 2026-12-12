@@ -6,7 +6,10 @@ unit Puy.IO.Pipes;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.IO, Puy.IO.Pipes.Native;
+  Puy.IO,
+  Puy.IO.Pipes.Native,
+  System.Classes,
+  System.SysUtils;
 
 type
   TPipeReader = class(TIOStream)

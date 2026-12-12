@@ -117,8 +117,7 @@ type
     property Strings[const Range: TIndexRange]: TArray<string> read GetRange; default;
     property Text: string read GetTextStr write SetTextStr;
     property Values[const Name: string]: string read GetValue write SetValue;
-    property ValueFromIndex[Index: Integer]: string read GetValueFromIndex
-      write SetValueFromIndex;
+    property ValueFromIndex[Index: Integer]: string read GetValueFromIndex write SetValueFromIndex;
   end;
 
   // One line of a TStringList: the string and its object.

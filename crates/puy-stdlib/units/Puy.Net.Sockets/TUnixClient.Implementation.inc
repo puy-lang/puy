@@ -7,18 +7,22 @@ end;
 class function TUnixClient.Connect(const Path: string; Timeout: Integer): TUnixClient;
 begin
   if Timeout < -1 then
-    raise EArgumentOutOfRangeException.Create('TUnixClient.Connect: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TUnixClient.Connect: the timeout must be -1 or more'
+    );
   CheckUnixPath(Path, 'TUnixClient.Connect');
   var Handle: TUnixHandle;
   try
     if Timeout = -1 then
       Handle := UnixConnect(Path)
     else
-      Handle := TTask.WithTimeout<TUnixHandle>(Cardinal(Timeout),
+      Handle := TTask.WithTimeout<TUnixHandle>(
+        Cardinal(Timeout),
         function: TUnixHandle
         begin
           Result := UnixConnect(Path);
-        end);
+        end
+      );
   except
     on E: EInOutError do
       raise SocketError(E);

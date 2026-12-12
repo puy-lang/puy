@@ -13,7 +13,8 @@ unit Puy.Console;
 interface
 
 uses
-  System.SysUtils, System.Classes;
+  System.Classes,
+  System.SysUtils;
 
 type
   // The streams of standard input, output and error: one of each per isolate.

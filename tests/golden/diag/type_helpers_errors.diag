@@ -23,13 +23,13 @@ error[E0700]: `Boolean` has no member `Bar`
     |                   ^^^
 
 error[E0700]: `ToHexString` is an instance member and cannot be used through a class
-   --> type_helpers_errors.pas:24:19
-    |
- 24 |   WriteLn(Integer.ToHexString);      // E0700: an instance member
-    |                   ^^^^^^^^^^^
-   ::: <stdlib>/System/IntegerHelpers.Interface.inc:95:14
- 95 |     function ToHexString: string; overload;
-    |              ----------- declared here
+    --> type_helpers_errors.pas:24:19
+     |
+  24 |   WriteLn(Integer.ToHexString);      // E0700: an instance member
+     |                   ^^^^^^^^^^^
+    ::: <stdlib>/System/IntegerHelpers.Interface.inc:107:14
+ 107 |     function ToHexString: string; overload;
+     |              ----------- declared here
 
 error[E0700]: `IsDigit` is an instance member and cannot be used through a class
    --> type_helpers_errors.pas:25:16
@@ -51,8 +51,8 @@ error[E0700]: `Trim` is an instance member and cannot be used through a class
     |
  27 |   WriteLn(string.Trim);              // E0700: an instance member
     |                  ^^^^
-   ::: <stdlib>/System/TStringHelper.Interface.inc:51:14
- 51 |     function Trim: string; overload;
+   ::: <stdlib>/System/TStringHelper.Interface.inc:52:14
+ 52 |     function Trim: string; overload;
     |              ---- declared here
 
 error[E0700]: `string` has no member `Empty`
@@ -72,9 +72,9 @@ error[E0707]: cannot assign to `Integer.MaxValue`
     |
  30 |   Integer.MaxValue := 3;             // E0707
     |   ^^^^^^^^^^^^^^^^ a constant
-   ::: <stdlib>/System/IntegerHelpers.Interface.inc:87:11
- 87 |     const MaxValue = High(Integer);
-    |           -------- declared here
+   ::: <stdlib>/System/IntegerHelpers.Interface.inc:98:7
+ 98 |       MaxValue = High(Integer);
+    |       -------- declared here
 
 error[E0734]: ambiguous call to overloaded `TCharHelper.IsDigit`
    --> type_helpers_errors.pas:31:11

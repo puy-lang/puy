@@ -1,0 +1,9 @@
+error[E2513]: `puy publish` needs `license` or `license-file` in `[package]`
+  --> puy.toml:2:2
+   |
+ 2 | [package]
+   |  ^^^^^^^
+   |
+   = note: add `license = "MIT"` or another SPDX license expression to `[package]`; a license that is not on the SPDX License List is written `LicenseRef-<name>`, with its text in the file of `license-file`
+
+error: aborting due to 1 error

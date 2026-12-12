@@ -1,0 +1,6 @@
+[package]
+name = "app"
+edition = "2027"
+
+[extensions]
+greet = { path = "../native/greet" }

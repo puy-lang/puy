@@ -1,0 +1,9 @@
+error[E2513]: `puy publish` needs `version` in `[package]` of the member `core`, which `@acme/cli` depends on
+  --> puy.toml:8:1
+   |
+ 8 | "@acme/core" = { workspace = true }
+   | ^^^^^^^^^^^^
+   |
+   = note: a dependency on a member is published as its version (`^<version>`)
+
+error: aborting due to 1 error

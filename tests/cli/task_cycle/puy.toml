@@ -1,0 +1,16 @@
+# Tasks that depend on each other in a cycle are E2513 before anything runs
+[package]
+name = "tasks"
+edition = "2027"
+
+[tasks.a]
+cmd = ["puy", "--version"]
+depends = ["b"]
+
+[tasks.b]
+cmd = ["puy", "--version"]
+depends = ["c"]
+
+[tasks.c]
+cmd = ["puy", "--version"]
+depends = ["a"]

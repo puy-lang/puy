@@ -1,0 +1,23 @@
+[
+  {
+    "reason": "fmt-off",
+    "line": 4,
+    "column": 3,
+    "end_line": 6,
+    "end_column": 15
+  },
+  {
+    "reason": "fmt-off",
+    "line": 12,
+    "column": 3,
+    "end_line": 13,
+    "end_column": 35
+  },
+  {
+    "reason": "fmt-off",
+    "line": 18,
+    "column": 5,
+    "end_line": 19,
+    "end_column": 18
+  }
+]

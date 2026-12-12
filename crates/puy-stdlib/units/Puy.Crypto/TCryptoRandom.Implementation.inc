@@ -23,14 +23,18 @@ class function TCryptoRandom.Range(MinValue, MaxValue: Int64): Int64;
 begin
   if MinValue >= MaxValue then
     raise EArgumentOutOfRangeException.CreateFmt(
-      'MaxValue must be greater than MinValue, found %d and %d', [MinValue, MaxValue]);
+      'MaxValue must be greater than MinValue, found %d and %d',
+      [MinValue, MaxValue]
+    );
   Result := RandomRange(MinValue, MaxValue);
 end;
 
 class function TCryptoRandom.Token(ByteCount: Integer): string;
 begin
   if ByteCount <= 0 then
-    raise EArgumentOutOfRangeException.CreateFmt('ByteCount must be positive, found %d',
-      [ByteCount]);
+    raise EArgumentOutOfRangeException.CreateFmt(
+      'ByteCount must be positive, found %d',
+      [ByteCount]
+    );
   Result := TNetEncoding.Base64URL.EncodeBytesToString(RandomBytes(ByteCount));
 end;

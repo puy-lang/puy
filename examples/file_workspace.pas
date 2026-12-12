@@ -1,8 +1,14 @@
 program FileWorkspace;
 
 uses
-  System.SysUtils, System.Classes, System.IOUtils, System.Diagnostics,
-  Puy.OS, Puy.Paths, Puy.Platform, Puy.Testing;
+  Puy.OS,
+  Puy.Paths,
+  Puy.Platform,
+  Puy.Testing,
+  System.Classes,
+  System.Diagnostics,
+  System.IOUtils,
+  System.SysUtils;
 
 // Use the regular file APIs with an in-memory workspace and a fixed starting time.
 procedure WriteReports;

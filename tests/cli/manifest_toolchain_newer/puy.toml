@@ -1,0 +1,6 @@
+# A toolchain newer than this puy is E2514 alone: the unknown key is not reported
+[package]
+name = "demo"
+edition = "2027"
+toolchain = "99.0.0"
+future-key = true

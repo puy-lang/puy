@@ -5,8 +5,12 @@ program MeetingPlanner;
 // Markdown and as HTML.
 
 uses
-  System.SysUtils, System.DateUtils, Puy.Serialization, Puy.CommandLine, Puy.Time,
-  Puy.Markdown;
+  Puy.CommandLine,
+  Puy.Markdown,
+  Puy.Serialization,
+  Puy.Time,
+  System.DateUtils,
+  System.SysUtils;
 
 type
   [Help('Show a weekly meeting in the local time of every attendee.')]
@@ -14,8 +18,12 @@ type
   TMeetingArgs = record
     [Positional, Required, Help('Title of the meeting.')]
     Title: string;
-    [Short('s'), Required, Help('Start in the host time zone (2026-03-05T15:00).'),
-      ValueName('LOCAL_TIME')]
+    [
+      Short('s'),
+      Required,
+      Help('Start in the host time zone (2026-03-05T15:00).'),
+      ValueName('LOCAL_TIME')
+    ]
     Start: TDateTime;
     [Short('z'), Help('Time zone of the host.'), ValueName('ZONE')]
     HostZone: string;
@@ -43,9 +51,23 @@ end;
 // Used when the program runs without arguments (as the examples do).
 function SampleArguments: TArray<string>;
 begin
-  Result := ['Release planning', '--start', '2026-03-05T15:00', '-z', 'Europe/London',
-    '--duration', 'PT45M', '-w', '3', '-a', 'Asia/Tokyo', '-a', 'America/New_York',
-    '--attendee', 'Australia/Sydney'];
+  Result := [
+    'Release planning',
+    '--start',
+    '2026-03-05T15:00',
+    '-z',
+    'Europe/London',
+    '--duration',
+    'PT45M',
+    '-w',
+    '3',
+    '-a',
+    'Asia/Tokyo',
+    '-a',
+    'America/New_York',
+    '--attendee',
+    'Australia/Sydney'
+  ];
 end;
 
 // The weekly meetings keep the same wall-clock time in the host zone, so the start instant
@@ -79,7 +101,7 @@ begin
   var LocalStart := Meeting.StartAt.ToLocal(Zone);
   var LocalEnd := Meeting.EndAt.ToLocal(Zone);
   Result := FormatDateTime('ddd d mmm hh:nn', LocalStart) + '–' +
-    FormatDateTime('hh:nn', LocalEnd);
+      FormatDateTime('hh:nn', LocalEnd);
   if DateOf(LocalEnd) <> DateOf(LocalStart) then
     Result := Result + ' (+1 day)';
   Result := Result + ' ' + FormatOffset(Meeting.StartAt.UtcOffset(Zone));
@@ -92,16 +114,21 @@ begin
   if Meeting.StartAt <= Now then
     Exit('The first meeting has already started.');
   var Wait := Meeting.StartAt - Now;
-  Result := Format('The first meeting starts in %d days and %d hours.',
-    [Trunc(Wait.TotalDays), Wait.Hours]);
+  Result := Format(
+    'The first meeting starts in %d days and %d hours.',
+    [Trunc(Wait.TotalDays), Wait.Hours]
+  );
 end;
 
-function BuildAgenda(const Args: TMeetingArgs; const Meetings: TArray<TMeeting>;
-  const Zones: TArray<TTimeZone>): string;
+function BuildAgenda(
+  const Args: TMeetingArgs;
+  const Meetings: TArray<TMeeting>;
+  const Zones: TArray<TTimeZone>
+): string;
 begin
   Result := '# ' + Args.Title + #10#10 +
-    'Every week at **' + FormatDateTime('hh:nn', Args.Start) + '** in `' + Args.HostZone +
-    '`, for ' + IntToStr(Round(Args.Duration.TotalMinutes)) + ' minutes.' + #10#10;
+      'Every week at **' + FormatDateTime('hh:nn', Args.Start) + '** in `' + Args.HostZone +
+      '`, for ' + IntToStr(Round(Args.Duration.TotalMinutes)) + ' minutes.' + #10#10;
 
   // A GFM table: one row per zone, one column per week.
   var Header := '| Zone |';
@@ -121,8 +148,8 @@ begin
   end;
 
   Result := Result + #10 + 'Times marked *DST* are daylight saving time.' + #10#10 +
-    '- [x] Pick a time that works in every zone' + #10 +
-    '- [ ] Send the invitation (UTC start: ' + Meetings[0].StartAt.ToString + ')' + #10;
+      '- [x] Pick a time that works in every zone' + #10 +
+      '- [ ] Send the invitation (UTC start: ' + Meetings[0].StartAt.ToString + ')' + #10;
 end;
 
 var
@@ -133,8 +160,18 @@ var
 
 begin
   // A mistyped option is reported with a suggestion and the usage line.
-  if not TCommandLine.TryParse<TMeetingArgs>(['Standup', '--start', '2026-03-05T09:00',
-    '--atendee', 'Asia/Tokyo'], DefaultArgs, Args, Res) then
+  if not TCommandLine.TryParse<TMeetingArgs>(
+    [
+      'Standup',
+      '--start',
+      '2026-03-05T09:00',
+      '--atendee',
+      'Asia/Tokyo'
+    ],
+    DefaultArgs,
+    Args,
+    Res
+  ) then
   begin
     WriteLn('Rejected arguments (exit code ', Res.ExitCode, '):');
     Write(Res.Text);

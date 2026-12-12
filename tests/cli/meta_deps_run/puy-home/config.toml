@@ -1,0 +1,4 @@
+# A script names no `[sources]`: its default source comes from here
+[sources]
+team = { path = "../repo" }
+default = "team"

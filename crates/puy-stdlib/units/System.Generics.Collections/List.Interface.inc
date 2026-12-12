@@ -1,4 +1,4 @@
-  // ===== TList<T> (chapter 5) =====
+// ===== TList<T> (chapter 5) =====
 type
   // A growable sequence read and written by index (chapter 5). The items live in FItems[0 ..
   // FCount - 1]; the slots after them hold Default(T), so Length(FItems) is the capacity.
@@ -80,12 +80,15 @@ type
     function IndexOf(const Value: T; const AComparer: IEqualityComparer<T>): Integer; overload;
     function LastIndexOf(const Value: T): Integer; overload;
     function LastIndexOf(const Value: T; const AComparer: IEqualityComparer<T>): Integer;
-      overload;
+        overload;
     procedure Sort; overload;
     procedure Sort(const AComparer: IComparer<T>); overload;
     function BinarySearch(const Item: T; out FoundIndex: Integer): Boolean; overload;
-    function BinarySearch(const Item: T; out FoundIndex: Integer;
-      const AComparer: IComparer<T>): Boolean; overload;
+    function BinarySearch(
+      const Item: T;
+      out FoundIndex: Integer;
+      const AComparer: IComparer<T>
+    ): Boolean; overload;
     procedure Reverse;
     function ToArray: TArray<T>; override;
     function First: T;

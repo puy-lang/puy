@@ -5,7 +5,8 @@ program Main;
 // Run it with `puy run examples/todo/main.pas`.
 
 uses
-  Todo.Items, Todo.Report as R;
+  Todo.Items,
+  Todo.Report as R;
 
 begin
   var Shopping := AddTask('Buy milk');

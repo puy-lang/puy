@@ -6,7 +6,11 @@ unit Puy.Net.Tls;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.IO, Puy.Net.Sockets, Puy.Net.Tls.Native;
+  Puy.IO,
+  Puy.Net.Sockets,
+  Puy.Net.Tls.Native,
+  System.Classes,
+  System.SysUtils;
 
 {$I Puy.Net.Tls/ETlsError.Interface.inc}
 {$I Puy.Net.Tls/TTlsTrust.Interface.inc}
@@ -15,7 +19,8 @@ uses
 implementation
 
 uses
-  System.IOUtils, Puy.Tasks;
+  Puy.Tasks,
+  System.IOUtils;
 
 {$I Puy.Net.Tls/TTlsTrust.Implementation.inc}
 {$I Puy.Net.Tls/TTlsStream.Implementation.inc}

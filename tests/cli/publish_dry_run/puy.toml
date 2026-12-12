@@ -1,0 +1,14 @@
+[package]
+name = "@acme/kit"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"
+include = ["guides/*.md"]
+exclude = ["src/notes.txt"]
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/text" = "^1.0"

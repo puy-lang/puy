@@ -1,0 +1,4 @@
+# The errors of the tests next to programs
+[package]
+name = "my-app"
+edition = "2027"

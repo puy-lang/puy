@@ -1,0 +1,7 @@
+error[E2513]: missing `[package]` in `puy.toml`
+  --> puy.toml:1:1
+   |
+ 1 | # `[package]` is required
+   | ^
+
+error: aborting due to 1 error

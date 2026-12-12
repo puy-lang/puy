@@ -7,11 +7,14 @@ type
     function ConvertTo(const Target: PTypeInfo): TValue;
   public
     class function Parse(const S: string): TJSONValue; overload; static;
-    class function Parse(const S: string; const Options: TJSONParseOptions): TJSONValue; overload; static;
+    class function Parse(const S: string; const Options: TJSONParseOptions): TJSONValue; overload;
+        static;
     class function Parse(const Data: TBytes): TJSONValue; overload; static;
-    class function Parse(const Data: TBytes; const Options: TJSONParseOptions): TJSONValue; overload; static;
+    class function Parse(const Data: TBytes; const Options: TJSONParseOptions): TJSONValue;
+        overload; static;
     class function Parse(const Stream: TStream): TJSONValue; overload; static;
-    class function Parse(const Stream: TStream; const Options: TJSONParseOptions): TJSONValue; overload; static;
+    class function Parse(const Stream: TStream; const Options: TJSONParseOptions): TJSONValue;
+        overload; static;
     function ToJSON: string;
     function ToString: string; override;
     function Format(Indentation: Integer = 4): string;

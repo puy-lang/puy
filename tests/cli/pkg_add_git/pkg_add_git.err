@@ -1,0 +1,7 @@
+error[E2513]: `git` of dependency `@acme/tz` must be a URL such as `https://example.com/repo.git`
+  --> puy.toml:6:22
+   |
+ 6 | "@acme/tz" = { git = "../tz", tag = "v1.0.0" }
+   |                      ^^^^^^^
+
+error: aborting due to 1 error

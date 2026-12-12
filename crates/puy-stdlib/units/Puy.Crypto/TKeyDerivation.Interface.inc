@@ -5,10 +5,20 @@
 type
   TKeyDerivation = record
   public
-    class function Hkdf(Algorithm: THashAlgorithm; const Salt, InputKey, Info: TBytes;
-      Length: Integer): TBytes; static;
-    class function Pbkdf2(Algorithm: THashAlgorithm; const Password: string; const Salt: TBytes;
-      Iterations, Length: Integer): TBytes; overload; static;
-    class function Pbkdf2(Algorithm: THashAlgorithm; const Password, Salt: TBytes;
-      Iterations, Length: Integer): TBytes; overload; static;
+    class function Hkdf(
+      Algorithm: THashAlgorithm;
+      const Salt, InputKey, Info: TBytes;
+      Length: Integer
+    ): TBytes; static;
+    class function Pbkdf2(
+      Algorithm: THashAlgorithm;
+      const Password: string;
+      const Salt: TBytes;
+      Iterations, Length: Integer
+    ): TBytes; overload; static;
+    class function Pbkdf2(
+      Algorithm: THashAlgorithm;
+      const Password, Salt: TBytes;
+      Iterations, Length: Integer
+    ): TBytes; overload; static;
   end;

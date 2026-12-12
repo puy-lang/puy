@@ -7,7 +7,8 @@ type
     function GetChars(Index: Integer): Char;
   public
     class function Compare(const StrA, StrB: string): Integer; overload; static;
-    class function Compare(const StrA, StrB: string; IgnoreCase: Boolean): Integer; overload; static;
+    class function Compare(const StrA, StrB: string; IgnoreCase: Boolean): Integer; overload;
+        static;
     class function IsNullOrEmpty(const Value: string): Boolean; static;
     class function Join(const Separator: string; const Values: array of string): string; static;
 

@@ -1,0 +1,13 @@
+[package]
+name = "@acme/cli"
+version = { workspace = true }
+edition = { workspace = true }
+
+[dependencies]
+"@acme/core" = { workspace = true }
+
+[warnings]
+unreachable-code = "on"
+
+[runtime]
+random-seed = "9"

@@ -1,0 +1,10 @@
+[package]
+name = "app"
+edition = "2027"
+resources = ["message.txt"]
+
+[executable]
+company = "Acme"
+
+[runtime]
+log-level = "warn"

@@ -1,0 +1,22 @@
+unit Site_test;
+
+interface
+
+implementation
+
+uses
+  Puy.Testing, Site;
+
+[Test]
+procedure GreetsByName;
+begin
+  Assert(Greeting('Puy') = 'Hello, Puy!');
+end;
+
+[Test]
+procedure GreetsTheWorld;
+begin
+  Assert(Greeting('') = 'Hello, world!');
+end;
+
+end.

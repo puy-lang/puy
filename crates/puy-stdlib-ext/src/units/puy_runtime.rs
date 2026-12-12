@@ -110,6 +110,32 @@ pub mod native {
         ctx.runtime_info_json()
     }
 
+    /// How the program was built; `Puy.Runtime` turns `Release` into `TBuildKind`.
+    #[pascal_record(name = "TNativeBuildInfo")]
+    pub struct BuildInfo {
+        pub release: bool,
+        pub package_name: String,
+        pub package_version: String,
+        pub program_name: String,
+        pub toolchain_version: String,
+        pub toolchain_commit: String,
+        pub toolchain_dirty: bool,
+    }
+
+    #[pascal_function]
+    pub fn build_info(ctx: &mut CallCtx<'_>) -> BuildInfo {
+        let info = ctx.build_info();
+        BuildInfo {
+            release: info.release,
+            package_name: info.package,
+            package_version: info.package_version,
+            program_name: info.program,
+            toolchain_version: info.toolchain_version,
+            toolchain_commit: info.toolchain_commit,
+            toolchain_dirty: info.toolchain_dirty,
+        }
+    }
+
     #[pascal_function]
     pub fn live_types(ctx: &mut CallCtx<'_>) -> Vec<MemoryTypeUsage> {
         let mut types = ctx.isolate_live_types();
@@ -130,6 +156,7 @@ pub mod native {
 fn source_ordinal(source: puy_ext::SettingSource) -> i32 {
     match source {
         puy_ext::SettingSource::Default => 0,
+        puy_ext::SettingSource::Config => 1,
         puy_ext::SettingSource::Environment => 2,
         puy_ext::SettingSource::Argument => 3,
         puy_ext::SettingSource::Api => 4,

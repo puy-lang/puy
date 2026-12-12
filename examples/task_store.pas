@@ -5,7 +5,11 @@ program TaskStore;
 // structured log of every step (written to standard output) that ends with runtime figures.
 
 uses
-  System.SysUtils, Puy.Data, Puy.Data.Sqlite, Puy.Logging, Puy.Runtime;
+  Puy.Data,
+  Puy.Data.Sqlite,
+  Puy.Logging,
+  Puy.Runtime,
+  System.SysUtils;
 
 type
   TPriority = (Low, Normal, High);
@@ -75,21 +79,28 @@ end;
 
 procedure TTaskStore.CreateSchema;
 begin
-  FDb.Exec('create table tasks(' +
-    'id integer primary key, ' +
-    'title text not null unique, ' +
-    'owner text not null, ' +
-    'priority text not null, ' +
-    'done integer not null default 0, ' +
-    'due text not null)');
+  FDb.Exec(
+    'create table tasks(' +
+        'id integer primary key, ' +
+        'title text not null unique, ' +
+        'owner text not null, ' +
+        'priority text not null, ' +
+        'done integer not null default 0, ' +
+        'due text not null)'
+  );
   FLog.Info('schema created', ['table', 'tasks']);
 end;
 
-function TTaskStore.Add(const Title, Owner: string; Priority: TPriority;
-  const Due: string): Int64;
+function TTaskStore.Add(
+  const Title, Owner: string;
+  Priority: TPriority;
+  const Due: string
+): Int64;
 begin
-  var R := FDb.Exec('insert into tasks(title, owner, priority, due) values (?, ?, ?, ?)',
-    [Title, Owner, Priority.ToString, Due]);
+  var R := FDb.Exec(
+    'insert into tasks(title, owner, priority, due) values (?, ?, ?, ?)',
+    [Title, Owner, Priority.ToString, Due]
+  );
   Result := R.LastInsertId;
   FLog.Info('task added', ['id', Result, 'title', Title, 'owner', Owner]);
 end;
@@ -110,20 +121,32 @@ begin
   FDb.InTransaction(
     procedure(const Tx: TDbTransaction)
     begin
-      var R := Tx.Exec('update tasks set owner = ? where owner = ? and done = 0',
-        [ToOwner, FromOwner]);
-      FLog.Info('tasks moved', ['count', R.RowsAffected,
-        LogGroup('reassign', ['from', FromOwner, 'to', ToOwner])]);
-      Tx.Exec('insert into tasks(title, owner, priority, due) values (?, ?, ?, ?)',
-        ['Hand over from ' + FromOwner, ToOwner, TPriority.Normal.ToString, '2026-01-09']);
-    end);
+      var R := Tx.Exec(
+        'update tasks set owner = ? where owner = ? and done = 0',
+        [ToOwner, FromOwner]
+      );
+      FLog.Info(
+        'tasks moved',
+        [
+          'count',
+          R.RowsAffected,
+          LogGroup('reassign', ['from', FromOwner, 'to', ToOwner])
+        ]
+      );
+      Tx.Exec(
+        'insert into tasks(title, owner, priority, due) values (?, ?, ?, ?)',
+        ['Hand over from ' + FromOwner, ToOwner, TPriority.Normal.ToString, '2026-01-09']
+      );
+    end
+  );
 end;
 
 function TTaskStore.Open: TArray<TWorkItem>;
 begin
   Result := FDb.QueryAll<TWorkItem>(
     'select id, title, owner, priority, done, due from tasks where done = 0 ' +
-    'order by due, id');
+        'order by due, id'
+  );
 end;
 
 function TTaskStore.CountDone: Int64;
@@ -134,8 +157,18 @@ end;
 procedure ShowOpen(const Store: TTaskStore);
 begin
   for var Item in Store.Open do
-    WriteLn(Format('  #%d %-22s %-6s %-6s due %s', [Item.Id, Item.Title, Item.Owner,
-      Item.Priority.ToString, FormatDateTime('yyyy-mm-dd', Item.Due)]));
+    WriteLn(
+      Format(
+        '  #%d %-22s %-6s %-6s due %s',
+        [
+          Item.Id,
+          Item.Title,
+          Item.Owner,
+          Item.Priority.ToString,
+          FormatDateTime('yyyy-mm-dd', Item.Due)
+        ]
+      )
+    );
 end;
 
 procedure RunTracker(const Db: TDatabase);
@@ -176,9 +209,26 @@ end;
 procedure LogRuntime;
 begin
   var S := TRuntime.Snapshot;
-  Log.Info('finished', [LogGroup('runtime', ['target', S.Runtime.Target,
-    'isolates', S.Process.Isolates, 'tasks', S.Isolate.Tasks,
-    'memory_kib', S.Isolate.MemoryUsed div 1024, 'peak_kib', S.Isolate.MemoryPeak div 1024])]);
+  Log.Info(
+    'finished',
+    [
+      LogGroup(
+        'runtime',
+        [
+          'target',
+          S.Runtime.Target,
+          'isolates',
+          S.Process.Isolates,
+          'tasks',
+          S.Isolate.Tasks,
+          'memory_kib',
+          S.Isolate.MemoryUsed div 1024,
+          'peak_kib',
+          S.Isolate.MemoryPeak div 1024
+        ]
+      )
+    ]
+  );
 end;
 
 begin

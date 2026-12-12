@@ -1,7 +1,9 @@
 program Containers;
 
 uses
-  System.SysUtils, System.Generics.Collections, System.Generics.Defaults;
+  System.Generics.Collections,
+  System.Generics.Defaults,
+  System.SysUtils;
 
 // The containers of System.Generics.Collections: TList<T> (adding, inserting, slices, searching,
 // stable sorting with the default order or a comparer, binary search), TArray.Sort on a plain
@@ -60,8 +62,14 @@ begin
     L.Insert(0, 64);
     WriteLn('  ', Show(L.ToArray), ', count ', L.Count, ', first ', L.First, ', last ', L.Last);
     WriteLn('  L[2] = ', L[2], ', L[1..3] = ', Show(L[1..3]), ', L[4..] = ', Show(L[4..]));
-    WriteLn('  IndexOf(7) = ', L.IndexOf(7), ', LastIndexOf(7) = ', L.LastIndexOf(7),
-      ', Contains(8) = ', L.Contains(8));
+    WriteLn(
+      '  IndexOf(7) = ',
+      L.IndexOf(7),
+      ', LastIndexOf(7) = ',
+      L.LastIndexOf(7),
+      ', Contains(8) = ',
+      L.Contains(8)
+    );
     L.Remove(7);
     L.Delete(0);
     L[0] := L[0] * 2;
@@ -75,13 +83,16 @@ begin
       L.Insert(Index, 20);
       WriteLn('  20 inserted at ', Index, ': ', Show(L.ToArray));
     end;
-    L.Sort(TComparer<Integer>.Construct(
-      function(const Left, Right: Integer): Integer
-      begin
-        // Reversed arguments give the descending order; KeyCompare cannot overflow
-        // the way Right - Left can.
-        Result := KeyCompare(Right, Left);
-      end));
+    L.Sort(
+      TComparer<Integer>.Construct(
+        function(const Left, Right: Integer): Integer
+        begin
+          // Reversed arguments give the descending order; KeyCompare cannot overflow
+          // the way Right - Left can.
+          Result := KeyCompare(Right, Left);
+        end
+      )
+    );
     WriteLn('  descending: ', Show(L.ToArray));
     try
       for var N in L do
@@ -104,11 +115,14 @@ begin
     Tasks.Add(Task('review PR', 2));
     Tasks.Add(Task('release', 3));
     Tasks.Add(Task('triage', 1));
-    Tasks.Sort(TComparer<TTask>.Construct(
-      function(const Left, Right: TTask): Integer
-      begin
-        Result := KeyCompare(Left.Priority, Right.Priority);
-      end));
+    Tasks.Sort(
+      TComparer<TTask>.Construct(
+        function(const Left, Right: TTask): Integer
+        begin
+          Result := KeyCompare(Left.Priority, Right.Priority);
+        end
+      )
+    );
     for var T in Tasks do
       WriteLn('  ', T.Priority, ' ', T.Name);
     // Records are compared field by field, so IndexOf finds an equal copy.
@@ -121,11 +135,15 @@ begin
   var Names: TArray<string> := ['pear', 'fig', 'banana', 'kiwi', 'apple', 'plum'];
   TArray.Sort<string>(Names);
   WriteLn('  default order: ', Show(Names));
-  TArray.Sort<string>(Names, TComparer<string>.Construct(
-    function(const Left, Right: string): Integer
-    begin
-      Result := KeyCompare(Length(Left), Length(Right));
-    end));
+  TArray.Sort<string>(
+    Names,
+    TComparer<string>.Construct(
+      function(const Left, Right: string): Integer
+      begin
+        Result := KeyCompare(Length(Left), Length(Right));
+      end
+    )
+  );
   WriteLn('  by length:     ', Show(Names));
 end;
 
@@ -138,8 +156,19 @@ begin
   WriteLn('TDictionary<string, Integer> (word counts):');
   Counts := TDictionary<string, Integer>.Create;
   try
-    var Words: TArray<string> := ['the', 'quick', 'brown', 'fox', 'jumps', 'over', 'the',
-      'lazy', 'dog', 'the', 'fox'];
+    var Words: TArray<string> := [
+      'the',
+      'quick',
+      'brown',
+      'fox',
+      'jumps',
+      'over',
+      'the',
+      'lazy',
+      'dog',
+      'the',
+      'fox'
+    ];
     for var Word in Words do
       if Counts.TryGetValue(Word, Count) then
         Counts[Word] := Count + 1
@@ -154,8 +183,12 @@ begin
     Counts.Remove('the');
     Counts.AddOrSetValue('cat', 1);
     WriteLn('  keys: ', Show(Counts.Keys.ToArray));
-    WriteLn('  ContainsKey(the) = ', Counts.ContainsKey('the'), ', ContainsValue(2) = ',
-      Counts.ContainsValue(2));
+    WriteLn(
+      '  ContainsKey(the) = ',
+      Counts.ContainsKey('the'),
+      ', ContainsValue(2) = ',
+      Counts.ContainsValue(2)
+    );
     try
       WriteLn(Counts['cow']);
     except
@@ -172,8 +205,14 @@ begin
     Colors.Add('Red', '#ff0000');
     Colors.Add('Green', '#00ff00');
     Colors['RED'] := '#e00000';
-    WriteLn('  red = ', Colors['red'], ', count ', Colors.Count, ', TryAdd(green) = ',
-      Colors.TryAdd('green', '#000000'));
+    WriteLn(
+      '  red = ',
+      Colors['red'],
+      ', count ',
+      Colors.Count,
+      ', TryAdd(green) = ',
+      Colors.TryAdd('green', '#000000')
+    );
   finally
     Colors.Free;
   end;

@@ -1,0 +1,4 @@
+[package]
+name = "calc"
+edition = "2027"
+license = "MIT"

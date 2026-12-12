@@ -69,6 +69,7 @@ pub use puy_host::{
     RuntimeSection, RuntimeSetting, RuntimeSettings, SHUTDOWN_GRACE_SETTING, SettingSource,
     TlsSection, byte_count, grace_millis,
 };
+pub use puy_host::{ResourceInfo, Resources, check_resource_name, hex};
 
 mod env;
 pub use env::{EnvTable, check_env_var, is_env_name, same_env_name};
@@ -1286,6 +1287,12 @@ pub trait Vm {
     fn runtime_info(&mut self) -> puy_host::RuntimeInfo;
     /// [`Vm::runtime_info`] as one line of JSON ([`CallCtx::runtime_info_json`]).
     fn runtime_info_json(&mut self) -> String;
+    /// How the running program was built ([`CallCtx::build_info`]).
+    fn build_info(&self) -> puy_host::BuildInfo;
+    /// The files the program reads ([`CallCtx::resources`]).
+    fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>>;
+    /// The package of the caller ([`CallCtx::caller_package`]).
+    fn caller_package(&self) -> u32;
 }
 
 /// Tells the future of a suspendable call that the VM abandoned it (`docs/spec/tasks.md` 5.4):
@@ -1587,6 +1594,26 @@ impl<'a> CallCtx<'a> {
     /// The same values as [`CallCtx::runtime_info`], as one line of JSON (`puy.runtime-info/1`).
     pub fn runtime_info_json(&mut self) -> String {
         self.vm.runtime_info_json()
+    }
+
+    /// How the running program was built (`docs/spec/build.md` 1.4): the build information its
+    /// module carries, or the default for a module without it.
+    pub fn build_info(&self) -> puy_host::BuildInfo {
+        self.vm.build_info()
+    }
+
+    /// The files of the packages the program reads with `Puy.Resources`
+    /// (`docs/spec/build.md` 5.2): those embedded in its module, or for `puy run` those on the
+    /// disk. `None` when it has none.
+    pub fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>> {
+        self.vm.resources()
+    }
+
+    /// The number of the package of the innermost running routine that belongs to one
+    /// (`docs/spec/build.md` 5.2): the routines of the standard library and the extensions are
+    /// passed over, as they work for their callers. 0 (the program's package) when none does.
+    pub fn caller_package(&self) -> u32 {
+        self.vm.caller_package()
     }
 
     /// Resets the current isolate's peak to its usage at this call.

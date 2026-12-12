@@ -232,13 +232,14 @@ begin
   for I := 0 to FIdleCount - 1 do
   begin
     C := FIdle[I];
-    if (FOptions.MaxLifetime > TTimeSpan.Zero) and (Now - C.Created >= FOptions.MaxLifetime.Ticks) then
+    if (FOptions.MaxLifetime > TTimeSpan.Zero) and
+        (Now - C.Created >= FOptions.MaxLifetime.Ticks) then
     begin
       Inc(FStats.LifetimeClosed);
       CloseConnection(C);
     end
     else if (FOptions.IdleTimeout > TTimeSpan.Zero) and
-      (Now - C.LastUsed >= FOptions.IdleTimeout.Ticks) then
+        (Now - C.LastUsed >= FOptions.IdleTimeout.Ticks) then
     begin
       Inc(FStats.IdleTimeoutClosed);
       CloseConnection(C);
@@ -335,7 +336,7 @@ begin
   else if FClosed then
     CloseConnection(C)
   else if (FOptions.MaxLifetime > TTimeSpan.Zero) and
-    (DbClock - C.Created >= FOptions.MaxLifetime.Ticks) then
+      (DbClock - C.Created >= FOptions.MaxLifetime.Ticks) then
   begin
     Inc(FStats.LifetimeClosed);
     CloseConnection(C);
@@ -359,14 +360,19 @@ end;
 procedure TDbPool.SetOptions(const Options: TDbPoolOptions);
 begin
   if Options.MaxOpen < 0 then
-    raise EArgumentOutOfRangeException.Create('TDatabase.SetPoolOptions: MaxOpen ' +
-      IntToStr(Options.MaxOpen) + ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      'TDatabase.SetPoolOptions: MaxOpen ' +
+          IntToStr(Options.MaxOpen) + ' is negative'
+    );
   if Options.MaxIdle < 0 then
-    raise EArgumentOutOfRangeException.Create('TDatabase.SetPoolOptions: MaxIdle ' +
-      IntToStr(Options.MaxIdle) + ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      'TDatabase.SetPoolOptions: MaxIdle ' +
+          IntToStr(Options.MaxIdle) + ' is negative'
+    );
   if (Options.IdleTimeout < TTimeSpan.Zero) or (Options.MaxLifetime < TTimeSpan.Zero) then
     raise EArgumentOutOfRangeException.Create(
-      'TDatabase.SetPoolOptions: a negative IdleTimeout or MaxLifetime');
+      'TDatabase.SetPoolOptions: a negative IdleTimeout or MaxLifetime'
+    );
   FOptions := Options;
   while FIdleCount > FOptions.MaxIdle do
   begin
@@ -410,8 +416,12 @@ end;
 
 { TDbRows }
 
-constructor TDbRows.Create(const Lease: TDbLease; const Entry: TDbCachedStatement;
-  const Rows: TDbDriverRows; const Names: TArray<string>);
+constructor TDbRows.Create(
+  const Lease: TDbLease;
+  const Entry: TDbCachedStatement;
+  const Rows: TDbDriverRows;
+  const Names: TArray<string>
+);
 begin
   inherited Create;
   FLease := Lease;
@@ -474,8 +484,10 @@ end;
 function TDbRows.ColumnName(Index: Integer): string;
 begin
   if (Index < 0) or (Index >= Length(FNames)) then
-    raise EDbError.Create('column index ' + IntToStr(Index) + ' is out of range (the rows have ' +
-      DbCount(Length(FNames), 'column') + ')');
+    raise EDbError.Create(
+      'column index ' + IntToStr(Index) + ' is out of range (the rows have ' +
+          DbCount(Length(FNames), 'column') + ')'
+    );
   Result := FNames[Index];
 end;
 
@@ -684,8 +696,15 @@ end;
 
 procedure TDbRowReader.Invalid(const Call: string);
 begin
-  raise ESerializationError.Create([TSerialError.Create(Path, TSerialErrorKind.sekInvalidValue,
-    'invalid reader call: ' + Call)]);
+  raise ESerializationError.Create(
+    [
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid reader call: ' + Call
+      )
+    ]
+  );
 end;
 
 function TDbRowReader.AtValue(const Call: string): TDbValue;
@@ -702,8 +721,10 @@ begin
     // Two columns whose names differ at most in case go to the same member
     for var I in FRead do
       if SameText(FRows.FNames[I], FRows.FNames[FCol]) then
-        raise EDbError.Create('the columns ''' + FRows.FNames[I] + ''' and ''' +
-          FRows.FNames[FCol] + ''' match the same member');
+        raise EDbError.Create(
+          'the columns ''' + FRows.FNames[I] + ''' and ''' +
+              FRows.FNames[FCol] + ''' match the same member'
+        );
     FRead := FRead + [FCol];
   end;
   if FSingle then
@@ -978,8 +999,11 @@ end;
 
 // Binds the arguments to S, after checking their number against the placeholders the driver
 // knows of.
-procedure DbBind(const S: TDbDriverStatement; const Values: TArray<TDbValue>;
-  const Named: TDbArgs);
+procedure DbBind(
+  const S: TDbDriverStatement;
+  const Values: TArray<TDbValue>;
+  const Named: TDbArgs
+);
 var
   Params, Given, I: Integer;
   Verb: string;
@@ -995,8 +1019,10 @@ begin
       Verb := ' was given'
     else
       Verb := ' were given';
-    raise EDbError.Create('the statement has ' + DbCount(Params, 'placeholder') + ', but ' +
-      DbCount(Given, 'argument') + Verb);
+    raise EDbError.Create(
+      'the statement has ' + DbCount(Params, 'placeholder') + ', but ' +
+          DbCount(Given, 'argument') + Verb
+    );
   end;
   if Named <> nil then
     for I := 0 to Named.Count - 1 do
@@ -1006,8 +1032,11 @@ begin
       S.Bind(I + 1, Values[I]);
 end;
 
-function TDbExecutor.Run(const SQL: string; const Values: TArray<TDbValue>;
-  const Named: TDbArgs): TDbExecResult;
+function TDbExecutor.Run(
+  const SQL: string;
+  const Values: TArray<TDbValue>;
+  const Named: TDbArgs
+): TDbExecResult;
 var
   L: TDbLease;
   S: TDbCachedStatement;
@@ -1022,8 +1051,11 @@ begin
   end;
 end;
 
-function TDbExecutor.Open(const SQL: string; const Values: TArray<TDbValue>;
-  const Named: TDbArgs): TDbRows;
+function TDbExecutor.Open(
+  const SQL: string;
+  const Values: TArray<TDbValue>;
+  const Named: TDbArgs
+): TDbRows;
 var
   L: TDbLease;
   S: TDbCachedStatement;
@@ -1136,8 +1168,10 @@ end;
 class function TDbExecutor.ValueOf<T>(const Rows: TDbRows): T;
 begin
   if Rows.ColumnCount <> 1 then
-    raise EDbError.Create('the query returned ' + DbCount(Rows.ColumnCount, 'column') +
-      ', but QueryValue reads 1');
+    raise EDbError.Create(
+      'the query returned ' + DbCount(Rows.ColumnCount, 'column') +
+          ', but QueryValue reads 1'
+    );
   if not Rows.Next then
     raise EDbNoRows.Create('the query returned no rows');
   var R := Rows.RowReader(True);

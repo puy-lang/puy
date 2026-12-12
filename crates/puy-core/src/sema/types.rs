@@ -313,27 +313,12 @@ impl Ty {
         }
     }
 
-    /// Looks up a type by name (case-insensitive), including aliases.
+    /// Looks up a type by name (`lower`: lowercase), including aliases ([`TYPE_NAMES`]).
     pub fn from_name(lower: &str) -> Option<Ty> {
-        Some(match lower {
-            "shortint" => Ty::ShortInt,
-            "byte" => Ty::Byte,
-            "smallint" => Ty::SmallInt,
-            "word" => Ty::Word,
-            "integer" | "longint" => Ty::Integer,
-            "cardinal" | "longword" | "ucs4char" => Ty::Cardinal,
-            "int64" | "nativeint" => Ty::Int64,
-            "uint64" | "nativeuint" => Ty::UInt64,
-            "boolean" | "bytebool" | "wordbool" | "longbool" => Ty::Boolean,
-            "char" | "widechar" => Ty::Char,
-            "string" => Ty::String,
-            "utf8string" => Ty::Utf8String,
-            "single" => Ty::Single,
-            "double" | "extended" | "real" => Ty::Double,
-            "currency" => Ty::Currency,
-            "ptypeinfo" => Ty::TypeInfo,
-            _ => return None,
-        })
+        TYPE_NAMES
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(lower))
+            .map(|(_, t)| *t)
     }
 
     /// Type of an integer literal (2.2).
@@ -347,6 +332,38 @@ impl Ty {
         }
     }
 }
+
+/// The simple types of `System` and their aliases, as declared (`docs/spec/types.md`): the
+/// spelling is the one the formatter writes (`docs/spec/fmt.md` chapter 4).
+pub const TYPE_NAMES: &[(&str, Ty)] = &[
+    ("ShortInt", Ty::ShortInt),
+    ("Byte", Ty::Byte),
+    ("SmallInt", Ty::SmallInt),
+    ("Word", Ty::Word),
+    ("Integer", Ty::Integer),
+    ("LongInt", Ty::Integer),
+    ("Cardinal", Ty::Cardinal),
+    ("LongWord", Ty::Cardinal),
+    ("UCS4Char", Ty::Cardinal),
+    ("Int64", Ty::Int64),
+    ("NativeInt", Ty::Int64),
+    ("UInt64", Ty::UInt64),
+    ("NativeUInt", Ty::UInt64),
+    ("Boolean", Ty::Boolean),
+    ("ByteBool", Ty::Boolean),
+    ("WordBool", Ty::Boolean),
+    ("LongBool", Ty::Boolean),
+    ("Char", Ty::Char),
+    ("WideChar", Ty::Char),
+    ("string", Ty::String),
+    ("UTF8String", Ty::Utf8String),
+    ("Single", Ty::Single),
+    ("Double", Ty::Double),
+    ("Extended", Ty::Double),
+    ("Real", Ty::Double),
+    ("Currency", Ty::Currency),
+    ("PTypeInfo", Ty::TypeInfo),
+];
 
 /// A constant value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -543,8 +560,7 @@ pub fn take_anon_record_marks(text: &mut String, found: &mut Vec<TypeId>) {
     *text = out;
 }
 
-/// Maximum string length (in code units; 3.5).
-pub const MAX_STRING_LEN: usize = i32::MAX as usize;
+pub use crate::bytecode::MAX_STRING_LEN;
 
 /// The most slots a record or static array laid out flat in its containers takes
 /// (`docs/design/records.md` 3.2; the bytecode allows up to 16, `docs/spec/bytecode.md` 3.3).
@@ -2728,11 +2744,11 @@ impl TypeTable {
     /// The generic procedural types of `System` named `lower` (`docs/spec/generics.md` 6.2), made
     /// on first use: (number of type parameters, definition).
     pub fn system_generics_named(&mut self, lower: &str) -> Vec<(usize, TypeId)> {
-        let arities: &[usize] = match lower {
-            "tproc" => &[1, 2, 3, 4],
-            "tfunc" => &[1, 2, 3, 4, 5],
-            "tpredicate" => &[1],
-            _ => return Vec::new(),
+        let Some((_, arities, _)) = super::builtins::SYSTEM_GENERICS
+            .iter()
+            .find(|(n, ..)| n.eq_ignore_ascii_case(lower))
+        else {
+            return Vec::new();
         };
         arities
             .iter()
@@ -2747,11 +2763,10 @@ impl TypeTable {
         if let Some(id) = self.system_generics.get(&(lower.to_string(), arity)) {
             return *id;
         }
-        let (base, has_result) = match lower {
-            "tproc" => ("TProc", false),
-            "tfunc" => ("TFunc", true),
-            _ => ("TPredicate", false),
-        };
+        let &(base, _, has_result) = super::builtins::SYSTEM_GENERICS
+            .iter()
+            .find(|(n, ..)| n.eq_ignore_ascii_case(lower))
+            .expect("only the names of `system_generics_named` get here");
         let args = if has_result { arity - 1 } else { arity };
         let mut names: Vec<String> = match args {
             1 if !has_result || arity == 2 => vec!["T".to_string()],

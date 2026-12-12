@@ -16,7 +16,9 @@ unit Puy.Collections;
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections, Puy.Isolates;
+  Puy.Isolates,
+  System.Generics.Collections,
+  System.SysUtils;
 
 type
   // The hash table of a TFrozenDictionary<K, V>, frozen whole: the first four fields are read by
@@ -69,11 +71,14 @@ type
     function GetCount: Integer;
     function GetKeys: TArray<K>;
     function GetValues: TArray<V>;
-    class function Freeze(const Keys: TArray<K>; const Values: TArray<V>): TFrozenDictionary<K, V>; static;
+    class function Freeze(const Keys: TArray<K>; const Values: TArray<V>): TFrozenDictionary<K, V>;
+        static;
     class function TypeName: string; static;
   public
-    class function Create(const Source: TDictionary<K, V>): TFrozenDictionary<K, V>; overload; static;
-    class function Create(const Items: array of TPair<K, V>): TFrozenDictionary<K, V>; overload; static;
+    class function Create(const Source: TDictionary<K, V>): TFrozenDictionary<K, V>; overload;
+        static;
+    class function Create(const Items: array of TPair<K, V>): TFrozenDictionary<K, V>; overload;
+        static;
     function TryGetValue(const Key: K; out Value: V): Boolean;
     function ContainsKey(const Key: K): Boolean;
     function ToArray: TArray<TPair<K, V>>;
@@ -150,8 +155,10 @@ end;
 // The table of Keys and Values, frozen: the hashes of the keys, their chains, and EListError for
 // two keys equal by KeyEquals. The table is a temporary value, whose arrays the frozen value
 // takes over (isolates.md 5.2).
-class function TFrozenDictionary<K, V>.Freeze(const Keys: TArray<K>; const Values: TArray<V>): TFrozenDictionary<K, V>;
-
+class function TFrozenDictionary<K, V>.Freeze(
+  const Keys: TArray<K>;
+  const Values: TArray<V>
+): TFrozenDictionary<K, V>;
   function Table: TFrozenDictionaryTable<K, V>;
   var
     I, J, Mask: Integer;
@@ -188,7 +195,10 @@ begin
     Result.FTable := TShared<TFrozenDictionaryTable<K, V>>.Create(Table);
 end;
 
-class function TFrozenDictionary<K, V>.Create(const Source: TDictionary<K, V>): TFrozenDictionary<K, V>;
+class function TFrozenDictionary<K, V>.Create(const Source: TDictionary<K, V>): TFrozenDictionary<
+  K,
+  V
+>;
 var
   Items: TArray<TPair<K, V>>;
   Keys: TArray<K>;
@@ -207,7 +217,10 @@ begin
   Result := Freeze(Keys, Values);
 end;
 
-class function TFrozenDictionary<K, V>.Create(const Items: array of TPair<K, V>): TFrozenDictionary<K, V>;
+class function TFrozenDictionary<K, V>.Create(const Items: array of TPair<K, V>): TFrozenDictionary<
+  K,
+  V
+>;
 var
   Keys: TArray<K>;
   Values: TArray<V>;
@@ -321,7 +334,6 @@ end;
 // The table of the distinct elements of Items, the first of equal ones kept in its place,
 // frozen.
 class function TFrozenSet<T>.Freeze(const Items: TArray<T>): TFrozenSet<T>;
-
   function Table: TFrozenSetTable<T>;
   var
     I, J, N, Mask: Integer;

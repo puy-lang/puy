@@ -1,0 +1,5 @@
+# A common way of writing a license that is not an identifier suggests the ones it may mean
+[package]
+name = "app"
+edition = "2027"
+license = "GPLv3"

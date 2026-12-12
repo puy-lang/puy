@@ -1,23 +1,24 @@
 type
   TXmlWriter = class(TRefObject)
-  private type
-    TAttribute = record
-      Name, URI, Value: string;
-      HasURI: Boolean;
-    end;
-    TFrame = record
-      Name, URI: string;
-      HasURI, Open, HasMarkup: Boolean;
-      Group, SavedBindings: Integer;
-      Attributes: TArray<TAttribute>;
-    end;
-    TBinding = record
-      Prefix, URI: string;
-    end;
-    TChunk = record
-      Text: string;
-      Group, Depth: Integer;
-    end;
+  private
+    type
+      TAttribute = record
+        Name, URI, Value: string;
+        HasURI: Boolean;
+      end;
+      TFrame = record
+        Name, URI: string;
+        HasURI, Open, HasMarkup: Boolean;
+        Group, SavedBindings: Integer;
+        Attributes: TArray<TAttribute>;
+      end;
+      TBinding = record
+        Prefix, URI: string;
+      end;
+      TChunk = record
+        Text: string;
+        Group, Depth: Integer;
+      end;
   private
     FIndent, FFragment, FHasRoot, FDeclared: Boolean;
     FFrames: TArray<TFrame>;
@@ -33,12 +34,19 @@ type
     procedure Attribute(const Name, NamespaceURI, Value: string; HasURI: Boolean);
     procedure Bind(const Prefix, URI: string);
     function Lookup(const Prefix: string): string;
-    procedure RequireBinding(const Prefix, URI: string; First: Integer; var List: TArray<TAttribute>);
+    procedure RequireBinding(
+      const Prefix, URI: string;
+      First: Integer;
+      var List: TArray<TAttribute>
+    );
     procedure FlushStart(Empty: Boolean);
     procedure WriteOutput(Stream: TStream);
   protected
-    class function QualifiedNameParts(const Name: string; out Prefix, Local: string;
-      Required: Boolean): Boolean; static;
+    class function QualifiedNameParts(
+      const Name: string;
+      out Prefix, Local: string;
+      Required: Boolean
+    ): Boolean; static;
     class function PredefinedNamespace(const Prefix: string): string; static;
   public
     constructor Create(Indent: Boolean = False; Fragment: Boolean = False);

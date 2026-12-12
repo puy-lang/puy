@@ -1,0 +1,9 @@
+error[E2513]: `license-file` `../EULA.txt` is not a file of the package
+  --> puy.toml:6:1
+   |
+ 6 | license-file = "../EULA.txt"
+   | ^^^^^^^^^^^^
+   |
+   = note: `license-file` is a path from the directory of `puy.toml`
+
+error: aborting due to 1 error

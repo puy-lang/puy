@@ -50,7 +50,8 @@ begin
         FState := TState.ExponentSign
       else
         Exit(False);
-    else Exit(False);
+  else
+    Exit(False);
   end;
   Result := True;
 end;
@@ -60,6 +61,7 @@ begin
   case FState of
     TState.Zero, TState.Digits: Result := TJsonToken.Integer;
     TState.Fraction, TState.ExponentDigits: Result := TJsonToken.Float;
-    else Result := TJsonToken.None;
+  else
+    Result := TJsonToken.None;
   end;
 end;

@@ -1,0 +1,8 @@
+# A value of `[runtime]` that names a file or a directory is checked when the runtime starts
+# (F0006), naming the key
+[package]
+name = "runtime"
+edition = "2027"
+
+[runtime]
+tzdata = "no-such-dir"

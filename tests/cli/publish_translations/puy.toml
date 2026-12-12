@@ -1,0 +1,9 @@
+# `puy publish` puts the translations of `[translations]` in the archive and refuses those that
+# `puy i18n check` finds errors in
+[package]
+name = "@acme/ui"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"
+
+[translations]

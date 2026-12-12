@@ -1,0 +1,25 @@
+error[E2513]: unknown key `exclud` in `[fmt]`
+  --> puy.toml:6:1
+   |
+ 6 | exclud = ["a"]
+   | ^^^^^^
+   |
+   = suggestion: replace with `exclude`
+
+error[E2513]: invalid pattern `/abs` in `fmt.exclude`: it must be a path from the package root, not an absolute path
+  --> puy.toml:7:12
+   |
+ 7 | exclude = ["/abs", "src/../x", 3, "ok/**"]
+   |            ^^^^^^
+
+error[E2513]: invalid pattern `src/../x` in `fmt.exclude`: a part of the path is empty, `.` or `..`
+  --> puy.toml:7:20
+   |
+ 7 | exclude = ["/abs", "src/../x", 3, "ok/**"]
+   |                    ^^^^^^^^^^
+
+error[E2513]: expected a string for element 3 of `fmt.exclude`, found an integer
+  --> puy.toml:7:32
+   |
+ 7 | exclude = ["/abs", "src/../x", 3, "ok/**"]
+   |                                ^

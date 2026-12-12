@@ -1,0 +1,9 @@
+error[E2500]: unit `Missing` not found
+  --> missing.pas:7:6
+   |
+ 7 | uses Missing;
+   |      ^^^^^^^
+   |
+   = note: a script without `puy.toml` can only use standard library units and the units of its dependencies `@acme/text`, `@acme/util`
+
+error: aborting due to 1 error

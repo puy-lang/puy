@@ -1,0 +1,11 @@
+warning[W0038]: license `GPL-3.0` is deprecated (deprecated-license)
+  --> puy.toml:6:12
+   |
+ 6 | license = "GPL-3.0 AND LicenseRef-acme-eula"
+   |            ^^^^^^^
+   |
+   = note: disable with `deprecated-license = "off"` in `[warnings]`
+   = suggestion: replace with `GPL-3.0-only`
+
+warning: 1 warning emitted
+would publish `@acme/kit` 1.0.0 to `out` (3 files)

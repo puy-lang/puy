@@ -1,0 +1,14 @@
+; puyc format 0
+.const
+  0: str "1\n"
+.global
+.host
+  0: Console.Write params=1 ret=0
+.unit main file="tools/main.pas" init=- fini=- entry=0
+.func 0 main.<main> params=0 regs=1
+  .line 3
+  0000  LoadConst    r0, k0
+  0001  CallHost     r0, h0
+  .line 4
+  0002  RetVoid
+.finally r0

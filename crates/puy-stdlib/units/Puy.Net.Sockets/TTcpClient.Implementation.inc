@@ -71,13 +71,16 @@ begin
   end;
 end;
 
-function StartAttempt(G: TTaskGroup; const Address: TIPAddress; Port: Integer): IFuture<TConnectAttempt>;
+function StartAttempt(G: TTaskGroup; const Address: TIPAddress; Port: Integer): IFuture<
+  TConnectAttempt
+>;
 begin
   Result := G.Future<TConnectAttempt>(
     function: TConnectAttempt
     begin
       Result := AttemptConnect(Address, Port);
-    end);
+    end
+  );
 end;
 
 // Happy Eyeballs (docs/design/net.md 4.2): an attempt starts when the one before it fails or
@@ -136,7 +139,9 @@ begin
           Inc(Failed);
           if Failed = Count then
           begin
-            var E := ESocketError.Create(Format('%s (tried %d addresses)', [Errors[0].Message, Count]));
+            var E := ESocketError.Create(
+              Format('%s (tried %d addresses)', [Errors[0].Message, Count])
+            );
             E.ErrorKind := Errors[0].ErrorKind;
             E.ErrorCode := Errors[0].ErrorCode;
             raise E;
@@ -147,7 +152,8 @@ begin
         Attempts[Started] := StartAttempt(G, Addresses[Started], Port);
         Inc(Started);
       end;
-    end);
+    end
+  );
 end;
 
 // Resolves the host and connects to one of its addresses.
@@ -182,11 +188,13 @@ begin
   if Timeout = -1 then
     Handle := ConnectHost(Host, PortNumber)
   else
-    Handle := TTask.WithTimeout<TTcpHandle>(Cardinal(Timeout),
+    Handle := TTask.WithTimeout<TTcpHandle>(
+      Cardinal(Timeout),
       function: TTcpHandle
       begin
         Result := ConnectHost(Host, PortNumber);
-      end);
+      end
+    );
   Result := TTcpClient.Create(Handle);
 end;
 
@@ -201,11 +209,13 @@ begin
     if Timeout = -1 then
       Handle := TcpConnect(Address, Port)
     else
-      Handle := TTask.WithTimeout<TTcpHandle>(Cardinal(Timeout),
+      Handle := TTask.WithTimeout<TTcpHandle>(
+        Cardinal(Timeout),
         function: TTcpHandle
         begin
           Result := TcpConnect(Address, Port);
-        end);
+        end
+      );
   except
     on E: EInOutError do
       raise SocketError(E);
@@ -325,7 +335,8 @@ procedure TTcpClient.SetKeepAlive(Value: Integer);
 begin
   if (Value <> -1) and ((Value < 1) or (Value > MaxKeepAlive)) then
     raise EArgumentOutOfRangeException.Create(
-      'TTcpClient.KeepAlive: the time must be -1 or from 1 to 32767 seconds');
+      'TTcpClient.KeepAlive: the time must be -1 or from 1 to 32767 seconds'
+    );
   SetOption(OptionKeepAlive, Value);
 end;
 
@@ -337,7 +348,9 @@ end;
 procedure TTcpClient.SetSendBufferSize(Value: Integer);
 begin
   if Value < 1 then
-    raise EArgumentOutOfRangeException.Create('TTcpClient.SendBufferSize: the size must be 1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TTcpClient.SendBufferSize: the size must be 1 or more'
+    );
   SetOption(OptionSendBufferSize, Value);
 end;
 
@@ -349,7 +362,9 @@ end;
 procedure TTcpClient.SetReceiveBufferSize(Value: Integer);
 begin
   if Value < 1 then
-    raise EArgumentOutOfRangeException.Create('TTcpClient.ReceiveBufferSize: the size must be 1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TTcpClient.ReceiveBufferSize: the size must be 1 or more'
+    );
   SetOption(OptionReceiveBufferSize, Value);
 end;
 

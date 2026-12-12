@@ -21,7 +21,7 @@ use puy_core::vm::{
 use puy_host::{HostError, HostFuture, HostSet, LogSink, OutStream, Random};
 
 use crate::args::{Format, Options, TestArgs};
-use crate::{metadata, output, runtime};
+use crate::{manifest, output, runtime};
 use snapshot::{SharedSnapshots, SnapshotCounts, Snapshots, TestSnapshots};
 
 /// The result of a test (`docs/spec/test.md` 4).
@@ -194,11 +194,154 @@ impl puy_host::Console for CaptureConsole {
     }
 }
 
-/// `puy test` with the runtime settings read at the start (the run's seed among them).
-pub fn test(args: &TestArgs, opts: &Options, settings: runtime::StartupSettings) -> u8 {
+/// The end of a run whose compilation failed, after the text of the diagnostics: the report with
+/// no test (`json`: the diagnostics in JSON) and the JUnit file. Returns the exit code.
+fn compile_failed(
+    diagnostics: &[Diagnostic],
+    sources: &puy_core::source::SourceMap,
+    json: Option<String>,
+    summary: &RunSummary,
+    args: &TestArgs,
+    opts: &Options,
+) -> u8 {
+    if opts.format == Format::Json {
+        report::print_json(&[], 0, summary, json.as_deref(), None);
+    }
+    if let Some(path) = &args.junit {
+        let text = puy_core::diagnostics::render::render_all(diagnostics, sources);
+        if !report::write_junit(path, &report::junit_compile_error(&text), opts) {
+            return 2;
+        }
+    }
+    1
+}
+
+/// The inline metadata of the script next to the tests outside a package (`docs/spec/packages.md`
+/// 12): the tests follow its dependencies, `toolchain` and `[runtime]`.
+pub struct ScriptMetadata {
+    /// The script, from the working directory
+    path: String,
+    bytes: Vec<u8>,
+    /// What was read of it: the script is `FileId(0)` of its diagnostics
+    pub loaded: manifest::Loaded,
+}
+
+/// The inline metadata the tests passed to `puy test` outside a package follow
+/// (`docs/spec/packages.md` 12): that of the programs and scripts next to them which have one.
+/// `None` when none has. Programs with different metadata are a usage error (exit code 2): the
+/// tests are compiled into one module, with one set of dependencies.
+pub fn script_metadata(args: &TestArgs, opts: &Options) -> Result<Option<ScriptMetadata>, u8> {
+    let files = collect(args, None, None, opts)?;
+    let mut found: Option<ScriptMetadata> = None;
+    for (test, _) in files {
+        let Some((_, program)) = puy_core::driver::adjacent_program(&test) else {
+            continue;
+        };
+        let Ok(bytes) = std::fs::read(&program) else {
+            continue;
+        };
+        let Some((_, text)) = manifest::inline_metadata(&bytes) else {
+            continue;
+        };
+        match &found {
+            Some(f) if manifest::inline_metadata(&f.bytes).map(|(_, t)| t) == Some(text) => {}
+            Some(f) => {
+                eprintln!(
+                    "{}",
+                    crate::args::usage_text(
+                        Some("test"),
+                        &format!(
+                            "the inline metadata of `{}` and of `{program}` differ; run their tests with separate `puy test`",
+                            f.path
+                        )
+                    )
+                );
+                return Err(2);
+            }
+            None => {
+                let loaded = manifest::load_for_file(&program, &bytes);
+                found = Some(ScriptMetadata {
+                    path: program,
+                    bytes,
+                    loaded,
+                });
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// `puy test` with the `puy.toml` of the package (`None` without a package), or else the inline
+/// metadata of the script next to the tests, and the runtime settings read at the start (the
+/// run's seed among them).
+pub fn test(
+    args: &TestArgs,
+    package: Option<manifest::Loaded>,
+    script: Option<ScriptMetadata>,
+    opts: &Options,
+    settings: runtime::StartupSettings,
+) -> u8 {
+    // At the root of a workspace without paths: each member in turn, with a report of its own
+    // (`docs/spec/packages.md` 8.3)
+    if args.paths.is_empty()
+        && let Some(ws) = package
+            .as_ref()
+            .filter(|p| !p.diagnostics.iter().any(Diagnostic::is_error))
+            .and_then(|p| p.workspace.clone())
+            .filter(|w| w.member.is_none())
+    {
+        if args.junit.is_some() {
+            eprintln!(
+                "{}",
+                crate::args::usage_text(
+                    Some("test"),
+                    "`--junit` writes the report of one package; at the root of a workspace, run `puy test --junit` in each member"
+                )
+            );
+            return 2;
+        }
+        let mut worst = 0;
+        for (i, member) in ws.members.iter().enumerate() {
+            let prefix = ws.member_root(i);
+            if opts.format == Format::Text {
+                if i > 0 {
+                    println!();
+                }
+                println!("member `{}`", member.dir);
+            }
+            let loaded = manifest::load_package_at(&prefix);
+            let root = PackageRoot {
+                unit_prefix: loaded.as_ref().and_then(manifest::Loaded::unit_prefix),
+                ..PackageRoot::default()
+            };
+            let code = test_package(args, loaded, None, opts, &settings, Some((root, prefix)));
+            worst = worst.max(code);
+        }
+        return worst;
+    }
+    let here = manifest::find_package_root("<eval>").map(|mut root| {
+        root.unit_prefix = package.as_ref().and_then(manifest::Loaded::unit_prefix);
+        let prefix = root_prefix("", root.levels);
+        (root, prefix)
+    });
+    test_package(args, package, script, opts, &settings, here)
+}
+
+/// [`test`] of one package: `here` is its root and the prefix of its paths from the working
+/// directory.
+fn test_package(
+    args: &TestArgs,
+    package: Option<manifest::Loaded>,
+    script: Option<ScriptMetadata>,
+    opts: &Options,
+    settings: &runtime::StartupSettings,
+    here: Option<(PackageRoot, String)>,
+) -> u8 {
     let shutdown_grace = settings.shutdown_grace;
-    let root = metadata::find_package_root("<eval>");
-    let prefix = root.as_ref().map(|r| root_prefix("", r.levels));
+    let (root, prefix) = match here {
+        Some((r, p)) => (Some(r), Some(p)),
+        None => (None, None),
+    };
     let files = match collect(args, root.as_ref(), prefix.as_deref(), opts) {
         Ok(f) => f,
         Err(code) => return code,
@@ -212,7 +355,90 @@ pub fn test(args: &TestArgs, opts: &Options, settings: runtime::StartupSettings)
             Err(e) => return cannot_read(&path, &e, opts),
         }
     }
-    let co = crate::compile_options_for_package(root.clone(), opts);
+    // The dependencies of the package (`docs/spec/packages.md` 9.1): what cannot be prepared
+    // stops before compiling, with the errors of `puy.toml`
+    let mut package = package;
+    let mut root = root;
+    let mut deps_provider = crate::deps::PackageProvider::default();
+    let mut all_packages = Vec::new();
+    if let (Some(loaded), Some(r), Some(prefix)) = (&mut package, &mut root, prefix.as_deref())
+        && let Some(m) = loaded.manifest.as_ref()
+        && (m.package.is_some() || loaded.workspace.is_some())
+    {
+        let ws = loaded.workspace.as_ref();
+        let opts = crate::deps_options(opts);
+        match crate::deps::prepare_for(prefix, m, ws, &mut loaded.files, 0, &opts) {
+            Ok(p) => {
+                r.packages = p.packages;
+                r.dependencies = p.dependencies;
+                r.script = m.package.is_none();
+                deps_provider = p.provider;
+                all_packages = p.all;
+            }
+            Err(f) => loaded.diagnostics.extend(f.diagnostics),
+        }
+    }
+    // The files the tests read with `Puy.Resources`, from the disk (`docs/spec/build.md` 5.3):
+    // the package's, or those of the script next to the tests
+    let resources = match (&package, &script) {
+        (Some(loaded), _) => loaded
+            .manifest
+            .as_ref()
+            .zip(prefix.as_deref())
+            .and_then(|(m, prefix)| crate::resources::Plan::new(prefix, m, None, false)),
+        (None, Some(s)) => s
+            .loaded
+            .manifest
+            .as_ref()
+            .and_then(|m| crate::resources::Plan::new(&root_prefix(&s.path, 0), m, None, true)),
+        (None, None) => None,
+    };
+    // The dependencies of the script next to the tests (`docs/spec/packages.md` 12): the script
+    // is the first file of the diagnostics of its metadata
+    let package = package.or_else(|| {
+        let mut script = script?;
+        let mut files = vec![(script.path.clone(), std::mem::take(&mut script.bytes))];
+        let mut loaded = script.loaded;
+        if let Some(m) = loaded.manifest.as_ref()
+            && let Some((_, metadata)) = manifest::inline_metadata(&files[0].1)
+        {
+            match crate::deps::prepare_script(
+                &script.path,
+                m,
+                metadata,
+                &mut loaded.files,
+                1,
+                &crate::deps_options(opts),
+            ) {
+                Ok(p) => root = crate::script_root(p, &mut deps_provider),
+                Err(f) => loaded.diagnostics.extend(f.diagnostics),
+            }
+        }
+        files.append(&mut loaded.files);
+        loaded.files = files;
+        Some(loaded)
+    });
+    // The files of the dependency packages (`docs/spec/packages.md` 10.2)
+    let member_of = package
+        .as_ref()
+        .and_then(|p| p.workspace.as_ref())
+        .filter(|w| w.member.is_some())
+        .map(|w| w.root.clone());
+    let resources = resources.map(|p| {
+        let p = match &root {
+            Some(r) => p.with_dependencies(&r.packages, &deps_provider),
+            None => p,
+        };
+        match &member_of {
+            Some(ws_root) => p.with_workspace(ws_root, &all_packages, &deps_provider),
+            None => p,
+        }
+    });
+    let warnings = package
+        .as_ref()
+        .map(|p| p.warnings.clone())
+        .unwrap_or_default();
+    let co = crate::compile_options_for_package(root.clone(), warnings, opts);
     let seed = settings
         .random_seed
         .expect("the settings of the tests have the run's seed") as i64;
@@ -223,38 +449,86 @@ pub fn test(args: &TestArgs, opts: &Options, settings: runtime::StartupSettings)
         duration: Duration::ZERO,
         interrupted: None,
     };
-    let Some(out) = compile_tests(sources, prefix, &mut provider, &co) else {
-        // No test unit: the same report as when no test is chosen (`docs/spec/test.md` 1, 5)
+    // The errors of `puy.toml` stop before compiling (`docs/spec/packages.md` 1.1)
+    if let Some(manifest::Loaded {
+        diagnostics: diags,
+        files: manifest_files,
+        ..
+    }) = package
+        && diags.iter().any(Diagnostic::is_error)
+    {
+        let mut files = puy_core::source::SourceMap::new();
+        for (shown, bytes) in manifest_files {
+            files.add(puy_core::source::SourceFile::new(shown, bytes));
+        }
+        let json = (opts.format == Format::Json)
+            .then(|| puy_core::diagnostics::json::diagnostics_json(&diags, &files));
         if opts.format == Format::Text {
-            print_running(0, seed);
+            output::emit_diagnostics(&diags, &files, opts, false, None);
         }
-        return emit_results(&[], 0, &summary, None, None, args, opts);
-    };
-    let has_errors = out.diagnostics.iter().any(|d| d.is_error());
-    let diagnostics = (opts.format == Format::Json && !out.diagnostics.is_empty())
-        .then(|| puy_core::diagnostics::json::diagnostics_json(&out.diagnostics, &out.sources));
-    if opts.format == Format::Text && !out.diagnostics.is_empty() {
-        output::emit_diagnostics(
-            &out.diagnostics,
-            &out.sources,
-            opts,
-            false,
-            Some(out.files.as_slice()),
-        );
+        return compile_failed(&diags, &files, json, &summary, args, opts);
     }
-    let Some(bytes) = out.module.filter(|_| !has_errors) else {
-        if opts.format == Format::Json {
-            report::print_json(&[], 0, &summary, diagnostics.as_deref(), None);
-        }
-        if let Some(path) = &args.junit {
-            let text = puy_core::diagnostics::render::render_all(&out.diagnostics, &out.sources);
-            if !report::write_junit(path, &report::junit_compile_error(&text), opts) {
-                return 2;
+    // The module compiled before from the same tests (`docs/spec/packages.md` 13)
+    let entry = if opts.no_cache {
+        None
+    } else {
+        crate::compiled::Key::new("test").and_then(|mut key| {
+            for t in &sources {
+                key.input(&t.path, &t.bytes);
+                key.text("rel", &format!("{:?}", t.rel));
             }
-        }
-        return 1;
+            key.text("prefix", &format!("{prefix:?}"));
+            key.options(&co);
+            key.entry()
+        })
     };
-    let module = match Module::decode(&bytes, puy_core::VERSION)
+    let mut diagnostics = None;
+    let decoded = match entry.as_ref().and_then(|e| e.lookup(&mut deps_provider)) {
+        Some(module) => Ok(module),
+        None => {
+            let mut recorder = crate::compiled::Recorder::new(&mut deps_provider);
+            let Some(out) = compile_tests(sources, prefix, &mut recorder, &co) else {
+                // No test unit: the same report as when no test is chosen (`docs/spec/test.md`
+                // 1, 5)
+                if opts.format == Format::Text {
+                    print_running(0, seed);
+                }
+                return emit_results(&[], 0, &summary, None, None, args, opts);
+            };
+            let has_errors = out.diagnostics.iter().any(|d| d.is_error());
+            diagnostics = (opts.format == Format::Json && !out.diagnostics.is_empty()).then(|| {
+                puy_core::diagnostics::json::diagnostics_json(&out.diagnostics, &out.sources)
+            });
+            if opts.format == Format::Text && !out.diagnostics.is_empty() {
+                output::emit_diagnostics(
+                    &out.diagnostics,
+                    &out.sources,
+                    opts,
+                    false,
+                    Some(out.files.as_slice()),
+                );
+            }
+            let Some(bytes) = out.module.filter(|_| !has_errors) else {
+                return compile_failed(
+                    &out.diagnostics,
+                    &out.sources,
+                    diagnostics,
+                    &summary,
+                    args,
+                    opts,
+                );
+            };
+            // Only a compilation without diagnostics is kept (the same as `puy run`)
+            if out.diagnostics.is_empty()
+                && let Some(e) = &entry
+                && e.store(recorder, &bytes)
+            {
+                crate::cache::clean_automatically();
+            }
+            Module::decode(&bytes, puy_core::VERSION)
+        }
+    };
+    let module = match decoded
         .map_err(|e| e.to_string())
         .and_then(|m| VerifiedModule::new(Arc::new(m)).map_err(|e| e.to_string()))
     {
@@ -307,6 +581,7 @@ pub fn test(args: &TestArgs, opts: &Options, settings: runtime::StartupSettings)
             settings: Arc::clone(&settings.table),
             log: settings.log.clone(),
             extensions: runtime::extensions(),
+            resources: resources.map(|p| Arc::new(p.disk()) as Arc<dyn puy_host::Resources>),
             ..Default::default()
         },
         make_host: Arc::new(test_host),
@@ -507,8 +782,11 @@ fn collect(
     if args.paths.is_empty() {
         let (Some(_), Some(prefix)) = (root, prefix) else {
             eprintln!(
-                "error: no package (`puy.toml`) was found; pass the test files to run\n\n{}",
-                crate::args::USAGE
+                "{}",
+                crate::args::usage_text(
+                    Some("test"),
+                    "no package (`puy.toml`) was found; pass the test files to run"
+                )
             );
             return Err(2);
         };
@@ -522,6 +800,13 @@ fn collect(
                     out.push((format!("{dir}/{f}"), Some(format!("{base}/{f}"))));
                 }
             }
+        }
+        // The tests of the programs and scripts elsewhere in the package (`docs/spec/test.md` 1)
+        let mut adjacent = Vec::new();
+        adjacent_tests(prefix, "", &mut adjacent);
+        adjacent.sort();
+        for rel in adjacent {
+            out.push((format!("{prefix}{rel}"), Some(rel)));
         }
         return Ok(out);
     }
@@ -546,13 +831,27 @@ fn collect(
             continue;
         }
         let file = p.rsplit(['/', '\\']).next().unwrap_or(p);
+        // A program or a script stands for the test next to it (`docs/spec/test.md` 1)
+        if test_unit_name_of(file).is_none()
+            && let Some(stem) = file.strip_suffix(".pas")
+        {
+            let test = format!("{}{stem}_test.pas", &p[..p.len() - file.len()]);
+            if std::path::Path::new(&test).is_file() {
+                let rel = root.and_then(|r| rel_from_root(&test, r.levels));
+                out.push((test, rel));
+                continue;
+            }
+        }
         if test_unit_name_of(file).is_none() {
             if let Err(e) = provider.read(p) {
                 return Err(cannot_read(p, &e, opts));
             }
             eprintln!(
-                "error: `{p}` is not a test file (`*_test.pas`)\n\n{}",
-                crate::args::USAGE
+                "{}",
+                crate::args::usage_text(
+                    Some("test"),
+                    &format!("`{p}` is not a test file (`*_test.pas`)")
+                )
             );
             return Err(2);
         }
@@ -568,6 +867,43 @@ fn collect(
         seen.insert(key)
     });
     Ok(out)
+}
+
+/// Adds the tests next to a program or a script under the package root (`root`, the path to it
+/// from the working directory) to `out`, as paths from the root (`docs/spec/test.md` 1): the
+/// files `foo_test.pas` with a `foo.pas` beside them, outside `src/`, `tests/` and `dist/` and the
+/// directories whose name starts with `.` or that hold a `puy.toml` of their own. Symbolic links
+/// are not followed.
+fn adjacent_tests(root: &str, rel: &str, out: &mut Vec<String>) {
+    let dir = if root.is_empty() && rel.is_empty() {
+        ".".to_string()
+    } else {
+        format!("{root}{rel}")
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let Ok(name) = e.file_name().into_string() else {
+            continue;
+        };
+        let Ok(kind) = e.file_type() else { continue };
+        let path = format!("{rel}{name}");
+        if kind.is_dir() {
+            if name.starts_with('.')
+                || (rel.is_empty() && matches!(name.as_str(), "src" | "tests" | "dist"))
+                || e.path().join("puy.toml").is_file()
+            {
+                continue;
+            }
+            adjacent_tests(root, &format!("{path}/"), out);
+        } else if kind.is_file()
+            && let Some((_, program)) = puy_core::driver::adjacent_program(&path)
+            && std::path::Path::new(&format!("{root}{program}")).is_file()
+        {
+            out.push(path);
+        }
+    }
 }
 
 /// The path of `path` (from the working directory) from the package root found from the working

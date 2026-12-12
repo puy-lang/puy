@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+# The application's translation wins over the library's
+msgctxt "Acme.Ui.SCancel"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "App.SHello"
+msgid "Hello"
+msgstr "こんにちは"

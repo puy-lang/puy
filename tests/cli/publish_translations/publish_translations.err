@@ -1,0 +1,17 @@
+error[E2512]: cannot publish the translation `locales/de.po:6:1`: the translation reads the `Format` arguments `0:s`, but the original reads `0:d`
+  --> puy.toml:9:2
+   |
+ 9 | [translations]
+   |  ^^^^^^^^^^^^
+   |
+   = note: check the translations with `puy i18n check`
+
+error[E2512]: cannot publish the translation `locales/fr.po:1:9`: unterminated PO string
+  --> puy.toml:9:2
+   |
+ 9 | [translations]
+   |  ^^^^^^^^^^^^
+   |
+   = note: check the translations with `puy i18n check`
+
+error: aborting due to 2 errors

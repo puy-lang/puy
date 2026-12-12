@@ -1,0 +1,5 @@
+# The test paired with the root unit of a package with a namespace is `Acme.Kit_test`: it is
+# not under the prefix `Acme.Kit`, but it is not E2509 (docs/spec/packages.md 3.2)
+[package]
+name = "@acme/kit"
+edition = "2027"

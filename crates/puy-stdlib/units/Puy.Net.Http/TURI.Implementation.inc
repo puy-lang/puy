@@ -50,7 +50,9 @@ begin
   begin
     var C := S[I];
     if (Ord(C) < $21) or (Ord(C) > $7E) then
-      raise EArgumentException.Create(ErrorPrefix + 'it contains a character that must be percent-encoded');
+      raise EArgumentException.Create(
+        ErrorPrefix + 'it contains a character that must be percent-encoded'
+      );
     if C = '%' then
     begin
       if PercentByte(S, I) < 0 then
@@ -170,8 +172,11 @@ begin
     Port := DefaultPort(Scheme);
 end;
 
-class function TURI.ComposeURI(const Scheme, UserName, Password, Host: string; Port: Integer;
-  const Path, Query, Fragment: string): string;
+class function TURI.ComposeURI(
+  const Scheme, UserName, Password, Host: string;
+  Port: Integer;
+  const Path, Query, Fragment: string
+): string;
 begin
   Result := Scheme + ':';
   if Host <> '' then

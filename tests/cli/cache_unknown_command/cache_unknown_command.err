@@ -1,0 +1,2 @@
+error: unknown `cache` command `nosuch`: expected `clean`, `prune` or `info`
+Try `puy cache --help` for more information.

@@ -5,7 +5,8 @@ unit Puy.Net.Http;
 interface
 
 uses
-  System.SysUtils, System.Classes;
+  System.Classes,
+  System.SysUtils;
 
 {$I Puy.Net.Http/HttpTypes.Interface.inc}
 {$I Puy.Net.Http/HttpStreams.Interface.inc}
@@ -14,7 +15,10 @@ uses
 implementation
 
 uses
-  System.Math, System.StrUtils, Puy.Net.Sockets, Puy.Net.Http.Native;
+  Puy.Net.Http.Native,
+  Puy.Net.Sockets,
+  System.Math,
+  System.StrUtils;
 
 {$I Puy.Net.Http/HttpTypes.Implementation.inc}
 {$I Puy.Net.Http/HttpStreams.Implementation.inc}

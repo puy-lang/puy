@@ -1,0 +1,9 @@
+cache `puy-home/cache`
+  archives       1 item       100 B
+  git           2 items     2.3 KiB
+  index          1 item        27 B
+  scripts       0 items         0 B
+  build         0 items         0 B
+  extensions    0 items         0 B
+  total         4 items     2.4 KiB
+what has not been used for 30 days is removed automatically

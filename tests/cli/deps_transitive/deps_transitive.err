@@ -1,0 +1,12 @@
+fetched @acme/json 1.2.0
+fetched @acme/text 1.0.0
+error[E2500]: unit `Acme.Text` not found
+  --> main.pas:2:6
+   |
+ 2 | uses Acme.Text;
+   |      ^^^^^^^^^
+   |
+   = note: unit `Acme.Text` is in the package `@acme/text`, which is not a direct dependency of this package
+   = note: add `@acme/text` to `[dependencies]` in `puy.toml` (`puy add @acme/text`)
+
+error: aborting due to 1 error

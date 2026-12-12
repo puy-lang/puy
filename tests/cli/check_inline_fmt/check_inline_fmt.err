@@ -1,0 +1,7 @@
+error[E2513]: `[fmt]` is not allowed in inline metadata
+  --> check_inline_fmt.pas:2:2
+   |
+ 2 | [fmt]
+   |  ^^^
+
+error: aborting due to 1 error

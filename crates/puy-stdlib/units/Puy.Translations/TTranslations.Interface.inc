@@ -40,8 +40,10 @@ type
     class procedure WithLanguage(const Language: string; const Proc: TProc); overload; static;
     class function WithLanguage<T>(const Language: string; const Fn: TFunc<T>): T; overload; static;
     // The first registered language of an Accept-Language header, by quality, or Fallback.
-    class function Negotiate(const AcceptLanguage: string;
-      const Fallback: string = ''): string; static;
+    class function Negotiate(
+      const AcceptLanguage: string;
+      const Fallback: string = ''
+    ): string; static;
     // The OS language tags in preference order, or an empty array if unavailable.
     class function SystemLanguages: TArray<string>; static;
   end;

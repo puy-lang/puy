@@ -136,8 +136,10 @@ begin
     4: Result.FFamily := TAddressFamily.IPv4;
     16: Result.FFamily := TAddressFamily.IPv6;
   else
-    raise EArgumentException.Create('TIPAddress.FromBytes: the length must be 4 or 16, not ' +
-      IntToStr(Length(Bytes)));
+    raise EArgumentException.Create(
+      'TIPAddress.FromBytes: the length must be 4 or 16, not ' +
+          IntToStr(Length(Bytes))
+    );
   end;
   for var I := 0 to High(Bytes) do
     Result.FBytes[I] := Bytes[I];
@@ -189,7 +191,7 @@ end;
 function TIPAddress.IPv4String(Offset: Integer): string;
 begin
   Result := IntToStr(FBytes[Offset]) + '.' + IntToStr(FBytes[Offset + 1]) + '.' +
-    IntToStr(FBytes[Offset + 2]) + '.' + IntToStr(FBytes[Offset + 3]);
+      IntToStr(FBytes[Offset + 2]) + '.' + IntToStr(FBytes[Offset + 3]);
 end;
 
 function TIPAddress.ToString: string;

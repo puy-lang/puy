@@ -11,9 +11,15 @@ license.workspace = true
 puy-host.workspace = true
 puy-ext.workspace = true
 puy-po.workspace = true
-puy-stdlib.workspace = true
+puy-stdlib = { workspace = true, optional = true }
 rowan.workspace = true
 libm.workspace = true
+
+[features]
+default = ["compiler"]
+# The lexer, parser, semantic analysis, IR, code generation and the Pascal sources of the standard
+# library (`docs/design/build.md` 3.1). Without it, the crate reads, verifies and runs `.puyc`.
+compiler = ["dep:puy-stdlib"]
 
 [dev-dependencies]
 # The standard library's extensions, which the units of `puy-stdlib` use (tests only;

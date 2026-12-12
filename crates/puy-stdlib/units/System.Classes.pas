@@ -12,12 +12,13 @@ unit System.Classes;
 interface
 
 uses
-  System.SysUtils,
-  // The lines of TStringList are a TList<TStringItem>, sorted with a TComparer
-  System.Generics.Collections, System.Generics.Defaults,
   // The Rust parts: the handle of an open file (crates/puy-stdlib-ext; docs/design/stdlib.md
   // 3.1), a field of THandleStream
-  System.Classes.Native;
+  System.Classes.Native,
+  // The lines of TStringList are a TList<TStringItem>, sorted with a TComparer
+  System.Generics.Collections,
+  System.Generics.Defaults,
+  System.SysUtils;
 
 {$I System.Classes/Streams.Interface.inc}
 

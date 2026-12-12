@@ -1,0 +1,7 @@
+# The directory of a path dependency holds another package
+[package]
+name = "my-app"
+edition = "2027"
+
+[dependencies]
+"@acme/utils" = { path = "util" }

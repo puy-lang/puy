@@ -1,0 +1,1 @@
+{"schema":"puy.cache/1","command":"info","cache":"puy-home/cache","max_age":90,"kinds":[{"kind":"archives","items":1,"bytes":100},{"kind":"git","items":2,"bytes":2321},{"kind":"index","items":1,"bytes":27},{"kind":"scripts","items":0,"bytes":0},{"kind":"build","items":0,"bytes":0},{"kind":"extensions","items":0,"bytes":0}],"total":{"items":4,"bytes":2448}}

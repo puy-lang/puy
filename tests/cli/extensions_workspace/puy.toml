@@ -1,0 +1,10 @@
+# The extension crates of a workspace are in `[workspace.extensions]`: neither the root nor a
+# member has `[extensions]`
+[workspace]
+members = ["app"]
+
+[workspace.extensions]
+"9greet" = { path = "native/greet" }
+
+[extensions]
+greet = { path = "native/greet" }

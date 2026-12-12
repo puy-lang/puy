@@ -28,7 +28,8 @@ interface
 
 implementation
 
-uses System.Native;
+uses
+  System.Native;
 
 {$I System/MemoryManagerState.Implementation.inc}
 {$I System/IntegerHelpers.Implementation.inc}

@@ -98,9 +98,11 @@ end;
 class procedure TStream.CheckBufferRange(const Buffer: TBytes; Offset, Count: Integer);
 begin
   if (Offset < 0) or (Count < 0) or (Int64(Offset) + Count > Length(Buffer)) then
-    raise ERangeError.Create('bytes ' + IntToStr(Offset) + '..' +
-      IntToStr(Int64(Offset) + Count - 1) + ' are out of a buffer of ' +
-      IntToStr(Length(Buffer)) + ' bytes');
+    raise ERangeError.Create(
+      'bytes ' + IntToStr(Offset) + '..' +
+          IntToStr(Int64(Offset) + Count - 1) + ' are out of a buffer of ' +
+          IntToStr(Length(Buffer)) + ' bytes'
+    );
 end;
 
 function TStream.Read(var Buffer: TBytes; Count: Integer): Integer;
@@ -274,8 +276,10 @@ begin
     // An installed file system that gives more than asked has moved past bytes the stream
     // cannot give back: an error rather than a silent loss
     if Length(Part) > Count - Result then
-      raise EReadError.Create('cannot read file ''' + FFileName + ''': the file system gave ' +
-        IntToStr(Length(Part)) + ' bytes for ' + IntToStr(Count - Result));
+      raise EReadError.Create(
+        'cannot read file ''' + FFileName + ''': the file system gave ' +
+            IntToStr(Length(Part)) + ' bytes for ' + IntToStr(Count - Result)
+      );
     BytesCopy(Buffer, Offset + Result, Part, 0, Length(Part));
     Inc(Result, Length(Part));
   end;
@@ -286,12 +290,12 @@ begin
   CheckOpen;
   CheckBufferRange(Buffer, Offset, Count);
   if Count > 0 then
-  try
-    FFile.Write(Buffer, Offset, Count);
-  except
-    on E: EInOutError do
-      raise StreamError(E, TStreamFailure.sfWrite);
-  end;
+    try
+      FFile.Write(Buffer, Offset, Count);
+    except
+      on E: EInOutError do
+        raise StreamError(E, TStreamFailure.sfWrite);
+    end;
   Result := Count;
 end;
 
@@ -367,8 +371,10 @@ begin
   if Creates then
     How := 3
   else if How = 3 then
-    raise EFOpenError.Create('cannot open file ''' + AFileName + ''': the mode ' +
-      IntToStr(Mode) + ' is not a way to open a file');
+    raise EFOpenError.Create(
+      'cannot open file ''' + AFileName + ''': the mode ' +
+          IntToStr(Mode) + ' is not a way to open a file'
+    );
   Handle := nil;
   try
     var FS := TFileSystem.Installed;
@@ -388,8 +394,10 @@ begin
   end;
   // An installed file system that answers nil leaves nothing to read or write
   if Result = nil then
-    raise EFOpenError.Create('cannot open file ''' + AFileName +
-      ''': the file system gave no file');
+    raise EFOpenError.Create(
+      'cannot open file ''' + AFileName +
+          ''': the file system gave no file'
+    );
 end;
 
 constructor TFileStream.Create(const AFileName: string; Mode: Word);
@@ -679,8 +687,10 @@ function TMemoryStream.ToBytes: TBytes;
 begin
   CheckOpen;
   if FSize > MaxInt then
-    raise EOutOfMemory.Create('the ' + IntToStr(FSize) + ' bytes of the stream do not fit in ' +
-      'one TBytes');
+    raise EOutOfMemory.Create(
+      'the ' + IntToStr(FSize) + ' bytes of the stream do not fit in ' +
+          'one TBytes'
+    );
   SetLength(Result, Integer(FSize));
   CopyOut(0, Result, 0, Integer(FSize));
 end;
@@ -723,8 +733,11 @@ end;
 
 { TStringStream }
 
-procedure TStringStream.Init(const AString: string; AEncoding: TEncoding;
-  AOwnsEncoding: Boolean);
+procedure TStringStream.Init(
+  const AString: string;
+  AEncoding: TEncoding;
+  AOwnsEncoding: Boolean
+);
 begin
   if AEncoding = nil then
   begin
@@ -755,8 +768,11 @@ begin
   Init(AString, nil, False);
 end;
 
-constructor TStringStream.Create(const AString: string; AEncoding: TEncoding;
-  AOwnsEncoding: Boolean);
+constructor TStringStream.Create(
+  const AString: string;
+  AEncoding: TEncoding;
+  AOwnsEncoding: Boolean
+);
 begin
   inherited Create;
   Init(AString, AEncoding, AOwnsEncoding);

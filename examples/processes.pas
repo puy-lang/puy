@@ -7,7 +7,11 @@ program Processes;
 // TSupervisor that restarts a child that keeps failing until it gives the child up.
 
 uses
-  System.SysUtils, Puy.OS, Puy.Platform, Puy.Process, Puy.Tasks;
+  Puy.OS,
+  Puy.Platform,
+  Puy.Process,
+  Puy.Tasks,
+  System.SysUtils;
 
 var
   PuyPath: string;
@@ -27,9 +31,10 @@ begin
   WriteLn('status: ', R.Status.ToString, ', success ', R.Status.Success);
 
   // Input becomes the child's standard input.
-  R := Puy('uses System.SysUtils; var S: string; ' +
-    'while not Eof do begin ReadLn(S); WriteLn(UpperCase(S)) end')
-    .Input('apple'#10'bread'#10).Output;
+  R := Puy(
+    'uses System.SysUtils; var S: string; ' +
+        'while not Eof do begin ReadLn(S); WriteLn(UpperCase(S)) end'
+  ).Input('apple'#10'bread'#10).Output;
   WriteLn('shouted: ', R.StdoutText.Trim.Replace(#13, '').Replace(#10, ', '));
 
   // A child that fails: Output(False) returns its status, Output raises ECommandFailed.
@@ -48,9 +53,10 @@ begin
   // The first child's stdout is the second child's stdin, as in `a | b` in a shell.
   var Numbers := Puy('for var I := 1 to 5 do WriteLn(I * I)').Stdout(TStdio.Pipe).Spawn;
   try
-    var Total := Puy('uses System.SysUtils; var S: string; var T := 0; ' +
-      'while not Eof do begin ReadLn(S); T := T + StrToInt(S) end; WriteLn(T)')
-      .Stdin(TStdio.FromChild(Numbers)).Output;
+    var Total := Puy(
+      'uses System.SysUtils; var S: string; var T := 0; ' +
+          'while not Eof do begin ReadLn(S); T := T + StrToInt(S) end; WriteLn(T)'
+    ).Stdin(TStdio.FromChild(Numbers)).Output;
     WriteLn('sum of squares: ', Total.StdoutText.Trim);
   finally
     // Always collect the first child, even when the second one fails.
@@ -75,10 +81,10 @@ begin
 
   // Each line a child writes comes to OnLine with the child's name.
   var Lines: TProc<string, Boolean, string> :=
-    procedure(Name: string; IsStderr: Boolean; Line: string)
-    begin
-      WriteLn('  [', Name, '] ', Line);
-    end;
+      procedure(Name: string; IsStderr: Boolean; Line: string)
+      begin
+        WriteLn('  [', Name, '] ', Line);
+      end;
 
   var Worker := TSupervisedChild.Create('worker', Puy('WriteLn(''work done'')'));
   Worker.Restart := TRestartPolicy.OnFailure;

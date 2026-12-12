@@ -3,7 +3,7 @@ ERROR Closer_test.SkipsThenFinalizationFails (Nms)
 
 ---- Closer_test.SkipsThenFinalizationFails ----
 error: uncaught exception ESkipTest: not ready
-  at Puy.Testing.Skip (<stdlib>/Puy.Testing.pas:40)
+  at Puy.Testing.Skip (<stdlib>/Puy.Testing.pas:41)
   at Closer_test.SkipsThenFinalizationFails (tests/Closer_test.pas:16)
   at Closer_test.<test:SkipsThenFinalizationFails> (tests/Closer_test.pas:13)
 error: uncaught exception EInvalidOperation: closing failed

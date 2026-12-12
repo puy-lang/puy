@@ -6,10 +6,13 @@ type
     FZone: TTzZone;
     function UtcOffsetAt(const ADateTime: TDateTime; out Offset: Int64): Boolean; override;
   protected
-    procedure DoGetOffsetsAndType(const ADateTime: TDateTime; out AOffset, ADstSave: Int64;
-      out AType: TLocalTimeType); override;
+    procedure DoGetOffsetsAndType(
+      const ADateTime: TDateTime;
+      out AOffset, ADstSave: Int64;
+      out AType: TLocalTimeType
+    ); override;
     function DoGetDisplayName(const ADateTime: TDateTime; const ForceDaylight: Boolean): string;
-      override;
+        override;
     function DoGetID: string; override;
   end;
 
@@ -18,10 +21,13 @@ type
   private
     function UtcOffsetAt(const ADateTime: TDateTime; out Offset: Int64): Boolean; override;
   protected
-    procedure DoGetOffsetsAndType(const ADateTime: TDateTime; out AOffset, ADstSave: Int64;
-      out AType: TLocalTimeType); override;
+    procedure DoGetOffsetsAndType(
+      const ADateTime: TDateTime;
+      out AOffset, ADstSave: Int64;
+      out AType: TLocalTimeType
+    ); override;
     function DoGetDisplayName(const ADateTime: TDateTime; const ForceDaylight: Boolean): string;
-      override;
+        override;
     function DoGetID: string; override;
   end;
 
@@ -78,8 +84,11 @@ end;
 
 { TTzBundledZone }
 
-procedure TTzBundledZone.DoGetOffsetsAndType(const ADateTime: TDateTime; out AOffset,
-  ADstSave: Int64; out AType: TLocalTimeType);
+procedure TTzBundledZone.DoGetOffsetsAndType(
+  const ADateTime: TDateTime;
+  out AOffset, ADstSave: Int64;
+  out AType: TLocalTimeType
+);
 begin
   var R := FZone.Offsets(TzLocalSeconds(ADateTime));
   AOffset := R.Offset;
@@ -87,8 +96,10 @@ begin
   AType := TLocalTimeType(R.Kind);
 end;
 
-function TTzBundledZone.DoGetDisplayName(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): string;
+function TTzBundledZone.DoGetDisplayName(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): string;
 begin
   Result := FZone.Abbreviation(TzLocalSeconds(ADateTime), ForceDaylight);
 end;
@@ -107,8 +118,11 @@ end;
 
 { TTzHostZone }
 
-procedure TTzHostZone.DoGetOffsetsAndType(const ADateTime: TDateTime; out AOffset,
-  ADstSave: Int64; out AType: TLocalTimeType);
+procedure TTzHostZone.DoGetOffsetsAndType(
+  const ADateTime: TDateTime;
+  out AOffset, ADstSave: Int64;
+  out AType: TLocalTimeType
+);
 begin
   AOffset := 0;
   ADstSave := 0;
@@ -166,8 +180,10 @@ begin
   Result := True;
 end;
 
-function TTzHostZone.DoGetDisplayName(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): string;
+function TTzHostZone.DoGetDisplayName(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): string;
 begin
   if IsDefault then
     Result := 'UTC'
@@ -187,30 +203,41 @@ begin
   Result := Default(TQuery);
   DoGetOffsetsAndType(ADateTime, Result.Offset, Result.DstSave, Result.Kind);
   if NoInvalid and (Result.Kind = TLocalTimeType.lttInvalid) then
-    raise ELocalTimeInvalid.Create('the local time ' +
-      FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', ADateTime) + ' does not happen in the time zone' +
-      ' (the clocks go forward over it)');
+    raise ELocalTimeInvalid.Create(
+      'the local time ' +
+          FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', ADateTime) +
+          ' does not happen in the time zone' +
+          ' (the clocks go forward over it)'
+    );
 end;
 
-function TTimeZone.OffsetSeconds(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): Int64;
+function TTimeZone.OffsetSeconds(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): Int64;
 begin
   var Q := Query(ADateTime, True);
   Result := Q.Offset;
   if (Q.Kind = TLocalTimeType.lttDaylight) or
-    ((Q.Kind = TLocalTimeType.lttAmbiguous) and ForceDaylight) then
+      ((Q.Kind = TLocalTimeType.lttAmbiguous) and ForceDaylight) then
     Result := Q.Offset + Q.DstSave;
 end;
 
-function TTimeZone.GetUtcOffset(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): TTimeSpan;
+function TTimeZone.GetUtcOffset(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): TTimeSpan;
 begin
-  Result := TTimeSpan.FromTicks(OffsetSeconds(ADateTime, ForceDaylight) *
-    TTimeSpan.TicksPerSecond);
+  Result := TTimeSpan.FromTicks(
+    OffsetSeconds(ADateTime, ForceDaylight) *
+        TTimeSpan.TicksPerSecond
+  );
 end;
 
-function TTimeZone.ToUniversalTime(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): TDateTime;
+function TTimeZone.ToUniversalTime(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): TDateTime;
 begin
   Result := TzShift(ADateTime, -OffsetSeconds(ADateTime, ForceDaylight));
 end;
@@ -238,15 +265,19 @@ begin
     Result := TzShift(Result, Q.DstSave);
 end;
 
-function TTimeZone.GetDisplayName(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): string;
+function TTimeZone.GetDisplayName(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): string;
 begin
   Query(ADateTime, True);
   Result := DoGetDisplayName(ADateTime, ForceDaylight);
 end;
 
-function TTimeZone.GetAbbreviation(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): string;
+function TTimeZone.GetAbbreviation(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): string;
 begin
   var Offset := OffsetSeconds(ADateTime, ForceDaylight);
   Result := 'GMT';
@@ -267,8 +298,10 @@ begin
   Result := Query(ADateTime, False).Kind;
 end;
 
-function TTimeZone.IsStandardTime(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): Boolean;
+function TTimeZone.IsStandardTime(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): Boolean;
 begin
   case GetLocalTimeType(ADateTime) of
     TLocalTimeType.lttStandard: Result := True;
@@ -288,8 +321,10 @@ begin
   Result := GetLocalTimeType(ADateTime) = TLocalTimeType.lttAmbiguous;
 end;
 
-function TTimeZone.IsDaylightTime(const ADateTime: TDateTime;
-  const ForceDaylight: Boolean): Boolean;
+function TTimeZone.IsDaylightTime(
+  const ADateTime: TDateTime;
+  const ForceDaylight: Boolean
+): Boolean;
 begin
   case GetLocalTimeType(ADateTime) of
     TLocalTimeType.lttDaylight: Result := True;
@@ -326,17 +361,17 @@ begin
   case L.Kind of
     0: Result := FromName(L.Text);
     1:
-      begin
-        Result := TzFind('#posix:' + L.Text);
-        if Result = nil then
-          Result := TzBundled('#posix:' + L.Text, L.Text, TTzZone.FromPosix(L.Text));
-      end;
+    begin
+      Result := TzFind('#posix:' + L.Text);
+      if Result = nil then
+        Result := TzBundled('#posix:' + L.Text, L.Text, TTzZone.FromPosix(L.Text));
+    end;
     2:
-      begin
-        Result := TzFind('#host');
-        if Result = nil then
-          Result := TzKeep('#host', TTzHostZone.Create);
-      end;
+    begin
+      Result := TzFind('#host');
+      if Result = nil then
+        Result := TzKeep('#host', TTzHostZone.Create);
+    end;
   else
     Result := TzFind('#default');
     if Result = nil then

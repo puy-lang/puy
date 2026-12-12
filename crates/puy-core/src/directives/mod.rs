@@ -35,6 +35,14 @@ pub struct BuildConfig {
     /// `PuyVersion` (`major * 10000 + minor * 100 + patch`) and `PuyVersionString`.
     pub version: i64,
     pub version_string: String,
+    /// `[warnings]` of `puy.toml` (`docs/spec/packages.md` 2.1): the state of the warnings at the
+    /// start of each file of the package, before `{$WARN}`. Not applied to the units of the
+    /// standard library and of the extensions.
+    pub warnings: Vec<(Code, WarnState)>,
+    /// The package root as the provider reads it (empty, or ending with `/`), set by the driver:
+    /// `{$I}` reads only files under it, compared by their real paths (`docs/spec/directives.md`
+    /// 5). `None` without a package.
+    pub include_root: Option<String>,
 }
 
 impl Default for BuildConfig {
@@ -45,6 +53,8 @@ impl Default for BuildConfig {
             defines: Vec::new(),
             version: crate::version_number(),
             version_string: crate::VERSION.to_string(),
+            warnings: Vec::new(),
+            include_root: None,
         }
     }
 }
@@ -76,11 +86,12 @@ impl Switches {
             overflow_checks: !config.release,
             range_checks: !config.release,
             assertions: !config.release || config.test,
-            warns: Vec::new(),
+            warns: config.warnings.clone(),
         }
     }
 
-    /// State of a warning. The default if not changed by `{$WARN}` (`puy.toml` is M5; defaults from chapter 5).
+    /// State of a warning: as `{$WARN}` or `[warnings]` of `puy.toml` set it, else the default of
+    /// `diagnostics.md` chapter 5.
     pub fn warn_state(&self, code: Code) -> WarnState {
         if let Some((_, s)) = self.warns.iter().find(|(c, _)| *c == code) {
             return *s;
@@ -199,6 +210,22 @@ pub struct ProcessContext<'a> {
 
 /// Processes the directives of the file passed to `puy`.
 pub fn process(file: FileId, tokens: Vec<Token>, cx: &mut ProcessContext<'_>) -> DirectiveOutput {
+    process_selecting(file, tokens, cx, &[])
+}
+
+/// [`process`] with the branches of some conditional blocks of the file chosen rather than
+/// evaluated (3.4. The formatter reads every branch this way; the compiler does not use it).
+/// `selected` lists, for a block, the position of its opening directive and which branch to make
+/// active (0 for the branch after `{$IF}`, 1 for the one after the first `{$ELSE}` /
+/// `{$ELSEIF}`, ...). The condition of a chosen block is not evaluated; its other branches are
+/// inactive, and all of them when it has fewer branches. A position that opens no block in an
+/// active range is ignored, and so are the blocks of included files.
+pub fn process_selecting(
+    file: FileId,
+    tokens: Vec<Token>,
+    cx: &mut ProcessContext<'_>,
+    selected: &[(TextSize, usize)],
+) -> DirectiveOutput {
     let mut symbols: HashSet<String> = table::BUILTIN_SYMBOLS
         .iter()
         .map(|s| s.to_string())
@@ -227,6 +254,7 @@ pub fn process(file: FileId, tokens: Vec<Token>, cx: &mut ProcessContext<'_>) ->
         None,
         vec![root_path],
     );
+    fp.selected = selected.to_vec();
     let (tokens, placements, blocks, suppress_after) = fp.run();
     let unicode_guard_ranges = std::mem::take(&mut fp.unicode_guard_ranges);
     DirectiveOutput {
@@ -258,6 +286,11 @@ struct CondFrame {
     seen_else: bool,
     /// End of the opening directive, until the first branch closes.
     unicode_guard_start: Option<TextSize>,
+    /// The branch chosen by [`process_selecting`] rather than by the condition.
+    selected: Option<usize>,
+    /// The branch being read: 0 after the opening directive, one more at each `{$ELSE}` /
+    /// `{$ELSEIF}`.
+    branch: usize,
 }
 
 impl CondFrame {
@@ -294,6 +327,8 @@ struct FileProcessor<'c, 'a> {
     changed: bool,
     /// Start position when `INACTIVE` runs to the end of the file because of E0203.
     inactive_eof_start: Option<TextSize>,
+    /// The chosen branches ([`process_selecting`]); empty in an included file.
+    selected: Vec<(TextSize, usize)>,
 }
 
 impl<'c, 'a> FileProcessor<'c, 'a> {
@@ -329,6 +364,7 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
             pending_w7: None,
             changed: false,
             inactive_eof_start: None,
+            selected: Vec::new(),
         }
     }
 
@@ -384,6 +420,14 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
 
     fn suppress_after_eof(&self) -> Option<TextSize> {
         self.inactive_eof_start
+    }
+
+    /// The branch [`process_selecting`] chose for the block `tok` opens.
+    fn selected_branch(&self, tok: Token) -> Option<usize> {
+        self.selected
+            .iter()
+            .find(|(p, _)| *p == tok.range.start())
+            .map(|(_, k)| *k)
     }
 
     /// Records that an `INACTIVE` range has started.
@@ -488,6 +532,8 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
                         active: false,
                         seen_else: false,
                         unicode_guard_start: None,
+                        selected: None,
+                        branch: 0,
                     });
                     return;
                 }
@@ -498,10 +544,16 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
                         block_start: tok.range.start(),
                     },
                 ));
+                let selected = self.selected_branch(tok);
                 let expr::Evaluation {
                     value: cond,
                     is_unicode_guard,
-                } = if upper == "IF" {
+                } = if let Some(k) = selected {
+                    expr::Evaluation {
+                        value: k == 0,
+                        is_unicode_guard: false,
+                    }
+                } else if upper == "IF" {
                     self.eval_if(tok, &args, args_start)
                 } else {
                     let defined = self.eval_ifdef(tok, &args, args_start);
@@ -518,6 +570,8 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
                     active: cond,
                     seen_else: false,
                     unicode_guard_start: (cond && is_unicode_guard).then_some(tok.range.end()),
+                    selected,
+                    branch: 0,
                 });
                 if !cond {
                     self.begin_inactive(tok.end());
@@ -550,6 +604,17 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
                     .with_primary(self.span_of(tok.range), "");
                     self.cx.sink.push(d);
                     self.begin_inactive(tok.end());
+                    return;
+                }
+                frame.branch += 1;
+                if let Some(k) = frame.selected {
+                    frame.seen_else |= upper == "ELSE";
+                    let active = frame.branch == k;
+                    frame.active = active;
+                    frame.taken |= active;
+                    if !active {
+                        self.begin_inactive(tok.end());
+                    }
                     return;
                 }
                 if upper == "ELSE" {
@@ -1068,6 +1133,15 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
             self.cx.sink.push(d);
             return;
         };
+        // `DEFAULT` goes back to `[warnings]` of `puy.toml` (6)
+        let state = state.or_else(|| {
+            self.cx
+                .config
+                .warnings
+                .iter()
+                .find(|(c, _)| *c == code)
+                .map(|(_, s)| *s)
+        });
         self.state.set_warn(code, state);
         self.push_state(tok);
     }
@@ -1133,7 +1207,10 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
         // `handle_directive` does not treat IFOPT as conditional compilation, so it comes here.
         // The token has already been emitted. Only push the branch frame
         let b = args.as_bytes();
-        let cond = if b.len() == 2 && b[0].is_ascii_alphabetic() && matches!(b[1], b'+' | b'-') {
+        let selected = self.selected_branch(tok);
+        let cond = if let Some(k) = selected {
+            k == 0
+        } else if b.len() == 2 && b[0].is_ascii_alphabetic() && matches!(b[1], b'+' | b'-') {
             let on = b[1] == b'+';
             let cur = match b[0].to_ascii_uppercase() {
                 b'Q' => Some(self.state.overflow_checks),
@@ -1174,6 +1251,8 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
             active: cond,
             seen_else: false,
             unicode_guard_start: None,
+            selected,
+            branch: 0,
         });
         if !cond {
             self.begin_inactive(tok.end());
@@ -1437,6 +1516,21 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
                 return;
             }
         };
+        // Only after it was read: a file that is not there is not found wherever it would be
+        if let Some(root) = &self.cx.config.include_root
+            && self.outside_root(root, &path)
+        {
+            let d = Diagnostic::error(
+                Code::E(209),
+                format!("include file `{path}` is outside the package"),
+                Stage::Directives,
+            )
+            .with_primary(self.span_of(tok.range), "")
+            .with_note("a package includes only files under its root (the directory of `puy.toml`)")
+            .with_note("the path is checked after resolving `..` and symbolic links");
+            self.cx.sink.push(d);
+            return;
+        }
         let inc_file = self.cx.sources.add(SourceFile::new(path.clone(), bytes));
         // Warnings inside an included file are decided by the `{$WARN}` state at the position of `{$I}` in the file passed to `puy`
         let root_pos = self.key_override.unwrap_or(tok.range.start());
@@ -1489,6 +1583,19 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
         }
     }
 
+    /// Whether the real path of `path` is outside the package root `root` (as the provider reads
+    /// it; `docs/spec/directives.md` 5). A path that cannot be resolved is taken as inside (the
+    /// file was read).
+    fn outside_root(&mut self, root: &str, path: &str) -> bool {
+        let Ok(real) = self.cx.provider.canonicalize(path) else {
+            return false;
+        };
+        let Ok(real_root) = self.cx.provider.canonicalize(root.trim_end_matches('/')) else {
+            return false;
+        };
+        !is_under(&real_root, &real)
+    }
+
     fn cannot_read(&mut self, tok: Token, path: &str, why: &str) {
         let d = Diagnostic::error(
             Code::E(209),
@@ -1498,6 +1605,26 @@ impl<'c, 'a> FileProcessor<'c, 'a> {
         .with_primary(self.span_of(tok.range), "");
         self.cx.sink.push(d);
     }
+}
+
+/// Whether the path `path` is `root` or under it, both normalized (`/` between the parts, `..`
+/// only at the start): the parts of `root` start those of `path`, and no `..` follows them.
+fn is_under(root: &str, path: &str) -> bool {
+    let parts = |p: &str| -> Vec<String> {
+        p.split('/')
+            .enumerate()
+            .filter(|(i, s)| *i == 0 || !s.is_empty())
+            .map(|(_, s)| s.to_string())
+            .collect()
+    };
+    let (root, path) = (parts(root), parts(path));
+    let root: &[String] = if root.len() == 1 && root[0].is_empty() {
+        &[]
+    } else {
+        &root
+    };
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.iter().all(|p| p != ".." && !p.is_empty()))
 }
 
 /// How `{$I}` paths are joined (chapter 5): the including file's path up to its last separator is kept as a prefix,
@@ -1603,6 +1730,15 @@ mod tests {
     }
 
     fn run_with(src: &str, config: BuildConfig, provider: MemorySourceProvider) -> Run {
+        run_selecting(src, config, provider, &[])
+    }
+
+    fn run_selecting(
+        src: &str,
+        config: BuildConfig,
+        provider: MemorySourceProvider,
+        selected: &[(TextSize, usize)],
+    ) -> Run {
         let mut sources = SourceMap::new();
         let file = sources.add(SourceFile::new("main.pas", src.as_bytes().to_vec()));
         let mut sink = DiagnosticSink::new();
@@ -1616,7 +1752,7 @@ mod tests {
                 sink: &mut sink,
                 include_positions: Vec::new(),
             };
-            process(file, lexed.tokens, &mut cx)
+            process_selecting(file, lexed.tokens, &mut cx, selected)
         };
         Run {
             out,
@@ -1629,6 +1765,65 @@ mod tests {
         run_with(src, BuildConfig::default(), MemorySourceProvider::new())
     }
 
+    // In a package `{$I}` reads only files under the root, compared after folding `..`; a file
+    // outside that is not there is still not found (`docs/spec/directives.md` 5). Without a root
+    // any file is read.
+    #[test]
+    fn include_only_under_the_package_root() {
+        let p = MemorySourceProvider::new()
+            .with_file("inc/a.inc", "{$DEFINE A}")
+            .with_file("inc/../inc/a.inc", "{$DEFINE A}")
+            .with_file("../out.inc", "{$DEFINE OUT}")
+            .with_file("sub/../../out.inc", "{$DEFINE OUT}");
+        let in_package = BuildConfig {
+            include_root: Some(String::new()),
+            ..BuildConfig::default()
+        };
+        for (src, expected) in [
+            ("{$I inc/a.inc}", ""),
+            ("{$I inc/../inc/a.inc}", ""),
+            (
+                "{$I ../out.inc}",
+                "include file `../out.inc` is outside the package",
+            ),
+            (
+                "{$I sub/../../out.inc}",
+                "include file `sub/../../out.inc` is outside the package",
+            ),
+            (
+                "{$I ../missing.inc}",
+                "include file `../missing.inc` not found",
+            ),
+        ] {
+            let r = run_with(src, in_package.clone(), p.clone());
+            let messages: Vec<&str> = r.diags.iter().map(|d| d.message.as_str()).collect();
+            let expected: Vec<&str> = [expected].into_iter().filter(|e| !e.is_empty()).collect();
+            assert_eq!(messages, expected, "{src}");
+        }
+        let r = run_with("{$I ../out.inc}", BuildConfig::default(), p);
+        assert!(r.diags.is_empty(), "{:?}", r.diags);
+    }
+
+    // The containment of normalized paths: the parts of the root start the path, and no `..`
+    // follows them (`docs/spec/packages.md` 3.6).
+    #[test]
+    fn paths_under_a_root() {
+        for (root, path, under) in [
+            ("", "a.inc", true),
+            ("", "../a.inc", false),
+            ("", "/a.inc", false),
+            ("..", "../a.inc", true),
+            ("..", "../../a.inc", false),
+            ("/home/p", "/home/p/inc/a.inc", true),
+            ("/home/p", "/home/p", true),
+            ("/home/p", "/home/pq/a.inc", false),
+            ("/home/p", "/home/a.inc", false),
+            ("/home/p", "home/p/a.inc", false),
+        ] {
+            assert_eq!(super::is_under(root, path), under, "{root} {path}");
+        }
+    }
+
     fn kinds(r: &Run) -> Vec<crate::syntax::SyntaxKind> {
         r.out.tokens.iter().map(|t| t.kind).collect()
     }
@@ -1638,6 +1833,46 @@ mod tests {
             .iter()
             .map(|d| d.code.unwrap().to_string())
             .collect()
+    }
+
+    // A chosen branch is active whatever its condition, the other branches of its block are
+    // inactive, and a block not chosen is evaluated (3.4). The text of each active identifier
+    // shows which branches were read.
+    #[test]
+    fn chosen_branches() {
+        let src = "{$IFDEF DEBUG}a{$ELSEIF Bad(}b{$ELSE}c{$ENDIF}{$IFDEF NOPE}d{$ENDIF}\
+                   {$IFDEF DEBUG}e{$ENDIF}";
+        let active = |selected: &[(TextSize, usize)]| {
+            let r = run_selecting(
+                src,
+                BuildConfig::default(),
+                MemorySourceProvider::new(),
+                selected,
+            );
+            let text: String = r
+                .out
+                .tokens
+                .iter()
+                .filter(|t| t.kind == IDENT)
+                .map(|t| &src[t.range])
+                .collect();
+            (text, codes(&r))
+        };
+        let second = TextSize::from(u32::try_from(src.find("{$IFDEF NOPE}").unwrap()).unwrap());
+        let third = TextSize::from(u32::try_from(src.rfind("{$IFDEF").unwrap()).unwrap());
+        // Unchosen: the `{$ELSEIF}` after a taken branch is not evaluated either
+        assert_eq!(active(&[]), ("ae".to_string(), vec![]));
+        assert_eq!(
+            active(&[(0.into(), 2), (second, 0)]),
+            ("cde".to_string(), vec![])
+        );
+        // The chosen `{$ELSEIF}` is not evaluated, so its bad expression reports nothing
+        assert_eq!(
+            active(&[(0.into(), 1), (third, 1)]),
+            ("b".to_string(), vec![])
+        );
+        // More branches than the block has: all inactive
+        assert_eq!(active(&[(0.into(), 5)]), ("e".to_string(), vec![]));
     }
 
     #[test]

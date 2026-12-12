@@ -1,0 +1,7 @@
+error[E2512]: the package in `util/puy.toml` is `@acme/util`, not `@acme/utils`
+  --> puy.toml:7:1
+   |
+ 7 | "@acme/utils" = { path = "util" }
+   | ^^^^^^^^^^^^^
+
+error: aborting due to 1 error

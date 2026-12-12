@@ -1,0 +1,6 @@
+running 3 tests (seed 1)
+ok    migrate_test.UsesTheDeclarations (Nms)
+ok    migrate_test.UsesTheGenericTypes (Nms)
+ok    release_test.TagsTheVersion (Nms)
+
+test result: ok. 3 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

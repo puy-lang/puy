@@ -358,7 +358,11 @@ mod tests {
     #[test]
     fn section_round_trips() {
         let m = module();
-        let back = Module::decode(&m.encode(crate::VERSION), crate::VERSION).expect("valid");
+        let back = Module::decode(
+            &m.encode(crate::VERSION).expect("a small module"),
+            crate::VERSION,
+        )
+        .expect("valid");
         assert_eq!(back.debug, m.debug);
         assert!(m.debug.as_ref().is_some_and(|s| s.types.len() >= 4));
     }

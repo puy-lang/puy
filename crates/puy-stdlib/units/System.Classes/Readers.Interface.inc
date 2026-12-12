@@ -13,7 +13,7 @@ type
     // end, fewer than Count when not all are at hand yet). ERangeError if Index..Index + Count - 1
     // are not in Buffer.
     function Read(var Buffer: TArray<Char>; Index, Count: Integer): Integer; overload; virtual;
-      abstract;
+        abstract;
     // Read with a buffer that reads until Count characters or the end.
     function ReadBlock(var Buffer: TArray<Char>; Index, Count: Integer): Integer;
     // The characters up to the next line break (CR LF, LF or CR), which is read and left out;
@@ -86,8 +86,12 @@ type
     // Whether the byte order mark was looked for, and whether the stream has no more bytes
     FStarted: Boolean;
     FEnded: Boolean;
-    procedure Init(const Stream: TStream; Encoding: TEncoding; DetectBOM: Boolean;
-      BufferSize: Integer);
+    procedure Init(
+      const Stream: TStream;
+      Encoding: TEncoding;
+      DetectBOM: Boolean;
+      BufferSize: Integer
+    );
     procedure CheckOpen;
     function ReadMore: Boolean;
     function Fill: Boolean;
@@ -98,13 +102,21 @@ type
     // it, a preamble of Encoding at the start is skipped. The first two forms detect the BOM.
     constructor Create(const Stream: TStream); overload;
     constructor Create(const Stream: TStream; DetectBOM: Boolean); overload;
-    constructor Create(const Stream: TStream; Encoding: TEncoding; DetectBOM: Boolean = False;
-      BufferSize: Integer = 4096); overload;
+    constructor Create(
+      const Stream: TStream;
+      Encoding: TEncoding;
+      DetectBOM: Boolean = False;
+      BufferSize: Integer = 4096
+    ); overload;
     // On a TFileStream opened to read.
     constructor Create(const FileName: string); overload;
     constructor Create(const FileName: string; DetectBOM: Boolean); overload;
-    constructor Create(const FileName: string; Encoding: TEncoding; DetectBOM: Boolean = False;
-      BufferSize: Integer = 4096); overload;
+    constructor Create(
+      const FileName: string;
+      Encoding: TEncoding;
+      DetectBOM: Boolean = False;
+      BufferSize: Integer = 4096
+    ); overload;
     // Closes the stream; reading afterwards raises EStreamError.
     procedure Close; override;
     // Forgets the text and bytes read ahead (after the stream's position was moved).
@@ -133,20 +145,28 @@ type
     FBufferSize: Integer;
     // The text written and not yet in the stream
     FBuffer: string;
-    procedure Init(const Stream: TStream; Encoding: TEncoding; BufferSize: Integer;
-      AutoFlush: Boolean);
+    procedure Init(
+      const Stream: TStream;
+      Encoding: TEncoding;
+      BufferSize: Integer;
+      AutoFlush: Boolean
+    );
     procedure CheckOpen;
     procedure WriteBuffer(All: Boolean);
   public
     // Encoding nil is TEncoding.Default (UTF-8 without a BOM). AutoFlush is True.
     constructor Create(const Stream: TStream); overload;
     constructor Create(const Stream: TStream; Encoding: TEncoding; BufferSize: Integer = 4096);
-      overload;
+        overload;
     // On a TFileStream: a new file (or one cut to 0 bytes), or with Append, the end of the file
     // (created if missing). AutoFlush is False: no one else holds the stream.
     constructor Create(const FileName: string; Append: Boolean = False); overload;
-    constructor Create(const FileName: string; Append: Boolean; Encoding: TEncoding;
-      BufferSize: Integer = 4096); overload;
+    constructor Create(
+      const FileName: string;
+      Append: Boolean;
+      Encoding: TEncoding;
+      BufferSize: Integer = 4096
+    ); overload;
     // Flushes.
     destructor Destroy; override;
     // Flushes and closes the stream; writing afterwards raises EStreamError.
@@ -227,8 +247,11 @@ type
     constructor Create(const Stream: TStream; AEncoding: TEncoding = nil); overload;
     // On a TFileStream: a new file (or one cut to 0 bytes), or with Append, the end of the file
     // (created if missing).
-    constructor Create(const FileName: string; Append: Boolean = False;
-      AEncoding: TEncoding = nil); overload;
+    constructor Create(
+      const FileName: string;
+      Append: Boolean = False;
+      AEncoding: TEncoding = nil
+    ); overload;
     // Closes the stream; writing afterwards raises EStreamError.
     procedure Close; virtual;
     // Does nothing: the writer has no buffer (the stream's own is the stream's).

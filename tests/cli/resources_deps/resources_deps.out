@@ -1,0 +1,19 @@
+<p>application page</p>
+<p>library footer</p>
+UTC
+EFileNotFoundException: resource `notes.txt` not found: the file is on the disk, but no pattern of `resources` in the `puy.toml` of `@acme/ui` names it
+static/app.txt: app file
+@acme/app/static/app.txt: app file
+@acme/ui/templates/page.html: <p>application page</p>
+@acme/ui/templates/footer.html: <p>library footer</p>
+@acme/tz/data/zones.txt: UTC
+@acme/tz/data/aliases.txt: Z
+@acme/tz/extra/notes.txt: EFileNotFoundException: resource `@acme/tz/extra/notes.txt` not found
+@acme/tz/puy.toml: EFileNotFoundException: resource `@acme/tz/puy.toml` not found
+@acme/ui/templates/missing.html: EFileNotFoundException: resource `@acme/ui/templates/missing.html` not found
+@acme/other/a.txt: EFileNotFoundException: resource `@acme/other/a.txt` not found
+ui: @acme/ui/templates/footer.html
+ui: @acme/ui/templates/page.html
+tz: @acme/tz/data/aliases.txt
+tz: @acme/tz/data/zones.txt
+FALSE TRUE

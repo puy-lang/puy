@@ -68,14 +68,21 @@ begin
     var Buffer: TBytes;
     SetLength(Buffer, 1);
     // In TLS 1.3 the rejection can arrive on the first read after the handshake.
+    // A peer that closes with unread data may reset the connection before the alert arrives.
     Client.ReadBuffer(Buffer, 1);
     WriteLn('client: accepted');
   except
+    // ETlsError derives from ESocketError, so it must come first.
     on E: ETlsError do
-      if CertificateName = '' then
-        WriteLn('client: ', E.Reason, ' ', E.Message)
-      else
-        WriteLn('client: ', E.Reason);
+    begin
+      if E.Reason <> TTlsErrorReason.HandshakeFailed then
+        raise Exception.Create('unexpected client error: ' + E.Message);
+      if (CertificateName = '') and (Pos('certificate_required', E.Message) = 0) then
+        raise Exception.Create('unexpected client error: ' + E.Message);
+      WriteLn('client: rejected');
+    end;
+    on E: ESocketError do
+      WriteLn('client: rejected');
   end;
   var Outcome := Server.Value;
   if Outcome.Failed then

@@ -5,7 +5,8 @@
 //! 2. Runs the cases in `tests/cli/` (things only the CLI produces: inline metadata E2507,
 //!    `puy fix` lines, usage error exit code 2, `--format json`, `-e`, stdin) with the arguments
 //!    in `<name>.cmd` and optional environment overrides in `<name>.env`. A case with
-//!    `<name>.os` runs only on the operating systems it lists.
+//!    `<name>.os` runs only on the operating systems it lists; one with `<name>.dir` runs in the
+//!    folder it names (from the case's folder).
 //!
 //! `PUY_UPDATE_GOLDEN=1` rewrites `.out` / `.err` / `.code` / `.xml` / `.fixed.pas` in `tests/cli/`.
 //! Native only (spawns child processes).
@@ -19,6 +20,68 @@ use std::process::{Command, Stdio};
 
 fn puy() -> &'static str {
     env!("CARGO_BIN_EXE_puy")
+}
+
+/// Builds the runtime `puy-runtime` and the stub `puy-stub` next to `puy` (where `puy build`
+/// looks for them; `docs/spec/build.md` 2.5, 7.1): `cargo test -p puy` does not build the
+/// executables of other packages, and Cargo does nothing when they are up to date. Once per test
+/// process.
+fn ensure_runtime() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let dir = Path::new(puy()).parent().expect("puy is in a directory");
+        // `target/<profile>/`, or `target/<triple>/<profile>/` with `--target`. Cargo puts
+        // `CACHEDIR.TAG` in `target/<triple>/` too, so the layout is told by the name of the
+        // directory (the triple this is built for) and the directory above it (the target
+        // directory, with the tag); a target directory nested in another one is not taken for
+        // `target/<triple>/`
+        let profile = dir.file_name().expect("a profile directory");
+        let above = dir.parent().expect("a target directory");
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo.args([
+            "build",
+            "-p",
+            "puy-runtime",
+            "-p",
+            "puy-stub",
+            "--target-dir",
+        ]);
+        match above.parent() {
+            Some(outer)
+                if above.file_name() == Some(std::ffi::OsStr::new(env!("PUY_BUILD_TARGET")))
+                    && outer.join("CACHEDIR.TAG").exists() =>
+            {
+                cargo
+                    .arg(outer)
+                    .arg("--target")
+                    .arg(env!("PUY_BUILD_TARGET"));
+            }
+            _ => {
+                cargo.arg(above);
+            }
+        }
+        if profile != "debug" {
+            cargo.arg("--profile").arg(profile);
+        }
+        let status = cargo.status().expect("run cargo");
+        assert!(status.success(), "cannot build puy-runtime and puy-stub");
+        // Built for another target, they would replace the ones of this target in its directory
+        // and `puy build` would make executables of the wrong target
+        for file in ["puy-runtime", "puy-stub"] {
+            let path = dir.join(format!("{file}{}", std::env::consts::EXE_SUFFIX));
+            let out = Command::new(&path)
+                .arg("--describe")
+                .output()
+                .expect("run --describe");
+            let target = format!("\"target\":\"{}\"", puy_host::runtime_target());
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains(&target),
+                "{file} is not built for {target}: {stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    });
 }
 
 fn tests_dir() -> PathBuf {
@@ -57,8 +120,15 @@ fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, Str
         .env_remove("CLICOLOR_FORCE")
         // Same environment variables as the runner's (puy-testsuite) `FixedEnv`
         .env("PUY_TEST_HOME", "/home/puy")
+        // The cache of the dependency packages in the working directory, never the user's
+        // (`docs/spec/packages.md` 6.4); a test that runs in the source tree keeps it in the
+        // target's temporary directory, as `puy run` writes the compiled programs there (13)
+        .env("PUY_HOME", puy_home_for(cwd))
         .env("EMPTY", "")
         .env_remove("PUY_TEST_MISSING")
+        // `cargo test` builds the runtime in debug: no W0044 on every `puy build` (a test that
+        // checks it sets the variable empty)
+        .env("PUY_ALLOW_DEBUG_RUNTIME", "1")
         .envs(env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -75,6 +145,17 @@ fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, Str
         stdout: out.stdout,
         stderr: out.stderr,
         code: exit_code(&out.status),
+    }
+}
+
+/// `PUY_HOME` for `puy` run in `cwd`: `puy-home` in it when it is a copy in the target's
+/// temporary directory (the expected outputs show that path), else one directory there.
+fn puy_home_for(cwd: &Path) -> PathBuf {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    if cwd.starts_with(tmp) {
+        PathBuf::from("puy-home")
+    } else {
+        tmp.join("puy-home-source")
     }
 }
 
@@ -156,6 +237,58 @@ fn parse_cmd(bytes: &[u8]) -> Vec<String> {
         args.push(cur);
     }
     args
+}
+
+/// Replaces the version of this puy where E2514 names it (`` this puy (`0.0.9`) ``;
+/// `docs/spec/packages.md` 1.4) with `<version>`, so that the expected output does not change when
+/// the version is raised.
+fn mask_version(bytes: &[u8]) -> Vec<u8> {
+    let current = format!("this puy (`{}`)", puy_core::VERSION);
+    // The line of the toolchain in a lock file (`docs/spec/packages.md` 7.1)
+    let lock = format!("toolchain = \"{}\"", puy_core::VERSION);
+    String::from_utf8_lossy(bytes)
+        .replace(&current, "this puy (`<version>`)")
+        .replace(&lock, "toolchain = \"<version>\"")
+        .into_bytes()
+}
+
+/// Shares Windows build snapshots between x64 and arm64 while keeping a wrong target visible.
+fn mask_windows_build_arch(stderr: &[u8], arch: &str) -> Vec<u8> {
+    let target = format!(" for windows-{arch}");
+    let mut normalized = String::new();
+    for line in String::from_utf8_lossy(stderr).split_inclusive('\n') {
+        if line.starts_with("building ") {
+            normalized.push_str(&line.replacen(&target, " for windows-<arch>", 1));
+        } else {
+            normalized.push_str(line);
+        }
+    }
+    normalized.into_bytes()
+}
+
+// The host architecture is masked in a build heading even as the first line or in a debug build.
+#[test]
+fn masks_windows_arch_in_build_heading() {
+    for (actual, expected) in [
+        (
+            "building debug for windows-arm64 (defines: APP)\n",
+            "building debug for windows-<arch> (defines: APP)\n",
+        ),
+        (
+            "warning\nbuilding release for windows-arm64\n",
+            "warning\nbuilding release for windows-<arch>\n",
+        ),
+        (
+            "building debug for windows-x64\n",
+            "building debug for windows-x64\n",
+        ),
+    ] {
+        assert_eq!(
+            mask_windows_build_arch(actual.as_bytes(), "arm64"),
+            expected.as_bytes(),
+            "{actual}"
+        );
+    }
 }
 
 /// Replaces the time of each test on the lines of `puy test` (`(12ms)` at the end of a line;
@@ -433,7 +566,9 @@ fn runner_cases_through_puy_run() {
 /// nothing to stderr (no diagnostics or warnings), so the samples keep working as the language
 /// changes. A directory with `puy.toml` is a multi-file example, run as `puy run main.pas` inside
 /// it. `puy run` does not enable leak detection, so leaks are checked by the `puy-testsuite`
-/// runner, which also runs `examples/` (`docs/design/testing.md` 3.11).
+/// runner, which also runs `examples/` (`docs/design/testing.md` 3.11). A package with
+/// `[extensions]` is skipped: it needs Cargo to build its custom puy, and
+/// `examples_expr_calc_with_cargo` runs it instead.
 #[test]
 fn examples_run_cleanly() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -443,7 +578,9 @@ fn examples_run_cleanly() {
         let p = e.unwrap().path();
         let name = p.file_name().unwrap().to_string_lossy().to_string();
         if p.is_dir() && p.join("puy.toml").is_file() {
-            programs.push((p, "main.pas".into()));
+            if !has_extensions(&p) {
+                programs.push((p, "main.pas".into()));
+            }
         } else if name.ends_with(".pas") {
             programs.push((dir.clone(), name));
         }
@@ -471,6 +608,15 @@ fn examples_run_cleanly() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Whether the package in `dir` has an `[extensions]` table in its `puy.toml`: its custom puy
+/// takes Cargo to build, so the checks of the examples without Cargo skip it.
+fn has_extensions(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("puy.toml"))
+        .expect("read puy.toml")
+        .lines()
+        .any(|line| line.trim() == "[extensions]")
 }
 
 /// Run the report example's four tests, including its checked-in snapshot, through package discovery.
@@ -549,6 +695,7 @@ end.
         .arg("ulimit -v 1000000 && exec \"$0\" run refused.pas")
         .arg(puy())
         .current_dir(&dir)
+        .env("PUY_HOME", puy_home_for(&dir))
         .output()
         .expect("spawn sh");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -601,6 +748,7 @@ end.
         .arg("ulimit -v 1000000 && exec \"$0\" run refused.pas")
         .arg(puy())
         .current_dir(&dir)
+        .env("PUY_HOME", puy_home_for(&dir))
         .output()
         .expect("spawn sh");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -641,6 +789,179 @@ end.
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         format!("{}/real/f.txt\nf.txt\n", canon.display())
+    );
+}
+
+/// Makes a package `pkg` in a fresh directory `name` under the target's temporary directory, with
+/// a directory `shared` beside it holding a unit and an include file, and returns the directory.
+#[cfg(unix)]
+fn package_beside_shared(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("pkg/src")).unwrap();
+    fs::create_dir_all(dir.join("shared")).unwrap();
+    fs::write(
+        dir.join("pkg/puy.toml"),
+        "[package]\nname = \"demo\"\nedition = \"2027\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("shared/Linked.pas"),
+        "unit Linked;\n\ninterface\n\nimplementation\n\nend.\n",
+    )
+    .unwrap();
+    fs::write(dir.join("shared/defs.inc"), "{$DEFINE SHARED}\n").unwrap();
+    dir
+}
+
+/// The files under `src/` are listed without following symbolic links: a link is W0036 and the
+/// unit behind it is not found (`docs/spec/packages.md` 3.4). The runner's file system in memory
+/// has no links. Unix only, for making the links.
+#[cfg(unix)]
+#[test]
+fn symbolic_links_under_src_are_not_followed() {
+    let dir = package_beside_shared("src-links");
+    std::os::unix::fs::symlink("../../shared/Linked.pas", dir.join("pkg/src/Linked.pas")).unwrap();
+    std::os::unix::fs::symlink("../../shared", dir.join("pkg/src/Shared")).unwrap();
+    fs::write(dir.join("pkg/main.pas"), "uses Linked;\n").unwrap();
+    let out = run(&dir.join("pkg"), &["check".into(), "main.pas".into()], b"");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 1, "stderr:\n{stderr}");
+    assert_eq!(
+        stderr,
+        "warning[W0036]: `src/Linked.pas` is a symbolic link, which is not followed (symlink-in-source)
+
+warning[W0036]: `src/Shared` is a symbolic link, which is not followed (symlink-in-source)
+
+error[E2500]: unit `Linked` not found
+  --> main.pas:1:6
+   |
+ 1 | uses Linked;
+   |      ^^^^^^
+   |
+   = note: unit `Linked` is looked up as `src/Linked.pas`
+
+error: aborting due to 1 error; 2 warnings emitted
+"
+    );
+}
+
+/// In a package, `{$I}` reads only files under the root, by their real paths: a file reached
+/// through a link inside the package to a directory outside is E0209 (`docs/spec/directives.md`
+/// 5). Unix only, for making the link.
+#[cfg(unix)]
+#[test]
+fn include_through_a_link_out_of_the_package() {
+    let dir = package_beside_shared("include-link");
+    std::os::unix::fs::symlink("../shared", dir.join("pkg/inc")).unwrap();
+    fs::write(dir.join("pkg/own.inc"), "{$DEFINE OWN}\n").unwrap();
+    fs::write(
+        dir.join("pkg/main.pas"),
+        "{$I own.inc}\n{$I inc/defs.inc}\nWriteLn(1);\n",
+    )
+    .unwrap();
+    let out = run(&dir.join("pkg"), &["check".into(), "main.pas".into()], b"");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.code, 1, "stderr:\n{stderr}");
+    assert_eq!(
+        stderr,
+        "error[E0209]: include file `inc/defs.inc` is outside the package
+  --> main.pas:2:1
+   |
+ 2 | {$I inc/defs.inc}
+   | ^^^^^^^^^^^^^^^^^
+   |
+   = note: a package includes only files under its root (the directory of `puy.toml`)
+   = note: the path is checked after resolving `..` and symbolic links
+
+error: aborting due to 1 error
+"
+    );
+}
+
+/// `puy fmt` writes only the files that change: a file already formatted keeps its time of
+/// modification (`docs/spec/fmt.md` 6.1). A case in `tests/cli/` cannot see the time.
+#[test]
+fn fmt_leaves_formatted_files_alone() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fmt-mtime");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("done.pas"),
+        "program Done;\nbegin\n  WriteLn(1);\nend.\n",
+    )
+    .unwrap();
+    fs::write(dir.join("todo.pas"), "program Todo;\nBEGIN\nend.\n").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    for name in ["done.pas", "todo.pas"] {
+        fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    let out = run(&dir, &["fmt".into(), ".".into()], b"");
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "formatted ./todo.pas\n"
+    );
+    let modified = |name: &str| fs::metadata(dir.join(name)).unwrap().modified().unwrap();
+    assert_eq!(modified("done.pas"), old);
+    assert_ne!(modified("todo.pas"), old);
+    assert_eq!(
+        fs::read_to_string(dir.join("todo.pas")).unwrap(),
+        "program Todo;\nbegin\nend.\n"
+    );
+}
+
+/// A file named through a symbolic link is written where the link points, and the link stays
+/// (`docs/spec/fmt.md` 6.1). Unix only, for making the link.
+#[cfg(unix)]
+#[test]
+fn fmt_writes_through_a_link() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fmt-link");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("real")).unwrap();
+    fs::write(dir.join("real/r.pas"), "program R;\nBEGIN\nend.\n").unwrap();
+    std::os::unix::fs::symlink("real/r.pas", dir.join("link.pas")).unwrap();
+    let out = run(&dir, &["fmt".into(), "link.pas".into()], b"");
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let meta = fs::symlink_metadata(dir.join("link.pas")).unwrap();
+    assert!(meta.file_type().is_symlink());
+    assert_eq!(
+        fs::read_to_string(dir.join("real/r.pas")).unwrap(),
+        "program R;\nbegin\nend.\n"
+    );
+}
+
+/// A file that cannot be read stops `puy fmt` before any file is written (`docs/spec/fmt.md`
+/// 6.1). Unix only, for taking the permission away; skipped where the file stays readable (root).
+#[cfg(unix)]
+#[test]
+fn fmt_unreadable_file_stops_before_writing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fmt-unreadable");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.pas"), "program A;\nBEGIN\nend.\n").unwrap();
+    fs::write(dir.join("b.pas"), "program B;\nbegin\nend.\n").unwrap();
+    fs::set_permissions(dir.join("b.pas"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(dir.join("b.pas")).is_ok() {
+        eprintln!("skipped (the file stays readable for this user)");
+        return;
+    }
+    let out = run(&dir, &["fmt".into(), "a.pas".into(), "b.pas".into()], b"");
+    fs::set_permissions(dir.join("b.pas"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(out.code, 2);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error[F0002]: cannot read `b.pas`: permission denied\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("a.pas")).unwrap(),
+        "program A;\nBEGIN\nend.\n"
     );
 }
 
@@ -696,6 +1017,7 @@ end.
     let out = Command::new(&link)
         .args(["run", "exe.pas"])
         .current_dir(&dir)
+        .env("PUY_HOME", puy_home_for(&dir))
         .output()
         .expect("run puy through the link");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -736,6 +1058,7 @@ end.
     let mut child = Command::new(puy())
         .args(["run", "deadline.pas"])
         .current_dir(&dir)
+        .env("PUY_HOME", puy_home_for(&dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -792,6 +1115,7 @@ end.
     let mut parent = Command::new(puy())
         .args(["run", "parent.pas"])
         .current_dir(&dir)
+        .env("PUY_HOME", puy_home_for(&dir))
         .env("PUY_TEST_COMMAND", puy())
         .env("PUY_STDOUT_BUFFERING", "line")
         .stdin(Stdio::null())
@@ -1293,10 +1617,12 @@ end.
 /// `Serving … at http://<address>/` line, and the root that line names.
 struct Served {
     child: std::process::Child,
+    #[cfg_attr(not(unix), allow(dead_code))]
     root: String,
     scheme: String,
     address: String,
     stdout: io::BufReader<std::process::ChildStdout>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     stderr: std::sync::mpsc::Receiver<String>,
 }
 
@@ -1413,6 +1739,7 @@ fn check_serve_log(line: &str, fields: &[&str]) {
 }
 
 /// Waits up to 20 seconds for the child to end.
+#[cfg(unix)]
 fn wait_with_deadline(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
@@ -1477,6 +1804,7 @@ end.
                 &fd_limit.to_string(),
             ])
             .current_dir(&dir)
+            .env("PUY_HOME", puy_home_for(&dir))
             .env("LC_ALL", "C")
             .env("PUY_LOG_FORMAT", "json")
             .env("PUY_LOG_LEVEL", "warn")
@@ -1674,6 +2002,350 @@ fn serve_tls_answers_over_https() {
     check_serve_log(&line, &["GET", "/a.txt", "200", "3"]);
 }
 
+// Each template of `puy init` makes a package whose own tests pass and whose program compiles
+// (`docs/spec/packages.md` 9.6): the files themselves are compared by the `init_*` cases.
+#[test]
+fn init_templates_pass_their_tests() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("init-templates");
+    let _ = fs::remove_dir_all(&root);
+    for (template, program) in [
+        ("cli", Some("bin/kit.pas")),
+        ("lib", None),
+        ("web", Some("bin/kit.pas")),
+    ] {
+        let dir = root.join(template);
+        fs::create_dir_all(&dir).unwrap();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let made = run(
+            &dir,
+            &args(&["init", "--template", template, "--name", "@acme/kit"]),
+            b"",
+        );
+        assert_eq!(
+            made.code,
+            0,
+            "{template}: {}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let tested = run(&dir, &args(&["test"]), b"");
+        assert_eq!(
+            tested.code,
+            0,
+            "{template}: {}{}",
+            String::from_utf8_lossy(&tested.stdout),
+            String::from_utf8_lossy(&tested.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&tested.stdout).contains("2 ok; 0 failed"),
+            "{template}: {}",
+            String::from_utf8_lossy(&tested.stdout)
+        );
+        if let Some(p) = program {
+            let checked = run(&dir, &args(&["check", p]), b"");
+            assert_eq!(
+                checked.code,
+                0,
+                "{template}: {}",
+                String::from_utf8_lossy(&checked.stderr)
+            );
+        }
+    }
+}
+
+/// Sets the modification time of `path` (a file) to `days` days ago: when an entry of the cache
+/// was last used (`docs/spec/packages.md` 6.9).
+fn used_days_ago(path: &Path, days: u64) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+/// The archives of the cache `cache`, by name.
+fn cached_archives(cache: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(cache.join("archives"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A command that prepares the dependencies removes the entries of the cache unused for
+/// `cache.max-age` days (90 by default), at most once a day, and never with 0
+/// (`docs/spec/packages.md` 6.9). A case in `tests/cli/` cannot age its files.
+#[test]
+fn unused_cache_entries_are_removed_automatically() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache-auto");
+    let _ = fs::remove_dir_all(&dir);
+    copy_tree(&tests_dir().join("cli/deps_sync"), &dir);
+    let lock = |what: &str| {
+        let r = run(&dir, &["lock".to_string()], b"");
+        assert_eq!(r.code, 0, "{what}: {}", String::from_utf8_lossy(&r.stderr));
+    };
+    assert_eq!(run(&dir, &["sync".to_string()], b"").code, 0);
+    let cache = dir.join("puy-home/cache");
+    let archives = cached_archives(&cache);
+    assert_eq!(archives.len(), 2, "{archives:?}");
+    // A Git repository and an HTTP index last used long ago, recorded in `.puy-used`
+    for place in ["git/db/0aa1", "index/0bb2"] {
+        fs::create_dir_all(cache.join(place)).unwrap();
+        fs::write(cache.join(place).join(".puy-used"), "").unwrap();
+        used_days_ago(&cache.join(place).join(".puy-used"), 91);
+    }
+    used_days_ago(&cache.join("archives").join(&archives[0]), 91);
+    used_days_ago(&cache.join("archives").join(&archives[1]), 89);
+    // Cleaned by `sync` just now: not again within a day
+    lock("within a day");
+    assert_eq!(cached_archives(&cache).len(), 2);
+    used_days_ago(&cache.join("last-clean"), 2);
+    lock("a day later");
+    assert_eq!(cached_archives(&cache), vec![archives[1].clone()]);
+    assert!(!cache.join("git/db/0aa1").exists());
+    assert!(!cache.join("index/0bb2").exists());
+    // `cache.max-age = 0` turns it off; a number of days replaces 90
+    used_days_ago(&cache.join("last-clean"), 2);
+    fs::write(dir.join("puy-home/config.toml"), "[cache]\nmax-age = 0\n").unwrap();
+    lock("turned off");
+    assert_eq!(cached_archives(&cache), vec![archives[1].clone()]);
+    fs::write(dir.join("puy-home/config.toml"), "[cache]\nmax-age = 30\n").unwrap();
+    // Also with `--offline` (no network is used)
+    used_days_ago(&cache.join("last-clean"), 2);
+    let r = run(&dir, &["--offline".to_string(), "lock".to_string()], b"");
+    assert_eq!(r.code, 0, "offline: {}", String::from_utf8_lossy(&r.stderr));
+    assert!(cached_archives(&cache).is_empty());
+    // An archive read by the command is used now, and stays
+    assert_eq!(run(&dir, &["sync".to_string()], b"").code, 0);
+    for a in &archives {
+        used_days_ago(&cache.join("archives").join(a), 91);
+    }
+    used_days_ago(&cache.join("last-clean"), 2);
+    assert_eq!(run(&dir, &["sync".to_string()], b"").code, 0);
+    assert_eq!(cached_archives(&cache), archives);
+}
+
+/// `puy cache prune --max-age <days>` removes what has not been used for that many days, and the
+/// directories of the Git archives it leaves empty (`docs/spec/packages.md` 9.9).
+#[test]
+fn prune_removes_what_is_unused_for_the_days_given() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache-prune");
+    let _ = fs::remove_dir_all(&dir);
+    let cache = dir.join("puy-home/cache");
+    fs::create_dir_all(cache.join("archives")).unwrap();
+    fs::create_dir_all(cache.join("git/archives/0aa1")).unwrap();
+    for (file, bytes, days) in [
+        ("archives/old.tar.gz", 100, 40),
+        ("archives/new.tar.gz", 200, 5),
+        ("git/archives/0aa1/old.tar.gz", 300, 40),
+    ] {
+        fs::write(cache.join(file), vec![0u8; bytes]).unwrap();
+        used_days_ago(&cache.join(file), days);
+    }
+    let r = run(
+        &dir,
+        &[
+            "cache".to_string(),
+            "prune".to_string(),
+            "--max-age".to_string(),
+            "30".to_string(),
+        ],
+        b"",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        "removed 2 items (400 B) from `puy-home/cache`\n"
+    );
+    assert_eq!(r.code, 0);
+    assert_eq!(cached_archives(&cache), vec!["new.tar.gz".to_string()]);
+    assert!(!cache.join("git/archives/0aa1").exists());
+}
+
+/// A package in `target/tmp/<name>` whose program `bin/hello.pas` writes the greeting of its unit
+/// `src/Greet.pas`, with a test unit, for the cache of compiled programs
+/// (`docs/spec/packages.md` 13).
+fn cache_package(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    for (file, text) in [
+        (
+            "puy.toml",
+            "[package]\nname = \"greet\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+        ),
+        (
+            "src/Greet.pas",
+            "unit Greet;\ninterface\nfunction Greeting: string;\nimplementation\n\
+             function Greeting: string;\nbegin\n  Result := 'Hello';\nend;\nend.\n",
+        ),
+        (
+            "bin/hello.pas",
+            "program Hello;\nuses Greet;\nbegin\n  WriteLn(Greeting);\nend.\n",
+        ),
+        (
+            "tests/Greet_test.pas",
+            "unit Greet_test;\ninterface\nimplementation\nuses Greet, Puy.Testing;\n\
+             [Test] procedure GreetsWithHello;\nbegin\n  Assert(Greeting = 'Hello');\nend;\n\
+             end.\n",
+        ),
+    ] {
+        fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        fs::write(dir.join(file), text).unwrap();
+    }
+    dir
+}
+
+/// The files of the entries of the cache of compiled programs in the package `dir`.
+fn compiled_entries(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = fs::read_dir(dir.join("puy-home/cache/build"))
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().path().join("compiled"))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Replaces each `from` with `to` (of the same length) in the file of each entry: a module taken from
+/// the cache then shows `to`, one compiled again shows `from`.
+fn tamper_entries(dir: &Path, from: &str, to: &str) {
+    assert_eq!(from.len(), to.len());
+    for file in compiled_entries(dir) {
+        let mut bytes = fs::read(&file).unwrap();
+        let mut found = false;
+        while let Some(at) = bytes.windows(from.len()).position(|w| w == from.as_bytes()) {
+            bytes[at..at + from.len()].copy_from_slice(to.as_bytes());
+            found = true;
+        }
+        assert!(found, "`{from}` is not in {}", file.display());
+        fs::write(&file, bytes).unwrap();
+    }
+}
+
+/// Runs `puy` with `args` in `dir`: its standard output, after checking that it succeeded.
+fn stdout_of(dir: &Path, args: &[&str]) -> String {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let r = run(dir, &args, b"");
+    assert_eq!(
+        r.code,
+        0,
+        "{args:?}: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    String::from_utf8_lossy(&r.stdout).into_owned()
+}
+
+/// The second `puy run` of the same program takes its module from the cache, until a file it
+/// read changes or a file appears where the compiler looked; then it is compiled again in the
+/// same entry (`docs/spec/packages.md` 13). The module in the cache is altered to tell which ran.
+#[test]
+fn run_uses_the_compiled_program_until_an_input_changes() {
+    let dir = cache_package("compiled-run");
+    let run_hello = |extra: &[&str]| {
+        let mut args = vec!["run"];
+        args.extend_from_slice(extra);
+        args.push("bin/hello.pas");
+        stdout_of(&dir, &args)
+    };
+    assert_eq!(run_hello(&[]), "Hello\n");
+    assert_eq!(compiled_entries(&dir).len(), 1);
+    tamper_entries(&dir, "Hello", "Jello");
+    assert_eq!(run_hello(&[]), "Jello\n", "taken from the cache");
+    // `--no-cache` compiles, and leaves the entry as it is
+    assert_eq!(run_hello(&["--no-cache"]), "Hello\n");
+    assert_eq!(run_hello(&[]), "Jello\n", "the entry is kept");
+    // A unit the program uses changes: compiled again, in the same entry
+    let unit = dir.join("src/Greet.pas");
+    let text = fs::read_to_string(&unit).unwrap();
+    fs::write(&unit, text.replace("'Hello'", "'Howdy'")).unwrap();
+    assert_eq!(run_hello(&[]), "Howdy\n");
+    assert_eq!(compiled_entries(&dir).len(), 1);
+    // A new file in `src/` (where the compiler listed the units) is a change too
+    tamper_entries(&dir, "Howdy", "Jowdy");
+    assert_eq!(run_hello(&[]), "Jowdy\n");
+    fs::write(
+        dir.join("src/Other.pas"),
+        "unit Other;\ninterface\nimplementation\nend.\n",
+    )
+    .unwrap();
+    assert_eq!(run_hello(&[]), "Howdy\n");
+    // The program passed changes
+    tamper_entries(&dir, "Howdy", "Jowdy");
+    let program = dir.join("bin/hello.pas");
+    fs::write(&program, fs::read_to_string(&program).unwrap() + "\n").unwrap();
+    assert_eq!(run_hello(&[]), "Howdy\n");
+    // A module that does not decode (damaged) is compiled again and replaced
+    let [entry] = &compiled_entries(&dir)[..] else {
+        panic!("one entry")
+    };
+    let bytes = fs::read(entry).unwrap();
+    fs::write(entry, &bytes[..bytes.len() - 8]).unwrap();
+    assert_eq!(run_hello(&[]), "Howdy\n");
+    assert_eq!(fs::read(entry).unwrap(), bytes);
+    // Other options of the compilation are another entry
+    assert_eq!(run_hello(&["--define", "EXTRA"]), "Howdy\n");
+    assert_eq!(compiled_entries(&dir).len(), 2);
+}
+
+/// A compilation with diagnostics (a warning here) is not kept, so that every run shows them
+/// (`docs/spec/packages.md` 13); `puy -e` keeps nothing either.
+#[test]
+fn compilation_with_warnings_is_not_kept() {
+    let dir = cache_package("compiled-warnings");
+    let program = dir.join("bin/hello.pas");
+    let text = fs::read_to_string(&program).unwrap();
+    fs::write(
+        &program,
+        text.replace("WriteLn(Greeting);", "if True then ;"),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let r = run(&dir, &["run".to_string(), "bin/hello.pas".to_string()], b"");
+        assert_eq!(r.code, 0);
+        assert!(
+            String::from_utf8_lossy(&r.stderr).contains("warning[W0018]"),
+            "{}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    }
+    assert_eq!(stdout_of(&dir, &["-e", "WriteLn(1)"]), "1\n");
+    assert!(compiled_entries(&dir).is_empty());
+}
+
+/// The second `puy test` takes the module of the tests from the cache, and `--no-cache` compiles
+/// them (`docs/spec/packages.md` 13). The name of the test is altered in the cache to tell.
+#[test]
+fn test_uses_the_compiled_tests() {
+    let dir = cache_package("compiled-test");
+    let names = |out: &str| {
+        out.lines()
+            .filter(|l| l.starts_with("ok "))
+            // Without the time the test took
+            .map(|l| l.split(" (").next().unwrap_or(l).to_string())
+            .collect::<Vec<_>>()
+    };
+    let test = |extra: &[&str]| {
+        let mut args = vec!["test", "--seed", "1"];
+        args.extend_from_slice(extra);
+        names(&stdout_of(&dir, &args))
+    };
+    assert_eq!(test(&[]), vec!["ok    Greet_test.GreetsWithHello"]);
+    assert_eq!(compiled_entries(&dir).len(), 1);
+    tamper_entries(&dir, "GreetsWithHello", "GreetsWithJello");
+    assert_eq!(test(&[]), vec!["ok    Greet_test.GreetsWithJello"]);
+    assert_eq!(
+        test(&["--no-cache"]),
+        vec!["ok    Greet_test.GreetsWithHello"]
+    );
+    // The test unit changes
+    let unit = dir.join("tests/Greet_test.pas");
+    fs::write(&unit, fs::read_to_string(&unit).unwrap() + "\n").unwrap();
+    assert_eq!(test(&[]), vec!["ok    Greet_test.GreetsWithHello"]);
+}
+
 /// Cases in `tests/cli/<name>/`. The directory is copied to `target/tmp` before running (because
 /// `puy fix` rewrites files).
 #[test]
@@ -1728,6 +2400,7 @@ fn cli_cases() {
                             | "code"
                             | "readonly"
                             | "xml"
+                            | "dir"
                     )
                 );
             if !is_runner_file {
@@ -1742,8 +2415,17 @@ fn cli_cases() {
             eprintln!("skipped (files stay writable for this user): {name}");
             continue;
         }
+        // `puy build` makes executables from the runtime
+        if args.iter().any(|a| a == "build") {
+            ensure_runtime();
+        }
         let stdin = fs::read(stem.with_extension("in")).unwrap_or_default();
-        let mut r = run_with_env(&work, &args, &stdin, env);
+        // The folder to run in, from the case's (a member of a workspace, for one)
+        let cwd = match fs::read_to_string(stem.with_extension("dir")) {
+            Ok(dir) => work.join(dir.trim()),
+            Err(_) => work.clone(),
+        };
+        let mut r = run_with_env(&cwd, &args, &stdin, env);
         if r.stdout.starts_with(b"{\"schema\":\"puy.test/1\"") {
             r.stdout = mask_report_times(&r.stdout, "\"duration_ms\":", "0");
         } else if args.first().is_some_and(|a| a == "test") {
@@ -1751,6 +2433,12 @@ fn cli_cases() {
         }
         if let Some(list) = &readonly {
             make_readonly(&work, list, false);
+        }
+        r.stdout = mask_version(&r.stdout);
+        r.stderr = mask_version(&r.stderr);
+        #[cfg(windows)]
+        if args.iter().any(|arg| arg == "build") {
+            r.stderr = mask_windows_build_arch(&r.stderr, host_arch());
         }
         let mut f = Vec::new();
         let out_path = stem.with_extension("out");
@@ -1807,7 +2495,7 @@ fn cli_cases() {
             let fixed_path = dir.join(&rel);
             let expected = fs::read(&fixed_path).unwrap();
             let target = expected_target(&rel);
-            let actual = fs::read(work.join(&target)).unwrap_or_default();
+            let actual = mask_version(&fs::read(work.join(&target)).unwrap_or_default());
             compare(
                 &format!("file {target} after the command"),
                 &expected,
@@ -1821,4 +2509,1330 @@ fn cli_cases() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A static HTTP server for the HTTP indexes (`docs/spec/packages.md` 6.4): serves the files of
+/// a directory with an `ETag`, answers 304 to a matching `If-None-Match`, and logs each request
+/// as `<path> <status>`. Dropped, it stops answering (the port refuses connections).
+struct IndexServer {
+    address: String,
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl IndexServer {
+    fn start(root: PathBuf) -> IndexServer {
+        use std::io::{BufRead, BufReader};
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the index server");
+        let address = listener.local_addr().expect("local address").to_string();
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (log2, stop2) = (log.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop2.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().expect("clone the stream"));
+                let mut first = String::new();
+                if reader.read_line(&mut first).is_err() {
+                    continue;
+                }
+                let mut if_none_match = None;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("if-none-match")
+                    {
+                        if_none_match = Some(value.trim().to_string());
+                    }
+                }
+                let path = first.split(' ').nth(1).unwrap_or("/").to_string();
+                let file = root.join(path.trim_start_matches('/'));
+                let (status, body, etag) = match fs::read(&file) {
+                    Ok(body) => {
+                        let etag = format!(
+                            "\"{}-{}\"",
+                            body.len(),
+                            body.iter().map(|&b| u32::from(b)).sum::<u32>()
+                        );
+                        if if_none_match.as_deref() == Some(etag.as_str()) {
+                            (304, Vec::new(), etag)
+                        } else {
+                            (200, body, etag)
+                        }
+                    }
+                    Err(_) => (404, Vec::new(), String::new()),
+                };
+                log2.lock().unwrap().push(format!("{path} {status}"));
+                let reason = match status {
+                    200 => "OK",
+                    304 => "Not Modified",
+                    _ => "Not Found",
+                };
+                let mut head = format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\n");
+                if !etag.is_empty() {
+                    head.push_str(&format!("ETag: {etag}\r\n"));
+                }
+                if status != 304 {
+                    head.push_str(&format!("Content-Length: {}\r\n", body.len()));
+                }
+                head.push_str("\r\n");
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        IndexServer {
+            address,
+            log,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// The requests since the last call.
+    fn take_log(&self) -> Vec<String> {
+        std::mem::take(&mut *self.log.lock().unwrap())
+    }
+}
+
+impl Drop for IndexServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Wake the thread blocked in `accept`
+        let _ = std::net::TcpStream::connect(&self.address);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Runs `puy` in `dir` with `args`; panics with its output unless the exit code is `code`.
+fn puy_in(dir: &Path, args: &[&str], code: i32) -> Outcome {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let r = run(dir, &args, b"");
+    assert_eq!(
+        r.code,
+        code,
+        "puy {}\nstdout:\n{}\nstderr:\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&r.stdout),
+        String::from_utf8_lossy(&r.stderr)
+    );
+    r
+}
+
+/// A package `app` in `dir` that uses `@acme/json` (with the dependencies of `deps`) and prints
+/// `Quote('hi')`.
+fn write_app(dir: &Path, sources: &str, deps: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        format!(
+            "[package]\nname = \"my-app\"\nedition = \"2027\"\n\n{sources}\n[dependencies]\n{deps}"
+        ),
+    )
+    .unwrap();
+}
+
+/// An HTTP index (`docs/spec/packages.md` 6.4) on a local server: `puy sync` fetches
+/// `index.json` and the archives; later commands read the cache and ask for `index.json` again
+/// with `If-None-Match`; when the server is gone, the cached copy is used with a warning, and
+/// `--offline` never asks.
+#[test]
+fn http_index_sources() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("http-index-sources");
+    let _ = fs::remove_dir_all(&dir);
+    let www = dir.join("www");
+    copy_tree(&tests_dir().join("cli/deps_run/repo"), &www.join("puy"));
+    let server = IndexServer::start(www);
+    let url = format!("http://{}/puy", server.address);
+    let app = dir.join("app");
+    write_app(
+        &app,
+        &format!("[sources]\nweb = {{ url = \"{url}\" }}\ndefault = \"web\"\n"),
+        "\"@acme/json\" = \"^1.0\"\n",
+    );
+    fs::write(
+        app.join("main.pas"),
+        "uses Acme.Json;\n\nWriteLn(Quote('hi'));\n",
+    )
+    .unwrap();
+
+    // The first sync fetches the index and the archives
+    let r = puy_in(&app, &["sync"], 0);
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        "fetched @acme/json 1.2.0\nfetched @acme/text 1.0.0\nresolved 2 packages in `puy.lock`\n"
+    );
+    let mut log = server.take_log();
+    log.sort();
+    assert_eq!(
+        log,
+        [
+            "/puy/index.json 200",
+            "/puy/packages/@acme/json/1.2.0.tar.gz 200",
+            "/puy/packages/@acme/text/1.0.0.tar.gz 200",
+        ]
+    );
+    let lock = fs::read_to_string(app.join("puy.lock")).unwrap();
+    assert!(
+        lock.contains(&format!("source = \"{url}/\"\nsha256 = ")),
+        "{lock}"
+    );
+
+    // A run whose lock file the cache gives does not go to the network
+    let r = puy_in(&app, &["run", "main.pas"], 0);
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "\"hi!\"\n");
+    assert_eq!(server.take_log(), Vec::<String>::new());
+
+    // Without the lock file, the cache does not give it: the index is asked for again
+    fs::remove_file(app.join("puy.lock")).unwrap();
+    puy_in(&app, &["run", "main.pas"], 0);
+    assert_eq!(server.take_log(), ["/puy/index.json 304"]);
+
+    // `puy sync` always asks; the server answers that it has not changed
+    let r = puy_in(&app, &["sync", "--format", "json"], 0);
+    assert_eq!(server.take_log(), ["/puy/index.json 304"]);
+    assert!(
+        String::from_utf8_lossy(&r.stdout).contains("\"warnings\":[]"),
+        "{}",
+        String::from_utf8_lossy(&r.stdout)
+    );
+
+    // The server is gone: the copy in the cache, with a warning
+    drop(server);
+    let r = puy_in(&app, &["sync"], 0);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(
+        stderr.starts_with(&format!("warning: cannot fetch `{url}/index.json`: "))
+            && stderr.contains("; using the copy in the cache\n"),
+        "{stderr}"
+    );
+    let r = puy_in(&app, &["run", "--offline", "main.pas"], 0);
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "\"hi!\"\n");
+    // A mirror of the same contents (here a local copy) through `PUY_SOURCE_WEB`: the lock file
+    // keeps the URL of `puy.toml`, so `--locked` holds
+    let lock = fs::read(app.join("puy.lock")).unwrap();
+    let mirror = dir.join("www/puy").to_string_lossy().into_owned();
+    let r = run_with_env(
+        &app,
+        &["sync".to_string(), "--locked".to_string()],
+        b"",
+        vec![("PUY_SOURCE_WEB".to_string(), mirror)],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(fs::read(app.join("puy.lock")).unwrap(), lock);
+}
+
+/// Runs `git` with `args` in `dir` (as a fixed author), panicking when it fails.
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "Puy Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Puy Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .output()
+        .expect("run git (the Git sources are tested with the git command)");
+    assert!(
+        out.status.success(),
+        "git {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Writes version `version` of the package `@acme/tz` in the repository `repo` and commits it:
+/// its unit says the version.
+fn commit_tz(repo: &Path, version: &str) -> String {
+    fs::create_dir_all(repo.join("src/Acme")).unwrap();
+    fs::write(
+        repo.join("puy.toml"),
+        format!("[package]\nname = \"@acme/tz\"\nversion = \"{version}\"\nedition = \"2027\"\n"),
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/Acme/Tz.pas"),
+        format!(
+            "unit Acme.Tz;\n\ninterface\n\nfunction Zone: string;\n\nimplementation\n\nfunction Zone: string;\nbegin\n  Result := 'tz {version}';\nend;\n\nend.\n"
+        ),
+    )
+    .unwrap();
+    git_in(repo, &["add", "."]);
+    git_in(repo, &["commit", "--quiet", "-m", version]);
+    git_in(repo, &["rev-parse", "HEAD"])
+}
+
+/// A Git dependency (`docs/spec/packages.md` 6.5) from a local repository: a tag, then a
+/// branch, whose commit stays in the lock file until `puy lock --upgrade`; `--offline` uses the
+/// repository of the cache.
+#[test]
+fn git_sources() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("git-sources");
+    let _ = fs::remove_dir_all(&dir);
+    let repo = dir.join("tz");
+    fs::create_dir_all(&repo).unwrap();
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    let first = commit_tz(&repo, "0.3.0");
+    git_in(&repo, &["tag", "v0.3.0"]);
+    let second = commit_tz(&repo, "0.4.0");
+    let path = repo.to_string_lossy().replace('\\', "/");
+    let url = if path.starts_with('/') {
+        format!("file://{path}")
+    } else {
+        format!("file:///{path}")
+    };
+    let app = dir.join("app");
+    write_app(&app, "", "");
+    fs::write(app.join("main.pas"), "uses Acme.Tz;\n\nWriteLn(Zone);\n").unwrap();
+
+    // `puy add` writes the tag and fetches it
+    let r = puy_in(
+        &app,
+        &["add", "@acme/tz", "--git", &url, "--tag", "v0.3.0"],
+        0,
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "fetched @acme/tz 0.3.0\nadded `\"@acme/tz\" = {{ git = \"{url}\", tag = \"v0.3.0\" }}` in `puy.toml`\nresolved 1 package in `puy.lock`\n"
+        )
+    );
+    let r = puy_in(&app, &["run", "main.pas"], 0);
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "tz 0.3.0\n");
+    assert_eq!(String::from_utf8_lossy(&r.stderr), "");
+    let lock = fs::read_to_string(app.join("puy.lock")).unwrap();
+    assert!(
+        lock.ends_with(&format!(
+            "[[package]]\nname = \"@acme/tz\"\nversion = \"0.3.0\"\nsource = \"git+{url}?tag=v0.3.0\"\ncommit = \"{first}\"\n"
+        )),
+        "{lock}"
+    );
+
+    // Another reference is another source: resolved again
+    write_app(
+        &app,
+        "",
+        &format!("\"@acme/tz\" = {{ git = \"{url}\", branch = \"main\" }}\n"),
+    );
+    let r = puy_in(&app, &["run", "main.pas"], 0);
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "tz 0.4.0\n");
+    let lock = fs::read_to_string(app.join("puy.lock")).unwrap();
+    assert!(lock.contains(&format!("commit = \"{second}\"")), "{lock}");
+
+    // A new commit on the branch: the lock file keeps its commit until `--upgrade`
+    let third = commit_tz(&repo, "0.5.0");
+    let r = puy_in(&app, &["run", "main.pas"], 0);
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "tz 0.4.0\n");
+    puy_in(&app, &["lock", "--upgrade"], 0);
+    let lock = fs::read_to_string(app.join("puy.lock")).unwrap();
+    assert!(lock.contains(&format!("commit = \"{third}\"")), "{lock}");
+    let r = puy_in(&app, &["run", "--offline", "main.pas"], 0);
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "tz 0.5.0\n");
+
+    // A reference the repository does not have
+    write_app(
+        &app,
+        "",
+        &format!("\"@acme/tz\" = {{ git = \"{url}\", tag = \"v9\" }}\n"),
+    );
+    let r = puy_in(&app, &["check", "main.pas"], 1);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(
+        stderr.starts_with(&format!(
+            "error[E2512]: cannot fetch the Git dependency `@acme/tz` from `{url}`: couldn't find remote ref refs/tags/v9\n"
+        )),
+        "{stderr}"
+    );
+}
+
+/// Runs a copy of `puy` next to a tool whose description differs only in its target.
+#[cfg(unix)]
+fn assert_build_rejects_other_target(name: &str, tool: &str, args: &[&str]) {
+    use puy_core::diagnostics::json::json_string;
+    use std::os::unix::fs::PermissionsExt;
+
+    ensure_runtime();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let cli = dir.join("puy");
+    fs::copy(puy(), &cli).unwrap();
+    fs::write(dir.join("app.pas"), "WriteLn('hello');\n").unwrap();
+
+    let tools = Path::new(puy()).parent().unwrap();
+    let file = format!("puy-{tool}");
+    let path = dir.join(&file);
+    if tool == "stub" {
+        fs::copy(tools.join("puy-runtime"), dir.join("puy-runtime")).unwrap();
+    }
+    let out = Command::new(tools.join(&file))
+        .arg("--describe")
+        .output()
+        .expect("run --describe");
+    assert!(out.status.success(), "{out:?}");
+    let host = puy_host::runtime_target();
+    let other = "native-other-arch";
+    let original = String::from_utf8(out.stdout).unwrap();
+    let target_field = format!(r#""target":"{host}""#);
+    assert!(
+        original.contains(&target_field),
+        "{file} --describe output has no {target_field} to replace"
+    );
+    let description = original.replacen(&target_field, &format!(r#""target":"{other}""#), 1);
+    fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\ncat <<'JSON'\n{}\nJSON\n",
+            description.trim_end()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let out = Command::new(cli)
+        .args(["--format", "json"])
+        .args(args)
+        .current_dir(&dir)
+        .env("PUY_HOME", dir.join("puy-home"))
+        .env("PUY_ALLOW_DEBUG_RUNTIME", "1")
+        .output()
+        .expect("build with the substituted tool");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let message = json_string(&format!(
+        "the {tool} `{}` is for `{other}`, and this build is for `{host}`",
+        path.display()
+    ));
+    assert!(
+        stderr.contains(r#""code":"E2515""#)
+            && stderr.contains(&format!(r#""message":{message}"#))
+            && stderr.contains(&format!(
+                r#""notes":["use the {tool} of the same release and target as `puy`"]"#
+            )),
+        "{stderr}"
+    );
+    assert!(!dir.join("app").exists());
+}
+
+// `puy build` rejects a runtime of the same release and extensions for another target.
+#[cfg(unix)]
+#[test]
+fn build_rejects_runtime_for_another_target() {
+    assert_build_rejects_other_target("build-runtime-target", "runtime", &["build", "./app.pas"]);
+}
+
+// `puy build --compress` rejects a stub of the same release for another target.
+#[cfg(unix)]
+#[test]
+fn build_rejects_stub_for_another_target() {
+    assert_build_rejects_other_target(
+        "build-stub-target",
+        "stub",
+        &["build", "--compress", "./app.pas"],
+    );
+}
+
+/// A package for the tests of `puy build` in a directory of its own: `bin/app.pas` writes its
+/// arguments and its build information.
+#[cfg(target_os = "linux")]
+fn build_package(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.2.0\"\nedition = \"2027\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("bin/app.pas"),
+        "uses Puy.Runtime;\n\
+         var B := TRuntime.BuildInfo;\n\
+         WriteLn(B.ProgramName, ' ', B.PackageVersion, ' ', B.Kind = TBuildKind.bkRelease);\n\
+         for var I := 1 to ParamCount do WriteLn(ParamStr(I));\n\
+         Halt(3);\n",
+    )
+    .unwrap();
+    ensure_runtime();
+    dir
+}
+
+// `puy build` warns once (W0044) when the runtime it makes executables from is a debug build, as
+// `cargo build` without `--release` makes it, unless `PUY_ALLOW_DEBUG_RUNTIME` is set to other
+// than empty or `0` (`docs/spec/build.md` 2.5). The runtime of the tests has their profile.
+#[cfg(target_os = "linux")]
+#[test]
+fn debug_runtime_is_warned_about() {
+    let dir = build_package("build-debug-runtime");
+    for (idx, allow) in ["", "0"].into_iter().enumerate() {
+        let r = run_with_env(
+            &dir,
+            &["build".into()],
+            b"",
+            vec![("PUY_ALLOW_DEBUG_RUNTIME".into(), allow.into())],
+        );
+        let stderr = String::from_utf8_lossy(&r.stderr);
+        assert_eq!(r.code, 0, "{idx}: {stderr}");
+        if cfg!(debug_assertions) {
+            assert!(
+                stderr.starts_with("warning[W0044]: the runtime `"),
+                "{idx}: {stderr}"
+            );
+            assert!(
+                stderr.contains(&format!(
+                    "puy-runtime{}` is a debug build (debug-runtime)\n",
+                    std::env::consts::EXE_SUFFIX
+                )),
+                "{idx}: {stderr}"
+            );
+            assert!(
+                stderr.contains("= note: disable with `PUY_ALLOW_DEBUG_RUNTIME=1`\n"),
+                "{idx}: {stderr}"
+            );
+            assert_eq!(stderr.matches("W0044").count(), 1, "{idx}: {stderr}");
+        } else {
+            assert!(!stderr.contains("W0044"), "{idx}: {stderr}");
+        }
+        assert!(stderr.contains("built `dist/"), "{idx}: {stderr}");
+    }
+}
+
+// The executable `puy build` makes runs its program with every argument the program's (even
+// the runtime's own `--describe`), and carries a release build's information
+// (`docs/spec/build.md` 1.5, 2.1).
+#[cfg(target_os = "linux")]
+#[test]
+fn built_executable_runs_its_program() {
+    let dir = build_package("build-runs");
+    let r = run(&dir, &["build".into()], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "building release for linux-{0}\nbuilt `dist/linux-{0}/app`\n",
+            host_arch()
+        )
+    );
+    let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
+    let out = Command::new(&exe)
+        .args(["--describe", "run", "-- x"])
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "app 1.2.0 TRUE\n--describe\nrun\n-- x\n"
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// The same input builds the same bytes, the runtime with the `.puyc` attached after it
+// (`docs/spec/build.md` 2.5, 2.8).
+#[cfg(target_os = "linux")]
+#[test]
+fn build_is_reproducible() {
+    let dir = build_package("build-reproducible");
+    let build = |output: &str, debug: bool| {
+        let mut args: Vec<String> = vec!["build".into(), "app".into(), "-o".into(), output.into()];
+        if debug {
+            args.push("--debug".into());
+        }
+        let r = run(&dir, &args, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        fs::read(dir.join(output)).unwrap()
+    };
+    let first = build("one", false);
+    assert_eq!(first, build("two", false));
+    assert_ne!(first, build("three", true), "a debug build differs");
+    let runtime = fs::read(Path::new(puy()).parent().unwrap().join("puy-runtime")).unwrap();
+    assert_eq!(&first[..runtime.len()], &runtime[..]);
+    assert_eq!(&first[first.len() - 32..first.len() - 24], b"PUYPAYLD");
+    let start = runtime.len().next_multiple_of(8);
+    assert_eq!(&first[start..start + 4], b"PUYC");
+}
+
+// The executable reads the files `resources` named from itself, not from the disk (they are
+// removed before it runs), and the handler of static files on them answers with the SHA-256 as a
+// strong entity tag (`docs/spec/build.md` 5.2, 5.4).
+#[cfg(target_os = "linux")]
+#[test]
+fn built_executable_reads_its_resources() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-resources");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::create_dir_all(dir.join("static")).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"@acme/app\"\nedition = \"2027\"\nresources = [\"static/*\"]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("static/hello.txt"), "hello").unwrap();
+    fs::write(
+        dir.join("bin/app.pas"),
+        r#"program App;
+uses System.SysUtils, System.Classes, Puy.Net.Sockets, Puy.Net.Http, Puy.Net.HttpServer, Puy.Resources;
+type
+  TDuplex = class(TStream)
+  public
+    Input, Output: TBytesStream;
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+function TDuplex.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('no seeking');
+end;
+function TDuplex.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  Result := Input.Read(Buffer, Offset, Count);
+end;
+function TDuplex.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  Result := Output.Write(Buffer, Offset, Count);
+end;
+procedure Get(const Fields: string);
+begin
+  var D := TDuplex.Create;
+  D.Input := TBytesStream.Create(TEncoding.UTF8.GetBytes('GET /hello.txt HTTP/1.1'#13#10'Host: h'#13#10 + Fields + 'Connection: close'#13#10#13#10));
+  D.Output := TBytesStream.Create;
+  THttpServer.Create(THttpFileHandler.Create(TResources.FileSystem, 'static')).ServeConnection(D, TIPEndPoint.Parse('192.0.2.7:1'));
+  for var Line in TEncoding.UTF8.GetString(D.Output.Bytes, 0, D.Output.Size).Split([#13#10]) do
+    if Line.StartsWith('HTTP/') or Line.StartsWith('ETag') or Line.StartsWith('Last-Modified') or Line.StartsWith('Content-Range') then
+      WriteLn(Line);
+end;
+begin
+  WriteLn(TResources.ReadAllText('static/hello.txt'), ' ', TResources.ReadAllText('@acme/app/static/hello.txt'));
+  Get('');
+  Get('If-None-Match: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"'#13#10);
+  Get('Range: bytes=1-2'#13#10'If-Range: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"'#13#10);
+  Get('Range: bytes=1-2'#13#10'If-Range: "other"'#13#10);
+end.
+"#,
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(&dir, &["build".into()], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    fs::remove_dir_all(dir.join("static")).unwrap();
+    let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
+    let out = Command::new(&exe)
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "hello hello\n\
+         HTTP/1.1 200 OK\n\
+         ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         HTTP/1.1 304 Not Modified\n\
+         ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         HTTP/1.1 206 Partial Content\n\
+         Content-Range: bytes 1-2/5\n\
+         ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         HTTP/1.1 200 OK\n\
+         ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+// The executable reads the files of a path dependency from itself, with the application's file
+// of `overrides/` in place of the one it replaces, after the dependency, its files and
+// `overrides/` are removed from the disk (`docs/spec/packages.md` 10.2, 10.3).
+#[cfg(target_os = "linux")]
+#[test]
+fn built_executable_reads_dependency_resources() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-dependency-resources");
+    let _ = fs::remove_dir_all(&dir);
+    for sub in [
+        "app/bin",
+        "app/overrides/@acme/ui/templates",
+        "ui/src/Acme",
+        "ui/templates",
+    ] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(
+        dir.join("app/puy.toml"),
+        "[package]\nname = \"@acme/app\"\nedition = \"2027\"\n\n[dependencies]\n\"@acme/ui\" = { path = \"../ui\" }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ui/puy.toml"),
+        "[package]\nname = \"@acme/ui\"\nversion = \"0.1.0\"\nedition = \"2027\"\nresources = [\"templates/*\"]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("ui/templates/page.html"), "library page").unwrap();
+    fs::write(dir.join("ui/templates/footer.html"), "library footer").unwrap();
+    fs::write(
+        dir.join("app/overrides/@acme/ui/templates/page.html"),
+        "application page",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ui/src/Acme/Ui.pas"),
+        "unit Acme.Ui;\ninterface\nfunction Render: string;\nimplementation\nuses Puy.Resources;\nfunction Render: string;\nbegin\n  Result := TResources.ReadAllText('templates/page.html') + ' ' + TResources.ReadAllText('templates/footer.html');\nend;\nend.\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/bin/app.pas"),
+        "program App;\nuses Puy.Resources, Acme.Ui;\nbegin\n  WriteLn(Render);\n  WriteLn(TResources.ReadAllText('@acme/ui/templates/page.html'));\n  WriteLn(Length(TResources.List('@acme/ui')));\nend.\n",
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(&dir.join("app"), &["build".into()], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    fs::remove_dir_all(dir.join("ui")).unwrap();
+    fs::remove_dir_all(dir.join("app/overrides")).unwrap();
+    let exe = dir.join(format!("app/dist/linux-{}/app", host_arch()));
+    let out = Command::new(&exe)
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "application page library footer\napplication page\n2\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+// A built executable registers the translations of `[translations]` it embeds, the program's and
+// a dependency package's, without the folders on the disk (docs/spec/packages.md 10.4).
+#[cfg(target_os = "linux")]
+#[test]
+fn built_executable_reads_embedded_translations() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-translations");
+    let _ = fs::remove_dir_all(&dir);
+    for sub in ["app/bin", "app/locales", "ui/src/Acme", "ui/po"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(
+        dir.join("app/puy.toml"),
+        "[package]\nname = \"@acme/app\"\nedition = \"2027\"\n\n[dependencies]\n\"@acme/ui\" = { path = \"../ui\" }\n\n[translations]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ui/puy.toml"),
+        "[package]\nname = \"@acme/ui\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[translations]\ndir = \"po\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ui/src/Acme/Ui.pas"),
+        "unit Acme.Ui;\ninterface\nresourcestring\n  SOk = 'OK';\nimplementation\nend.\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ui/po/ja.po"),
+        "msgctxt \"Acme.Ui.SOk\"\nmsgid \"OK\"\nmsgstr \"了解\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/locales/ja.po"),
+        "msgctxt \"App.SHello\"\nmsgid \"Hello\"\nmsgstr \"こんにちは\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/bin/app.pas"),
+        "program App;\nuses Puy.Translations, Acme.Ui;\nresourcestring\n  SHello = 'Hello';\nbegin\n  TTranslations.DefaultLanguage := 'ja';\n  WriteLn(SHello, ' ', SOk);\nend.\n",
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(&dir.join("app"), &["build".into()], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    fs::remove_dir_all(dir.join("ui")).unwrap();
+    fs::remove_dir_all(dir.join("app/locales")).unwrap();
+    let exe = dir.join(format!("app/dist/linux-{}/app", host_arch()));
+    let out = Command::new(&exe)
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "こんにちは 了解\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+/// The name of this computer's CPU in a target name (`docs/spec/build.md` 2.4).
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn host_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        _ => "x64",
+    }
+}
+
+// The macOS executable `puy build` makes runs its program from the section `__PUY,__payload`
+// (grown past its reserved page by a large embedded file, so that `__LINKEDIT` moves), with every
+// argument the program's, and carries an ad-hoc signature that `codesign` accepts. The keys of
+// `[executable]` for Windows are skipped without a warning (`docs/spec/build.md` 2.6, 4).
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_executable_runs_and_is_signed() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-macos");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.2.3\"\nedition = \"2027\"\n\
+         resources = [\"data/*\"]\n\n[executable]\nicon = \"assets/missing.png\"\n\
+         company = \"Acme\"\ndpi-aware = false\n",
+    )
+    .unwrap();
+    fs::write(dir.join("data/big.txt"), "x".repeat(100_000)).unwrap();
+    fs::write(
+        dir.join("bin/app.pas"),
+        "uses Puy.Runtime, Puy.Resources;\n\
+         WriteLn(TRuntime.BuildInfo.ProgramName, ' ', Length(TResources.ReadAllText('data/big.txt')));\n\
+         for var I := 1 to ParamCount do WriteLn(ParamStr(I));\n\
+         Halt(3);\n",
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(
+        &dir,
+        &["build".into(), "--icon".into(), "none.ico".into()],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let target = format!("macos-{}", host_arch());
+    let shown = format!("dist/{target}/app");
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "building release for {target}\nbuilt `{shown}`\n  \
+             executable keys not used for {target}: icon, dpi-aware, company\n  \
+             resources: 1 files, 100000 bytes\n"
+        )
+    );
+    fs::remove_dir_all(dir.join("data")).unwrap();
+    let exe = dir.join(&shown);
+    let out = Command::new(&exe)
+        .args(["--describe", "x y"])
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "app 100000\n--describe\nx y\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(3));
+    let verify = Command::new("codesign")
+        .args(["--verify", "--strict", "--verbose=2"])
+        .arg(&exe)
+        .output()
+        .expect("run codesign");
+    assert!(
+        verify.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let display = Command::new("codesign")
+        .args(["--display", "--verbose=2"])
+        .arg(&exe)
+        .output()
+        .expect("run codesign");
+    let text = String::from_utf8_lossy(&display.stderr);
+    assert!(
+        text.contains("Identifier=app\n") && text.contains("Signature=adhoc\n"),
+        "{text}"
+    );
+}
+
+/// Runs the compressed executable `exe` with the arguments `--describe` and `x y`, with the cache
+/// of unpacked runtimes in `cache_home` (`docs/spec/build.md` 7.4), and checks what its program
+/// writes and its exit code.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn run_compressed(exe: &Path, cache_home: &Path) {
+    let mut command = Command::new(exe);
+    command
+        .args(["--describe", "x y"])
+        .env_remove("PUY_RUNTIME_INFO")
+        .env("XDG_CACHE_HOME", cache_home)
+        .env("LOCALAPPDATA", cache_home);
+    if cfg!(target_os = "macos") {
+        command.env("HOME", cache_home);
+    }
+    let out = command.output().expect("run the executable");
+    let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        format!("app 100000\n{name}\nTRUE\n--describe\nx y\n"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(3));
+}
+
+/// Builds the package of the tests of `puy build --compress` in `dir` and returns the
+/// executable: `bin/app.pas` writes its name, the length of an embedded file, the name of
+/// `GetExecutablePath`, whether `PUY_PAYLOAD_FROM` is gone and its arguments; the embedded files
+/// are removed after the build.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn build_compressed(dir: &Path) -> PathBuf {
+    let _ = fs::remove_dir_all(dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::create_dir_all(dir.join("data")).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.2.3\"\nedition = \"2027\"\n\
+         resources = [\"data/*\"]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("data/big.txt"), "x".repeat(100_000)).unwrap();
+    fs::write(
+        dir.join("bin/app.pas"),
+        "uses Puy.Runtime, Puy.Resources, Puy.OS, System.SysUtils;\n\
+         WriteLn(TRuntime.BuildInfo.ProgramName, ' ', Length(TResources.ReadAllText('data/big.txt')));\n\
+         WriteLn(ExtractFileName(GetExecutablePath));\n\
+         WriteLn(GetEnvironmentVariable('PUY_PAYLOAD_FROM') = '');\n\
+         for var I := 1 to ParamCount do WriteLn(ParamStr(I));\n\
+         Halt(3);\n",
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(dir, &["build".into(), "--compress".into()], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let os = match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        _ => "linux",
+    };
+    let target = format!("{os}-{}", host_arch());
+    let shown = format!("dist/{target}/app{}", std::env::consts::EXE_SUFFIX);
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "building release for {target} (compressed)\nbuilt `{shown}`\n  \
+             resources: 1 files, 100000 bytes\n"
+        )
+    );
+    fs::remove_dir_all(dir.join("data")).unwrap();
+    let exe = dir.join(&shown);
+    let runtime = Path::new(puy())
+        .parent()
+        .unwrap()
+        .join(format!("puy-runtime{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        fs::metadata(&exe).unwrap().len() < fs::metadata(&runtime).unwrap().len(),
+        "the compressed executable is smaller than the runtime"
+    );
+    exe
+}
+
+// The executable `puy build --compress` makes unpacks its runtime into memory and runs its
+// program, which reads its embedded files from the compressed executable, gets every argument
+// and `ParamStr(0)` as given, and sees the compressed executable as `GetExecutablePath`; a
+// broken compressed runtime is F0004 (`docs/spec/build.md` 7).
+#[cfg(target_os = "linux")]
+#[test]
+fn compressed_executable_runs_from_memory() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-compressed");
+    let exe = build_compressed(&dir);
+    let cache = dir.join("cache");
+    run_compressed(&exe, &cache);
+    assert!(
+        !cache.exists(),
+        "the runtime runs from memory, not the cache"
+    );
+
+    // A byte of the compressed runtime changed: the bundle is at the offset of the footer, and
+    // the compressed runtime at the offset its header gives
+    let mut bytes = fs::read(&exe).unwrap();
+    let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+    let bundle = word(&bytes, bytes.len() - 24);
+    let packed = bundle + word(&bytes, bundle + 56);
+    bytes[packed + 1000] ^= 0xFF;
+    let broken = dir.join("broken");
+    fs::write(&broken, &bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = Command::new(&broken).output().expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "fatal[F0004]: cannot read the program attached to `{}`: the compressed runtime is broken\n",
+            broken.display()
+        )
+    );
+    assert_eq!(out.status.code(), Some(101));
+}
+
+// On macOS and Windows the executable `puy build --compress` makes unpacks its runtime once into
+// the cache, under the name of its SHA-256, runs it from there, and unpacks it again when the
+// file in the cache has changed (`docs/spec/build.md` 7.4).
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn compressed_executable_runs_from_the_cache() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-compressed");
+    let exe = build_compressed(&dir);
+    let home = dir.join("cache");
+    run_compressed(&exe, &home);
+    let unpacked = if cfg!(windows) {
+        home.join("puy").join("unpacked")
+    } else {
+        home.join("Library/Caches/puy/unpacked")
+    };
+    let files: Vec<PathBuf> = fs::read_dir(&unpacked)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+    let stem = name.strip_suffix(std::env::consts::EXE_SUFFIX).unwrap();
+    assert!(
+        stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{name}"
+    );
+    let first = fs::read(&files[0]).unwrap();
+
+    // Changed in place, with its length kept: unpacked again
+    let mut changed = first.clone();
+    let at = changed.len() / 2;
+    changed[at] ^= 0xFF;
+    fs::write(&files[0], &changed).unwrap();
+    run_compressed(&exe, &home);
+    assert!(fs::read(&files[0]).unwrap() == first, "unpacked again");
+}
+
+/// The bytes of a PNG of `width`×`height` pixels of one color, made with the stored (not
+/// compressed) blocks of zlib so that the test needs no compressor.
+#[cfg(windows)]
+fn png(width: u32, height: u32) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for b in bytes {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    // Each row: the filter `None`, then the pixels
+    let row: Vec<u8> = std::iter::once(0)
+        .chain((0..width).flat_map(|_| [0x20, 0x80, 0xE0, 0xFF]))
+        .collect();
+    let raw = row.repeat(height as usize);
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        let len = block.len() as u16;
+        z.extend_from_slice(&len.to_le_bytes());
+        z.extend_from_slice(&(!len).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for x in &raw {
+        a = (a + u32::from(*x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+// The Windows executable `puy build` makes runs its program from the section `.puy`, with every
+// argument the program's, and carries the version information Windows reads from
+// `[package]` and `[executable]` (`docs/spec/build.md` 3).
+#[cfg(windows)]
+#[test]
+fn windows_executable_runs_and_has_its_version() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-windows");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.2.3-beta.1\"\nedition = \"2027\"\n\
+         description = \"An app\"\n\n[executable]\nicon = \"assets/common.ico\"\n\
+         company = \"Acme\"\ncopyright = \"(c) Acme\"\n\n\
+         [executable.app]\nicon = \"assets/program.ico\"\ndpi-aware = false\n",
+    )
+    .unwrap();
+    fs::write(dir.join("assets/app.png"), png(256, 256)).unwrap();
+    fs::write(
+        dir.join("bin/app.pas"),
+        "uses Puy.Runtime;\n\
+         WriteLn(TRuntime.BuildInfo.ProgramName);\n\
+         for var I := 1 to ParamCount do WriteLn(ParamStr(I));\n\
+         Halt(3);\n",
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(
+        &dir,
+        &["build".into(), "--icon".into(), "assets/app.png".into()],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let target = format!("windows-{}", host_arch());
+    let shown = format!("dist/{target}/app.exe");
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "building release for {target}\nbuilt `{shown}`\n  \
+             icon = \"assets/app.png\" (--icon)\n  \
+             dpi-aware = false (puy.toml [executable.app])\n  \
+             company = \"Acme\" (puy.toml [executable])\n  \
+             copyright = \"(c) Acme\" (puy.toml [executable])\n"
+        )
+    );
+    let exe = dir.join(&shown);
+    let out = Command::new(&exe)
+        .args(["--describe", "x y"])
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "app\n--describe\nx y\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(3));
+    // Windows' own reader of the version information
+    let script = format!(
+        "$v = (Get-Item -LiteralPath '{}').VersionInfo; \
+         $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart, \
+         $v.FileVersion, $v.ProductVersion, $v.ProductName, $v.FileDescription, \
+         $v.CompanyName, $v.LegalCopyright, $v.OriginalFilename, $v.InternalName",
+        exe.display()
+    );
+    let info = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("run powershell");
+    assert_eq!(
+        String::from_utf8_lossy(&info.stdout).replace("\r\n", "\n"),
+        "1\n2\n3\n0\n1.2.3-beta.1\n1.2.3-beta.1\napp\nAn app\nAcme\n(c) Acme\napp.exe\napp\n",
+        "{}",
+        String::from_utf8_lossy(&info.stderr)
+    );
+}
+
+/// Runs `puy` in `dir` for the test with Cargo: the cache in `home`, the crates of puy from this
+/// repository (`PUY_SOURCE_DIR`).
+fn run_custom(dir: &Path, home: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(puy())
+        .args(args)
+        .current_dir(dir)
+        .env("PUY_HOME", home)
+        .env(
+            "PUY_SOURCE_DIR",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        )
+        .env_remove("PUY_DELEGATED")
+        .env("PUY_STDOUT_BUFFERING", "full")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run puy")
+}
+
+// An application with an extension crate (`tests/custom-runtime/`) runs with the custom puy that
+// Cargo builds, uses it again without Cargo, builds an executable with the custom runtime, lists
+// the crate, and is built again when the crate changes (`docs/spec/build.md` 6). Cargo takes
+// minutes and crates.io, so only with `PUY_TEST_CARGO=1` (CI: on `main`).
+#[test]
+fn custom_runtime_with_cargo() {
+    if std::env::var("PUY_TEST_CARGO").as_deref() != Ok("1") {
+        eprintln!("skipped: set PUY_TEST_CARGO=1 to build the custom puy with Cargo");
+        return;
+    }
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = tmp.join("custom-runtime");
+    let _ = fs::remove_dir_all(&dir);
+    copy_tree(&tests_dir().join("custom-runtime"), &dir);
+    // Kept between runs, so that Cargo's `target` is reused
+    let home = tmp.join("custom-runtime-home");
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let building = "building the custom puy";
+
+    let out = run_custom(&dir, &home, &["run", "bin/hello.pas"]);
+    assert_eq!(
+        text(&out.stdout),
+        "Hello, Puy, from Rust\n",
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(dir.join("puy-extensions.lock").is_file());
+
+    // Nothing changed: no Cargo
+    let out = run_custom(&dir, &home, &["run", "bin/hello.pas"]);
+    assert_eq!(text(&out.stdout), "Hello, Puy, from Rust\n");
+    assert!(
+        !text(&out.stderr).contains(building),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let out = run_custom(&dir, &home, &["--format", "json", "extensions"]);
+    let json = text(&out.stdout);
+    assert!(
+        json.contains(
+            r#"{"unit":"Demo.Greet","crate":{"name":"greet","version":"0.1.0","source":"path","path":"native/greet"},"capabilities":["fs"]}"#
+        ),
+        "{json}"
+    );
+
+    let out = run_custom(&dir, &home, &["build", "-o", "hello-exe"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("building release for ")
+                && line.ends_with(" (extensions: greet)")),
+        "{stderr}"
+    );
+    let exe = dir.join(format!("hello-exe{}", std::env::consts::EXE_SUFFIX));
+    let ran = Command::new(&exe).output().expect("run the executable");
+    assert_eq!(text(&ran.stdout), "Hello, Puy, from Rust\n");
+
+    // A change to the crate builds the custom puy again
+    let lib = dir.join("native/greet/src/lib.rs");
+    let source = fs::read_to_string(&lib).expect("read lib.rs");
+    fs::write(&lib, source.replace("Hello, {name}", "Hi, {name}")).expect("write lib.rs");
+    let out = run_custom(&dir, &home, &["run", "bin/hello.pas"]);
+    assert_eq!(
+        text(&out.stdout),
+        "Hi, Puy, from Rust\n",
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(text(&out.stderr).contains(building));
+}
+
+// The example with a Rust extension (`examples/expr_calc/`) prints what it should with the custom
+// puy that Cargo builds: a function, a class, an exception and a callback of the extension
+// (`docs/spec/extensions.md` 7). Only with `PUY_TEST_CARGO=1`, as `custom_runtime_with_cargo`.
+#[test]
+fn examples_expr_calc_with_cargo() {
+    if std::env::var("PUY_TEST_CARGO").as_deref() != Ok("1") {
+        eprintln!("skipped: set PUY_TEST_CARGO=1 to build the custom puy with Cargo");
+        return;
+    }
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = tmp.join("expr-calc");
+    let _ = fs::remove_dir_all(&dir);
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/expr_calc"),
+        &dir,
+    );
+    // Kept between runs, so that Cargo's `target` is reused
+    let home = tmp.join("expr-calc-home");
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let out = run_custom(&dir, &home, &["run", "main.pas"]);
+    assert_eq!(
+        text(&out.stdout),
+        "1 + 2 * 3 = 7.00\n\
+         (1 + 2) * 3 = 9.00\n\
+         -2.5 * (4 - 10) / 3 = 5.00\n\
+         2 * (3 + ) -> ECalcError: unexpected `)` at column 10, expected a number, a name or `(`\n\
+         1 / (2 - 2) -> ECalcError: division by zero\n\
+         price * 2 -> ECalcError: `price` is a variable: use TExpression to give it a value\n\
+         expression: (price - discount) * qty\n\
+         variables: price discount qty\n\
+         total: 31.50\n\
+         total: 105.00\n\
+         lookup failed: EArgumentException: no price for discount\n",
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // Built: the next run writes nothing to stderr, as the other examples
+    let out = run_custom(&dir, &home, &["run", "main.pas"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+}
+
+// Without `[extensions]`, `puy extensions` lists the units of the standard library, as text in
+// columns and as `puy.extensions/1` (`docs/spec/build.md` 6.6).
+#[test]
+fn extensions_lists_the_standard_library() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("extensions-list");
+    fs::create_dir_all(&dir).expect("make the folder");
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let out = run(&dir, &["extensions".to_string()], b"");
+    assert_eq!(out.code, 0, "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let mut lines = stdout.lines();
+    let heading = lines.next().expect("a heading");
+    assert!(heading.starts_with("unit "), "{heading}");
+    assert!(
+        heading.ends_with("  crate                                capabilities"),
+        "{heading}"
+    );
+    assert!(
+        stdout.lines().any(|l| l.starts_with("Puy.Runtime.Native ")
+            && l.ends_with("  standard library (through puy-host)  -")),
+        "{stdout}"
+    );
+    let out = run(
+        &dir,
+        &[
+            "--format".to_string(),
+            "json".to_string(),
+            "extensions".to_string(),
+        ],
+        b"",
+    );
+    let json = text(&out.stdout);
+    assert!(
+        json.starts_with(r#"{"schema":"puy.extensions/1","extensions":[{"unit":""#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#"{"unit":"Puy.Runtime.Native","crate":null,"capabilities":[]}"#),
+        "{json}"
+    );
 }

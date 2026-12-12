@@ -5,8 +5,13 @@ program Sockets;
 // reply, and TPoll waiting on several sockets at once.
 
 uses
-  System.SysUtils, System.Classes, System.Generics.Collections, Puy.IO, Puy.IO.Poll,
-  Puy.Net.Sockets, Puy.Tasks;
+  Puy.IO,
+  Puy.IO.Poll,
+  Puy.Net.Sockets,
+  Puy.Tasks,
+  System.Classes,
+  System.Generics.Collections,
+  System.SysUtils;
 
 type
   // The server's store. Every task of the isolate runs in turns, so the dictionary needs no lock.
@@ -94,32 +99,38 @@ begin
           procedure
           begin
             Serve(Store, Connection);
-          end);
+          end
+        );
       end;
-    end);
+    end
+  );
 
   // Three clients at once; each sends its requests and reads the replies.
   var Requests: TArray<TArray<string>> := [
     ['SET fruit apple', 'GET fruit'],
     ['SET color green', 'GET shape'],
-    ['set count 3', 'PING']];
+    ['set count 3', 'PING']
+  ];
   var Clients: TArray<IFuture<string>> := nil;
   for var Lines in Requests do
-    Clients := Clients + [TTask.Future<string>(
-      function: string
-      begin
-        var Client := TTcpClient.Connect(Listener.LocalEndPoint);
-        var Reader := TStreamReader.Create(Client, TEncoding.UTF8);
-        Result := '';
-        for var Line in Lines do
+    Clients := Clients + [
+      TTask.Future<string>(
+        function: string
         begin
-          Client.WriteText(Line + #10);
-          Result := Result + Format('  %-16s -> %s', [Line, Reader.ReadLine]) + #10;
-        end;
-        // Closing our side ends the server's loop for this connection.
-        Client.ShutdownWrite;
-        Client.Close;
-      end)];
+          var Client := TTcpClient.Connect(Listener.LocalEndPoint);
+          var Reader := TStreamReader.Create(Client, TEncoding.UTF8);
+          Result := '';
+          for var Line in Lines do
+          begin
+            Client.WriteText(Line + #10);
+            Result := Result + Format('  %-16s -> %s', [Line, Reader.ReadLine]) + #10;
+          end;
+          // Closing our side ends the server's loop for this connection.
+          Client.ShutdownWrite;
+          Client.Close;
+        end
+      )
+    ];
   for var I := 0 to High(Clients) do
     Write('client ', I + 1, ':', #10, Clients[I].Value);
 
@@ -170,11 +181,11 @@ begin
       Inc(Seen);
       case Ready.Tag of
         1:
-          begin
-            var Accepted := Listener.Accept;
-            WriteLn('poll: a connection from ', Accepted.RemoteEndPoint.Address.ToString);
-            Accepted.Close;
-          end;
+        begin
+          var Accepted := Listener.Accept;
+          WriteLn('poll: a connection from ', Accepted.RemoteEndPoint.Address.ToString);
+          Accepted.Close;
+        end;
         2: WriteLn('poll: datagram ''', Text(Server.ReceiveFrom(From)), '''');
       end;
     end;

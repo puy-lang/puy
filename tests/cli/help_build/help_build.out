@@ -1,0 +1,24 @@
+Usage: puy build [options] [name|file]
+
+Build the programs of `bin/` (or the one named, or a file) into executables.
+
+Options:
+  --debug                 A debug build (default: release)
+  --emit bytecode         Write the bytecode (`.puyc`) instead of an executable
+  --target TARGET         The target of the executable (default: this computer's)
+  --compress              Compress the executable, which unpacks itself when it starts
+  -o, --output FILE       The file to write (one program only)
+  --icon FILE             The icon of a Windows executable (PNG or ICO)
+  --product-name TEXT     The product name of a Windows executable
+  --company TEXT          The company of a Windows executable
+  --copyright TEXT        The copyright of a Windows executable
+  --dpi-aware true|false  Whether a Windows executable is DPI aware
+  --require-admin true|false
+                          Whether a Windows executable runs as administrator
+  --subsystem console     The subsystem of a Windows executable (`gui` is planned for M7)
+  --locked                Fail instead of changing the lock file
+  --offline               Use only the cache, never the network, for the dependencies (also `PUY_OFFLINE=1`)
+  --dependency-warnings   Show the warnings of the dependency packages
+  --rebuild-extensions    Build the custom puy of `[extensions]` with Cargo even when it is up to date
+
+Run `puy --help` for the options common to every command.

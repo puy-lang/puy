@@ -59,12 +59,25 @@ type
   TCommandLineDef = class(TRefObject)
   private
     function MakeShape(const T: TRttiType): TCommandLineShape;
-    procedure AddMember(var S: TCommandLineShape; const Owner: TRttiType; const Name: string;
-      const MemberType: TRttiType; const Member: TRttiObject; Naming: TSerialNaming);
+    procedure AddMember(
+      var S: TCommandLineShape;
+      const Owner: TRttiType;
+      const Name: string;
+      const MemberType: TRttiType;
+      const Member: TRttiObject;
+      Naming: TSerialNaming
+    );
     procedure CheckShape(const S: TCommandLineShape);
     procedure RequestHelp(const P: TCommandLineParse);
-    procedure Take(const P: TCommandLineParse; const S: TCommandLineShape; K: Integer;
-      HasValue: Boolean; const Value: string; const Args: TArray<string>; var I: Integer);
+    procedure Take(
+      const P: TCommandLineParse;
+      const S: TCommandLineShape;
+      K: Integer;
+      HasValue: Boolean;
+      const Value: string;
+      const Args: TArray<string>;
+      var I: Integer
+    );
     function Usage(Sub: Integer): string;
   public
     ProgramName: string;
@@ -200,8 +213,11 @@ end;
 
 // ' (did you mean '<Prefix><name>'?)' for the nearest of Names to Name (at most 2 edits, and
 // fewer than the length of Name; the first of the nearest), or ''
-function CommandLineSuggest(const Name: string; const Names: TArray<string>;
-  const Prefix: string): string;
+function CommandLineSuggest(
+  const Name: string;
+  const Names: TArray<string>;
+  const Prefix: string
+): string;
 begin
   Result := '';
   var Best := 3;
@@ -278,7 +294,7 @@ begin
     Result := Result + '  ' + Lefts[I];
     if Descs[I] <> '' then
       Result := Result + StringOfChar(' ', Width - Length(Lefts[I]) + 2) +
-        CommandLineWrap(Descs[I], Width + 4);
+          CommandLineWrap(Descs[I], Width + 4);
     Result := Result + #10;
   end;
 end;
@@ -330,8 +346,7 @@ end;
 function CommandLineScalar(const T: TRttiType): Boolean;
 begin
   case T.TypeKind of
-    TTypeKind.tkInteger, TTypeKind.tkInt64, TTypeKind.tkEnumeration, TTypeKind.tkFloat,
-    TTypeKind.tkUString, TTypeKind.tkLString, TTypeKind.tkWChar:
+    TTypeKind.tkInteger, TTypeKind.tkInt64, TTypeKind.tkEnumeration, TTypeKind.tkFloat, TTypeKind.tkUString, TTypeKind.tkLString, TTypeKind.tkWChar:
       Result := True;
     TTypeKind.tkRecord:
       Result := (T.QualifiedName = 'System.TInstant') or (T.QualifiedName = 'System.TTimeSpan');
@@ -345,7 +360,7 @@ end;
 function CommandLineIsValue(const S: string): Boolean;
 begin
   Result := (Length(S) < 2) or (S[1] <> '-') or ((S[2] >= '0') and (S[2] <= '9')) or
-    (S[2] = '.');
+      (S[2] = '.');
 end;
 
 constructor TCommandLineParse.Create(ArgCount: Integer);
@@ -384,8 +399,10 @@ begin
   Ctx := TRttiContext.Create;
   var T := Ctx.GetType(Info);
   if not (T.IsInstance or T.IsRecord) then
-    CommandLineFail('`' + T.Name +
-      '` cannot be read from the command line: it is not a record or a class');
+    CommandLineFail(
+      '`' + T.Name +
+          '` cannot be read from the command line: it is not a record or a class'
+    );
   ProgramName := ChangeFileExt(ExtractFileName(ParamStr(0)), '');
   if ProgramName = '' then
     ProgramName := 'program';
@@ -422,8 +439,10 @@ begin
         end;
         for var Other in Subs do
           if Other.Name = S.Name then
-            CommandLineFail('two subcommands are named ''' + S.Name + ''': `' +
-              Other.TypeName + '` and `' + S.TypeName + '`');
+            CommandLineFail(
+              'two subcommands are named ''' + S.Name + ''': `' +
+                  Other.TypeName + '` and `' + S.TypeName + '`'
+            );
         SetLength(Subs, Length(Subs) + 1);
         Subs[High(Subs)] := S;
       end;
@@ -461,9 +480,14 @@ begin
   CheckShape(Result);
 end;
 
-procedure TCommandLineDef.AddMember(var S: TCommandLineShape; const Owner: TRttiType;
-  const Name: string; const MemberType: TRttiType; const Member: TRttiObject;
-  Naming: TSerialNaming);
+procedure TCommandLineDef.AddMember(
+  var S: TCommandLineShape;
+  const Owner: TRttiType;
+  const Name: string;
+  const MemberType: TRttiType;
+  const Member: TRttiObject;
+  Naming: TSerialNaming
+);
 begin
   if Member.HasAttribute<SerialIgnoreAttribute> then
     Exit;
@@ -503,7 +527,7 @@ begin
   if T.TypeKind = TTypeKind.tkDynArray then
     Elem := (T as TRttiDynamicArrayType).ElementType
   else if (T.GenericDefinitionName = 'System.Generics.Collections.TList') or
-    (T.GenericDefinitionName = 'System.Generics.Collections.THashSet') then
+      (T.GenericDefinitionName = 'System.Generics.Collections.THashSet') then
     Elem := T.GetGenericArguments[0];
   if Member.HasAttribute<CountAttribute> then
   begin
@@ -512,17 +536,19 @@ begin
     A.Kind := TCommandLineArgKind.cakCount;
   end
   else if (Elem <> nil) and (T = MemberType) and CommandLineScalar(Elem) and
-    not ((Elem.TypeKind = TTypeKind.tkInteger) and (Elem.Name = 'Byte') and
-    (T.TypeKind = TTypeKind.tkDynArray)) then
+      not ((Elem.TypeKind = TTypeKind.tkInteger) and (Elem.Name = 'Byte') and
+      (T.TypeKind = TTypeKind.tkDynArray)) then
     A.Kind := TCommandLineArgKind.cakList
   else if (Elem = nil) and (MemberType.TypeKind = TTypeKind.tkEnumeration) and
-    (MemberType.Name = 'Boolean') then
+      (MemberType.Name = 'Boolean') then
     A.Kind := TCommandLineArgKind.cakFlag
   else if (Elem = nil) and CommandLineScalar(T) then
     A.Kind := TCommandLineArgKind.cakValue
   else
-    CommandLineFail('`' + A.Owner + '` has type `' + MemberType.Name +
-      '`, which cannot be a command line argument');
+    CommandLineFail(
+      '`' + A.Owner + '` has type `' + MemberType.Name +
+          '`, which cannot be a command line argument'
+    );
   SetLength(S.Args, Length(S.Args) + 1);
   S.Args[High(S.Args)] := A;
 end;
@@ -538,11 +564,15 @@ begin
       if A.Kind in [TCommandLineArgKind.cakFlag, TCommandLineArgKind.cakCount] then
         CommandLineFail('`' + A.Owner + '` takes no value and cannot be a positional argument');
       if A.Short <> #0 then
-        CommandLineFail('`[Short]` of `' + A.Owner +
-          '` cannot be applied to a positional argument');
+        CommandLineFail(
+          '`[Short]` of `' + A.Owner +
+              '` cannot be applied to a positional argument'
+        );
       if ListAt >= 0 then
-        CommandLineFail('`' + S.Args[ListAt].Owner +
-          '` takes repeated values but is not the last positional argument');
+        CommandLineFail(
+          '`' + S.Args[ListAt].Owner +
+              '` takes repeated values but is not the last positional argument'
+        );
       if A.Kind = TCommandLineArgKind.cakList then
         ListAt := I;
       Continue;
@@ -552,19 +582,25 @@ begin
     if A.Short = 'V' then
       CommandLineFail('the short name ''-V'' of `' + A.Owner + '` is kept for --version');
     if (A.Long = 'help') or (A.Long = 'version') then
-      CommandLineFail('the name ''--' + A.Long + ''' of `' + A.Owner + '` is kept for --' +
-        A.Long);
+      CommandLineFail(
+        'the name ''--' + A.Long + ''' of `' + A.Owner + '` is kept for --' +
+            A.Long
+      );
     for var J := 0 to I - 1 do
     begin
       var B := S.Args[J];
       if B.Positional then
         Continue;
       if B.Long = A.Long then
-        CommandLineFail('the name ''--' + A.Long + ''' is used by both `' + B.Owner +
-          '` and `' + A.Owner + '`');
+        CommandLineFail(
+          'the name ''--' + A.Long + ''' is used by both `' + B.Owner +
+              '` and `' + A.Owner + '`'
+        );
       if (A.Short <> #0) and (B.Short = A.Short) then
-        CommandLineFail('the short name ''-' + A.Short + ''' is used by both `' + B.Owner +
-          '` and `' + A.Owner + '`');
+        CommandLineFail(
+          'the short name ''-' + A.Short + ''' is used by both `' + B.Owner +
+              '` and `' + A.Owner + '`'
+        );
     end;
   end;
 end;
@@ -593,9 +629,15 @@ end;
 
 // The member K of S given (by the name Spelled), with Value when HasValue; the value of an
 // option that takes one may be the next argument (Args[I])
-procedure TCommandLineDef.Take(const P: TCommandLineParse; const S: TCommandLineShape;
-  K: Integer; HasValue: Boolean; const Value: string; const Args: TArray<string>;
-  var I: Integer);
+procedure TCommandLineDef.Take(
+  const P: TCommandLineParse;
+  const S: TCommandLineShape;
+  K: Integer;
+  HasValue: Boolean;
+  const Value: string;
+  const Args: TArray<string>;
+  var I: Integer
+);
 begin
   var A := S.Args[K];
   var Shown := CommandLineNamed(A);
@@ -605,42 +647,53 @@ begin
       if HasValue then
       begin
         P.Failed[K] := True;
-        P.AddError(TSerialErrorKind.sekInvalidValue, At, 'option ''' + Shown +
-          ''' does not take a value');
+        P.AddError(
+          TSerialErrorKind.sekInvalidValue,
+          At,
+          'option ''' + Shown +
+              ''' does not take a value'
+        );
       end
       else
         Inc(P.Counts[K]);
-    TCommandLineArgKind.cakFlag, TCommandLineArgKind.cakValue,
-    TCommandLineArgKind.cakList:
+    TCommandLineArgKind.cakFlag, TCommandLineArgKind.cakValue, TCommandLineArgKind.cakList:
+    begin
+      var V := Value;
+      if not HasValue then
       begin
-        var V := Value;
-        if not HasValue then
+        if A.Kind = TCommandLineArgKind.cakFlag then
+          V := 'true'
+        else if (I < Length(Args)) and CommandLineIsValue(Args[I]) then
         begin
-          if A.Kind = TCommandLineArgKind.cakFlag then
-            V := 'true'
-          else if (I < Length(Args)) and CommandLineIsValue(Args[I]) then
-          begin
-            V := Args[I];
-            Inc(I);
-          end
-          else
-          begin
-            P.Failed[K] := True;
-            P.AddError(TSerialErrorKind.sekInvalidValue, At, 'option ''' + Shown +
-              ''' requires a value');
-            Exit;
-          end;
-        end;
-        if (A.Kind <> TCommandLineArgKind.cakList) and (P.Counts[K] > 0) then
+          V := Args[I];
+          Inc(I);
+        end
+        else
         begin
-          if P.Counts[K] = 1 then
-            P.AddError(TSerialErrorKind.sekInvalidValue, At, 'option ''' + Shown +
-              ''' was given more than once');
-          Inc(P.Counts[K]);
+          P.Failed[K] := True;
+          P.AddError(
+            TSerialErrorKind.sekInvalidValue,
+            At,
+            'option ''' + Shown +
+                ''' requires a value'
+          );
           Exit;
         end;
-        P.AddValue(K, V);
       end;
+      if (A.Kind <> TCommandLineArgKind.cakList) and (P.Counts[K] > 0) then
+      begin
+        if P.Counts[K] = 1 then
+          P.AddError(
+            TSerialErrorKind.sekInvalidValue,
+            At,
+            'option ''' + Shown +
+                ''' was given more than once'
+          );
+        Inc(P.Counts[K]);
+        Exit;
+      end;
+      P.AddValue(K, V);
+    end;
   end;
 end;
 
@@ -696,8 +749,12 @@ begin
           Names := Names + [S.Args[J].Long];
         end;
       if K < 0 then
-        P.AddError(TSerialErrorKind.sekUnknownKey, '--' + Name, 'unknown option ''--' + Name +
-          '''' + CommandLineSuggest(Name, Names, '--'))
+        P.AddError(
+          TSerialErrorKind.sekUnknownKey,
+          '--' + Name,
+          'unknown option ''--' + Name +
+              '''' + CommandLineSuggest(Name, Names, '--')
+        )
       else
         Take(P, S, K, HasValue, Value, Args, I);
     end
@@ -753,8 +810,12 @@ begin
       if K < 0 then
       begin
         P.CommandError := True;
-        P.AddError(TSerialErrorKind.sekUnknownSubtype, '', 'unknown command ''' + A + '''' +
-          CommandLineSuggest(A, Names, ''));
+        P.AddError(
+          TSerialErrorKind.sekUnknownSubtype,
+          '',
+          'unknown command ''' + A + '''' +
+              CommandLineSuggest(A, Names, '')
+        );
         Continue;
       end;
       P.Sub := K;
@@ -794,8 +855,10 @@ begin
       IsAbstract := True;
 end;
 
-function TCommandLineDef.Errors(const P: TCommandLineParse;
-  const R: TCommandLineReader): TArray<TSerialError>;
+function TCommandLineDef.Errors(
+  const P: TCommandLineParse;
+  const R: TCommandLineReader
+): TArray<TSerialError>;
 begin
   Result := Copy(P.Errors);
   for var E in R.ReadErrors do
@@ -816,11 +879,19 @@ begin
         if (E.Kind = TSerialErrorKind.sekMissingRequired) and P.Failed[K] then
           Continue;
         if E.Kind = TSerialErrorKind.sekMissingRequired then
-          Err := TSerialError.Create(CommandLinePath(A), E.Kind, 'the argument ''' +
-            CommandLineNamed(A) + ''' is required')
+          Err := TSerialError.Create(
+            CommandLinePath(A),
+            E.Kind,
+            'the argument ''' +
+                CommandLineNamed(A) + ''' is required'
+          )
         else
-          Err := TSerialError.Create(CommandLinePath(A), E.Kind, 'invalid value for ''' +
-            CommandLineNamed(A) + ''': ' + E.Message);
+          Err := TSerialError.Create(
+            CommandLinePath(A),
+            E.Kind,
+            'invalid value for ''' +
+                CommandLineNamed(A) + ''': ' + E.Message
+          );
       end;
     end;
     SetLength(Result, Length(Result) + 1);
@@ -921,7 +992,7 @@ begin
   if Sub >= 0 then
     Name := Name + ' ' + Subs[Sub].Name;
   Result := Result + #10 + Usage(Sub) + #10'Try ''' + Name +
-    ' --help'' for more information.'#10;
+      ' --help'' for more information.'#10;
 end;
 
 constructor TCommandLineReader.Create(const Def: TCommandLineDef; const P: TCommandLineParse);
@@ -949,16 +1020,16 @@ begin
   Result := True;
   case FState of
     TCommandLineReaderState.crsValue:
-      begin
-        if Length(FParse.Values[FArg]) > 0 then
-          S := FParse.Values[FArg][0];
-        FState := TCommandLineReaderState.crsObject;
-      end;
+    begin
+      if Length(FParse.Values[FArg]) > 0 then
+        S := FParse.Values[FArg][0];
+      FState := TCommandLineReaderState.crsObject;
+    end;
     TCommandLineReaderState.crsElement:
-      begin
-        S := FParse.Values[FArg][FElem];
-        FState := TCommandLineReaderState.crsArray;
-      end;
+    begin
+      S := FParse.Values[FArg][FElem];
+      FState := TCommandLineReaderState.crsArray;
+    end;
   else
     Result := False;
   end;
@@ -1028,7 +1099,7 @@ end;
 function TCommandLineReader.BeginArray: Boolean;
 begin
   if (FState <> TCommandLineReaderState.crsValue) or
-    (FShape.Args[FArg].Kind <> TCommandLineArgKind.cakList) then
+      (FShape.Args[FArg].Kind <> TCommandLineArgKind.cakList) then
   begin
     Result := Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected repeated values');
     Skip;
@@ -1070,8 +1141,14 @@ begin
   if SameText(S, 'true') then
     V := True
   else if not SameText(S, 'false') then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected true or false but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected true or false but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   Result := True;
 end;
 
@@ -1079,7 +1156,7 @@ function TCommandLineReader.ReadInt64(out V: Int64): Boolean;
 begin
   V := 0;
   if (FState = TCommandLineReaderState.crsValue) and
-    (FShape.Args[FArg].Kind = TCommandLineArgKind.cakCount) then
+      (FShape.Args[FArg].Kind = TCommandLineArgKind.cakCount) then
   begin
     V := FParse.Counts[FArg];
     FState := TCommandLineReaderState.crsObject;
@@ -1091,13 +1168,25 @@ begin
   var Negative: Boolean;
   var Magnitude: UInt64;
   if not TryParseInteger(S, Negative, Magnitude) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   if Negative then
   begin
     if Magnitude > UInt64(9223372036854775808) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `Int64`'));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `Int64`'
+        )
+      );
     // 2^63 is the only magnitude that does not fit Int64 (Low(Int64))
     if Magnitude = UInt64(9223372036854775808) then
       V := Low(Int64)
@@ -1105,8 +1194,14 @@ begin
       V := -Int64(Magnitude);
   end
   else if Magnitude > UInt64(High(Int64)) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `Int64`'))
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `Int64`'
+      )
+    )
   else
     V := Int64(Magnitude);
   Result := True;
@@ -1121,11 +1216,23 @@ begin
   var Negative: Boolean;
   var Magnitude: UInt64;
   if not TryParseInteger(S, Negative, Magnitude) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   if Negative and (Magnitude <> 0) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `UInt64`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `UInt64`'
+      )
+    );
   V := Magnitude;
   Result := True;
 end;
@@ -1137,14 +1244,26 @@ begin
   if not Text(S) then
     Exit(False);
   if not IsNumberText(S) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected a number but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   V := StrToFloat(S);
   if IsInfinite(V) then
   begin
     V := 0;
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `' + TypeName + '`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `' + TypeName + '`'
+      )
+    );
   end;
   Result := True;
 end;
@@ -1167,8 +1286,14 @@ begin
     Exit(False);
   var S: Single := D;
   if IsInfinite(S) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(Text) +
-      ' is out of range for `Single`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(Text) +
+            ' is out of range for `Single`'
+      )
+    );
   V := S;
   Result := True;
 end;
@@ -1180,11 +1305,23 @@ begin
   if not Text(S) then
     Exit(False);
   if not IsNumberText(S) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected a number but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   if not TryParseCurrency(S, V) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' cannot be represented as `Currency`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' cannot be represented as `Currency`'
+      )
+    );
   Result := True;
 end;
 
@@ -1210,8 +1347,14 @@ begin
   if not TSerialRules.TryStringToDateTime(S, V) then
   begin
     V := 0;
-    Exit(Bad(TSerialErrorKind.sekInvalidValue, Path, '''' + ShownValue(S) +
-      ''' is not a valid date and time'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekInvalidValue,
+        Path,
+        '''' + ShownValue(S) +
+            ''' is not a valid date and time'
+      )
+    );
   end;
   Result := True;
 end;
@@ -1225,8 +1368,14 @@ begin
   if not TInstant.TryParse(S, V) then
   begin
     V := System.Default(TInstant);
-    Exit(Bad(TSerialErrorKind.sekInvalidValue, Path, '''' + ShownValue(S) +
-      ''' is not a valid RFC 3339 date and time'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekInvalidValue,
+        Path,
+        '''' + ShownValue(S) +
+            ''' is not a valid RFC 3339 date and time'
+      )
+    );
   end;
   Result := True;
 end;
@@ -1237,8 +1386,12 @@ begin
     Exit(False);
   if not IsNumberText(Text) then
   begin
-    Result := Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(Text) + '''');
+    Result := Bad(
+      TSerialErrorKind.sekTypeMismatch,
+      Path,
+      'expected a number but found ''' +
+          ShownValue(Text) + ''''
+    );
     Text := '';
     Exit;
   end;
@@ -1259,17 +1412,17 @@ begin
     TCommandLineReaderState.crsTop:
       FState := TCommandLineReaderState.crsDone;
     TCommandLineReaderState.crsObject:
-      begin
-        Left;
-        FState := TCommandLineReaderState.crsDone;
-      end;
+    begin
+      Left;
+      FState := TCommandLineReaderState.crsDone;
+    end;
     TCommandLineReaderState.crsValue:
       FState := TCommandLineReaderState.crsObject;
     TCommandLineReaderState.crsArray:
-      begin
-        Left;
-        FState := TCommandLineReaderState.crsObject;
-      end;
+    begin
+      Left;
+      FState := TCommandLineReaderState.crsObject;
+    end;
     TCommandLineReaderState.crsElement:
       FState := TCommandLineReaderState.crsArray;
   end;

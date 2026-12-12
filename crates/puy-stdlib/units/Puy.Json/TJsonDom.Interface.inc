@@ -61,8 +61,11 @@ type
     class procedure WriteValue(const W: TSerialWriter; const V: TJSONValue); static;
     // The next value as a tree; False (the error recorded, the value skipped) when it is not of
     // the kind of StaticClass (TJSONObject, TJSONArray, …)
-    class function ReadValue(const R: TSerialReader; StaticClass: TClass;
-      out V: TJSONValue): Boolean; static;
+    class function ReadValue(
+      const R: TSerialReader;
+      StaticClass: TClass;
+      out V: TJSONValue
+    ): Boolean; static;
     // Gives TSerialRtti the functions above, and sets SerialJsonText (called by the body the
     // compiler makes for SerialRttiUseJson<T>)
     class procedure UseInRtti; static;

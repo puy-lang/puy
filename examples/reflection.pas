@@ -1,7 +1,9 @@
 program Reflection;
 
 uses
-  System.SysUtils, System.Rtti, System.TypInfo;
+  System.Rtti,
+  System.SysUtils,
+  System.TypInfo;
 
 type
   TCommandAttribute = class(TCustomAttribute)

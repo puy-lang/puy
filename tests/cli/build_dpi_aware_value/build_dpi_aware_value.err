@@ -1,0 +1,2 @@
+error: invalid value `yes` for `--dpi-aware`: expected `true` or `false`
+Try `puy build --help` for more information.

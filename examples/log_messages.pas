@@ -1,7 +1,10 @@
 program LogMessages;
 
 uses
-  System.SysUtils, System.StrUtils, System.Character, System.RegularExpressions;
+  System.Character,
+  System.RegularExpressions,
+  System.StrUtils,
+  System.SysUtils;
 
 // Parse log lines and mask account numbers before displaying them.
 procedure ShowWarnings(const Log: string);
@@ -19,20 +22,28 @@ begin
     if not MatchText(Level, ['warn', 'error']) then
       Continue;
 
-    var Message := Account.Replace(Match.Groups['message'].Value,
+    var Message := Account.Replace(
+      Match.Groups['message'].Value,
       function(const NumberMatch: TMatch): string
       begin
         var Digits := NumberMatch.Groups[1].Value;
         Result := 'account=' + DupeString('*', Digits.Length);
-      end);
+      end
+    );
     WriteLn(Level, ': ', Message);
   end;
 end;
 
 begin
-  ShowWarnings('  INFO connected'#10'WARN café account=1234 delayed'#10 +
-    'ERROR account=56 retry failed'#10'invalid line');
+  ShowWarnings(
+    '  INFO connected'#10'WARN café account=1234 delayed'#10 +
+        'ERROR account=56 retry failed'#10'invalid line'
+  );
   var Initial: Char := 'é';
-  WriteLn('Unicode letter: ', TCharacter.IsLetter(Initial), ', uppercase: ',
-    TCharacter.ToUpper(Initial));
+  WriteLn(
+    'Unicode letter: ',
+    TCharacter.IsLetter(Initial),
+    ', uppercase: ',
+    TCharacter.ToUpper(Initial)
+  );
 end.

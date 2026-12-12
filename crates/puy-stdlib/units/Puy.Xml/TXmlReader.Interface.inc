@@ -23,25 +23,26 @@ type
   end;
 
   TXmlReader = class(TRefObject)
-  private type
-    TName = record
-      Qualified, Prefix, Local, URI: string;
-    end;
-    TBinding = record
-      Prefix, URI: string;
-    end;
-    TElement = record
-      Name: TName;
-      SavedBindings: Integer;
-    end;
-    TEntity = record
-      Text: string;
-      External: Boolean;
-    end;
-    TReplacement = record
-      Text: string;
-      Index, ElementDepth, SourceLine, SourceColumn: Integer;
-    end;
+  private
+    type
+      TName = record
+        Qualified, Prefix, Local, URI: string;
+      end;
+      TBinding = record
+        Prefix, URI: string;
+      end;
+      TElement = record
+        Name: TName;
+        SavedBindings: Integer;
+      end;
+      TEntity = record
+        Text: string;
+        External: Boolean;
+      end;
+      TReplacement = record
+        Text: string;
+        Index, ElementDepth, SourceLine, SourceColumn: Integer;
+      end;
   private
     FOptions: TXMLParseOptions;
     FSource: string;

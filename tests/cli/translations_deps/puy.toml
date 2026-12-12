@@ -1,0 +1,11 @@
+# The translations of `[translations]` are registered when the program starts: the program's in
+# the application's layer, a dependency's in its own layer
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[dependencies]
+"@acme/ui" = { path = "ui" }
+
+[translations]

@@ -3,8 +3,10 @@
 // The exception for an instance of a reference counted class put in an owning container (9.2).
 function OwnRefCountedError(const ClassName: string): EInvalidOperation;
 begin
-  Result := EInvalidOperation.Create('cannot own a reference counted object of class `' +
-    ClassName + '`');
+  Result := EInvalidOperation.Create(
+    'cannot own a reference counted object of class `' +
+        ClassName + '`'
+  );
 end;
 
 // Raises when one of Items cannot be owned (OwnsObjects set to True; 9.2).
@@ -207,22 +209,29 @@ begin
   inherited Create;
 end;
 
-constructor TObjectDictionary<K, V>.Create(Ownerships: TDictionaryOwnerships;
-  ACapacity: Integer);
+constructor TObjectDictionary<K, V>.Create(
+  Ownerships: TDictionaryOwnerships;
+  ACapacity: Integer
+);
 begin
   SetOwnerships(Ownerships);
   inherited Create(ACapacity);
 end;
 
-constructor TObjectDictionary<K, V>.Create(Ownerships: TDictionaryOwnerships;
-  const AComparer: IEqualityComparer<K>);
+constructor TObjectDictionary<K, V>.Create(
+  Ownerships: TDictionaryOwnerships;
+  const AComparer: IEqualityComparer<K>
+);
 begin
   SetOwnerships(Ownerships);
   inherited Create(AComparer);
 end;
 
-constructor TObjectDictionary<K, V>.Create(Ownerships: TDictionaryOwnerships;
-  ACapacity: Integer; const AComparer: IEqualityComparer<K>);
+constructor TObjectDictionary<K, V>.Create(
+  Ownerships: TDictionaryOwnerships;
+  ACapacity: Integer;
+  const AComparer: IEqualityComparer<K>
+);
 begin
   SetOwnerships(Ownerships);
   inherited Create(ACapacity, AComparer);

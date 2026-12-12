@@ -48,10 +48,10 @@ begin
       if (Current = SerialUpper) and (Previous <> SerialUpper) then
         Boundary := J
       else if (Current = SerialOther) and (Previous = SerialUpper) and (J - 2 >= Start) and
-        (SerialCharClass(Name[J - 2]) = SerialUpper) then
+          (SerialCharClass(Name[J - 2]) = SerialUpper) then
       begin
         var PluralEnd := (Name[J] = 's') and
-          ((J + 1 = SegmentEnd) or (SerialCharClass(Name[J + 1]) <> SerialOther));
+            ((J + 1 = SegmentEnd) or (SerialCharClass(Name[J + 1]) <> SerialOther));
         if not PluralEnd then
           Boundary := J - 1;
       end;
@@ -106,11 +106,11 @@ begin
         if I > 0 then
           Word := '-' + Word;
       TSerialNaming.snUpperSnakeCase:
-        begin
-          Word := SerialAsciiUpper(Word);
-          if I > 0 then
-            Word := '_' + Word;
-        end;
+      begin
+        Word := SerialAsciiUpper(Word);
+        if I > 0 then
+          Word := '_' + Word;
+      end;
     end;
     Result := Result + Word;
   end;
@@ -134,8 +134,11 @@ end;
 
 // The value of Text in the form of a JSON integer (SerialIsIntegerText): its sign and
 // magnitude; False when it is not in that form or the magnitude does not fit in UInt64.
-function SerialTryParseInteger(const Text: string; out Negative: Boolean;
-  out Magnitude: UInt64): Boolean;
+function SerialTryParseInteger(
+  const Text: string;
+  out Negative: Boolean;
+  out Magnitude: UInt64
+): Boolean;
 begin
   Negative := False;
   Magnitude := 0;
@@ -195,8 +198,11 @@ begin
   Result := I > N;
 end;
 
-class function TSerialRules.TryDecimalToCurrency(const S: string; AllowLeadingZeros: Boolean;
-  out V: Currency): Boolean;
+class function TSerialRules.TryDecimalToCurrency(
+  const S: string;
+  AllowLeadingZeros: Boolean;
+  out V: Currency
+): Boolean;
 begin
   if AllowLeadingZeros then
     Result := TryStrToCurr(S, V, [TCurrConvertOption.ccLeadingZeros])
@@ -262,13 +268,13 @@ begin
   Second := 0;
   Millisecond := 0;
   if not (SerialTryDigits(S, 1, 4, Year) and (Length(S) >= 10) and (S[5] = '-') and
-    SerialTryDigits(S, 6, 2, Month) and (S[8] = '-') and SerialTryDigits(S, 9, 2, Day)) then
+      SerialTryDigits(S, 6, 2, Month) and (S[8] = '-') and SerialTryDigits(S, 9, 2, Day)) then
     Exit(False);
   var I := 11;
   if Length(S) > 10 then
   begin
     if not ((S[11] = 'T') and SerialTryDigits(S, 12, 2, Hour) and (Length(S) >= 16) and
-      (S[14] = ':') and SerialTryDigits(S, 15, 2, Minute)) then
+        (S[14] = ':') and SerialTryDigits(S, 15, 2, Minute)) then
       Exit(False);
     I := 17;
     if (I <= Length(S)) and (S[I] = ':') then

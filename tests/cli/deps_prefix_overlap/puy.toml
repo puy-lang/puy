@@ -1,0 +1,11 @@
+# The package `acme` (prefix `Acme`) cannot use `@acme/json` (prefix `Acme.Json`)
+[package]
+name = "acme"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"

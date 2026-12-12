@@ -1,0 +1,67 @@
+error[E2500]: unit `Acme.Core` not found
+  --> cli/bin/greet.pas:3:3
+   |
+ 3 |   Acme.Core;
+   |   ^^^^^^^^^
+   |
+   = note: unit `Acme.Core` is looked up as `src/Acme.Core.pas` or `src/Acme/Core.pas`
+
+error[E0700]: undeclared identifier `Greeting`
+  --> cli/bin/greet.pas:5:9
+   |
+ 5 | WriteLn(Greeting);
+   |         ^^^^^^^^
+
+error[E2513]: `[package]` and `[workspace]` cannot be in one `puy.toml`
+  --> puy.toml:6:2
+   |
+ 6 | [workspace]
+   |  ^^^^^^^^^
+   |
+   = note: the root of a workspace is not a package: put the package in a member folder
+
+error[E2513]: invalid member `../out` in `workspace.members`: it must be a folder under the root, such as `core` or `libs/core`
+  --> puy.toml:7:27
+   |
+ 7 | members = ["core", "cli", "../out", "cli/", "missing"]
+   |                           ^^^^^^^^
+
+error[E2513]: the member `cli` is listed twice in `workspace.members`
+  --> puy.toml:7:37
+   |
+ 7 | members = ["core", "cli", "../out", "cli/", "missing"]
+   |                                     ^^^^^^
+
+error[E2513]: the member `missing` has no `puy.toml`
+  --> puy.toml:7:45
+   |
+ 7 | members = ["core", "cli", "../out", "cli/", "missing"]
+   |                                             ^^^^^^^^^
+   |
+   = note: each folder of `members` is a package with its own `puy.toml`
+
+error[E2513]: unknown key `memebrs` in `[workspace]`
+  --> puy.toml:8:1
+   |
+ 8 | memebrs = []
+   | ^^^^^^^
+   |
+   = suggestion: replace with `members`
+
+error[E2513]: `[dependencies]` is not allowed in the `puy.toml` of a workspace root
+   --> puy.toml:14:2
+    |
+ 14 | [dependencies]
+    |  ^^^^^^^^^^^^
+    |
+    = note: write it in `[workspace.dependencies]`
+
+error[E2513]: dependency `@acme/json` needs a source: `[sources]` has no `default`
+   --> puy.toml:15:1
+    |
+ 15 | "@acme/json" = "^1.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: name a local repository or an HTTP index in `[sources]` (`team = { path = "../repo" }` or `team = { url = "https://example.com/puy/" }`) and choose it with `source = "team"` or `default = "team"`
+
+error: aborting due to 9 errors

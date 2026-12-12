@@ -1,0 +1,2 @@
+error: `--rebuild-extensions` is only available with `run`, `check`, `fix`, `test`, `build` and `extensions`
+Try `puy fmt --help` for more information.

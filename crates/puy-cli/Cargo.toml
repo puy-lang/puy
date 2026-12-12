@@ -10,10 +10,17 @@ license.workspace = true
 readme = "../../README.md"
 
 [dependencies]
-puy-core.workspace = true
+puy-core = { workspace = true, features = ["compiler"] }
 puy-host.workspace = true
 puy-fmt.workspace = true
 puy-po.workspace = true
+puy-toml.workspace = true
+# gzip for the package archives (docs/design/packages.md 6.4)
+puy-stdlib-ext.workspace = true
+# SHA-256 of the package archives (docs/design/packages.md 6.4)
+ring.workspace = true
+# Compresses the runtime of `puy build --compress` (docs/spec/build.md 7)
+shiguredo_zstd.workspace = true
 
 # On WASI, use puy-runtime-wasi (docs/design/host-interface.md 3.6)
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
@@ -23,6 +30,10 @@ puy-runtime-native.workspace = true
 puy-runtime-wasi.workspace = true
 
 # Used by the CLI tests (tests/cli.rs) to read case settings (`// puy-test:`)
+[build-dependencies]
+# The application manifest linked into the executable on Windows
+puy-host.workspace = true
+
 [dev-dependencies]
 puy-testsuite.workspace = true
 
@@ -34,3 +45,15 @@ rustls.workspace = true
 [[bin]]
 name = "puy"
 path = "src/main.rs"
+
+# The release profile of the workspace, copied by the export so that `cargo install`
+# builds this crate with it (Cargo reads the profiles of the root manifest only, and an
+# installed crate is its own root). Inside the workspace, Cargo ignores it with a warning.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 2

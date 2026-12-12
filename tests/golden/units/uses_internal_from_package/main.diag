@@ -1,0 +1,9 @@
+error[E2508]: unit `System.SysUtils.Native` is internal to the standard library
+   --> src/Files.pas:12:6
+    |
+ 12 | uses System.SysUtils.Native;
+    |      ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: use `System.SysUtils` instead
+
+error: aborting due to 1 error

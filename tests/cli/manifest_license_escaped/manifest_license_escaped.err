@@ -1,0 +1,19 @@
+error[E2513]: unknown license `apache2`
+  --> puy.toml:5:11
+   |
+ 5 | license = "GPL-3.0\u0020OR apache2"
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the identifiers are those of the SPDX License List 3.29.0; a license that is not on it is written `LicenseRef-<name>`, with its text in the file of `license-file`
+   = note: write `Apache-2.0` instead
+
+warning[W0038]: license `GPL-3.0` is deprecated (deprecated-license)
+  --> puy.toml:5:11
+   |
+ 5 | license = "GPL-3.0\u0020OR apache2"
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: write `GPL-3.0-only` instead
+   = note: disable with `deprecated-license = "off"` in `[warnings]`
+
+error: aborting due to 1 error; 1 warning emitted

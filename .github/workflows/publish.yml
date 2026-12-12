@@ -1,12 +1,18 @@
-# Publishes the crates to crates.io when a release tag (v<version>) is pushed.
-# Each release commit is built and tested before it is exported to this repository,
-# so this workflow does not run the test suite again.
+# Publishes the crates to crates.io and the release archives to GitHub Releases when a
+# release tag (v<version>) is pushed. Each release commit is built and tested before it is
+# exported to this repository, so this workflow does not run the test suite again.
 #
 # There is one job per crate, chained with `needs` in dependency order, so that a
 # failure partway (a rate limit, a network error) is resumed with "Re-run failed
 # jobs": the crates already published keep their successful jobs and are not
 # uploaded again. The job id is the crate name, and `needs` lists the jobs of the
 # crate's dependencies; scripts/export-public.py checks both against the workspace.
+#
+# The release archives are built from this repository's source by the `build` job, one row
+# of its matrix per target (scripts/export-public.py checks the rows against its list of
+# targets). The `draft` job creates the release as a draft, each `build` job uploads its
+# archive to it, and the `release` job adds SHA256SUMS and the install scripts and publishes
+# it. Re-running a failed job uploads its files again over the old ones.
 #
 # Requires the repository secret CARGO_REGISTRY_TOKEN (a crates.io API token with the
 # publish-new and publish-update scopes).
@@ -79,7 +85,7 @@ jobs:
     secrets: inherit
 
   puy-fmt:
-    needs: [puy-core]
+    needs: [puy-core, puy-host]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-fmt}
     secrets: inherit
@@ -114,6 +120,18 @@ jobs:
     with: {crate: puy-runtime-native}
     secrets: inherit
 
+  puy-runtime:
+    needs: [puy-core, puy-host, puy-runtime-native]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-runtime}
+    secrets: inherit
+
+  puy-stub:
+    needs: [puy-host]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-stub}
+    secrets: inherit
+
   puy-runtime-web:
     needs: [puy-core, puy-host, puy-stdlib-ext]
     uses: ./.github/workflows/publish-crate.yml
@@ -127,7 +145,145 @@ jobs:
     secrets: inherit
 
   puy:
-    needs: [puy-core, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi]
+    needs: [puy-core, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib-ext, puy-toml]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy}
     secrets: inherit
+
+  draft:
+    needs: [version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release as a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "the release $GITHUB_REF_NAME exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Puy $GITHUB_REF_NAME" --notes "Puy $GITHUB_REF_NAME. See the README for how to install it."
+          fi
+
+  build:
+    needs: [draft]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x64, rust: x86_64-unknown-linux-musl, os: ubuntu-24.04}
+          - {target: linux-arm64, rust: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm}
+          - {target: macos-x64, rust: x86_64-apple-darwin, os: macos-15-intel}
+          - {target: macos-arm64, rust: aarch64-apple-darwin, os: macos-15}
+          - {target: windows-x64, rust: x86_64-pc-windows-msvc, os: windows-2025}
+          - {target: windows-arm64, rust: aarch64-pc-windows-msvc, os: windows-11-arm}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      RUST_TARGET: ${{ matrix.rust }}
+      # A released build: the custom `puy` of an application takes the crates of this version
+      # from crates.io instead of asking for PUY_SOURCE_DIR
+      PUY_PUBLISHED_BUILD: '1'
+      # The C sources (SQLite, ring) of the musl targets are built with musl's own gcc wrapper
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      # The Python launcher on the Windows runners is `python`
+      PYTHON: ${{ startsWith(matrix.os, 'windows') && 'python' || 'python3' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install musl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # ring builds its assembly for Windows on Arm with clang
+      - name: Check clang
+        if: matrix.target == 'windows-arm64'
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            printf '%s\n' 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          fi
+      - run: rustup toolchain install && rustup target add "$RUST_TARGET"
+      - name: Build
+        run: cargo build --release --locked --target "$RUST_TARGET" -p puy -p puy-runtime -p puy-stub
+      - name: Collect the third-party notices
+        run: $PYTHON .github/scripts/third-party-notices.py "$RUST_TARGET" > THIRD-PARTY-NOTICES
+      - name: Make the archive
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          name="puy-$version-$TARGET"
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          mkdir -p "dist/$name"
+          for f in puy puy-runtime puy-stub; do
+            cp "target/$RUST_TARGET/release/$f$exe" "dist/$name/"
+          done
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES "dist/$name/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            archive="$name.zip"
+            7z a -tzip "$archive" "$name" >/dev/null
+          else
+            archive="$name.tar.gz"
+            COPYFILE_DISABLE=1 tar -czf "$archive" "$name"
+          fi
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # Install the archive with the install script from a local mirror, as a user would, and
+      # build and run a program with what was installed
+      - name: Try the archive
+        run: |
+          mirror="$RUNNER_TEMP/mirror"
+          mkdir -p "$mirror/download/v$VERSION"
+          cp "dist/$ARCHIVE" "$mirror/download/v$VERSION/"
+          (cd "$mirror/download/v$VERSION" && $PYTHON -c 'import hashlib, sys; d = open(sys.argv[1], "rb").read(); print(hashlib.sha256(d).hexdigest() + "  " + sys.argv[1])' "$ARCHIVE" > SHA256SUMS)
+          bin="$RUNNER_TEMP/puy-bin"
+          if [ "$RUNNER_OS" = Windows ]; then
+            PUY_TOOLCHAIN_MIRROR=$(cygpath -w "$mirror")
+            PUY_INSTALL_DIR=$(cygpath -w "$bin")
+            export PUY_TOOLCHAIN_MIRROR PUY_INSTALL_DIR PUY_VERSION=$VERSION PUY_ADD_TO_PATH=0
+            # Windows PowerShell 5.1 first, then PowerShell 7 over what it installed
+            powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+            pwsh -NoProfile -File install.ps1
+            exe=.exe
+          else
+            PUY_TOOLCHAIN_MIRROR="$mirror" PUY_INSTALL_DIR="$bin" PUY_VERSION=$VERSION sh install.sh
+            exe=
+          fi
+          "$bin/puy$exe" --version
+          cd "$RUNNER_TEMP"
+          echo "WriteLn('Hello from Puy');" > hello.pas
+          "$bin/puy$exe" build hello.pas
+          test "$(./hello$exe)" = 'Hello from Puy'
+          "$bin/puy$exe" build --compress -o hello-small$exe hello.pas
+          test "$(./hello-small$exe)" = 'Hello from Puy'
+      - name: Upload the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "dist/$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+
+  release:
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Add SHA256SUMS and the install scripts, and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern 'puy-*.tar.gz' --pattern 'puy-*.zip'
+          (cd dist && sha256sum puy-* > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS install.sh install.ps1 \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

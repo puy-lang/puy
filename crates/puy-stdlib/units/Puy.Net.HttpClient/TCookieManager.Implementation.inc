@@ -81,7 +81,7 @@ end;
 function IsValidCookie(const Cookie: TCookie): Boolean;
 begin
   Result := IsCookieText(Cookie.Name, True) and IsCookieText(Cookie.Value, False) and
-    (Length(Cookie.Name) + Length(Cookie.Value) <= MaxCookieSize);
+      (Length(Cookie.Name) + Length(Cookie.Value) <= MaxCookieSize);
 end;
 
 function InstantOfSeconds(Seconds: Int64): TInstant;
@@ -93,7 +93,7 @@ end;
 function IsDateDelimiter(C: Char): Boolean;
 begin
   Result := (C = #9) or ((C >= ' ') and (C <= '/')) or ((C >= ';') and (C <= '@')) or
-    ((C >= '[') and (C <= '`')) or ((C >= '{') and (C <= '~'));
+      ((C >= '[') and (C <= '`')) or ((C >= '{') and (C <= '~'));
 end;
 
 function IsDigit(C: Char): Boolean;
@@ -102,7 +102,12 @@ begin
 end;
 
 // Reads 1 to Most digits of Token from At and moves At past them.
-function ReadDigits(const Token: string; var At: Integer; Least, Most: Integer; out Value: Integer): Boolean;
+function ReadDigits(
+  const Token: string;
+  var At: Integer;
+  Least, Most: Integer;
+  out Value: Integer
+): Boolean;
 begin
   Value := 0;
   var Count := 0;
@@ -143,8 +148,20 @@ end;
 
 function MonthToken(const Token: string; out Month: Integer): Boolean;
 const
-  Names: array[1..12] of string = ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep',
-    'oct', 'nov', 'dec');
+  Names: array[1..12] of string = (
+    'jan',
+    'feb',
+    'mar',
+    'apr',
+    'may',
+    'jun',
+    'jul',
+    'aug',
+    'sep',
+    'oct',
+    'nov',
+    'dec'
+  );
 begin
   Month := 0;
   var Prefix := LowerCase(Copy(Token, 1, 3));
@@ -240,8 +257,8 @@ begin
   else if (Year >= 0) and (Year <= 69) then
     Year := Year + 2000;
   if not (HasTime and HasDay and HasMonth and HasYear) or (Day < 1) or
-    (Day > DaysInMonth(Year, Month)) or (Year < 1601) or (Hour > 23) or (Minute > 59) or
-    (Second > 59) then
+      (Day > DaysInMonth(Year, Month)) or (Year < 1601) or (Hour > 23) or (Minute > 59) or
+      (Second > 59) then
     Exit(False);
   Seconds := DaysFromCivil(Year, Month, Day) * 86400 + Hour * 3600 + Minute * 60 + Second;
   Result := True;
@@ -467,11 +484,15 @@ begin
   Result := nil;
   for var Entry in Domains.Values do
     Result := Result + Entry.Items.ToArray;
-  TArray.Sort<TStoredCookie>(Result, TComparer<TStoredCookie>.Construct(
-    function(const A, B: TStoredCookie): Integer
-    begin
-      Result := CompareValue(A.Created, B.Created);
-    end));
+  TArray.Sort<TStoredCookie>(
+    Result,
+    TComparer<TStoredCookie>.Construct(
+      function(const A, B: TStoredCookie): Integer
+      begin
+        Result := CompareValue(A.Created, B.Created);
+      end
+    )
+  );
 end;
 
 // Whether Host is an IP address (TURI keeps an IPv6 address without its brackets). The address
@@ -490,8 +511,8 @@ begin
   if Host = Domain then
     Exit(True);
   Result := (Length(Host) > Length(Domain)) and
-    (Copy(Host, Length(Host) - Length(Domain), Length(Domain) + 1) = '.' + Domain) and
-    not IsIPAddressHost(Host);
+      (Copy(Host, Length(Host) - Length(Domain), Length(Domain) + 1) = '.' + Domain) and
+      not IsIPAddressHost(Host);
 end;
 
 // RFC 6265 5.1.4: the request path is the cookie path or under it.
@@ -499,7 +520,8 @@ function PathMatches(const RequestPath, CookiePath: string): Boolean;
 begin
   if RequestPath = CookiePath then
     Exit(True);
-  if (Length(RequestPath) <= Length(CookiePath)) or (Copy(RequestPath, 1, Length(CookiePath)) <> CookiePath) then
+  if (Length(RequestPath) <= Length(CookiePath)) or
+      (Copy(RequestPath, 1, Length(CookiePath)) <> CookiePath) then
     Exit(False);
   Result := (CookiePath[Length(CookiePath)] = '/') or (RequestPath[Length(CookiePath) + 1] = '/');
 end;
@@ -590,7 +612,7 @@ begin
       if DomainMatches(Pair.Key, Kept.Domain) or DomainMatches(Kept.Domain, Pair.Key) then
         for var Stored in Pair.Value.Items do
           if Stored.Cookie.Secure and (Stored.Cookie.Name = Kept.Name) and
-            PathMatches(Kept.Path, Stored.Cookie.Path) then
+              PathMatches(Kept.Path, Stored.Cookie.Path) then
             Exit;
   var Created: Int64 := -1;
   var Same := Store.Find(Kept.Domain);
@@ -651,17 +673,22 @@ begin
     var Entry := Store.Find(Domain);
     if Entry <> nil then
       for var Stored in Entry.Items do
-        if (not Stored.Cookie.HostOnly or (Host = Domain)) and PathMatches(Path, Stored.Cookie.Path) and
-          (Secure or not Stored.Cookie.Secure) then
+        if (not Stored.Cookie.HostOnly or (Host = Domain)) and
+            PathMatches(Path, Stored.Cookie.Path) and
+            (Secure or not Stored.Cookie.Secure) then
           Found := Found + [Stored];
   end;
-  TArray.Sort<TStoredCookie>(Found, TComparer<TStoredCookie>.Construct(
-    function(const A, B: TStoredCookie): Integer
-    begin
-      Result := CompareValue(Length(B.Cookie.Path), Length(A.Cookie.Path));
-      if Result = 0 then
-        Result := CompareValue(A.Created, B.Created);
-    end));
+  TArray.Sort<TStoredCookie>(
+    Found,
+    TComparer<TStoredCookie>.Construct(
+      function(const A, B: TStoredCookie): Integer
+      begin
+        Result := CompareValue(Length(B.Cookie.Path), Length(A.Cookie.Path));
+        if Result = 0 then
+          Result := CompareValue(A.Created, B.Created);
+      end
+    )
+  );
   SetLength(Result, Length(Found));
   for var I := 0 to High(Found) do
     Result[I] := Found[I].Cookie;

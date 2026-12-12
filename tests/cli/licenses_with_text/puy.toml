@@ -1,0 +1,15 @@
+# The package and its dependencies, the path dependency with identifiers this puy does not know
+[package]
+name = "app"
+version = "0.3.0"
+edition = "2027"
+license = "LicenseRef-acme-eula AND GPL-3.0"
+license-file = "EULA.txt"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.2"
+odd = { path = "odd" }

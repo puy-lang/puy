@@ -1,0 +1,12 @@
+# `@acme/json` needs `@acme/text` ^1.0: no version of `@acme/text` satisfies both
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^1.0"
+"@acme/text" = "^2.0"

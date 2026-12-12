@@ -1,0 +1,10 @@
+error[E2512]: cannot resolve the dependencies of `my-app`
+   --> puy.toml:10:1
+    |
+ 10 | "@acme/text" = "^3.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: Because no versions of @acme/text match ^3.0.0 and my-app depends on @acme/text ^3.0.0, version solving failed.
+    = note: `"@acme/text" = "^2.0"` in `[dependencies]` resolves them (with `@acme/text` 2.0.0)
+
+error: aborting due to 1 error

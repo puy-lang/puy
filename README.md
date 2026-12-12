@@ -32,15 +32,20 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 > for using several cores, and (natively) TCP / UDP / Unix domain sockets, I/O
 > multiplexing, TLS, child processes and signals, a process supervisor, an HTTP/1.1 client
 > and a simple HTTP server (`puy serve`).
-> This release adds data formats and features for applications: JSON (streaming, a DOM and
+> It also has data formats and features for applications: JSON (streaming, a DOM and
 > typed conversion), XML, TOML, CSV and `.env` files, Base64 and other encodings, hashes,
 > zlib, cryptography and UUIDs, structured logging, command-line argument parsing, a
 > database API with SQLite (natively), Markdown, time zones, runtime information, and
 > translations of applications (`resourcestring` with gettext PO files and `puy i18n`)
 > (see [`examples/`](#example)).
-> `puy build`, package dependencies, the formatter, networking on WASI and running in the
-> browser are not implemented yet; using a feature that is not implemented reports a
-> "not supported yet" error (E3200).
+> This release adds the toolchain: packages with dependencies (`puy.toml`, `puy.lock`,
+> local repositories, HTTP indexes and Git, workspaces and tasks), `puy build` for single
+> native executables (optionally compressed, with embedded files and Windows resources), a
+> runtime with your own Rust extensions built in, the formatter (`puy fmt`), a cache of
+> compiled units, and prebuilt executables with install scripts.
+> `puy build` for WASI and the browser, building for another operating system or CPU,
+> networking on WASI and running in the browser are not implemented yet; using a feature
+> that is not implemented reports a "not supported yet" error (E3200).
 
 ## Compatibility
 
@@ -67,11 +72,37 @@ that mode should behave the same where Puy supports it. Free Pascal's own dialec
 
 ## Installation
 
-Install the `puy` command from crates.io with Cargo (Rust 1.99 or later):
+Prebuilt executables for Linux (x64, Arm64), macOS (Intel, Apple silicon) and Windows (x64,
+Arm64) are on [GitHub Releases](https://github.com/puy-lang/puy/releases). The install
+scripts download the latest release for your computer, check it against `SHA256SUMS`, and put
+`puy`, `puy-runtime` and `puy-stub` in `~/.puy/bin`.
+
+On Linux and macOS:
 
 ```sh
-cargo install puy
+curl -fsSL https://github.com/puy-lang/puy/releases/latest/download/install.sh | sh
 ```
+
+On Windows (PowerShell):
+
+```powershell
+irm https://github.com/puy-lang/puy/releases/latest/download/install.ps1 | iex
+```
+
+Run the script again to update. `PUY_VERSION` picks a version, `PUY_INSTALL_DIR` another
+directory, and `PUY_TOOLCHAIN_MIRROR` a mirror (a URL or a local directory laid out as the
+releases are). The Linux executables are statically linked against musl and run on any
+distribution.
+
+Alternatively, install from crates.io with Cargo (Rust 1.99 or later). Install all three
+crates, so that `puy build` finds the runtime next to `puy`:
+
+```sh
+cargo install --locked puy puy-runtime puy-stub
+```
+
+Built this way, the bundled SQLite keeps its (unused) extension loading compiled in, which the
+release executables leave out; Puy offers no way to enable it either way.
 
 To build it from a checkout of this repository instead, see [Building](#building).
 
@@ -140,6 +171,7 @@ More samples are in [`examples/`](examples/):
 | `greetings_i18n.pas` | `resourcestring` and `TrN` translated through Japanese and English PO catalogs, with the language picked from an `Accept-Language` header |
 | `meeting_planner.pas` | A command-line tool with `Puy.CommandLine` that shows a weekly meeting in each attendee's time zone with `Puy.Time` and renders the agenda with `Puy.Markdown` |
 | `test_report/` | A package with a paired test unit, parameterized tests, exception checks and a committed output snapshot |
+| `expr_calc/` | A calculator whose expression parser is an extension written in Rust (`[extensions]` in `puy.toml`); running it builds a custom `puy` and needs Cargo |
 
 Run the report and its tests from `examples/test_report/`:
 
@@ -169,16 +201,26 @@ The `puy` command:
 | Command | Description |
 |---|---|
 | `puy run <file\|->` | Compile and run a program (`puy <file>` is the same; `-` reads the source from stdin) |
+| `puy build [name\|file]` | Build the programs of `bin/` (or the one named, or a file) into executables (`--compress`, `--emit bytecode`, `--debug` and more) |
 | `puy check <file\|->` | Type-check only; `--dump tokens\|cst\|hir\|ir\|bytecode` prints a compiler stage |
 | `puy fix <file>` | Apply the safe fixes suggested by diagnostics |
+| `puy fmt [paths...]` | Format the sources of the package, or the files and folders given (`-` formats stdin) |
 | `puy test [paths...]` | Run the tests of the package, or of the test files given (`--filter`, `--junit`, `--update` and more) |
 | `puy serve [directory]` | Serve a directory over HTTP or HTTPS for development (`127.0.0.1:8000` by default; `--port`, `--bind`, `--no-listing`, `--tls-cert` / `--tls-key`) |
 | `puy i18n extract\|update\|init\|check` | Extract, merge, create and check the translations of an application (gettext PO files under `locales/` by default) |
+| `puy init [directory]` | Make a package |
+| `puy add <name>[@<range>]` / `puy remove <name>` | Add a dependency to `puy.toml` (resolving and fetching it), or remove one |
+| `puy sync` / `puy lock` | Resolve the dependencies and write `puy.lock` (`sync` also fetches them) |
+| `puy task [name] [-- args...]` | Run a task of `[tasks]` (without a name, list the tasks) |
+| `puy publish --to <repository>` | Write the package to a local repository, or mark a published version as yanked |
+| `puy cache` | Clean up the cache or show its size |
+| `puy licenses` | List the licenses of the package and its dependencies |
+| `puy extensions` | List the extension units of this `puy` (with `[extensions]`, of the custom `puy`) |
 | `puy explain <code>` | Explain an error code (explanations are not included in this release yet) |
 | `puy -e '<statements>'` | Run statements given on the command line |
 
 Diagnostics can also be printed as JSON with `--format json`. `puy --help` lists all
-options.
+commands and `puy help <command>` the options of one.
 
 ### WebAssembly
 
@@ -217,6 +259,8 @@ crates/
   puy-runtime-native/  Native runtime
   puy-runtime-wasi/    WASI runtime
   puy-runtime-web/     Browser runtime
+  puy-runtime/         The runtime without the compiler, which `puy build` attaches the bytecode to
+  puy-stub/            Unpacks and starts the runtime of a compressed executable
   puy-cli/             The puy command (crate `puy`)
   puy-stdlib/          Pascal sources of the standard library units (embedded; no I/O)
   puy-stdlib-ext/      The Rust parts of the standard library, written as extensions (no I/O)

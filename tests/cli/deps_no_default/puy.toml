@@ -1,0 +1,7 @@
+# A dependency with only a range needs a default source
+[package]
+name = "my-app"
+edition = "2027"
+
+[dependencies]
+"@acme/json" = "^1.0"

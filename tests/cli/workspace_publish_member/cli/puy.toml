@@ -1,0 +1,10 @@
+[package]
+name = "@acme/cli"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+
+# The member `core` and a row of `[workspace.dependencies]`
+[dependencies]
+"@acme/core" = { workspace = true }
+"@acme/text" = { workspace = true }

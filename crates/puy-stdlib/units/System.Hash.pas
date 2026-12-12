@@ -8,7 +8,9 @@ unit System.Hash;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Hash.Native;
+  System.Classes,
+  System.Hash.Native,
+  System.SysUtils;
 
 type
   EHashException = class(Exception);
@@ -50,8 +52,10 @@ end;
 procedure CheckLength(const AData: TBytes; ALength: Integer);
 begin
   if (ALength < 0) or (ALength > Length(AData)) then
-    raise EArgumentOutOfRangeException.CreateFmt('length %d is out of range 0..%d',
-      [ALength, Length(AData)]);
+    raise EArgumentOutOfRangeException.CreateFmt(
+      'length %d is out of range 0..%d',
+      [ALength, Length(AData)]
+    );
 end;
 
 // Hashes data into the state a record holds. The state is created by the first update, and
@@ -59,8 +63,13 @@ end;
 // state; docs/design/crypto.md 4.3). Taking the state out of the field before asking leaves the
 // local variable as its only reference unless another record holds it; the write to the field
 // also makes the record itself unique when an assignment shared it.
-procedure DigestUpdate(var State: TDigestState; var Finished: Boolean; Algorithm: Byte;
-  const AData: TBytes; ALength: Integer);
+procedure DigestUpdate(
+  var State: TDigestState;
+  var Finished: Boolean;
+  Algorithm: Byte;
+  const AData: TBytes;
+  ALength: Integer
+);
 begin
   if Finished then
     raise EHashException.Create('the hash was finished: call Reset before Update');

@@ -1,0 +1,6 @@
+[package]
+name = "demo"
+edition = "2027"
+
+[fmt]
+exclude = ["src/Gen/**"]

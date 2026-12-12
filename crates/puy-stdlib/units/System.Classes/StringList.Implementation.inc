@@ -15,8 +15,11 @@ end;
 
 // Whether a string of DelimitedText is quoted: it has QuoteChar, Delimiter or a character up to
 // a space (not StrictDelimiter) in it, or (StrictDelimiter) QuoteChar or Delimiter.
-function StringsNeedsQuote(const S: string; Delimiter, QuoteChar: Char;
-  Strict: Boolean): Boolean;
+function StringsNeedsQuote(
+  const S: string;
+  Delimiter, QuoteChar: Char;
+  Strict: Boolean
+): Boolean;
 var
   I: Integer;
 begin
@@ -348,8 +351,10 @@ var
 begin
   var N := Stream.Size - Stream.Position;
   if N > MaxInt then
-    raise EOutOfMemory.Create('the ' + IntToStr(N) + ' bytes of the stream do not fit in ' +
-      'one TBytes');
+    raise EOutOfMemory.Create(
+      'the ' + IntToStr(N) + ' bytes of the stream do not fit in ' +
+          'one TBytes'
+    );
   SetLength(Buffer, Integer(N));
   if N > 0 then
     Stream.ReadBuffer(Buffer, Integer(N));
@@ -538,7 +543,7 @@ begin
       end
       else
         while (I <= N) and (Value[I] <> FDelimiter) and
-          (FStrictDelimiter or (Value[I] > ' ')) do
+            (FStrictDelimiter or (Value[I] > ' ')) do
         begin
           S := S + Value[I];
           Inc(I);
@@ -627,8 +632,10 @@ end;
 // objects (as the owning containers; docs/spec/collections.md 9.2).
 function StringListOwnError(const ClassName: string): EInvalidOperation;
 begin
-  Result := EInvalidOperation.Create('cannot own a reference counted object of class `' +
-    ClassName + '`');
+  Result := EInvalidOperation.Create(
+    'cannot own a reference counted object of class `' +
+        ClassName + '`'
+  );
 end;
 
 function StringListCompareStrings(List: TStringList; Index1, Index2: Integer): Integer;
@@ -697,8 +704,10 @@ end;
 procedure TStringList.CheckIndex(Index, Max: Integer);
 begin
   if (Index < 0) or (Index > Max) then
-    raise ERangeError.Create('list index ' + IntToStr(Index) + ' is out of range 0..' +
-      IntToStr(Max));
+    raise ERangeError.Create(
+      'list index ' + IntToStr(Index) + ' is out of range 0..' +
+          IntToStr(Max)
+    );
 end;
 
 procedure TStringList.CheckUnsorted(const What: string);
@@ -936,11 +945,15 @@ begin
   Changing;
   try
     var List := Self;
-    TArray.Sort<Integer>(Order, TComparer<Integer>.Construct(
-      function(const Left, Right: Integer): Integer
-      begin
-        Result := Compare(List, Left, Right);
-      end));
+    TArray.Sort<Integer>(
+      Order,
+      TComparer<Integer>.Construct(
+        function(const Left, Right: Integer): Integer
+        begin
+          Result := Compare(List, Left, Right);
+        end
+      )
+    );
     if FList.Count <> N then
       raise EInvalidOperation.Create('the list was changed while it was being sorted');
     Items := FList.ToArray;

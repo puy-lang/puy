@@ -1,0 +1,9 @@
+# A calculator whose parser is an extension written in Rust (docs/spec/extensions.md 7). Building
+# it takes Cargo, so the checks of the other examples skip it, and the test
+# `examples_expr_calc_with_cargo` of crates/puy-cli/tests/cli.rs runs it (`PUY_TEST_CARGO=1`)
+[package]
+name = "expr-calc"
+edition = "2027"
+
+[extensions]
+calc = { path = "native/calc" }

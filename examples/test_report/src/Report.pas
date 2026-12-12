@@ -18,8 +18,10 @@ end;
 
 function RenderReport(const Item: string; Quantity: Integer; UnitWeight: Double): string;
 begin
-  Result := Format('%s x%d'#10'Total weight: %.2f kg'#10,
-    [Item, Quantity, TotalWeight(Quantity, UnitWeight)]);
+  Result := Format(
+    '%s x%d'#10'Total weight: %.2f kg'#10,
+    [Item, Quantity, TotalWeight(Quantity, UnitWeight)]
+  );
 end;
 
 end.

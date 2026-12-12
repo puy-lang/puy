@@ -1,0 +1,7 @@
+error[E2513]: `[executable.b]` names no program of `bin/`
+  --> puy.toml:8:13
+   |
+ 8 | [executable.b]
+   |             ^
+
+error: aborting due to 1 error

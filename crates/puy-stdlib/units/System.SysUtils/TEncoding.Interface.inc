@@ -7,12 +7,18 @@ type
   // encoding made by GetEncoding or Clone belongs to the caller.
   TEncoding = class
   private
-    class var FUTF8: TEncoding;
-    class var FUTF8Strict: TEncoding;
-    class var FDefault: TEncoding;
-    class var FUnicode: TEncoding;
-    class var FBigEndianUnicode: TEncoding;
-    class var FASCII: TEncoding;
+    class var
+      FUTF8: TEncoding;
+    class var
+      FUTF8Strict: TEncoding;
+    class var
+      FDefault: TEncoding;
+    class var
+      FUnicode: TEncoding;
+    class var
+      FBigEndianUnicode: TEncoding;
+    class var
+      FASCII: TEncoding;
     class function GetUTF8: TEncoding; static;
     class function GetUTF8Strict: TEncoding; static;
     class function GetDefault: TEncoding; static;
@@ -35,13 +41,19 @@ type
     function GetString(const Bytes: TBytes; ByteIndex, ByteCount: Integer): string; overload;
     function GetCharCount(const Bytes: TBytes): Integer;
     class function Convert(Source, Destination: TEncoding; const Bytes: TBytes): TBytes;
-      overload;
-    class function Convert(Source, Destination: TEncoding; const Bytes: TBytes;
-      StartIndex, Count: Integer): TBytes; overload;
+        overload;
+    class function Convert(
+      Source, Destination: TEncoding;
+      const Bytes: TBytes;
+      StartIndex, Count: Integer
+    ): TBytes; overload;
     class function GetBufferEncoding(const Buffer: TBytes; var AEncoding: TEncoding): Integer;
-      overload;
-    class function GetBufferEncoding(const Buffer: TBytes; var AEncoding: TEncoding;
-      ADefaultEncoding: TEncoding): Integer; overload;
+        overload;
+    class function GetBufferEncoding(
+      const Buffer: TBytes;
+      var AEncoding: TEncoding;
+      ADefaultEncoding: TEncoding
+    ): Integer; overload;
     class function GetEncoding(CodePage: Integer): TEncoding;
     class function IsStandardEncoding(AEncoding: TEncoding): Boolean;
     property CodePage: Cardinal read GetCodePage;

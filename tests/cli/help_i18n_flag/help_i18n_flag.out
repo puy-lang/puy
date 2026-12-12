@@ -1,0 +1,11 @@
+Usage: puy i18n <command> [options]
+
+Extract the texts to translate, and make, update and check the translations.
+
+Commands:
+  extract                 Write the texts to translate to a template
+  update                  Extract and merge the template into each translation
+  init                    Make a translation from the template
+  check                   Check the translations against the template
+
+Run `puy help i18n <command>` for the options of a command.

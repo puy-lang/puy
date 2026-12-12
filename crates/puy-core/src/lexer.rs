@@ -985,23 +985,7 @@ pub fn display_chars(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Display of text in `tokens` and `cst` dumps (`docs/spec/lexical.md` chapter 5).
-/// The valid parts use Rust's `Debug` for `str`, invalid bytes use `\xNN`. Includes the surrounding `"`.
-pub fn debug_text(bytes: &[u8]) -> String {
-    let mut out = String::from("\"");
-    for chunk in bytes.utf8_chunks() {
-        let valid = chunk.valid();
-        if !valid.is_empty() {
-            let dbg = format!("{valid:?}");
-            out.push_str(&dbg[1..dbg.len() - 1]);
-        }
-        for b in chunk.invalid() {
-            out.push_str(&format!("\\x{b:02x}"));
-        }
-    }
-    out.push('"');
-    out
-}
+pub use crate::source::debug_text;
 
 /// `tokens` dump (chapter 5). One token per line, each line ending with a single newline.
 pub fn dump_tokens(tokens: &[Token], bytes: &[u8]) -> String {

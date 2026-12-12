@@ -1525,12 +1525,12 @@ impl<'a, 's> Sema<'a, 's> {
             }
             Resolved::Error => {
                 // The name has been diagnosed: the arguments have no parameters to take a type
-                // from (no E0702 for `nil`, no E0729 for a constructor)
+                // from (no E0702 for `nil`, no E0729 for a constructor or an anonymous method)
                 for a in &args {
                     if let Some(v) = a.value()
                         && !self.bare_routine_arg(&v)
                     {
-                        self.lower_expr_unchecked_ctor(&v);
+                        self.lower_arg_without_callee(&v);
                     }
                 }
                 None

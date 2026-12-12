@@ -1,0 +1,5 @@
+# The package of the program whose build information `puy run` gives (runtime_build_info.cmd).
+[package]
+name = "buildinfo"
+version = "1.2.3"
+edition = "2027"

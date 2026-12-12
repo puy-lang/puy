@@ -8,6 +8,9 @@
 pub enum SettingSource {
     /// The default of the runtime.
     Default,
+    /// `[runtime]` of `puy.toml` or of inline metadata, or the value built into an executable
+    /// (`docs/spec/packages.md` 2.2).
+    Config,
     /// An environment variable (`PUY_…`).
     Environment,
     /// An argument of the `puy` command (`--stdout-buffering`, `puy test --seed`).
@@ -18,11 +21,12 @@ pub enum SettingSource {
 }
 
 impl SettingSource {
-    /// The name of the source in the runtime information (`default`, `environment`, `argument`,
-    /// `api`).
+    /// The name of the source in the runtime information (`default`, `config`, `environment`,
+    /// `argument`, `api`).
     pub fn name(self) -> &'static str {
         match self {
             SettingSource::Default => "default",
+            SettingSource::Config => "config",
             SettingSource::Environment => "environment",
             SettingSource::Argument => "argument",
             SettingSource::Api => "api",

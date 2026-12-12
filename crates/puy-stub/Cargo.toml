@@ -1,0 +1,42 @@
+[package]
+name = "puy-stub"
+description = "The Puy stub: unpacks and starts the runtime of an executable `puy build --compress` made"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+# The stub only reads its attached bundle, unpacks the runtime and starts it
+# (`docs/design/build.md` 11.1): it stays small, with neither the VM nor the standard library.
+[dependencies]
+puy-host.workspace = true
+shiguredo_zstd.workspace = true
+# The SHA-256 of the unpacked runtime, checked before every start (`docs/spec/build.md` 7.2)
+ring.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Environment",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+# The application manifest on Windows and the reserved section on macOS, as the runtime's
+puy-host.workspace = true
+
+# The release profile of the workspace, copied by the export so that `cargo install`
+# builds this crate with it (Cargo reads the profiles of the root manifest only, and an
+# installed crate is its own root). Inside the workspace, Cargo ignores it with a warning.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = "symbols"

@@ -9,7 +9,8 @@ unit Puy.Random;
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.Generics.Collections,
+  System.SysUtils;
 
 type
   TRandom = class(TRefObject)
@@ -143,8 +144,10 @@ end;
 function TRandom.Next(MinValue, MaxValue: Integer): Integer;
 begin
   if MaxValue <= MinValue then
-    raise EArgumentException.CreateFmt('MaxValue must be greater than MinValue, found %d and %d',
-      [MinValue, MaxValue]);
+    raise EArgumentException.CreateFmt(
+      'MaxValue must be greater than MinValue, found %d and %d',
+      [MinValue, MaxValue]
+    );
   Result := Integer(Int64(MinValue) + Int64(Below(UInt64(Int64(MaxValue) - Int64(MinValue)))));
 end;
 
@@ -163,8 +166,10 @@ end;
 function TRandom.NextInt64(MinValue, MaxValue: Int64): Int64;
 begin
   if MaxValue <= MinValue then
-    raise EArgumentException.CreateFmt('MaxValue must be greater than MinValue, found %d and %d',
-      [MinValue, MaxValue]);
+    raise EArgumentException.CreateFmt(
+      'MaxValue must be greater than MinValue, found %d and %d',
+      [MinValue, MaxValue]
+    );
   // The width of the range is at most 2^64 - 1, which fits in UInt64; the sum wraps back into
   // the range
   Result := Int64(UInt64(MinValue) + Below(UInt64(MaxValue) - UInt64(MinValue)));

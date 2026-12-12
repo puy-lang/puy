@@ -104,128 +104,177 @@ pub enum SystemName {
     Deleted(Code),
 }
 
+/// The names of `System` built into the compiler besides its types ([`Ty::from_name`]), its
+/// exception classes ([`builtin_exception`]) and its helpers, as declared: the spelling is the
+/// one shown, and the formatter writes the names so (`docs/spec/fmt.md` chapter 4). Looked up
+/// ignoring ASCII case.
+const SYSTEM_NAMES: &[(&str, SystemName)] = &[
+    // The root class (`docs/spec/objects.md` chapter 5)
+    (
+        "TObject",
+        SystemName::Type(Ty::Class(super::types::TOBJECT)),
+    ),
+    // The root of the reference counted classes (`docs/spec/objects.md` 2.1)
+    (
+        "TRefObject",
+        SystemName::Type(Ty::Class(super::types::TREFOBJECT)),
+    ),
+    // Another name for `TRefObject` (`docs/spec/objects.md` 7.2)
+    (
+        "TInterfacedObject",
+        SystemName::Type(Ty::Class(super::types::TREFOBJECT)),
+    ),
+    // The root of the attribute classes (`docs/spec/attributes.md` 4.1)
+    (
+        "TCustomAttribute",
+        SystemName::Type(Ty::Class(super::types::TCUSTOMATTRIBUTE)),
+    ),
+    // The root of the interfaces (`docs/spec/objects.md` 7.2)
+    (
+        "IInterface",
+        SystemName::Type(Ty::Intf(super::types::IINTERFACE)),
+    ),
+    // Another name for `IInterface`
+    (
+        "IUnknown",
+        SystemName::Type(Ty::Intf(super::types::IINTERFACE)),
+    ),
+    // The range written as an index of a default array property (`docs/spec/objects.md` 12.3)
+    (
+        "TIndexRange",
+        SystemName::Type(Ty::Record(super::types::TINDEXRANGE)),
+    ),
+    // An element of `EAssertionFailed.Values` (`docs/spec/exceptions.md` 2.1)
+    (
+        "TAssertionValue",
+        SystemName::Type(Ty::Record(super::types::TASSERTIONVALUE)),
+    ),
+    // `reference to procedure` (`docs/spec/objects.md` 9.9)
+    ("TProc", SystemName::Type(Ty::Callable(super::types::TPROC))),
+    // `docs/spec/rtti.md` 2.3
+    (
+        "TTypeKind",
+        SystemName::Type(Ty::Enum(super::types::TTYPEKIND)),
+    ),
+    // `class of TObject` (`docs/spec/objects.md` 2.8)
+    (
+        "TClass",
+        SystemName::Type(Ty::ClassRef(super::types::TCLASS)),
+    ),
+    ("True", SystemName::True),
+    ("False", SystemName::False),
+    ("Length", SystemName::Func(Builtin::Length)),
+    ("Copy", SystemName::Func(Builtin::Copy)),
+    ("Pos", SystemName::Func(Builtin::Pos)),
+    ("Ord", SystemName::Func(Builtin::Ord)),
+    ("Chr", SystemName::Func(Builtin::Chr)),
+    ("Abs", SystemName::Func(Builtin::Abs)),
+    ("ParamCount", SystemName::Func(Builtin::ParamCount)),
+    ("ExceptObject", SystemName::Func(Builtin::ExceptObject)),
+    ("ParamStr", SystemName::Func(Builtin::ParamStr)),
+    ("Low", SystemName::Func(Builtin::Low)),
+    ("High", SystemName::Func(Builtin::High)),
+    ("Default", SystemName::Func(Builtin::Default)),
+    ("Write", SystemName::Proc(BuiltinProc::Write)),
+    ("WriteLn", SystemName::Proc(BuiltinProc::WriteLn)),
+    ("ReadLn", SystemName::Proc(BuiltinProc::ReadLn)),
+    ("Read", SystemName::Proc(BuiltinProc::Read)),
+    ("Flush", SystemName::Proc(BuiltinProc::Flush)),
+    ("Eof", SystemName::Func(Builtin::Eof)),
+    ("Eoln", SystemName::Func(Builtin::Eoln)),
+    ("Input", SystemName::StdFile(StdFile::Input)),
+    ("Output", SystemName::StdFile(StdFile::Output)),
+    ("ErrOutput", SystemName::StdFile(StdFile::ErrOutput)),
+    ("sLineBreak", SystemName::LineBreak),
+    ("Inc", SystemName::Proc(BuiltinProc::Inc)),
+    ("Dec", SystemName::Proc(BuiltinProc::Dec)),
+    ("Assert", SystemName::Proc(BuiltinProc::Assert)),
+    ("Halt", SystemName::Proc(BuiltinProc::Halt)),
+    ("Exit", SystemName::Proc(BuiltinProc::Exit)),
+    ("Break", SystemName::Proc(BuiltinProc::Break)),
+    ("Continue", SystemName::Proc(BuiltinProc::Continue)),
+    ("SetLength", SystemName::Proc(BuiltinProc::SetLength)),
+    ("Include", SystemName::Proc(BuiltinProc::Include)),
+    ("Exclude", SystemName::Proc(BuiltinProc::Exclude)),
+    ("Assigned", SystemName::Func(Builtin::Assigned)),
+    ("Succ", SystemName::Func(Builtin::Succ)),
+    ("Pred", SystemName::Func(Builtin::Pred)),
+    ("Sqrt", SystemName::Func(Builtin::Sqrt)),
+    ("Sin", SystemName::Func(Builtin::Sin)),
+    ("Cos", SystemName::Func(Builtin::Cos)),
+    ("ArcTan", SystemName::Func(Builtin::ArcTan)),
+    ("Ln", SystemName::Func(Builtin::Ln)),
+    ("Exp", SystemName::Func(Builtin::Exp)),
+    ("Int", SystemName::Func(Builtin::Int)),
+    ("Frac", SystemName::Func(Builtin::Frac)),
+    ("HashCombine", SystemName::Func(Builtin::HashCombine)),
+    ("KeyEquals", SystemName::Key(super::hir::KeyOp::Equals)),
+    ("KeyHash", SystemName::Key(super::hir::KeyOp::Hash)),
+    ("KeyCompare", SystemName::Key(super::hir::KeyOp::Compare)),
+    ("Sqr", SystemName::Func(Builtin::Sqr)),
+    ("Pi", SystemName::Func(Builtin::Pi)),
+    ("Trunc", SystemName::Func(Builtin::Trunc)),
+    ("Round", SystemName::Func(Builtin::Round)),
+    ("Odd", SystemName::Func(Builtin::Odd)),
+    ("UpCase", SystemName::Func(Builtin::UpCase)),
+    ("SizeOf", SystemName::Func(Builtin::SizeOf)),
+    ("Concat", SystemName::Func(Builtin::Concat)),
+    ("Insert", SystemName::Proc(BuiltinProc::Insert)),
+    ("Delete", SystemName::Proc(BuiltinProc::Delete)),
+    ("Exchange", SystemName::Proc(BuiltinProc::Exchange)),
+    ("ExitCode", SystemName::ExitCode),
+    ("MaxInt", SystemName::MaxInt),
+    ("TypeInfo", SystemName::Func(Builtin::TypeInfo)),
+];
+
 pub fn lookup_system(lower: &str) -> Option<SystemName> {
     if let Some(t) = Ty::from_name(lower).or_else(|| builtin_exception(lower)) {
         return Some(SystemName::Type(t));
-    }
-    if lower == "tobject" {
-        // The root class (`docs/spec/objects.md` chapter 5)
-        return Some(SystemName::Type(Ty::Class(super::types::TOBJECT)));
-    }
-    if lower == "trefobject" || lower == "tinterfacedobject" {
-        // The root of the reference counted classes (`docs/spec/objects.md` 2.1);
-        // `TInterfacedObject` is another name for it (7.2)
-        return Some(SystemName::Type(Ty::Class(super::types::TREFOBJECT)));
-    }
-    if lower == "tcustomattribute" {
-        // The root of the attribute classes (`docs/spec/attributes.md` 4.1)
-        return Some(SystemName::Type(Ty::Class(super::types::TCUSTOMATTRIBUTE)));
-    }
-    if lower == "iinterface" || lower == "iunknown" {
-        // The root of the interfaces; `IUnknown` is another name for it (`docs/spec/objects.md`
-        // 7.2)
-        return Some(SystemName::Type(Ty::Intf(super::types::IINTERFACE)));
-    }
-    if lower == "tindexrange" {
-        // The range written as an index of a default array property (`docs/spec/objects.md` 12.3)
-        return Some(SystemName::Type(Ty::Record(super::types::TINDEXRANGE)));
-    }
-    if lower == "tassertionvalue" {
-        // An element of `EAssertionFailed.Values` (`docs/spec/exceptions.md` 2.1)
-        return Some(SystemName::Type(Ty::Record(super::types::TASSERTIONVALUE)));
-    }
-    if lower == "tproc" {
-        // `reference to procedure` (`docs/spec/objects.md` 9.9)
-        return Some(SystemName::Type(Ty::Callable(super::types::TPROC)));
     }
     if let Some(h) = super::helpers::builtin_helper_id(lower) {
         // A built-in helper (`docs/spec/objects.md` 10.7)
         return Some(SystemName::Type(Ty::Helper(h)));
     }
-    if lower == "ttypekind" {
-        // `docs/spec/rtti.md` 2.3
-        return Some(SystemName::Type(Ty::Enum(super::types::TTYPEKIND)));
+    if let Some((_, name)) = SYSTEM_NAMES
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(lower))
+    {
+        return Some(*name);
     }
-    if lower == "tclass" {
-        // `class of TObject` (`docs/spec/objects.md` 2.8)
-        return Some(SystemName::Type(Ty::ClassRef(super::types::TCLASS)));
+    if let Some(m) = reserved_milestone(lower) {
+        return Some(SystemName::Reserved(m));
     }
-    Some(match lower {
-        "true" => SystemName::True,
-        "false" => SystemName::False,
-        "length" => SystemName::Func(Builtin::Length),
-        "copy" => SystemName::Func(Builtin::Copy),
-        "pos" => SystemName::Func(Builtin::Pos),
-        "ord" => SystemName::Func(Builtin::Ord),
-        "chr" => SystemName::Func(Builtin::Chr),
-        "abs" => SystemName::Func(Builtin::Abs),
-        "paramcount" => SystemName::Func(Builtin::ParamCount),
-        "exceptobject" => SystemName::Func(Builtin::ExceptObject),
-        "paramstr" => SystemName::Func(Builtin::ParamStr),
-        "low" => SystemName::Func(Builtin::Low),
-        "high" => SystemName::Func(Builtin::High),
-        "default" => SystemName::Func(Builtin::Default),
-        "write" => SystemName::Proc(BuiltinProc::Write),
-        "writeln" => SystemName::Proc(BuiltinProc::WriteLn),
-        "readln" => SystemName::Proc(BuiltinProc::ReadLn),
-        "read" => SystemName::Proc(BuiltinProc::Read),
-        "flush" => SystemName::Proc(BuiltinProc::Flush),
-        "eof" => SystemName::Func(Builtin::Eof),
-        "eoln" => SystemName::Func(Builtin::Eoln),
-        "input" => SystemName::StdFile(StdFile::Input),
-        "output" => SystemName::StdFile(StdFile::Output),
-        "erroutput" => SystemName::StdFile(StdFile::ErrOutput),
-        "slinebreak" => SystemName::LineBreak,
-        "inc" => SystemName::Proc(BuiltinProc::Inc),
-        "dec" => SystemName::Proc(BuiltinProc::Dec),
-        "assert" => SystemName::Proc(BuiltinProc::Assert),
-        "halt" => SystemName::Proc(BuiltinProc::Halt),
-        "exit" => SystemName::Proc(BuiltinProc::Exit),
-        "break" => SystemName::Proc(BuiltinProc::Break),
-        "continue" => SystemName::Proc(BuiltinProc::Continue),
-        "setlength" => SystemName::Proc(BuiltinProc::SetLength),
-        "include" => SystemName::Proc(BuiltinProc::Include),
-        "exclude" => SystemName::Proc(BuiltinProc::Exclude),
-        "assigned" => SystemName::Func(Builtin::Assigned),
-        "succ" => SystemName::Func(Builtin::Succ),
-        "pred" => SystemName::Func(Builtin::Pred),
-        "sqrt" => SystemName::Func(Builtin::Sqrt),
-        "sin" => SystemName::Func(Builtin::Sin),
-        "cos" => SystemName::Func(Builtin::Cos),
-        "arctan" => SystemName::Func(Builtin::ArcTan),
-        "ln" => SystemName::Func(Builtin::Ln),
-        "exp" => SystemName::Func(Builtin::Exp),
-        "int" => SystemName::Func(Builtin::Int),
-        "frac" => SystemName::Func(Builtin::Frac),
-        "hashcombine" => SystemName::Func(Builtin::HashCombine),
-        "keyequals" => SystemName::Key(super::hir::KeyOp::Equals),
-        "keyhash" => SystemName::Key(super::hir::KeyOp::Hash),
-        "keycompare" => SystemName::Key(super::hir::KeyOp::Compare),
-        "sqr" => SystemName::Func(Builtin::Sqr),
-        "pi" => SystemName::Func(Builtin::Pi),
-        "trunc" => SystemName::Func(Builtin::Trunc),
-        "round" => SystemName::Func(Builtin::Round),
-        "odd" => SystemName::Func(Builtin::Odd),
-        "upcase" => SystemName::Func(Builtin::UpCase),
-        "sizeof" => SystemName::Func(Builtin::SizeOf),
-        "concat" => SystemName::Func(Builtin::Concat),
-        "insert" => SystemName::Proc(BuiltinProc::Insert),
-        "delete" => SystemName::Proc(BuiltinProc::Delete),
-        "exchange" => SystemName::Proc(BuiltinProc::Exchange),
-        "exitcode" => SystemName::ExitCode,
-        "maxint" => SystemName::MaxInt,
-        "typeinfo" => SystemName::Func(Builtin::TypeInfo),
-        _ => {
-            if let Some(m) = reserved_milestone(lower) {
-                return Some(SystemName::Reserved(m));
-            }
-            if let Some(c) = deleted_code(lower) {
-                return Some(SystemName::Deleted(c));
-            }
-            return None;
-        }
-    })
+    deleted_code(lower).map(SystemName::Deleted)
 }
+
+/// The names of `System` built into the compiler, as declared: those [`lookup_system`] finds,
+/// but for the reserved and the removed names, and the generic types of `System` (`TArray`,
+/// `TProc<T>`, ...) and its types of dates. The formatter's table of names is made from them
+/// (`docs/spec/fmt.md` chapter 4).
+pub fn system_names() -> impl Iterator<Item = &'static str> {
+    super::types::TYPE_NAMES
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(
+            crate::bytecode::BUILTIN_EXCEPTIONS
+                .iter()
+                .map(|(_, n, _, _)| *n),
+        )
+        .chain(super::helpers::builtin_helper_names())
+        .chain(SYSTEM_NAMES.iter().map(|(n, _)| *n))
+        .chain(SYSTEM_GENERICS.iter().map(|(n, ..)| *n))
+        .chain(["TArray"])
+        .chain(puy_stdlib::DATE_TYPE_NAMES)
+}
+
+/// The generic procedural types of `System` (`docs/spec/generics.md` 6.2), as declared, with
+/// the numbers of type parameters each is declared with and whether its last type parameter is
+/// the type of its result.
+pub(super) const SYSTEM_GENERICS: &[(&str, &[usize], bool)] = &[
+    ("TProc", &[1, 2, 3, 4], false),
+    ("TFunc", &[1, 2, 3, 4, 5], true),
+    ("TPredicate", &[1], false),
+];
 
 /// The built-ins only the units of the standard library see (`docs/spec/collections.md` 12.1,
 /// `docs/spec/bytecode.md` 2.22): looked up after the names of `System`, and only there.

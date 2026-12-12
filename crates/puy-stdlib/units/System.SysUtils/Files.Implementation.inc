@@ -214,8 +214,8 @@ function ExtractFileDir(const FileName: string): string;
 begin
   var I := LastDelimiter(DirEnds, FileName);
   // Keep the separator of a root (`/`, `C:\`) and of a run of separators (`\\`)
-  if (I > 1) and IsDelim(FileName[I]) and not IsDelim(FileName[I - 1])
-    and not ((FileName[I - 1] = ':') and OnWindows) then
+  if (I > 1) and IsDelim(FileName[I]) and not IsDelim(FileName[I - 1]) and
+      not ((FileName[I - 1] = ':') and OnWindows) then
     Dec(I);
   Result := Copy(FileName, 1, I);
 end;
@@ -359,7 +359,9 @@ begin
   if IsolateInfo(0) = 0 then
     raise EInvalidOperation.Create('the working directory can only be changed in the main isolate');
   if IsolateInfo(2) <> 0 then
-    raise EInvalidOperation.Create('the working directory cannot be changed while tests run in parallel; run them with `--jobs 1`');
+    raise EInvalidOperation.Create(
+      'the working directory cannot be changed while tests run in parallel; run them with `--jobs 1`'
+    );
   Result := System.SysUtils.Native.SetCurrentDir(Dir);
 end;
 

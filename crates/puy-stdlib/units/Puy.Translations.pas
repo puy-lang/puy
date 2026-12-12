@@ -14,7 +14,9 @@ uses
 implementation
 
 uses
-  System.IOUtils, System.Generics.Collections, Puy.Translations.Native;
+  Puy.Translations.Native,
+  System.Generics.Collections,
+  System.IOUtils;
 
 {$I Puy.Translations/TTranslations.Implementation.inc}
 

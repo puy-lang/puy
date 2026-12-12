@@ -1,0 +1,25 @@
+error[E2513]: a member of a workspace cannot have `[extensions]`
+  --> app/puy.toml:5:2
+   |
+ 5 | [extensions]
+   |  ^^^^^^^^^^
+   |
+   = note: write the extensions in `[workspace.extensions]` of the workspace root: the members share one custom puy
+
+error[E2513]: invalid crate name `9greet` in `[workspace.extensions]`
+  --> puy.toml:7:1
+   |
+ 7 | "9greet" = { path = "native/greet" }
+   | ^^^^^^^^
+   |
+   = note: the name of a Rust crate is 1 to 64 ASCII letters, digits, `-` and `_`, starting with a letter
+
+error[E2513]: `[extensions]` is not allowed in the `puy.toml` of a workspace root
+  --> puy.toml:9:2
+   |
+ 9 | [extensions]
+   |  ^^^^^^^^^^
+   |
+   = note: write it in `[workspace.extensions]`
+
+error: aborting due to 3 errors

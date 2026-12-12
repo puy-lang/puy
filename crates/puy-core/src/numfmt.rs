@@ -220,7 +220,7 @@ pub fn f64_fixed(w: &mut impl fmt::Write, v: f64, d: i64) -> fmt::Result {
     }
     let d = d.max(0);
     // The integer part has at most 309 digits
-    if d > crate::sema::types::MAX_STRING_LEN as i64 - 400 {
+    if d > crate::bytecode::MAX_STRING_LEN as i64 - 400 {
         return Err(fmt::Error);
     }
     // Rust's fixed-precision formatting rounds the exact binary value to nearest, ties to even
@@ -280,7 +280,7 @@ pub fn curr_text_wide(v: i128) -> String {
 /// (`Err` as for [`f64_fixed`]).
 pub fn curr_fixed(w: &mut impl fmt::Write, c: i64, d: i64) -> fmt::Result {
     let d = d.max(0);
-    if d > crate::sema::types::MAX_STRING_LEN as i64 - 40 {
+    if d > crate::bytecode::MAX_STRING_LEN as i64 - 40 {
         return Err(fmt::Error);
     }
     let neg = c < 0;

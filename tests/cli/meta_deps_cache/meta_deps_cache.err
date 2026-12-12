@@ -1,0 +1,10 @@
+warning[W0001]: unused variable `X` (unused-variable)
+   --> util/src/Acme/Util.pas:13:3
+    |
+ 13 |   X: Integer;
+    |   ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `X`
+
+warning: 1 warning emitted

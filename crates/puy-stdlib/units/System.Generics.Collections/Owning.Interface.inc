@@ -1,4 +1,4 @@
-  // ===== Owning containers (chapter 9) =====
+// ===== Owning containers (chapter 9) =====
 type
   // A list that owns its items (9.1). OwnsObjects (True unless the constructor says otherwise)
   // makes it free the items that leave it (Delete, DeleteRange, Remove, Clear, a smaller Count,
@@ -89,9 +89,14 @@ type
   public
     constructor Create(Ownerships: TDictionaryOwnerships); overload;
     constructor Create(Ownerships: TDictionaryOwnerships; ACapacity: Integer); overload;
-    constructor Create(Ownerships: TDictionaryOwnerships;
-      const AComparer: IEqualityComparer<K>); overload;
-    constructor Create(Ownerships: TDictionaryOwnerships; ACapacity: Integer;
-      const AComparer: IEqualityComparer<K>); overload;
+    constructor Create(
+      Ownerships: TDictionaryOwnerships;
+      const AComparer: IEqualityComparer<K>
+    ); overload;
+    constructor Create(
+      Ownerships: TDictionaryOwnerships;
+      ACapacity: Integer;
+      const AComparer: IEqualityComparer<K>
+    ); overload;
     property Ownerships: TDictionaryOwnerships read FOwnerships;
   end;

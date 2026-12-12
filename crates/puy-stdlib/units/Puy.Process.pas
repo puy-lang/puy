@@ -3,8 +3,16 @@ unit Puy.Process;
 interface
 
 uses
-  System.SysUtils, System.Diagnostics, Puy.IO, Puy.IO.Pipes, Puy.IO.Pipes.Native, Puy.Signals,
-  Puy.Process.Native, Puy.Tasks, Puy.Isolates, Puy.OS;
+  Puy.IO,
+  Puy.IO.Pipes,
+  Puy.IO.Pipes.Native,
+  Puy.Isolates,
+  Puy.OS,
+  Puy.Process.Native,
+  Puy.Signals,
+  Puy.Tasks,
+  System.Diagnostics,
+  System.SysUtils;
 
 type
   TChildProcess = class;
@@ -93,8 +101,10 @@ type
     FOptions: TNativeSpawnOptions;
     procedure ChangeEnv(const Name, Value: string; Remove: Boolean);
     function CommandLine: string;
-    function Launch(const InIo, OutIo, ErrIo: TStdio;
-      const Options: TNativeSpawnOptions): TChildProcess;
+    function Launch(
+      const InIo, OutIo, ErrIo: TStdio;
+      const Options: TNativeSpawnOptions
+    ): TChildProcess;
     function LaunchSupervised(Pipes, Null: Boolean): TChildProcess;
     function Start(const Operation: string; DefaultOut: TStdio): TChildProcess;
   public
@@ -313,8 +323,30 @@ end;
 function TExitStatus.ToString: string;
 const
   SignalNames: array[TSignal] of string = (
-    'HUP', 'INT', 'QUIT', 'ILL', 'TRAP', 'ABRT', 'BUS', 'FPE', 'KILL', 'USR1', 'SEGV',
-    'USR2', 'PIPE', 'ALRM', 'TERM', 'CHLD', 'CONT', 'STOP', 'TSTP', 'TTIN', 'TTOU', 'WINCH', '');
+    'HUP',
+    'INT',
+    'QUIT',
+    'ILL',
+    'TRAP',
+    'ABRT',
+    'BUS',
+    'FPE',
+    'KILL',
+    'USR1',
+    'SEGV',
+    'USR2',
+    'PIPE',
+    'ALRM',
+    'TERM',
+    'CHLD',
+    'CONT',
+    'STOP',
+    'TSTP',
+    'TTIN',
+    'TTOU',
+    'WINCH',
+    ''
+  );
 begin
   if Kind = TExitKind.Exited then
   begin
@@ -344,8 +376,11 @@ begin
   Result := DecodeText(Stderr, Encoding);
 end;
 
-constructor ECommandFailed.Create(const CommandLine: string; const Status: TExitStatus;
-  const Stderr: string);
+constructor ECommandFailed.Create(
+  const CommandLine: string;
+  const Status: TExitStatus;
+  const Stderr: string
+);
 begin
   inherited Create('`' + CommandLine + '` failed with ' + Status.ToString);
   FStatus := Status;
@@ -474,7 +509,8 @@ begin
       function: TExitStatus
       begin
         Result := ExitStatus(Handle.Wait);
-      end);
+      end
+    );
   end;
   Result := FExited;
 end;
@@ -510,20 +546,27 @@ begin
       procedure(G: TTaskGroup)
       begin
         if InStream <> nil then
-          G.Future(procedure begin WriteInput(InStream, InBytes); end);
+          G.Future(
+            procedure
+            begin
+              WriteInput(InStream, InBytes);
+            end
+          );
         if ErrStream <> nil then
           G.Future(
             procedure
             begin
               ErrBytes := ReadAll(ErrStream);
               ErrStream.Close;
-            end);
+            end
+          );
         if OutStream <> nil then
         begin
           OutBytes := ReadAll(OutStream);
           OutStream.Close;
         end;
-      end);
+      end
+    );
     Result.Status := Wait;
   except
     // Nobody is left to take the child's result: do not leave it running.
@@ -563,7 +606,6 @@ procedure TChildProcess.KillGroup;
 begin
   FHandle.Kill(True);
 end;
-
 
 constructor TCommand.Create(const Program_: string);
 begin
@@ -634,7 +676,9 @@ begin
   if (Io.FMode = StdioToStdout) and not Error then
     raise EArgumentException.Create(Operation + ': TStdio.ToStdout is only for the standard error');
   if (Io.FMode = StdioChild) and not Input then
-    raise EArgumentException.Create(Operation + ': TStdio.FromChild is only for the standard input');
+    raise EArgumentException.Create(
+      Operation + ': TStdio.FromChild is only for the standard input'
+    );
   if Io.FMode = StdioStream then
   begin
     if Input and not (Io.FStream is TPipeReader) then
@@ -744,8 +788,10 @@ begin
     Result := Stream.DetachOSHandle;
   except
     on E: ENotSupportedException do
-      raise EInvalidOperation.Create('cannot start `' + Program_ +
-        '`: the pipe end was already used and cannot be handed to a child on this host');
+      raise EInvalidOperation.Create(
+        'cannot start `' + Program_ +
+            '`: the pipe end was already used and cannot be handed to a child on this host'
+      );
   end;
 end;
 
@@ -769,8 +815,10 @@ end;
 
 // Starts the child. The streams handed over are closed in the parent whether or not the child
 // starts.
-function TCommand.Launch(const InIo, OutIo, ErrIo: TStdio;
-  const Options: TNativeSpawnOptions): TChildProcess;
+function TCommand.Launch(
+  const InIo, OutIo, ErrIo: TStdio;
+  const Options: TNativeSpawnOptions
+): TChildProcess;
 begin
   var InStream: TIOStream := nil;
   var OutStream: TIOStream := nil;
@@ -782,9 +830,20 @@ begin
     var InHandle := HandOver(InStream, FProgram);
     var OutHandle := HandOver(OutStream, FProgram);
     var ErrHandle := HandOver(ErrStream, FProgram);
-    Result := TChildProcess.Create(SpawnChild(FProgram, FArgs, FEnv, FClearEnv, FDir,
-      [NativeStdio(InIo), NativeStdio(OutIo), NativeStdio(ErrIo)], InHandle, OutHandle,
-      ErrHandle, Options));
+    Result := TChildProcess.Create(
+      SpawnChild(
+        FProgram,
+        FArgs,
+        FEnv,
+        FClearEnv,
+        FDir,
+        [NativeStdio(InIo), NativeStdio(OutIo), NativeStdio(ErrIo)],
+        InHandle,
+        OutHandle,
+        ErrHandle,
+        Options
+      )
+    );
   finally
     CloseStream(InStream);
     CloseStream(OutStream);
@@ -826,7 +885,9 @@ begin
       InIo := TStdio.Inherit;
   end
   else if FHasInput and (InIo.FMode <> StdioPipe) then
-    raise EInvalidOperation.Create(Operation + ': Input is set but the standard input is not a pipe');
+    raise EInvalidOperation.Create(
+      Operation + ': Input is set but the standard input is not a pipe'
+    );
   var OutIo := DefaultOut;
   if FStdoutSet then
     OutIo := FStdout;
@@ -909,8 +970,10 @@ end;
 
 { TSupervisedChild }
 
-class function TSupervisedChild.Create(const Name: string;
-  const Command: TCommand): TSupervisedChild;
+class function TSupervisedChild.Create(
+  const Name: string;
+  const Command: TCommand
+): TSupervisedChild;
 begin
   Result := Default(TSupervisedChild);
   Result.Name := Name;
@@ -984,8 +1047,10 @@ begin
   CheckText(Child.Name, 'TSupervisor.Add', 'name', False);
   for var Slot in FSlots do
     if Slot.FSpec.Name = Child.Name then
-      raise EArgumentException.Create('TSupervisor.Add: a child named `' + Child.Name +
-        '` was already added');
+      raise EArgumentException.Create(
+        'TSupervisor.Add: a child named `' + Child.Name +
+            '` was already added'
+      );
   if Child.Command = nil then
     raise EArgumentException.Create('TSupervisor.Add: the command is nil');
   CheckNotNegative(Child.StopTimeout, 'TSupervisor.Add: StopTimeout');
@@ -1041,8 +1106,13 @@ end;
 procedure TSupervisor.Signal(const Name: string; Signal: TSignal);
 begin
   var Slot := Find(Name, 'TSupervisor.Signal');
-  if (Slot.FProcess = nil) or not (Slot.FState in [TChildState.Starting, TChildState.Running,
-    TChildState.Stopping]) then
+  if (Slot.FProcess = nil) or
+      not (Slot.FState in
+      [
+        TChildState.Starting,
+        TChildState.Running,
+        TChildState.Stopping
+      ]) then
     raise EInvalidOperation.Create('TSupervisor.Signal: the child `' + Name + '` is not running');
   Slot.FProcess.SendSignal(Signal);
 end;
@@ -1141,8 +1211,11 @@ begin
     EmitLine(Emit, Pending, 0, Count);
 end;
 
-procedure TSupervisor.StartPump(Slot: TSupervisorSlot; const Stream: TIOStream;
-  IsStderr: Boolean);
+procedure TSupervisor.StartPump(
+  Slot: TSupervisorSlot;
+  const Stream: TIOStream;
+  IsStderr: Boolean
+);
 begin
   if Stream = nil then
     Exit;
@@ -1154,22 +1227,22 @@ begin
   var Emit: TLineEmit;
   if Slot.FSpec.Output = TChildOutput.Callback then
     Emit :=
-      procedure(const Bytes: TBytes; Start, Count: Integer)
-      begin
-        OnLine(Name, IsStderr, TEncoding.UTF8.GetString(Bytes, Start, Count));
-      end
+        procedure(const Bytes: TBytes; Start, Count: Integer)
+        begin
+          OnLine(Name, IsStderr, TEncoding.UTF8.GetString(Bytes, Start, Count));
+        end
   else if IsStderr then
     Emit :=
-      procedure(const Bytes: TBytes; Start, Count: Integer)
-      begin
-        WriteLn(ErrOutput, Prefix + TEncoding.UTF8.GetString(Bytes, Start, Count));
-      end
+        procedure(const Bytes: TBytes; Start, Count: Integer)
+        begin
+          WriteLn(ErrOutput, Prefix + TEncoding.UTF8.GetString(Bytes, Start, Count));
+        end
   else
     Emit :=
-      procedure(const Bytes: TBytes; Start, Count: Integer)
-      begin
-        WriteLn(Prefix + TEncoding.UTF8.GetString(Bytes, Start, Count));
-      end;
+        procedure(const Bytes: TBytes; Start, Count: Integer)
+        begin
+          WriteLn(Prefix + TEncoding.UTF8.GetString(Bytes, Start, Count));
+        end;
   var Pump := TTask.Detached(
     procedure
     begin
@@ -1178,7 +1251,8 @@ begin
       finally
         Stream.Close;
       end;
-    end);
+    end
+  );
   var Index := Length(FPumps);
   SetLength(FPumps, Index + 1);
   FPumps[Index] := Pump;
@@ -1194,14 +1268,15 @@ begin
     var Output := Slot.FSpec.Output;
     Process := Slot.FSpec.Command.LaunchSupervised(
       (Output = TChildOutput.Prefixed) or (Output = TChildOutput.Callback),
-      Output = TChildOutput.Null);
+      Output = TChildOutput.Null
+    );
   except
     on E: Exception do
     begin
       // Cancellation ends Run; so does a host or target that cannot start this child at all
       // (no process control, another user on Windows): restarting cannot help
       if (E is ECanceledError) or (E is ETimeoutError) or (E is EInterrupted) or
-        (E is ENotSupportedException) then
+          (E is ENotSupportedException) then
       begin
         Slot.SetState(TChildState.Stopped);
         raise;
@@ -1286,8 +1361,13 @@ begin
     Slot.SetState(TChildState.Stopped);
     Exit;
   end;
-  if (Slot.FProcess = nil) or not (Slot.FState in [TChildState.Starting, TChildState.Running,
-    TChildState.Stopping]) then
+  if (Slot.FProcess = nil) or
+      not (Slot.FState in
+      [
+        TChildState.Starting,
+        TChildState.Running,
+        TChildState.Stopping
+      ]) then
     Exit;
   // A stop that an exception cut short (Restart, then a deadline) already asked the child to
   // end and waited: it is killed at once now

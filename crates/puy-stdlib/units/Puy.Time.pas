@@ -8,7 +8,8 @@ unit Puy.Time;
 interface
 
 uses
-  System.SysUtils, System.DateUtils;
+  System.DateUtils,
+  System.SysUtils;
 
 type
   // For a local time that happens twice (the clocks went back): the earlier instant, the later
@@ -31,9 +32,12 @@ type
     // The instant of the local time Value in TTimeZone.Local, or in Zone; ERangeError outside
     // the range of TInstant
     class function FromLocal(const Value: TDateTime): TInstant; overload; static;
-    class function FromLocal(const Value: TDateTime; const Zone: TTimeZone;
+    class function FromLocal(
+      const Value: TDateTime;
+      const Zone: TTimeZone;
       Overlap: TOverlapChoice = TOverlapChoice.ocEarlier;
-      Gap: TGapChoice = TGapChoice.gcShiftForward): TInstant; overload; static;
+      Gap: TGapChoice = TGapChoice.gcShiftForward
+    ): TInstant; overload; static;
     // The offset from UTC in Zone at the instant (local time = UTC + offset)
     function UtcOffset(const Zone: TTimeZone): TTimeSpan;
     // Whether the instant is in daylight saving time in Zone
@@ -46,7 +50,8 @@ type
 implementation
 
 uses
-  System.Math, System.SysUtils.Native;
+  System.Math,
+  System.SysUtils.Native;
 
 const
   TmUnixMillis: Int64 = Int64(UnixDateDelta) * 86400000;
@@ -122,8 +127,10 @@ begin
     Message := Message + ' does not happen in ' + Where + ' (the clocks go forward from '
   else
     Message := Message + ' happens twice in ' + Where + ' (the clocks go back from ';
-  raise ELocalTimeError.Create(Message + TmStamp(High + Before) + ' to ' +
-    TmStamp(High + After) + ')');
+  raise ELocalTimeError.Create(
+    Message + TmStamp(High + Before) + ' to ' +
+        TmStamp(High + After) + ')'
+  );
 end;
 
 { TInstantZoneHelper }
@@ -144,8 +151,12 @@ begin
   Result := FromLocal(Value, TTimeZone.Local);
 end;
 
-class function TInstantZoneHelper.FromLocal(const Value: TDateTime; const Zone: TTimeZone;
-  Overlap: TOverlapChoice; Gap: TGapChoice): TInstant;
+class function TInstantZoneHelper.FromLocal(
+  const Value: TDateTime;
+  const Zone: TTimeZone;
+  Overlap: TOverlapChoice;
+  Gap: TGapChoice
+): TInstant;
 begin
   // A day of slack: the local time of an instant at either end of the range is outside it
   if not ((Value > EncodeDate(1677, 9, 20)) and (Value < EncodeDate(2262, 4, 13))) then
@@ -154,52 +165,52 @@ begin
   var Offset: Int64 := 0;
   case Zone.GetLocalTimeType(Value) of
     TLocalTimeType.lttAmbiguous:
+    begin
+      // The earlier instant has the larger offset
+      var A := TmOffsetMillis(Zone.GetUtcOffset(Value, True));
+      var B := TmOffsetMillis(Zone.GetUtcOffset(Value, False));
+      var Earlier := A;
+      var Later := B;
+      if B > A then
       begin
-        // The earlier instant has the larger offset
-        var A := TmOffsetMillis(Zone.GetUtcOffset(Value, True));
-        var B := TmOffsetMillis(Zone.GetUtcOffset(Value, False));
-        var Earlier := A;
-        var Later := B;
-        if B > A then
-        begin
-          Earlier := B;
-          Later := A;
-        end;
-        case Overlap of
-          TOverlapChoice.ocEarlier: Offset := Earlier;
-          TOverlapChoice.ocLater: Offset := Later;
-        else
-          TmRaise(Zone, Local, Earlier, Later);
-        end;
+        Earlier := B;
+        Later := A;
       end;
+      case Overlap of
+        TOverlapChoice.ocEarlier: Offset := Earlier;
+        TOverlapChoice.ocLater: Offset := Later;
+      else
+        TmRaise(Zone, Local, Earlier, Later);
+      end;
+    end;
     TLocalTimeType.lttInvalid:
+    begin
+      // The offsets before and after the change: each reads Value as an instant whose offset
+      // is the other one
+      var Before := TmOffsetAt(Zone, Local);
+      var After := Before;
+      var Found := False;
+      for var I := 1 to 8 do
       begin
-        // The offsets before and after the change: each reads Value as an instant whose offset
-        // is the other one
-        var Before := TmOffsetAt(Zone, Local);
-        var After := Before;
-        var Found := False;
-        for var I := 1 to 8 do
+        var Next := TmOffsetAt(Zone, Local - Before);
+        if (Next <> Before) and (TmOffsetAt(Zone, Local - Next) = Before) then
         begin
-          var Next := TmOffsetAt(Zone, Local - Before);
-          if (Next <> Before) and (TmOffsetAt(Zone, Local - Next) = Before) then
-          begin
-            After := Next;
-            Found := True;
-            Break;
-          end;
-          Before := Next;
+          After := Next;
+          Found := True;
+          Break;
         end;
-        if After < Before then
-        begin
-          var T := Before;
-          Before := After;
-          After := T;
-        end;
-        if (Gap = TGapChoice.gcRaise) or not Found then
-          TmRaise(Zone, Local, Before, After);
-        Offset := Before;
+        Before := Next;
       end;
+      if After < Before then
+      begin
+        var T := Before;
+        Before := After;
+        After := T;
+      end;
+      if (Gap = TGapChoice.gcRaise) or not Found then
+        TmRaise(Zone, Local, Before, After);
+      Offset := Before;
+    end;
   else
     Offset := TmOffsetMillis(Zone.GetUtcOffset(Value));
   end;
@@ -238,8 +249,10 @@ begin
   if Seconds < 0 then
     Minutes := -Minutes;
   var Second := TmFloorDiv(Millis, 1000);
-  Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss',
-    TmFromMillis((Second + Minutes * 60) * 1000));
+  Result := FormatDateTime(
+    'yyyy-mm-dd"T"hh:nn:ss',
+    TmFromMillis((Second + Minutes * 60) * 1000)
+  );
   // The fraction as TInstant.ToString writes it
   var Nanos := ToUnixNanos mod 1000000000;
   if Nanos < 0 then

@@ -1,0 +1,1 @@
+error[E2515]: `core/bin/greet.pas` and `cli/bin/greet.pas` would both be built to `dist/greet.puyc`

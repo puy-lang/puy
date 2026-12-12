@@ -1,0 +1,15 @@
+# The errors of a workspace root are reported with a member's
+[package]
+name = "root"
+edition = "2027"
+
+[workspace]
+members = ["core", "cli", "../out", "cli/", "missing"]
+memebrs = []
+
+[workspace.package]
+version = "0.3.0"
+edition = "2027"
+
+[dependencies]
+"@acme/json" = "^1.0"

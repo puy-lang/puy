@@ -1,0 +1,8 @@
+# `dir` names one folder, not a pattern
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[translations]
+dir = "*"

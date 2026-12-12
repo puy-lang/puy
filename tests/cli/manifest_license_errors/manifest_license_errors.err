@@ -1,0 +1,42 @@
+error[E2513]: unknown license `mit`
+  --> puy.toml:6:12
+   |
+ 6 | license = "mit or GPL-3.0 OR Apache2 OR (MIT WITH Zlib)"
+   |            ^^^
+   |
+   = note: the identifiers are those of the SPDX License List 3.29.0; a license that is not on it is written `LicenseRef-<name>`, with its text in the file of `license-file`
+   = suggestion: replace with `MIT`
+
+error[E2513]: operator `or` must be written `OR`
+  --> puy.toml:6:16
+   |
+ 6 | license = "mit or GPL-3.0 OR Apache2 OR (MIT WITH Zlib)"
+   |                ^^
+   |
+   = suggestion: replace with `OR`
+
+warning[W0038]: license `GPL-3.0` is deprecated (deprecated-license)
+  --> puy.toml:6:19
+   |
+ 6 | license = "mit or GPL-3.0 OR Apache2 OR (MIT WITH Zlib)"
+   |                   ^^^^^^^
+   |
+   = note: disable with `deprecated-license = "off"` in `[warnings]`
+   = suggestion: replace with `GPL-3.0-only`
+
+error[E2513]: unknown license `Apache2`
+  --> puy.toml:6:30
+   |
+ 6 | license = "mit or GPL-3.0 OR Apache2 OR (MIT WITH Zlib)"
+   |                              ^^^^^^^
+   |
+   = note: the identifiers are those of the SPDX License List 3.29.0; a license that is not on it is written `LicenseRef-<name>`, with its text in the file of `license-file`
+   = suggestion: replace with `Apache-2.0`
+
+error[E2513]: `Zlib` is a license, not an exception; join licenses with `AND` or `OR`
+  --> puy.toml:6:51
+   |
+ 6 | license = "mit or GPL-3.0 OR Apache2 OR (MIT WITH Zlib)"
+   |                                                   ^^^^
+
+error: aborting due to 4 errors; 1 warning emitted

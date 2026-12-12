@@ -8,18 +8,27 @@
 //! The stages are described in `docs/design/compiler-pipeline.md` 2.1.
 
 pub mod bytecode;
+#[cfg(feature = "compiler")]
 pub mod codegen;
 pub mod diagnostics;
+#[cfg(feature = "compiler")]
 pub mod directives;
+#[cfg(feature = "compiler")]
 pub mod driver;
+#[cfg(feature = "compiler")]
 pub mod fix;
+#[cfg(feature = "compiler")]
 pub mod ir;
+#[cfg(feature = "compiler")]
 pub mod lexer;
 pub mod log;
 pub mod numfmt;
+#[cfg(feature = "compiler")]
 pub mod parser;
+#[cfg(feature = "compiler")]
 pub mod sema;
 pub mod source;
+#[cfg(feature = "compiler")]
 pub mod syntax;
 pub mod vm;
 

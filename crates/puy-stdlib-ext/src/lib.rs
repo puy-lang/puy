@@ -10,6 +10,7 @@
 
 include!(concat!(env!("OUT_DIR"), "/units.rs"));
 
+pub mod gzip;
 pub mod tz;
 
 /// The standard library's extensions, for the compiler and the isolate alike.

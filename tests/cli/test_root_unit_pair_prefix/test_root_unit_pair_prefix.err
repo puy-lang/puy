@@ -1,0 +1,19 @@
+error[E2509]: unit `Acme.Kit_extra` is not under the prefix `Acme.Kit` of the package `@acme/kit`
+  --> src/Acme/Kit_extra.pas:2:6
+   |
+ 2 | unit Acme.Kit_extra;
+   |      ^^^^^^^^^^^^^^
+   |
+   = note: the units of the package are `Acme.Kit` and the units whose names start with `Acme.Kit.`
+   = note: move the file to `src/Acme/Kit/Kit_extra.pas`
+
+error[E2509]: unit `Acme.Other_test` is not under the prefix `Acme.Kit` of the package `@acme/kit`
+  --> src/Acme/Other_test.pas:2:6
+   |
+ 2 | unit Acme.Other_test;
+   |      ^^^^^^^^^^^^^^^
+   |
+   = note: the units of the package are `Acme.Kit` and the units whose names start with `Acme.Kit.`
+   = note: move the file to `src/Acme/Kit/Other_test.pas`
+
+error: aborting due to 2 errors

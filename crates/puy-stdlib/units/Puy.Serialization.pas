@@ -12,7 +12,8 @@ unit Puy.Serialization;
 interface
 
 uses
-  System.SysUtils, System.Rtti;
+  System.Rtti,
+  System.SysUtils;
 
 type
   TSerialFormat = (sfJson, sfToml, sfCsv, sfEnv, sfXml, sfData, sfCommandLine, sfOther);

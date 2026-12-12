@@ -171,8 +171,10 @@ begin
   for I := 0 to Index - 1 do
     if FNext[I] <> HOLE then
       Inc(Position);
-  Result := EInvalidOperation.Create('the key of entry #' + IntToStr(Position) + ' in `' +
-    OwnerName + '` was changed after it was added');
+  Result := EInvalidOperation.Create(
+    'the key of entry #' + IntToStr(Position) + ' in `' +
+        OwnerName + '` was changed after it was added'
+  );
 end;
 
 // The keys whose hash cannot change in the dictionary are never checked (IsPlainKey; 7.5).
@@ -281,12 +283,16 @@ begin
   // None of these can overflow (FCount <= FUsed < FCapacity, and the version wraps from MaxInt to
   // 0 by the mask), so they are left unchecked: the checks would make Append too large to be
   // inlined (design/inlining.md 3.5). The state of {$Q} is restored afterwards.
-  {$IFOPT Q+}{$DEFINE APPEND_Q_ON}{$Q-}{$ENDIF}
+  {$IFOPT Q+} {$DEFINE APPEND_Q_ON}
+    {$Q-}
+  {$ENDIF}
   FUsed := U + 1;
   Inc(FCount);
   // NextVersion, written out
   FVersion := (FVersion + 1) and MaxInt;
-  {$IFDEF APPEND_Q_ON}{$Q+}{$UNDEF APPEND_Q_ON}{$ENDIF}
+  {$IFDEF APPEND_Q_ON}
+    {$Q+} {$UNDEF APPEND_Q_ON}
+  {$ENDIF}
 end;
 
 // Makes room for one more entry when every entry is in use: the holes are squeezed out when they

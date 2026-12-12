@@ -1,0 +1,13 @@
+# The extension crate of the calculator. Built from crates.io, or from the sources of puy when
+# `PUY_SOURCE_DIR` points at them (docs/spec/build.md 6.2)
+[package]
+name = "calc"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+puy-ext = "*"
+
+# Not a member of the workspace of the repository
+[workspace]

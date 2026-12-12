@@ -1,0 +1,4 @@
+[package]
+name = "@acme/util"
+version = "0.3.0"
+edition = "2027"

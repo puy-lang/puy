@@ -1,0 +1,46 @@
+error[E2506]: two files map to the unit name `clash`
+  --> bin/clash_test.pas:9:6
+   |
+ 9 | uses clash;
+   |      ^^^^^
+   |
+   = note: `bin/clash.pas`
+   = note: `src/clash.pas`
+
+error[E2500]: `lib` is not a program
+  --> bin/lib_test.pas:9:6
+   |
+ 9 | uses lib;
+   |      ^^^
+   |
+   = note: a test outside `src/` and `tests/` uses the program or script next to it: `bin/lib.pas`
+   = note: put a unit under `src/` and test it there
+
+error[E2507]: inline metadata is not allowed in a test
+  --> bin/meta_test.pas:1:1
+   |
+ 1 | (*! puy
+   | ^^^^^^^
+ 2 | toolchain = "0.0.1"
+ 3 | *)
+   | ^^
+   |
+   = note: a test follows the dependencies of its package, or the inline metadata of the script it tests
+
+error[E2511]: unit name `Spell` differs in case from the unit `spell`
+  --> bin/spell_test.pas:9:6
+   |
+ 9 | uses Spell;
+   |      ^^^^^
+   |
+   = note: write the name of a unit as its file is named: `bin/spell.pas`
+   = fix: replace with `spell`
+
+error[E0700]: undeclared identifier `Count`
+   --> bin/vars_test.pas:14:10
+    |
+ 14 |   Assert(Count = 1);
+    |          ^^^^^
+
+error: aborting due to 5 errors
+help: 1 fix can be applied with `puy fix`

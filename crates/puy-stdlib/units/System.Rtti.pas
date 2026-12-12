@@ -16,7 +16,8 @@ unit System.Rtti;
 
 interface
 
-uses System.TypInfo;
+uses
+  System.TypInfo;
 
 type
   // The same type as System.TValue (docs/spec/rtti.md chapter 3).
@@ -343,10 +344,12 @@ const
   FieldGenericArg = 34;
 
 // The maximum number of base type links that EnumValues follows.
-const EnumBaseSteps = 16;
+const
+  EnumBaseSteps = 16;
 
 // RTTI_GUID in the type entry's flags.
-const TypeFlagGuid = 8;
+const
+  TypeFlagGuid = 8;
 
 // The member tables and the fields of their entries (RttiMemberField).
 const
@@ -378,8 +381,11 @@ const
 // The functions of the type information section called through (docs/spec/rtti.md 7.3, 7.4):
 // a bridge calling a method through its method value, the function making an attribute.
 type
-  TRttiBridge = function(const Target: TProc; const Instance: TValue;
-    const Args: TArray<TValue>): TValue;
+  TRttiBridge = function(
+    const Target: TProc;
+    const Instance: TValue;
+    const Args: TArray<TValue>
+  ): TValue;
   TRttiMake = function: TCustomAttribute;
 
 // The flags of a property entry and of a method entry (docs/spec/bytecode.md 3.2).
@@ -867,8 +873,10 @@ begin
   for var I := 0 to RttiTypeField(P, FieldValueCount, 0) - 1 do
     if SameName(NameAt(RttiTypeField(P, FieldValueName, I)), AName) then
       Exit(TValue.FromOrdinal(Info, RttiTypeField(P, FieldValueOrd, I)).AsType<T>);
-  raise EArgumentException.Create('`' + AName + '` is not a value of `' +
-    NameAt(TypeField(Info, FieldName)) + '`');
+  raise EArgumentException.Create(
+    '`' + AName + '` is not a value of `' +
+        NameAt(TypeField(Info, FieldName)) + '`'
+  );
 end;
 
 class function TRttiEnumerationType.GetName<T>(AValue: T): string;
@@ -1111,14 +1119,19 @@ end;
 // Calls the read (Which 0) or write (1) method of the property through its bridge
 // (docs/spec/rtti.md 5.6): the instance, record or class reference V holds is checked as for
 // Invoke.
-function TRttiProperty.CallAccessor(Which: Integer; const V: TValue;
-  const Args: TArray<TValue>): TValue;
+function TRttiProperty.CallAccessor(
+  Which: Integer;
+  const V: TValue;
+  const Args: TArray<TValue>
+): TValue;
 begin
   var Target := RttiPropRef(FIndex, Which, V);
   var Bridge := RttiBridge(TRttiBridge, TableProps, FIndex, Which);
   if not Assigned(Bridge) then
-    raise EInvalidOperation.Create('property `' + Name + '` cannot be read or written by its ' +
-      'method');
+    raise EInvalidOperation.Create(
+      'property `' + Name + '` cannot be read or written by its ' +
+          'method'
+    );
   Result := Bridge(Target, V, Args);
 end;
 
@@ -1184,8 +1197,10 @@ end;
 
 function TRttiMethod.GetParameters: TArray<TRttiParameter>;
 begin
-  Result := ParamsAt(RttiMemberField(TableMethods, FIndex, MethodParamsFirst),
-    RttiMemberField(TableMethods, FIndex, MethodParamsCount));
+  Result := ParamsAt(
+    RttiMemberField(TableMethods, FIndex, MethodParamsFirst),
+    RttiMemberField(TableMethods, FIndex, MethodParamsCount)
+  );
 end;
 
 function TRttiMethod.Invoke(Instance: TObject; const Args: array of TValue): TValue;
@@ -1205,8 +1220,10 @@ begin
   var First := Integer(RttiMemberField(TableMethods, FIndex, MethodParamsFirst));
   var Count := Integer(RttiMemberField(TableMethods, FIndex, MethodParamsCount));
   if Length(Args) <> Count then
-    raise EArgumentException.Create('`' + Name + '` expects ' + Count.ToString +
-      ' arguments, but ' + Length(Args).ToString + ' were given');
+    raise EArgumentException.Create(
+      '`' + Name + '` expects ' + Count.ToString +
+          ' arguments, but ' + Length(Args).ToString + ' were given'
+    );
   if GetIsDestructor then
   begin
     // The instance checked as for any method of an instance (the method value is not used),

@@ -8,6 +8,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::Range;
 
 /// The deepest nesting of tables and arrays, the top-level table included.
 pub const MAX_DEPTH: usize = 512;
@@ -94,6 +95,9 @@ pub(crate) enum Origin {
 #[derive(Clone, Debug)]
 pub struct Table {
     entries: Vec<(String, Item)>,
+    /// The byte range of each entry's key where the table first got it (the last part of a
+    /// dotted key or header; the quotes of a quoted key included)
+    key_ranges: Vec<Range<usize>>,
     index: HashMap<String, usize>,
     pub(crate) origin: Origin,
 }
@@ -108,6 +112,7 @@ impl Table {
     pub(crate) fn new(origin: Origin) -> Self {
         Table {
             entries: Vec::new(),
+            key_ranges: Vec::new(),
             index: HashMap::new(),
             origin,
         }
@@ -130,6 +135,12 @@ impl Table {
         self.index.get(key).map(|&i| &self.entries[i].1)
     }
 
+    /// The byte range in the source of the key of `key` (its last part in a dotted key or a
+    /// header, where the table first got it; the quotes of a quoted key included).
+    pub fn key_range(&self, key: &str) -> Option<Range<usize>> {
+        self.index.get(key).map(|&i| self.key_ranges[i].clone())
+    }
+
     /// The keys and their values in the order of the input.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Item)> {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
@@ -144,10 +155,11 @@ impl Table {
     }
 
     /// Adds a key that is not in the table, and returns its index.
-    pub(crate) fn push(&mut self, key: String, item: Item) -> usize {
+    pub(crate) fn push(&mut self, key: String, key_range: Range<usize>, item: Item) -> usize {
         let i = self.entries.len();
         self.index.insert(key.clone(), i);
         self.entries.push((key, item));
+        self.key_ranges.push(key_range);
         i
     }
 

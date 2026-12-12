@@ -1,10 +1,17 @@
 const
   // What JSON can hold (docs/spec/stdlib/Puy.Serialization/README.md 7.3)
-  JsonShapes = [TSerialShape.ssNested, TSerialShape.ssArray, TSerialShape.ssMap,
-    TSerialShape.ssNull, TSerialShape.ssJsonValue];
+  JsonShapes = [
+    TSerialShape.ssNested,
+    TSerialShape.ssArray,
+    TSerialShape.ssMap,
+    TSerialShape.ssNull,
+    TSerialShape.ssJsonValue
+  ];
 
-class function TJson.OpenWriter(const Writer: TJsonTextWriter;
-  const Options: TSerialOptions): TJsonSerialWriter;
+class function TJson.OpenWriter(
+  const Writer: TJsonTextWriter;
+  const Options: TSerialOptions
+): TJsonSerialWriter;
 begin
   if Options.Indent > 0 then
   begin
@@ -15,8 +22,10 @@ begin
   Result := TJsonSerialWriter.Create(Writer, Options);
 end;
 
-class function TJson.ParseOptions(const Options: TSerialOptions;
-  MaxBytes: Int64): TJSONParseOptions;
+class function TJson.ParseOptions(
+  const Options: TSerialOptions;
+  MaxBytes: Int64
+): TJSONParseOptions;
 begin
   Result := TJSONParseOptions.Default;
   if Options.DuplicateKeys = TSerialDuplicateKeys.sdLastWins then
@@ -59,8 +68,11 @@ begin
   SerializeStream<T>(Value, Stream, TSerialOptions.Default);
 end;
 
-class procedure TJson.SerializeStream<T>(const Value: T; const Stream: TStream;
-  const Options: TSerialOptions);
+class procedure TJson.SerializeStream<T>(
+  const Value: T;
+  const Stream: TStream;
+  const Options: TSerialOptions
+);
 begin
   var Writer := TJsonTextWriter.Create(Stream);
   SerialWrite<T>(OpenWriter(Writer, Options), Value, JsonShapes);
@@ -83,8 +95,11 @@ begin
   Result := DeserializeStream<T>(Stream, TSerialOptions.Default, 0);
 end;
 
-class function TJson.DeserializeStream<T>(const Stream: TStream; const Options: TSerialOptions;
-  MaxBytes: Int64): T;
+class function TJson.DeserializeStream<T>(
+  const Stream: TStream;
+  const Options: TSerialOptions;
+  MaxBytes: Int64
+): T;
 begin
   var Reader := TJsonTextReader.Create(Stream, ParseOptions(Options, MaxBytes));
   Result := ReadValue<T>(TJsonSerialReader.Create(Reader, Options));
@@ -107,8 +122,11 @@ begin
   Result := DeserializeObject(S, AClass, TSerialOptions.Default);
 end;
 
-class function TJson.DeserializeObject(const S: string; AClass: TClass;
-  const Options: TSerialOptions): TObject;
+class function TJson.DeserializeObject(
+  const S: string;
+  AClass: TClass;
+  const Options: TSerialOptions
+): TObject;
 begin
   if AClass = nil then
     raise EArgumentException.Create('the class of TJson.DeserializeObject is nil');

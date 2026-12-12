@@ -1,0 +1,2 @@
+error: `--max-age` is only available with `cache prune`
+Try `puy cache info --help` for more information.

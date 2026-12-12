@@ -1,0 +1,2 @@
+greet: puy run bin/greet.pas
+hello (workspace): puy run tools/hello.pas

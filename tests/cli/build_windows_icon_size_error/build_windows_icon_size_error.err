@@ -1,0 +1,1 @@
+error[W0041]: the icon `icon.png` is 32×16 pixels, not 256×256 (icon-size)

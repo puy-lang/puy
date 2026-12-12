@@ -27,7 +27,8 @@ type
     class function Parse(const S: string): TDotEnv; overload; static;
     class function Parse(const S: string; const Options: TDotEnvOptions): TDotEnv; overload; static;
     class function Load(const Path: string): TDotEnv; overload; static;
-    class function Load(const Path: string; const Options: TDotEnvOptions): TDotEnv; overload; static;
+    class function Load(const Path: string; const Options: TDotEnvOptions): TDotEnv; overload;
+        static;
     function ContainsKey(const Key: string): Boolean;
     function TryGetValue(const Key: string; out Value: string): Boolean;
     procedure ApplyToEnvironment(Overwrite: Boolean = False);

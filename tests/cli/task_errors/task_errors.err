@@ -1,0 +1,47 @@
+error[E2513]: `tasks.empty` needs a command
+  --> puy.toml:7:1
+   |
+ 7 | empty = []
+   | ^^^^^
+
+error[E2513]: expected an array of strings or a table for `tasks.number`, found an integer
+  --> puy.toml:8:10
+   |
+ 8 | number = 3
+   |          ^
+
+error[E2513]: `tasks.both` has both `cmd` and `commands`
+  --> puy.toml:9:23
+   |
+ 9 | both = { cmd = ["a"], commands = [["b"]] }
+   |                       ^^^^^^^^
+
+error[E2513]: `tasks.none` needs `cmd` or `commands`
+   --> puy.toml:10:1
+    |
+ 10 | none = { dir = "." }
+    | ^^^^
+
+error[E2513]: unknown key `depend` in `tasks.typo`
+   --> puy.toml:11:23
+    |
+ 11 | typo = { cmd = ["a"], depend = ["x"] }
+    |                       ^^^^^^
+    |
+    = suggestion: replace with `depends`
+
+error[E2513]: expected a string for `tasks.lint.env.X`, found an integer
+   --> puy.toml:15:46
+    |
+ 15 | lint = { cmd = ["puy", "check"], env = { X = 1 } }
+    |                                              ^
+
+error[E2513]: the task `unknown` depends on `helo`, which `[tasks]` does not have
+   --> puy.toml:12:37
+    |
+ 12 | unknown = { cmd = ["a"], depends = ["helo"] }
+    |                                     ^^^^^^
+    |
+    = note: a task with a similar name is `hello`
+
+error: aborting due to 7 errors

@@ -1,0 +1,6 @@
+[package]
+name = "tasks"
+edition = "2027"
+
+[tasks]
+hello = ["puy", "--version"]

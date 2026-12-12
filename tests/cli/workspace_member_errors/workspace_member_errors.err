@@ -1,0 +1,49 @@
+error[E2500]: unit `Acme.Core` not found
+  --> cli/bin/greet.pas:3:3
+   |
+ 3 |   Acme.Core;
+   |   ^^^^^^^^^
+   |
+   = note: unit `Acme.Core` is looked up as `src/Acme.Core.pas` or `src/Acme/Core.pas`
+
+error[E0700]: undeclared identifier `Greeting`
+  --> cli/bin/greet.pas:5:9
+   |
+ 5 | WriteLn(Greeting);
+   |         ^^^^^^^^
+
+error[E2513]: `package.name` cannot be taken from the workspace
+  --> cli/puy.toml:3:1
+   |
+ 3 | name = { workspace = true }
+   | ^^^^
+
+error[E2513]: `workspace = true` of `package.version` cannot be combined with `extra`
+  --> cli/puy.toml:4:31
+   |
+ 4 | version = { workspace = true, extra = 1 }
+   |                               ^^^^^
+
+error[E2513]: `[workspace.package]` has no `license`
+  --> cli/puy.toml:6:1
+   |
+ 6 | license = { workspace = true }
+   | ^^^^^^^
+
+error[E2513]: dependency `@acme/other` is not a member of the workspace and not in `[workspace.dependencies]`
+   --> cli/puy.toml:10:1
+    |
+ 10 | "@acme/other" = { workspace = true }
+    | ^^^^^^^^^^^^^
+    |
+    = note: `workspace = true` takes a member by its package name, or a row of `[workspace.dependencies]`
+
+error[E2513]: a member of a workspace cannot have `[sources]`
+   --> cli/puy.toml:12:2
+    |
+ 12 | [sources]
+    |  ^^^^^^^
+    |
+    = note: write the sources in `[workspace.sources]` of the workspace root
+
+error: aborting due to 7 errors

@@ -1,0 +1,53 @@
+error[E2513]: dependency `@acme/two` has more than one source (`path` and `git`)
+  --> puy.toml:7:34
+   |
+ 7 | "@acme/two" = { path = "../two", git = "https://example.com/two.git" }
+   |                                  ^^^
+
+error[E2513]: `tag` of dependency `@acme/tag` needs `git`
+  --> puy.toml:8:34
+   |
+ 8 | "@acme/tag" = { version = "1.0", tag = "v1" }
+   |                                  ^^^
+
+error[E2513]: dependency `@acme/refs` has both `tag` and `branch`
+  --> puy.toml:9:68
+   |
+ 9 | "@acme/refs" = { git = "https://example.com/refs.git", tag = "v1", branch = "main" }
+   |                                                                    ^^^^^^
+
+error[E2513]: expected a version range or a table for dependency `@acme/number`, found an integer
+   --> puy.toml:10:18
+    |
+ 10 | "@acme/number" = 3
+    |                  ^
+
+error[E2513]: dependency `@acme/empty` needs a version range or a source
+   --> puy.toml:11:1
+    |
+ 11 | "@acme/empty" = {}
+    | ^^^^^^^^^^^^^
+
+error[E2513]: unknown key `verison` in dependency `@acme/typo`
+   --> puy.toml:12:18
+    |
+ 12 | "@acme/typo" = { verison = "1.0" }
+    |                  ^^^^^^^
+    |
+    = suggestion: replace with `version`
+
+error[E2513]: expected a string for `path` of dependency `@acme/path`, found an integer
+   --> puy.toml:13:25
+    |
+ 13 | "@acme/path" = { path = 1 }
+    |                         ^
+
+error[E2513]: `workspace = true` needs a workspace, and this package is not a member of one
+   --> puy.toml:14:1
+    |
+ 14 | "@acme/member" = { workspace = true }
+    | ^^^^^^^^^^^^^^
+    |
+    = note: a package is a member when a `puy.toml` with `[workspace]` above it lists its folder in `members`
+
+error: aborting due to 8 errors

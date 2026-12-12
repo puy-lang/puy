@@ -1,0 +1,2 @@
+{"schema":"puy.test/1","seed":1,"jobs":1,"shuffle":false,"duration_ms":0,"summary":{"ok":1,"failed":0,"errors":0,"skipped":0,"filtered_out":0},"tests":[{"name":"Core_test.Greets","file":"tests/Core_test.pas","line":13,"result":"ok","duration_ms":0,"stdout":"","stderr":""}]}
+{"schema":"puy.test/1","seed":1,"jobs":1,"shuffle":false,"duration_ms":0,"summary":{"ok":1,"failed":0,"errors":0,"skipped":0,"filtered_out":0},"tests":[{"name":"Cli_test.SeesCore","file":"tests/Cli_test.pas","line":13,"result":"ok","duration_ms":0,"stdout":"","stderr":""}]}

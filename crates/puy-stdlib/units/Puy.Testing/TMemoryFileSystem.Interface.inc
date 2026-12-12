@@ -23,8 +23,12 @@ type
     FRoot: TNode;
     FWorkingDirectory: string;
     function PathParts(const Path: string): TArray<string>;
-    function DirectoryAt(const Parts: TArray<string>; Count: Integer;
-      const Path: string; CreateMissing: Boolean = False): TNode;
+    function DirectoryAt(
+      const Parts: TArray<string>;
+      Count: Integer;
+      const Path: string;
+      CreateMissing: Boolean = False
+    ): TNode;
     function NodeAt(const Parts: TArray<string>; const Path: string): TNode;
     function IsWithin(const Parts, Directory: TArray<string>): Boolean;
     procedure Init(const WorkingDirectory: string);

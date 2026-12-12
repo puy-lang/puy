@@ -12,29 +12,40 @@ type
   public
     // Every row, the first one too (Options.HasHeader is not looked at)
     class function ReadTable(const S: string): TArray<TArray<string>>; overload; static;
-    class function ReadTable(const S: string;
-      const Options: TCsvOptions): TArray<TArray<string>>; overload; static;
+    class function ReadTable(
+      const S: string;
+      const Options: TCsvOptions
+    ): TArray<TArray<string>>; overload; static;
     class function ReadTableStream(const Stream: TStream): TArray<TArray<string>>; overload;
-      static;
-    class function ReadTableStream(const Stream: TStream;
-      const Options: TCsvOptions): TArray<TArray<string>>; overload; static;
+        static;
+    class function ReadTableStream(
+      const Stream: TStream;
+      const Options: TCsvOptions
+    ): TArray<TArray<string>>; overload; static;
     class function WriteTable(const Rows: TArray<TArray<string>>): string; overload; static;
-    class function WriteTable(const Rows: TArray<TArray<string>>;
-      const Options: TCsvOptions): string; overload; static;
+    class function WriteTable(
+      const Rows: TArray<TArray<string>>;
+      const Options: TCsvOptions
+    ): string; overload; static;
     // Each row (after the header) as one T, a record or a class
     class function ReadAll<T>(const S: string): TArray<T>; overload; static;
     class function ReadAll<T>(const S: string; const Options: TCsvOptions): TArray<T>; overload;
-      static;
+        static;
     class function ReadAllStream<T>(const Stream: TStream): TArray<T>; overload; static;
-    class function ReadAllStream<T>(const Stream: TStream;
-      const Options: TCsvOptions): TArray<T>; overload; static;
+    class function ReadAllStream<T>(
+      const Stream: TStream;
+      const Options: TCsvOptions
+    ): TArray<T>; overload; static;
     class function WriteAll<T>(const Rows: TArray<T>): string; overload; static;
     class function WriteAll<T>(const Rows: TArray<T>; const Options: TCsvOptions): string;
-      overload; static;
+        overload; static;
     class procedure WriteAllStream<T>(const Rows: TArray<T>; const Stream: TStream); overload;
-      static;
-    class procedure WriteAllStream<T>(const Rows: TArray<T>; const Stream: TStream;
-      const Options: TCsvOptions); overload; static;
+        static;
+    class procedure WriteAllStream<T>(
+      const Rows: TArray<T>;
+      const Stream: TStream;
+      const Options: TCsvOptions
+    ); overload; static;
   end;
 
 const

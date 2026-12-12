@@ -1,0 +1,12 @@
+# `depends` runs first, once each; the arguments after `--` go to the last command
+[package]
+name = "tasks"
+edition = "2027"
+
+[tasks]
+hello = ["puy", "run", "tools/say.pas", "hello"]
+
+[tasks.both]
+depends = ["hello", "hello"]
+commands = [["puy", "run", "tools/say.pas", "one"], ["puy", "run", "tools/say.pas", "two"]]
+env = { GREETING = "hi" }

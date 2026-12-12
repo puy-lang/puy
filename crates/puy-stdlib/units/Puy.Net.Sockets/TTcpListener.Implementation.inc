@@ -32,7 +32,9 @@ end;
 function TTcpListener.Accept(Timeout: Integer): TTcpClient;
 begin
   if Timeout < -1 then
-    raise EArgumentOutOfRangeException.Create('TTcpListener.Accept: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TTcpListener.Accept: the timeout must be -1 or more'
+    );
   CheckOpen;
   var Handle := FHandle;
   var Accepted: TTcpHandle;
@@ -40,11 +42,13 @@ begin
     if Timeout = -1 then
       Accepted := Handle.Accept
     else
-      Accepted := TTask.WithTimeout<TTcpHandle>(Cardinal(Timeout),
+      Accepted := TTask.WithTimeout<TTcpHandle>(
+        Cardinal(Timeout),
         function: TTcpHandle
         begin
           Result := Handle.Accept;
-        end);
+        end
+      );
   except
     on E: ESocketHandleClosed do
       raise EInOutError.Create(E.Message);

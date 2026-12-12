@@ -17,8 +17,11 @@ type
     class function GetHashBytes(const AData: string): TBytes; static;
     class function GetHashString(const AString: string): string; static;
     class function GetHashValue(const AData: string): Integer; overload; static;
-    class function GetHashValue(const AData: TBytes; ALength: Integer;
-      AInitialValue: Integer = 0): Integer; overload; static;
+    class function GetHashValue(
+      const AData: TBytes;
+      ALength: Integer;
+      AInitialValue: Integer = 0
+    ): Integer; overload; static;
   end;
 
   THashFNV1a32 = record

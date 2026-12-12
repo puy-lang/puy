@@ -1,0 +1,4 @@
+# A TOML error in `puy.toml` is E2513
+[package]
+name = "demo"
+edition = "2027

@@ -86,8 +86,10 @@ begin
   begin
     var Count := Output.Write(Bytes, Result, Length(Bytes) - Result);
     if Count = 0 then
-      raise EWriteError.Create('the stream stopped after ' + IntToStr(Result) + ' of ' +
-        IntToStr(Length(Bytes)) + ' bytes');
+      raise EWriteError.Create(
+        'the stream stopped after ' + IntToStr(Result) + ' of ' +
+            IntToStr(Length(Bytes)) + ' bytes'
+      );
     Inc(Result, Count);
   end;
 end;

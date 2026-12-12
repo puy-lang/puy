@@ -210,14 +210,29 @@ fn split_multi_sz(buffer: &[u16]) -> Vec<String> {
         .collect()
 }
 
-/// The running executable as `std::env::current_exe` reports it, or with `resolve_links` its
-/// canonical path (falling back to the reported one if that fails). `''` where there is none.
+/// The compressed executable the runtime was unpacked from (`docs/spec/build.md` 7.3), which
+/// `GetExecutablePath` reports in place of the unpacked runtime.
+static OUTER_EXECUTABLE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Makes `path` the executable `GetExecutablePath` reports: the compressed executable that
+/// unpacked this runtime. Only the first call counts.
+pub fn set_outer_executable(path: std::path::PathBuf) {
+    let _ = OUTER_EXECUTABLE.set(path);
+}
+
+/// The running executable as `std::env::current_exe` reports it (the compressed executable for
+/// a runtime it unpacked), or with `resolve_links` its canonical path (falling back to the
+/// reported one if that fails). `''` where there is none.
 fn executable_path(resolve_links: bool) -> String {
     if cfg!(target_os = "wasi") {
         return String::new();
     }
-    let Ok(path) = std::env::current_exe() else {
-        return String::new();
+    let path = match OUTER_EXECUTABLE.get() {
+        Some(outer) => outer.clone(),
+        None => match std::env::current_exe() {
+            Ok(path) => path,
+            Err(_) => return String::new(),
+        },
     };
     if resolve_links && let Ok(real) = std::fs::canonicalize(&path) {
         return strip_verbatim(path_text(real));

@@ -1,7 +1,8 @@
 program Equality;
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.Generics.Collections,
+  System.SysUtils;
 
 // How containers compare keys. A record without an Equal operator is compared field by field,
 // strings by content, so it can be a dictionary key as it is. A record that declares Equal also
@@ -157,8 +158,12 @@ begin
       end;
       WriteLn;
     end;
-    WriteLn('  KeyEquals(Cell(1, 2), Cell(1, 2)) = ', KeyEquals(Cell(1, 2), Cell(1, 2)),
-      ', KeyHash equal: ', KeyHash(Cell(1, 2)) = KeyHash(Cell(1, 2)));
+    WriteLn(
+      '  KeyEquals(Cell(1, 2), Cell(1, 2)) = ',
+      KeyEquals(Cell(1, 2), Cell(1, 2)),
+      ', KeyHash equal: ',
+      KeyHash(Cell(1, 2)) = KeyHash(Cell(1, 2))
+    );
   finally
     Board.Free;
   end;
@@ -187,9 +192,14 @@ begin
     for var V in Order do
       Write(' ', V.ToString);
     WriteLn;
-    WriteLn('  contains 1.9.1.0: ', Released.Contains(TVersion.Parse('1.9.1.0')),
-      ', 1.9 = 1.9.0: ', TVersion.Parse('1.9') = TVersion.Parse('1.9.0'),
-      ', KeyCompare(1.9, 1.10) = ', KeyCompare(TVersion.Parse('1.9'), TVersion.Parse('1.10')));
+    WriteLn(
+      '  contains 1.9.1.0: ',
+      Released.Contains(TVersion.Parse('1.9.1.0')),
+      ', 1.9 = 1.9.0: ',
+      TVersion.Parse('1.9') = TVersion.Parse('1.9.0'),
+      ', KeyCompare(1.9, 1.10) = ',
+      KeyCompare(TVersion.Parse('1.9'), TVersion.Parse('1.10'))
+    );
   finally
     Released.Free;
     Order.Free;
@@ -221,8 +231,12 @@ begin
     Sessions.Add(A);
     Sessions.Add(B);
     Sessions.Add(A);
-    WriteLn('  sessions (by identity): ', Sessions.Count, ', contains a new one: ',
-      Sessions.Contains(TSession.Create));
+    WriteLn(
+      '  sessions (by identity): ',
+      Sessions.Count,
+      ', contains a new one: ',
+      Sessions.Contains(TSession.Create)
+    );
   finally
     Sessions.Free;
   end;

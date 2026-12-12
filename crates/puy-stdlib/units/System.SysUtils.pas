@@ -8,7 +8,8 @@ unit System.SysUtils;
 // .Implementation.inc, .Finalization.inc), read only when used (docs/spec/collections.md 1.2).
 
 interface
-uses System.Classes.Native;
+uses
+  System.Classes.Native;
 type
   // Raised by the containers of System.Generics.Collections: a duplicate key, an empty stack
   // or queue.
@@ -50,8 +51,10 @@ type
 implementation
 
 uses
+  System.FileSystem.Native,
+  System.IOUtils.Native,
   // The Rust parts of the unit (crates/puy-stdlib-ext; docs/design/stdlib.md 3.1)
-  System.SysUtils.Native, System.IOUtils.Native, System.FileSystem.Native;
+  System.SysUtils.Native;
 
 {$I System.SysUtils/TEncoding.Implementation.inc}
 
@@ -71,6 +74,5 @@ uses
 
 finalization
 
-{$I System.SysUtils/TEncoding.Finalization.inc}
-
+  {$I System.SysUtils/TEncoding.Finalization.inc}
 end.

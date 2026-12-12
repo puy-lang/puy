@@ -13,8 +13,8 @@ end;
 procedure TXmlReader.Init(const Options: TXMLParseOptions);
 begin
   if (Options.MaxEntityExpansions < 0) or (Options.MaxEntityDepth < 0) or
-    (Options.MaxExpansionFactor < 0) or (Options.MinExpansionBudget < 0) or
-    (Options.MaxDepth < 1) or (Options.MaxAttributes < 0) or (Options.MaxNameLength < 1) then
+      (Options.MaxExpansionFactor < 0) or (Options.MinExpansionBudget < 0) or
+      (Options.MaxDepth < 1) or (Options.MaxAttributes < 0) or (Options.MaxNameLength < 1) then
     raise EArgumentException.Create('invalid XML parse limits');
   FOptions := Options;
   FLine := 1;
@@ -143,7 +143,7 @@ begin
       FFromByte := 2;
     end
     else if (FToByte >= 3) and (FBytes[0] = $EF) and (FBytes[1] = $BB) and
-      (FBytes[2] = $BF) then
+        (FBytes[2] = $BF) then
       FFromByte := 3
     else if (FBytes[0] = 60) and (FBytes[1] = 0) then
       FCodePage := 1200
@@ -190,28 +190,28 @@ begin
   var Minimum: Integer;
   case Lead of
     $C2..$DF:
-      begin
-        Count := 1;
-        Minimum := $80;
-        Result := Lead and $1F;
-      end;
+    begin
+      Count := 1;
+      Minimum := $80;
+      Result := Lead and $1F;
+    end;
     $E0..$EF:
-      begin
-        Count := 2;
-        Minimum := $800;
-        Result := Lead and $0F;
-      end;
+    begin
+      Count := 2;
+      Minimum := $800;
+      Result := Lead and $0F;
+    end;
     $F0..$F4:
-      begin
-        Count := 3;
-        Minimum := $10000;
-        Result := Lead and $07;
-      end;
-    else
-      begin
-        FailEncoding('invalid UTF-8 byte sequence');
-        Exit(-1);
-      end;
+    begin
+      Count := 3;
+      Minimum := $10000;
+      Result := Lead and $07;
+    end;
+  else
+    begin
+      FailEncoding('invalid UTF-8 byte sequence');
+      Exit(-1);
+    end;
   end;
   for var I := 1 to Count do
   begin
@@ -221,7 +221,7 @@ begin
     Result := (Result shl 6) or (Tail and $3F);
   end;
   if (Result < Minimum) or (Result > $10FFFF) or
-    ((Result >= $D800) and (Result <= $DFFF)) then
+      ((Result >= $D800) and (Result <= $DFFF)) then
     FailEncoding('invalid UTF-8 byte sequence');
 end;
 
@@ -445,7 +445,8 @@ begin
       48..57: Digit := C - 48;
       65..70: Digit := C - 55;
       97..102: Digit := C - 87;
-      else Digit := Radix;
+    else
+      Digit := Radix;
     end;
     if (Digit >= Radix) or (Result > ($10FFFF - Digit) div Radix) then
       Fail('invalid XML character reference');
@@ -480,7 +481,8 @@ begin
         'gt': Result := 62;
         'lt': Result := 60;
         'quot': Result := 34;
-        else Result := -1;
+      else
+        Result := -1;
       end;
     end;
   finally
@@ -591,12 +593,13 @@ begin
     FEncoding := ReadLiteral;
     var Encoding := UpperCase(FEncoding);
     if (Encoding <> 'UTF-8') and (Encoding <> 'UTF-16') and
-      (Encoding <> 'UTF-16LE') and (Encoding <> 'UTF-16BE') then
+        (Encoding <> 'UTF-16LE') and (Encoding <> 'UTF-16BE') then
       Fail('unsupported XML encoding "' + FEncoding + '"');
-    if (FStream <> nil) and (((Encoding = 'UTF-8') and (FCodePage <> 65001)) or
-      ((Encoding = 'UTF-16') and (FCodePage = 65001)) or
-      ((Encoding = 'UTF-16LE') and (FCodePage <> 1200)) or
-      ((Encoding = 'UTF-16BE') and (FCodePage <> 1201))) then
+    if (FStream <> nil) and
+        (((Encoding = 'UTF-8') and (FCodePage <> 65001)) or
+        ((Encoding = 'UTF-16') and (FCodePage = 65001)) or
+        ((Encoding = 'UTF-16LE') and (FCodePage <> 1200)) or
+        ((Encoding = 'UTF-16BE') and (FCodePage <> 1201))) then
       Fail('XML encoding declaration does not match the input');
     HadSpace := Space;
   end;
@@ -621,9 +624,34 @@ begin
     RequireSpace;
     var PublicId := ReadLiteral;
     for var I := 1 to Length(PublicId) do
-      if not (PublicId[I] in [#10, #13, ' ', 'a'..'z', 'A'..'Z', '0'..'9',
-        '-', '''', '(', ')', '+', ',', '.', '/', ':', '=', '?', ';', '!', '*', '#',
-        '@', '$', '_', '%']) then
+      if not (PublicId[I] in
+          [
+            #10,
+            #13,
+            ' ',
+            'a'..'z',
+            'A'..'Z',
+            '0'..'9',
+            '-',
+            '''',
+            '(',
+            ')',
+            '+',
+            ',',
+            '.',
+            '/',
+            ':',
+            '=',
+            '?',
+            ';',
+            '!',
+            '*',
+            '#',
+            '@',
+            '$',
+            '_',
+            '%'
+          ]) then
         Fail('invalid XML public identifier');
   end
   else
@@ -827,7 +855,7 @@ begin
       Attr.NamespaceURI := Resolve(Attr.Prefix, False);
     for var J := 0 to I - 1 do
       if (FAttributes[J].NamespaceURI = Attr.NamespaceURI) and
-        (FAttributes[J].LocalName = Attr.LocalName) then
+          (FAttributes[J].LocalName = Attr.LocalName) then
         Fail('duplicate XML attribute "' + Attr.Name + '"');
     FAttributes[I] := Attr;
   end;
@@ -853,8 +881,10 @@ begin
     Fail('XML entity replacement is not balanced');
   var Name := ReadName(True);
   if Name <> FElements[Level].Name.Qualified then
-    Fail('mismatched XML end tag "' + Name + '", expected "' +
-      FElements[Level].Name.Qualified + '"');
+    Fail(
+      'mismatched XML end tag "' + Name + '", expected "' +
+          FElements[Level].Name.Qualified + '"'
+    );
   Space;
   Expect('>');
   FName := FElements[Level].Name;

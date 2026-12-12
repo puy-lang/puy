@@ -1,0 +1,7 @@
+error[E0202]: `{$ENDIF}` without matching `{$IF}`
+  --> directive_error.pas:5:1
+   |
+ 5 | {$ENDIF}
+   | ^^^^^^^^
+
+error: aborting due to 1 error

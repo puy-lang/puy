@@ -3,8 +3,12 @@ unit System.JSON;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.JSON.Types, System.JSON.Readers,
-  System.JSON.Writers, System.Generics.Collections;
+  System.Classes,
+  System.Generics.Collections,
+  System.JSON.Readers,
+  System.JSON.Types,
+  System.JSON.Writers,
+  System.SysUtils;
 
 type
   EJSONException = System.JSON.Types.EJSONException;
@@ -24,7 +28,9 @@ type
 implementation
 
 uses
-  System.JSON.Internal, System.Math, System.Rtti;
+  System.JSON.Internal,
+  System.Math,
+  System.Rtti;
 
 {$I System.JSON/TJSONString.Implementation.inc}
 {$I System.JSON/TJSONNumber.Implementation.inc}

@@ -12,12 +12,17 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-puy-core.workspace = true
+puy-core = { workspace = true, features = ["compiler"] }
 puy-host.workspace = true
 puy-ext.workspace = true
 puy-stdlib-ext.workspace = true
+# The formatter's cases (`tests/fmt/`; docs/design/testing.md 3.2) and the sources kept
+# formatted (`kept_formatted`, `fmt-stdlib`)
+puy-fmt.workspace = true
 
 [dev-dependencies]
+# The interface of `System`, for the formatter's table of names (`builtin_names.rs`)
+puy-stdlib.workspace = true
 # How the isolates of the cases start (on threads natively, in turns on wasm32)
 puy-runtime-native.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
@@ -41,3 +46,8 @@ path = "src/bin/check_dcc.rs"
 [[bin]]
 name = "puy-test-child"
 path = "src/bin/test_child.rs"
+
+# Formats the standard library and the examples in place (docs/design/formatter.md 8.4)
+[[bin]]
+name = "fmt-stdlib"
+path = "src/bin/fmt_stdlib.rs"

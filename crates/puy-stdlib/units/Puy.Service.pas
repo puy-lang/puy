@@ -19,7 +19,10 @@ type
 implementation
 
 uses
-  System.SysUtils, Puy.OS, Puy.Platform, Puy.Service.Native;
+  Puy.OS,
+  Puy.Platform,
+  Puy.Service.Native,
+  System.SysUtils;
 
 procedure Send(const State: string);
 begin
@@ -93,7 +96,7 @@ class function TService.WatchdogInterval: Integer;
 begin
   var Usec: UInt64;
   if not TryDecimal(GetEnvironmentVariable('WATCHDOG_USEC'), Usec) or (Usec = 0) or
-    not WatchdogForThisProcess then
+      not WatchdogForThisProcess then
     Exit(-1);
   var Msec := Usec div 1000;
   if Msec > MaxInt then

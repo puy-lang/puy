@@ -1,0 +1,2 @@
+error: `fmt -` writes the formatted text to stdout; `--format json` needs `--check`
+Try `puy fmt --help` for more information.

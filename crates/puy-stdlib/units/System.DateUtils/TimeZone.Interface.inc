@@ -39,33 +39,48 @@ type
   protected
     // For the local time ADateTime: the offset of standard time from UTC (AOffset, seconds east)
     // and what daylight saving time adds to it (ADstSave, seconds), and its kind
-    procedure DoGetOffsetsAndType(const ADateTime: TDateTime; out AOffset, ADstSave: Int64;
-      out AType: TLocalTimeType); virtual; abstract;
+    procedure DoGetOffsetsAndType(
+      const ADateTime: TDateTime;
+      out AOffset, ADstSave: Int64;
+      out AType: TLocalTimeType
+    ); virtual; abstract;
     function DoGetDisplayName(const ADateTime: TDateTime; const ForceDaylight: Boolean): string;
-      virtual; abstract;
+        virtual; abstract;
     function DoGetID: string; virtual; abstract;
   public
     // The offset from UTC at the local time ADateTime: standard time, or with daylight saving
     // time for lttDaylight (and lttAmbiguous when ForceDaylight). ELocalTimeInvalid for
     // lttInvalid, as all the members that take a ForceDaylight but the Is…Time ones.
-    function GetUtcOffset(const ADateTime: TDateTime; const ForceDaylight: Boolean = False):
-      TTimeSpan;
-    function ToUniversalTime(const ADateTime: TDateTime;
-      const ForceDaylight: Boolean = False): TDateTime;
+    function GetUtcOffset(
+      const ADateTime: TDateTime;
+      const ForceDaylight: Boolean = False
+    ): TTimeSpan;
+    function ToUniversalTime(
+      const ADateTime: TDateTime;
+      const ForceDaylight: Boolean = False
+    ): TDateTime;
     // The local time of the UTC time ADateTime
     function ToLocalTime(const ADateTime: TDateTime): TDateTime;
-    function GetDisplayName(const ADateTime: TDateTime;
-      const ForceDaylight: Boolean = False): string;
+    function GetDisplayName(
+      const ADateTime: TDateTime;
+      const ForceDaylight: Boolean = False
+    ): string;
     // GMT, GMT+09, GMT-03:30 from the offset
-    function GetAbbreviation(const ADateTime: TDateTime;
-      const ForceDaylight: Boolean = False): string;
+    function GetAbbreviation(
+      const ADateTime: TDateTime;
+      const ForceDaylight: Boolean = False
+    ): string;
     function GetLocalTimeType(const ADateTime: TDateTime): TLocalTimeType;
-    function IsStandardTime(const ADateTime: TDateTime;
-      const ForceDaylight: Boolean = False): Boolean;
+    function IsStandardTime(
+      const ADateTime: TDateTime;
+      const ForceDaylight: Boolean = False
+    ): Boolean;
     function IsInvalidTime(const ADateTime: TDateTime): Boolean;
     function IsAmbiguousTime(const ADateTime: TDateTime): Boolean;
-    function IsDaylightTime(const ADateTime: TDateTime;
-      const ForceDaylight: Boolean = False): Boolean;
+    function IsDaylightTime(
+      const ADateTime: TDateTime;
+      const ForceDaylight: Boolean = False
+    ): Boolean;
 
     property ID: string read GetID;
     // Of the local time now
@@ -96,9 +111,13 @@ type
 // ADateTime of the offset AOffset (local = UTC + AOffset) to UTC. Puy's own: Delphi XE4 does
 // not have them.
 function LocalTimeToUniversal(const ADateTime: TDateTime): TDateTime; overload;
-function LocalTimeToUniversal(const ADateTime: TDateTime;
-  const AOffset: TTimeSpan): TDateTime; overload;
+function LocalTimeToUniversal(
+  const ADateTime: TDateTime;
+  const AOffset: TTimeSpan
+): TDateTime; overload;
 // UTC to the current time zone (TTimeZone.Local.ToLocalTime), or to the local time of AOffset.
 function UniversalTimeToLocal(const ADateTime: TDateTime): TDateTime; overload;
-function UniversalTimeToLocal(const ADateTime: TDateTime;
-  const AOffset: TTimeSpan): TDateTime; overload;
+function UniversalTimeToLocal(
+  const ADateTime: TDateTime;
+  const AOffset: TTimeSpan
+): TDateTime; overload;

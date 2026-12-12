@@ -1,0 +1,11 @@
+# With `--offline`, an HTTP index that is not in the cache is an error (the network is not used)
+[package]
+name = "my-app"
+edition = "2027"
+
+[sources]
+web = { url = "http://127.0.0.1:9/puy" }
+default = "web"
+
+[dependencies]
+"@acme/json" = "^1.0"

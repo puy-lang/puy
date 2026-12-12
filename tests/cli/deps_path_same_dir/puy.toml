@@ -1,0 +1,8 @@
+# Two dependencies point to one directory: the second name is not the package there
+[package]
+name = "my-app"
+edition = "2027"
+
+[dependencies]
+"@acme/util" = { path = "util" }
+"@acme/xtra" = { path = "util" }

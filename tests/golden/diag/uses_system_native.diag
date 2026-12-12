@@ -1,0 +1,9 @@
+error[E2508]: unit `System.Native` is internal to the standard library
+  --> uses_system_native.pas:2:6
+   |
+ 2 | uses System.Native;
+   |      ^^^^^^^^^^^^^
+   |
+   = note: `System` is used implicitly
+
+error: aborting due to 1 error

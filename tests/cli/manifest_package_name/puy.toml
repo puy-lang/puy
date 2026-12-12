@@ -1,0 +1,16 @@
+# Package names are `@owner/name` or `name` in lowercase ASCII words joined by `-`; `puy`,
+# `system` and `xml` are reserved. The name in the right form is suggested.
+[package]
+name = "My_App"
+edition = "2027"
+
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@Acme/Json" = "^1.0"
+"@acme/http-kit" = "^1.0"
+puy = "^1.0"
+"@xml/tools" = "^1.0"
+bad--name = "^1.0"

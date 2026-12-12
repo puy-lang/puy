@@ -1,0 +1,9 @@
+[package]
+name = "app"
+edition = "2027"
+
+[executable.a]
+subsystem = "console"
+
+[executable.b]
+company = "Acme"

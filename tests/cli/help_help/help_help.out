@@ -1,0 +1,40 @@
+Usage: puy <command> [options] [args]
+       puy [options] <file> [args...]        (same as `puy run`)
+       puy [options] -e '<statements>' [args...]
+       puy help [command]
+
+Commands:
+  run                     Compile and run a program
+  build                   Build programs into executables
+  check                   Type-check a file without running it
+  fix                     Apply the safe fixes to a file
+  fmt                     Format the sources
+  test                    Run the tests
+  serve                   Serve a directory over HTTP or HTTPS
+  i18n                    Extract and check the texts to translate
+  sync                    Resolve the dependencies, write `puy.lock` and fetch them
+  lock                    Resolve the dependencies and write the lock file only
+  add                     Add a dependency
+  remove                  Remove a dependency
+  task                    Run a task of `[tasks]`
+  init                    Make a package
+  publish                 Write the package to a local repository
+  cache                   Clean up the cache or show its size
+  licenses                List the licenses of the package and its dependencies
+  extensions              List the extension units of this puy
+  explain                 Explain an error code
+
+Options:
+  --format text|json      Output format for diagnostics and reports (default: text)
+  --color auto|always|never
+                          When to color the diagnostics (default: auto)
+  --define NAME           Define a conditional symbol (repeatable)
+  --stdout-buffering auto|line|full|none
+                          How the program's stdout is buffered
+  --log-level LEVELS      Lowest level of the log (`info`, or `warn,server=debug`)
+  --log-format text|json  Form of the records of the log (default: text, json with --format json)
+  --log-output OUTPUT     Where the log goes: stderr (default), stdout or a file to append to
+  -V, --version           Print the version
+  -h, --help              Print the help
+
+Run `puy help <command>` for the options of a command.

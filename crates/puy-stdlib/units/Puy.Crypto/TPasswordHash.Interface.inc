@@ -24,11 +24,11 @@ type
   public
     class function Hash(const Password: string): string; overload; static;
     class function Hash(const Password: string; const Params: TArgon2Params): string;
-      overload; static;
+        overload; static;
     class function Verify(const Password, Encoded: string): Boolean; overload; static;
     class function Verify(const Password, Encoded: string; const Params: TArgon2Params): Boolean;
-      overload; static;
+        overload; static;
     class function NeedsRehash(const Encoded: string): Boolean; overload; static;
     class function NeedsRehash(const Encoded: string; const Params: TArgon2Params): Boolean;
-      overload; static;
+        overload; static;
   end;

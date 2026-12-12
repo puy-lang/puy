@@ -1,0 +1,6 @@
+kind = 0
+package = buildinfo 1.2.3
+program = main
+toolchain = TRUE
+commit = TRUE
+dirty without a commit = FALSE

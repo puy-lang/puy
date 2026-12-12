@@ -13,7 +13,8 @@ unit System.Contnrs;
 interface
 
 uses
-  System.SysUtils, System.Generics.Collections;
+  System.Generics.Collections,
+  System.SysUtils;
 
 type
   // A list of objects that owns them unless created with AOwnsObjects = False: all of
@@ -23,8 +24,11 @@ type
     // The index of the first object at AStartAt or later whose class is AClass (AExact) or
     // derives from it (not AExact); -1 if there is none. nil items are skipped. AStartAt
     // outside 0..Count raises ERangeError, as Insert does.
-    function FindInstanceOf(AClass: TClass; AExact: Boolean = True;
-      AStartAt: Integer = 0): Integer;
+    function FindInstanceOf(
+      AClass: TClass;
+      AExact: Boolean = True;
+      AStartAt: Integer = 0
+    ): Integer;
   end;
 
   // A list of class references: all of TList<TClass>.
@@ -81,16 +85,21 @@ type
 
 implementation
 
-function TObjectList.FindInstanceOf(AClass: TClass; AExact: Boolean;
-  AStartAt: Integer): Integer;
+function TObjectList.FindInstanceOf(
+  AClass: TClass;
+  AExact: Boolean;
+  AStartAt: Integer
+): Integer;
 var
   I: Integer;
   Item: TObject;
 begin
   // Same range and message as TList<T>.Insert (CheckInsertIndex, private to that unit)
   if (AStartAt < 0) or (AStartAt > Count) then
-    raise ERangeError.Create('list index ' + IntToStr(AStartAt) + ' is out of range 0..' +
-      IntToStr(Count));
+    raise ERangeError.Create(
+      'list index ' + IntToStr(AStartAt) + ' is out of range 0..' +
+          IntToStr(Count)
+    );
   for I := AStartAt to Count - 1 do
   begin
     Item := Items[I];

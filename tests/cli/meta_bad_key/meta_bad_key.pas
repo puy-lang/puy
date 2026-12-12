@@ -1,5 +1,5 @@
 (*! puy
-toolchain = "0.4.2"
+edition = "2027"
 name = "x"
 *)
 WriteLn(1);

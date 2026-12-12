@@ -1,7 +1,10 @@
 { TCsvSerialReader }
 
-constructor TCsvSerialReader.Create(const Reader: TCsvReader; const Names: TArray<string>;
-  const Options: TSerialOptions);
+constructor TCsvSerialReader.Create(
+  const Reader: TCsvReader;
+  const Names: TArray<string>;
+  const Options: TSerialOptions
+);
 begin
   inherited Create(Options);
   if Reader = nil then
@@ -35,8 +38,12 @@ begin
     Exit(False);
   end;
   if Length(FFields) <> Length(FNames) then
-    raise ECsvParseError.Create('expected ' + IntToStr(Length(FNames)) + ' fields but found ' +
-      IntToStr(Length(FFields)), FReader.Line, 1);
+    raise ECsvParseError.Create(
+      'expected ' + IntToStr(Length(FNames)) + ' fields but found ' +
+          IntToStr(Length(FFields)),
+      FReader.Line,
+      1
+    );
   FQuoted := FReader.FQuoted;
   NextIndex;
   FState := TCsvSerialReaderState.csrTop;
@@ -45,8 +52,15 @@ end;
 
 procedure TCsvSerialReader.Invalid(const Call: string);
 begin
-  raise ESerializationError.Create([TSerialError.Create(Path, TSerialErrorKind.sekInvalidValue,
-    'invalid reader call: ' + Call)]);
+  raise ESerializationError.Create(
+    [
+      TSerialError.Create(
+        Path,
+        TSerialErrorKind.sekInvalidValue,
+        'invalid reader call: ' + Call
+      )
+    ]
+  );
 end;
 
 function TCsvSerialReader.Bad(Kind: TSerialErrorKind; const At, Message: string): Boolean;
@@ -60,20 +74,23 @@ begin
   FTaken := '';
   case FState of
     TCsvSerialReaderState.csrValue:
-      begin
-        FTaken := FFields[FCol];
-        Inc(FCol);
-        FState := TCsvSerialReaderState.csrKey;
-        Result := True;
-      end;
+    begin
+      FTaken := FFields[FCol];
+      Inc(FCol);
+      FState := TCsvSerialReaderState.csrKey;
+      Result := True;
+    end;
     TCsvSerialReaderState.csrTop:
-      begin
-        // A row is an object: a value of another type is not read from it
-        var At := Path;
-        FState := TCsvSerialReaderState.csrDone;
-        Result := Bad(TSerialErrorKind.sekTypeMismatch, At,
-          'expected an object but found a CSV row');
-      end;
+    begin
+      // A row is an object: a value of another type is not read from it
+      var At := Path;
+      FState := TCsvSerialReaderState.csrDone;
+      Result := Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        At,
+        'expected an object but found a CSV row'
+      );
+    end;
   else
     Invalid('a value outside a row');
     Result := False;
@@ -162,8 +179,14 @@ begin
   if SameText(S, 'true') then
     V := True
   else if not SameText(S, 'false') then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected true or false but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected true or false but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   Result := True;
 end;
 
@@ -178,16 +201,34 @@ begin
   if not TryParseInteger(S, Negative, Magnitude) then
   begin
     if IsIntegerText(S) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `Int64`'));
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ''' +
-      ShownValue(S) + ''''));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `Int64`'
+        )
+      );
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   end;
   if Negative then
   begin
     if Magnitude > UInt64(9223372036854775808) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `Int64`'));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `Int64`'
+        )
+      );
     // 2^63 is the only magnitude that does not fit Int64 (Low(Int64))
     if Magnitude = UInt64(9223372036854775808) then
       V := Low(Int64)
@@ -195,8 +236,14 @@ begin
       V := -Int64(Magnitude);
   end
   else if Magnitude > UInt64(High(Int64)) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `Int64`'))
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `Int64`'
+      )
+    )
   else
     V := Int64(Magnitude);
   Result := True;
@@ -213,14 +260,32 @@ begin
   if not TryParseInteger(S, Negative, Magnitude) then
   begin
     if IsIntegerText(S) then
-      Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-        ' is out of range for `UInt64`'));
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected an integer but found ''' +
-      ShownValue(S) + ''''));
+      Exit(
+        Bad(
+          TSerialErrorKind.sekOutOfRange,
+          Path,
+          ShownValue(S) +
+              ' is out of range for `UInt64`'
+        )
+      );
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected an integer but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   end;
   if Negative and (Magnitude <> 0) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `UInt64`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `UInt64`'
+      )
+    );
   V := Magnitude;
   Result := True;
 end;
@@ -250,14 +315,26 @@ begin
     end;
   end;
   if not IsNumberText(S) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected a number but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   V := StrToFloat(S);
   if IsInfinite(V) or ((TypeName = 'Single') and (Abs(V) > MaxSingle)) then
   begin
     V := 0;
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' is out of range for `' + TypeName + '`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' is out of range for `' + TypeName + '`'
+      )
+    );
   end;
   Result := True;
 end;
@@ -281,11 +358,23 @@ begin
   if not Text(S) then
     Exit(False);
   if not IsNumberText(S) then
-    Exit(Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(S) + ''''));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekTypeMismatch,
+        Path,
+        'expected a number but found ''' +
+            ShownValue(S) + ''''
+      )
+    );
   if not TryParseCurrency(S, V) then
-    Exit(Bad(TSerialErrorKind.sekOutOfRange, Path, ShownValue(S) +
-      ' cannot be represented as `Currency`'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekOutOfRange,
+        Path,
+        ShownValue(S) +
+            ' cannot be represented as `Currency`'
+      )
+    );
   Result := True;
 end;
 
@@ -324,8 +413,14 @@ begin
   if not TSerialRules.TryStringToDateTime(S, V) then
   begin
     V := 0;
-    Exit(Bad(TSerialErrorKind.sekInvalidValue, Path, '''' + ShownValue(S) +
-      ''' is not a valid date and time'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekInvalidValue,
+        Path,
+        '''' + ShownValue(S) +
+            ''' is not a valid date and time'
+      )
+    );
   end;
   Result := True;
 end;
@@ -339,8 +434,14 @@ begin
   if not TInstant.TryParse(S, V) then
   begin
     V := System.Default(TInstant);
-    Exit(Bad(TSerialErrorKind.sekInvalidValue, Path, '''' + ShownValue(S) +
-      ''' is not a valid RFC 3339 date and time'));
+    Exit(
+      Bad(
+        TSerialErrorKind.sekInvalidValue,
+        Path,
+        '''' + ShownValue(S) +
+            ''' is not a valid RFC 3339 date and time'
+      )
+    );
   end;
   Result := True;
 end;
@@ -351,8 +452,12 @@ begin
     Exit(False);
   if not IsNumberText(Text) then
   begin
-    Result := Bad(TSerialErrorKind.sekTypeMismatch, Path, 'expected a number but found ''' +
-      ShownValue(Text) + '''');
+    Result := Bad(
+      TSerialErrorKind.sekTypeMismatch,
+      Path,
+      'expected a number but found ''' +
+          ShownValue(Text) + ''''
+    );
     Text := '';
     Exit;
   end;
@@ -380,10 +485,10 @@ begin
   case FState of
     TCsvSerialReaderState.csrTop: FState := TCsvSerialReaderState.csrDone;
     TCsvSerialReaderState.csrValue:
-      begin
-        Inc(FCol);
-        FState := TCsvSerialReaderState.csrKey;
-      end;
+    begin
+      Inc(FCol);
+      FState := TCsvSerialReaderState.csrKey;
+    end;
   else
     Invalid('Skip');
   end;
@@ -403,8 +508,10 @@ begin
   Opened(False);
 end;
 
-constructor TCsvSerialWriter.Create(const Options: TSerialOptions;
-  const Columns: TArray<string>);
+constructor TCsvSerialWriter.Create(
+  const Options: TSerialOptions;
+  const Columns: TArray<string>
+);
 begin
   inherited Create(Options);
   FColumns := Copy(Columns);
@@ -414,8 +521,11 @@ end;
 
 procedure TCsvSerialWriter.Top(const What: string);
 begin
-  Fail(TSerialErrorKind.sekInvalidValue, 'a CSV row is written from a record or a class, ' +
-    'not ' + What);
+  Fail(
+    TSerialErrorKind.sekInvalidValue,
+    'a CSV row is written from a record or a class, ' +
+        'not ' + What
+  );
 end;
 
 procedure TCsvSerialWriter.BeginObject(const TypeName: string);

@@ -1,0 +1,1 @@
+error[E2516]: cannot format `defs.inc`: it is not a Pascal source (`.pas`)

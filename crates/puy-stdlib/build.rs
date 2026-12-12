@@ -705,8 +705,9 @@ fn public_names<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item 
 /// without type parameters has only the first: `TArray<Byte>` names the dynamic array of `System`,
 /// not the class `TArray` of `System.Generics.Collections` (`docs/spec/collections.md` 1.3). The
 /// units are written so that this can be read line by line: a section keyword and a routine
-/// heading start at the first column, a name of a section is indented by 2 spaces, and in the
-/// `implementation` section the body of a routine ends at a line that starts with `end;`.
+/// heading start at the first column (its parameters may follow on lines of their own, closed at
+/// the first column), a name of a section is indented by 2 spaces (the values of an enumerated
+/// type may follow on lines of their own), and in the `implementation` section the body of a routine ends at a line that starts with `end;`.
 /// `puy-core` checks the keys against its parser. The public interface index omits scoped enum
 /// values. Its `<` keys denote generic declarations; generic types have only that key. The
 /// non-generic type names are also collected for lookup in the Pascal part of `System`.
@@ -743,7 +744,8 @@ fn top_level_names<'a>(lines: impl Iterator<Item = &'a str>, scope: NamesIn) -> 
             push(name, out);
         }
     };
-    for line in lines {
+    let mut lines = lines;
+    while let Some(line) = lines.next() {
         let code = line.split("//").next().expect("split yields one piece");
         let t = code.trim();
         if t.is_empty() || t.starts_with('{') {
@@ -803,9 +805,28 @@ fn top_level_names<'a>(lines: impl Iterator<Item = &'a str>, scope: NamesIn) -> 
                         push_plain(&name, &mut keys);
                     }
                 }
+                // The formatter puts the parameters on lines of their own when they do not fit:
+                // the heading ends at the line, at the first column, that closes them, and the
+                // directives (`forward`, `external`) follow the `)` there
+                let mut heading = lower.clone();
+                if t.ends_with('(') {
+                    let close = lines
+                        .by_ref()
+                        .find(|next| next.starts_with(')'))
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "the parameters of a heading end at `)` at the first column: {t}"
+                            )
+                        });
+                    heading = close
+                        .split("//")
+                        .next()
+                        .expect("split yields one piece")
+                        .to_ascii_lowercase();
+                }
                 if scope == NamesIn::ImplementationPart
-                    && !lower.contains("forward;")
-                    && !lower.contains("external")
+                    && !heading.contains("forward;")
+                    && !heading.contains("external")
                 {
                     in_body = true;
                 }
@@ -845,12 +866,16 @@ fn top_level_names<'a>(lines: impl Iterator<Item = &'a str>, scope: NamesIn) -> 
                 && let Some((_, rhs)) = t.split_once('=')
                 && let Some(values) = rhs.trim().strip_prefix('(')
             {
-                let values = values
-                    .split_once(')')
-                    .unwrap_or_else(|| {
-                        panic!("write the values of an enumerated type on one line: {t}")
-                    })
-                    .0;
+                // The formatter puts the values on lines of their own when they do not fit
+                let mut values = values.to_string();
+                while !values.contains(')') {
+                    let next = lines.next().unwrap_or_else(|| {
+                        panic!("the values of an enumerated type end with `)`: {t}")
+                    });
+                    values.push(',');
+                    values.push_str(next.split("//").next().expect("split yields one piece"));
+                }
+                let values = values.split_once(')').expect("the loop found `)`").0;
                 for v in values.split(',') {
                     push(&leading_ident(v.trim()), &mut keys);
                 }
@@ -873,16 +898,42 @@ fn leading_ident(s: &str) -> String {
 /// The helpers declared in the `interface` section of a unit (`TName = record helper for …`,
 /// one declaration per line as the units are written), with the names of their methods,
 /// properties and constants (the private ones too: a use of one reads the unit, to report it as
-/// private; a constant is written `const Name = …;`, one per line). A helper ends at a line that
-/// holds only `end;`.
+/// private; a constant is written as the formatter puts it, `Name = …;` on a line of its own,
+/// indented under a line that holds only `const`). A helper ends at a line that holds only
+/// `end;`.
 fn helper_members(source: &str) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     let mut inside = false;
+    // The indentation of the `const` line whose constants the lines indented further declare
+    let mut constants: Option<usize> = None;
     for line in source.lines() {
         let t = line.trim();
         let lower = t.to_ascii_lowercase();
         if lower == "implementation" {
             break;
+        }
+        // Blank lines and comments neither end a `const` section nor declare
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if constants.is_some_and(|at| indent <= at) {
+            constants = None;
+        }
+        if inside && constants.is_some() {
+            // A constant is `Name = …;`; the lines of a value the formatter wrapped follow it
+            if let Some((head, _)) = t.split_once('=') {
+                let name = leading_ident(head.trim());
+                let members = &mut out.last_mut().expect("inside a helper").1;
+                if !name.is_empty() && !members.contains(&name) {
+                    members.push(name);
+                }
+            }
+            continue;
+        }
+        if inside && lower == "const" {
+            constants = Some(indent);
+            continue;
         }
         if lower.contains("= record helper for ") || lower.contains("= class helper for ") {
             let name = t.split('=').next().expect("split yields one piece").trim();
@@ -897,7 +948,7 @@ fn helper_members(source: &str) -> Vec<(String, Vec<String>)> {
             continue;
         }
         let rest = lower.strip_prefix("class ").unwrap_or(&lower);
-        let Some(after) = ["function ", "procedure ", "property ", "const "]
+        let Some(after) = ["function ", "procedure ", "property "]
             .iter()
             .find_map(|k| rest.strip_prefix(k))
         else {

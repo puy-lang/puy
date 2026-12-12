@@ -1,0 +1,7 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#, object-pascal-format
+msgid "%d file"
+msgstr "%s Datei"

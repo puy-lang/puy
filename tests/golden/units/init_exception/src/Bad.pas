@@ -7,6 +7,8 @@ var
 
 implementation
 
+uses Good;
+
 initialization
   WriteLn('init Bad');
   SetLength(Values, 2);

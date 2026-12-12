@@ -1,0 +1,7 @@
+error[E2513]: missing `edition` in `[package]`
+  --> puy.toml:2:2
+   |
+ 2 | [package]
+   |  ^^^^^^^
+
+error: aborting due to 1 error

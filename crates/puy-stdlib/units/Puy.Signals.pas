@@ -5,12 +5,36 @@ unit Puy.Signals;
 interface
 
 uses
-  System.SysUtils, Puy.Tasks, Puy.Signals.Native;
+  Puy.Signals.Native,
+  Puy.Tasks,
+  System.SysUtils;
 
 type
-  TSignal = (sigHup, sigInt, sigQuit, sigIll, sigTrap, sigAbrt, sigBus, sigFpe, sigKill, sigUsr1,
-    sigSegv, sigUsr2, sigPipe, sigAlrm, sigTerm, sigChld, sigCont, sigStop, sigTstp, sigTtin,
-    sigTtou, sigWinch, sigOther);
+  TSignal = (
+    sigHup,
+    sigInt,
+    sigQuit,
+    sigIll,
+    sigTrap,
+    sigAbrt,
+    sigBus,
+    sigFpe,
+    sigKill,
+    sigUsr1,
+    sigSegv,
+    sigUsr2,
+    sigPipe,
+    sigAlrm,
+    sigTerm,
+    sigChld,
+    sigCont,
+    sigStop,
+    sigTstp,
+    sigTtin,
+    sigTtou,
+    sigWinch,
+    sigOther
+  );
   TSignalSet = set of TSignal;
 
   // What follows up to TSignalWatcher is not part of the API.
@@ -56,12 +80,41 @@ implementation
 const
   // Keep in sync with ORDINALS in puy-stdlib-ext's src/units/puy_signals.rs (the signals the
   // host can watch, by their ordinals of TSignal).
-  Watchable: TSignalSet = [TSignal.sigHup, TSignal.sigInt, TSignal.sigQuit, TSignal.sigUsr1,
-    TSignal.sigUsr2, TSignal.sigTerm, TSignal.sigChld, TSignal.sigWinch];
-  SignalNames: array[TSignal] of string = ('sigHup', 'sigInt', 'sigQuit', 'sigIll', 'sigTrap',
-    'sigAbrt', 'sigBus', 'sigFpe', 'sigKill', 'sigUsr1', 'sigSegv', 'sigUsr2', 'sigPipe',
-    'sigAlrm', 'sigTerm', 'sigChld', 'sigCont', 'sigStop', 'sigTstp', 'sigTtin', 'sigTtou',
-    'sigWinch', 'sigOther');
+  Watchable: TSignalSet = [
+    TSignal.sigHup,
+    TSignal.sigInt,
+    TSignal.sigQuit,
+    TSignal.sigUsr1,
+    TSignal.sigUsr2,
+    TSignal.sigTerm,
+    TSignal.sigChld,
+    TSignal.sigWinch
+  ];
+  SignalNames: array[TSignal] of string = (
+    'sigHup',
+    'sigInt',
+    'sigQuit',
+    'sigIll',
+    'sigTrap',
+    'sigAbrt',
+    'sigBus',
+    'sigFpe',
+    'sigKill',
+    'sigUsr1',
+    'sigSegv',
+    'sigUsr2',
+    'sigPipe',
+    'sigAlrm',
+    'sigTerm',
+    'sigChld',
+    'sigCont',
+    'sigStop',
+    'sigTstp',
+    'sigTtin',
+    'sigTtou',
+    'sigWinch',
+    'sigOther'
+  );
   ClosedWatcher = 'the signal watcher is closed';
 
 type
@@ -109,7 +162,8 @@ begin
     procedure
     begin
       Q.Pump;
-    end);
+    end
+  );
 end;
 
 // Hands the queued signals to the selects waiting on the watcher, until none waits. A signal
@@ -295,8 +349,10 @@ begin
     if S in Signals then
     begin
       if not (S in Watchable) then
-        raise EArgumentException.Create('TSignals.Watch: ' + SignalNames[S] +
-          ' cannot be watched');
+        raise EArgumentException.Create(
+          'TSignals.Watch: ' + SignalNames[S] +
+              ' cannot be watched'
+        );
       Ordinals[N] := Ord(S);
       Inc(N);
     end;
@@ -313,9 +369,13 @@ class procedure TSignals.SetShutdownGrace(Value: Integer);
 begin
   // The grace period is the program's: only the main isolate sets it
   if IsolateInfo(0) = 0 then
-    raise EInvalidOperation.Create('the shutdown grace period can only be changed in the main isolate');
+    raise EInvalidOperation.Create(
+      'the shutdown grace period can only be changed in the main isolate'
+    );
   if Value < 0 then
-    raise EArgumentOutOfRangeException.Create('TSignals.ShutdownGrace: the grace period must be 0 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TSignals.ShutdownGrace: the grace period must be 0 or more'
+    );
   Puy.Signals.Native.SetShutdownGrace(Value);
 end;
 

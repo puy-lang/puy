@@ -1,0 +1,9 @@
+# A translation of the application's `[translations]` that cannot be parsed is an
+# `ETranslationError` where its language is chosen, as a file of `LoadFile`
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[translations]
+dir = "lang/"

@@ -1,0 +1,5 @@
+# In a string with escapes the problems are at the value, and the replacements in the notes
+[package]
+name = "app"
+edition = "2027"
+license = "GPL-3.0\u0020OR apache2"

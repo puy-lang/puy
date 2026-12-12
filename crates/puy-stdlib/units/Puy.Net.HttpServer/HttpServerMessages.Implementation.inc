@@ -1,14 +1,22 @@
 procedure CheckResponseStatus(Status: Integer);
 begin
   if (Status < 200) or (Status > 599) then
-    raise EArgumentOutOfRangeException.Create('the HTTP status code ' + IntToStr(Status) +
-      ' is not in 200..599');
+    raise EArgumentOutOfRangeException.Create(
+      'the HTTP status code ' + IntToStr(Status) +
+          ' is not in 200..599'
+    );
 end;
 
 { THttpServerRequest }
 
-constructor THttpServerRequest.Create(const Head: THttpRequestHead; const Path, Query: string;
-  const Body: TStream; const Remote, Local: TIPEndPoint; IsTls: Boolean; const Id: string);
+constructor THttpServerRequest.Create(
+  const Head: THttpRequestHead;
+  const Path, Query: string;
+  const Body: TStream;
+  const Remote, Local: TIPEndPoint;
+  IsTls: Boolean;
+  const Id: string
+);
 begin
   inherited Create;
   FHead := Head;
@@ -136,15 +144,21 @@ begin
   Result.FBytes := TEncoding.UTF8.GetBytes(S);
 end;
 
-class function THttpServerResponse.Bytes(const B: TBytes; const ContentType: string;
-  Status: Integer): THttpServerResponse;
+class function THttpServerResponse.Bytes(
+  const B: TBytes;
+  const ContentType: string;
+  Status: Integer
+): THttpServerResponse;
 begin
   Result := THttpServerResponse.Create(Status, TBodyKind.Bytes, ContentType);
   Result.FBytes := B;
 end;
 
-class function THttpServerResponse.Stream(const S: TStream; const ContentType: string;
-  Status: Integer): THttpServerResponse;
+class function THttpServerResponse.Stream(
+  const S: TStream;
+  const ContentType: string;
+  Status: Integer
+): THttpServerResponse;
 begin
   if S = nil then
     raise EArgumentNilException.Create('THttpServerResponse.Stream: the stream is nil');
@@ -152,8 +166,11 @@ begin
   Result.FStream := S;
 end;
 
-class function THttpServerResponse.Writer(const Write: TProc<TStream>; const ContentType: string;
-  Status: Integer): THttpServerResponse;
+class function THttpServerResponse.Writer(
+  const Write: TProc<TStream>;
+  const ContentType: string;
+  Status: Integer
+): THttpServerResponse;
 begin
   if not Assigned(Write) then
     raise EArgumentNilException.Create('THttpServerResponse.Writer: the procedure is nil');
@@ -166,7 +183,10 @@ begin
   Result := THttpServerResponse.Create(Status, TBodyKind.Empty, '');
 end;
 
-class function THttpServerResponse.Redirect(const Location: string; Status: Integer): THttpServerResponse;
+class function THttpServerResponse.Redirect(
+  const Location: string;
+  Status: Integer
+): THttpServerResponse;
 begin
   Result := THttpServerResponse.Create(Status, TBodyKind.Redirect, '');
   Result.FHeaders.SetValue('Location', Location);

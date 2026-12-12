@@ -38,6 +38,12 @@ pub struct CompileOptions {
     /// The extensions of the runtime (`docs/spec/extensions.md` 1): their units are found after
     /// the package's and the standard library's.
     pub extensions: crate::ext::ExtensionSet,
+    /// The runtime settings and the build information to put in the module (section 8 of
+    /// `.puyc`; `docs/spec/build.md` 1.4). `None` writes no such section.
+    pub build_info: Option<crate::bytecode::BuildSection>,
+    /// The embedded files to put in the module (section 7 of `.puyc`; `docs/spec/build.md`
+    /// 5.4). `None` writes no such section.
+    pub resources: Option<std::sync::Arc<crate::bytecode::resources::ResourceSection>>,
 }
 
 /// Where the package root is, as seen from the file passed to `puy`.
@@ -48,6 +54,71 @@ pub struct PackageRoot {
     pub levels: u32,
     /// The passed file relative to the root, with `/` between the parts (`None` for `-e` / stdin).
     pub file: Option<String>,
+    /// The prefix the names of the units under `src/` start with (E2509;
+    /// `docs/spec/packages.md` 3.2). `None` for a package without a namespace or whose
+    /// `puy.toml` has errors.
+    pub unit_prefix: Option<UnitPrefix>,
+    /// The packages the package depends on, directly or not (`docs/spec/packages.md` 3.7), in
+    /// the order the CLI resolved them.
+    pub packages: Vec<DependencyPackage>,
+    /// The packages of [`PackageRoot::packages`] the package depends on directly: only their
+    /// units can be used.
+    pub dependencies: Vec<usize>,
+    /// The root of the dependencies of a script (its inline metadata; `docs/spec/packages.md`
+    /// 1.5): the directory of the script, which has no units of its own (`src/` and `tests/`
+    /// are not read) and does not limit `{$I}`. Only [`PackageRoot::packages`] and
+    /// [`PackageRoot::dependencies`] are used.
+    pub script: bool,
+}
+
+/// A package the compiled package depends on (`docs/spec/packages.md` 3.7, 6.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DependencyPackage {
+    /// Its name and the prefix of its units (E2509 applies to the units read).
+    pub prefix: UnitPrefix,
+    /// The path of its root through the [`SourceProvider`], ending with `/`: the units are under
+    /// `<root>src/`, and diagnostics show their files with this path.
+    pub root: String,
+    /// The path of its root in the unit section of the module (`@acme/json@1.2.0/`).
+    pub module_root: String,
+    /// The packages of [`PackageRoot::packages`] it depends on directly.
+    pub dependencies: Vec<usize>,
+    /// The warnings of its files (`[warnings]`; `docs/spec/packages.md` 2.1).
+    pub warnings: Vec<(Code, WarnState)>,
+    /// Its warnings are reported; otherwise they are dropped (`docs/spec/packages.md` 6.5).
+    pub show_warnings: bool,
+    /// Its files can be rewritten by `puy fix` (a path dependency): they are among
+    /// [`CompileOutput::files`].
+    pub editable: bool,
+}
+
+/// The prefix of the units of a package (`docs/spec/packages.md` 3.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnitPrefix {
+    /// The package name (`@acme/http-kit`).
+    pub package: String,
+    /// Its prefix (`Acme.HttpKit`).
+    pub prefix: String,
+}
+
+impl UnitPrefix {
+    /// Whether the unit `name` is the prefix or starts with it and `.` (case-insensitive).
+    pub fn covers(&self, name: &str) -> bool {
+        let (name, prefix) = (name.to_ascii_lowercase(), self.prefix.to_ascii_lowercase());
+        name == prefix
+            || name
+                .strip_prefix(&prefix)
+                .is_some_and(|rest| rest.starts_with('.'))
+    }
+
+    /// Whether the test unit `name` is the test paired with the root unit: the prefix followed by
+    /// `_test` (case-insensitive; `Acme.Kit_test`). Not E2509 (`docs/spec/packages.md` 3.2).
+    pub fn is_root_test(&self, name: &str) -> bool {
+        name.len() == self.prefix.len() + "_test".len()
+            && name.is_char_boundary(self.prefix.len())
+            && name[..self.prefix.len()].eq_ignore_ascii_case(&self.prefix)
+            && name[self.prefix.len()..].eq_ignore_ascii_case("_test")
+    }
 }
 
 /// Result of a compilation.
@@ -177,12 +248,22 @@ pub fn test_unit_name_of(rel: &str) -> Option<(String, String)> {
 
 /// Whether the file at `path` is named as a test (`*_test.pas`, case-insensitive;
 /// `docs/spec/units.md` 2.4).
-fn is_test_file(path: &str) -> bool {
+pub fn is_test_file(path: &str) -> bool {
     path.rsplit(['/', '\\'])
         .next()
         .and_then(|f| f.strip_suffix(".pas"))
         .and_then(without_test_suffix)
         .is_some()
+}
+
+/// For a test file at `path` (`dir/foo_test.pas`), the name of the program next to it and its
+/// path (`foo`, `dir/foo.pas`; `docs/spec/units.md` 2.6): the file name without `_test`, which
+/// is an identifier. `None` for a file that is not a test or whose name is not an identifier.
+pub fn adjacent_program(path: &str) -> Option<(String, String)> {
+    let at = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let stem = path[at..].strip_suffix(".pas")?;
+    let name = without_test_suffix(stem)?;
+    is_identifier(name).then(|| (name.to_string(), format!("{}{name}.pas", &path[..at])))
 }
 
 /// The file name (without `.pas`) of a test without its `_test` (case-insensitive;
@@ -235,27 +316,7 @@ pub fn root_prefix(path: &str, levels: u32) -> String {
     out
 }
 
-/// A path normalized as a string (`docs/spec/units.md` 2.3): `/` between the parts, no `.`
-/// parts, and `..` cancelling the part before it.
-pub fn normalize_path(path: &str) -> String {
-    let absolute = path.starts_with(['/', '\\']);
-    let mut out: Vec<&str> = Vec::new();
-    for p in path.split(['/', '\\']) {
-        match p {
-            "" | "." => {}
-            ".." if out.last().is_some_and(|l| *l != "..") => {
-                out.pop();
-            }
-            _ => out.push(p),
-        }
-    }
-    let joined = out.join("/");
-    if absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
-}
+pub use crate::source::normalize_path;
 
 /// State of a unit found under `src/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,6 +351,11 @@ struct UnitEntry {
     internal_extension: bool,
     /// A unit under `tests/` (`docs/spec/units.md` 2.5): only the units under `tests/` see it.
     in_tests: bool,
+    /// The unit of a dependency package (index into [`Units::packages`]).
+    package: Option<usize>,
+    /// The program next to a test, read as a unit (`docs/spec/units.md` 2.6), with its path in
+    /// the unit section of the module; `rel` is then its display path.
+    program: Option<String>,
 }
 
 impl UnitEntry {
@@ -314,8 +380,15 @@ struct Units<'p> {
     extra_stdlib: &'p [puy_stdlib::Unit],
     extensions: &'p crate::ext::ExtensionSet,
     build: BuildConfig,
+    /// `build` without `[warnings]`, for the units of the standard library and of the extensions.
+    library_build: BuildConfig,
     /// The prefix that reaches the root from the passed file (`None` without a root).
     prefix: Option<String>,
+    /// The root is a script's ([`PackageRoot::script`]): the diagnostics name its inline
+    /// metadata in place of `puy.toml`.
+    script: bool,
+    /// The prefix the units under `src/` are named with (E2509).
+    unit_prefix: Option<UnitPrefix>,
     entries: Vec<UnitEntry>,
     /// The units of the package under `src/` by lowercase name.
     by_name: HashMap<String, usize>,
@@ -324,21 +397,36 @@ struct Units<'p> {
     tests_by_name: HashMap<String, usize>,
     /// The files under `tests/`, which see the helper units there.
     tests_files: HashSet<FileId>,
+    /// The program next to each test unit outside `src/` and `tests/` (`docs/spec/units.md` 2.6),
+    /// seen only from that test unit.
+    adjacent: HashMap<FileId, usize>,
     /// The units of the standard library named so far, by lowercase name.
     stdlib_by_name: HashMap<String, usize>,
     /// What each item of `uses` names, per file.
     found: HashMap<FileId, Vec<(TextRange, Found)>>,
+    /// The symbolic links under `src/` and `tests/`, as shown (W0036).
+    links: Vec<String>,
+    /// The packages the package depends on (`docs/spec/packages.md` 3.7).
+    packages: Vec<DependencyPackage>,
+    /// The packages the package depends on directly.
+    root_dependencies: Vec<usize>,
+    /// The units of each dependency package under its `src/`, by lowercase name.
+    package_units: Vec<HashMap<String, usize>>,
+    /// The files of the units of the dependency packages, with their package.
+    file_package: HashMap<FileId, usize>,
+    /// The options each dependency package's files are read with.
+    package_builds: Vec<BuildConfig>,
     /// Units being read (for cycles), innermost last.
     stack: Vec<usize>,
-    /// Units in initialization order (dependencies first).
-    post: Vec<usize>,
+    /// Units to analyze, in the postorder of the initial reads.
+    loaded: Vec<usize>,
     /// Source files in file order.
     files: Vec<FileId>,
     /// The files of the units of the standard library.
     stdlib_files: Vec<FileId>,
     /// Units that cannot be used, with the E2500 to report at their first item in file order
     /// (`docs/spec/units.md` 3.4, 8.1): a file that cannot be read or is not a unit.
-    unusable: HashMap<usize, String>,
+    unusable: HashMap<usize, (String, Vec<String>)>,
     /// The parts of the units of the standard library are chosen ([`Units::read_parts`]): a unit
     /// read from then on is read once, with the parts it is given.
     parts_chosen: bool,
@@ -349,19 +437,115 @@ struct Units<'p> {
 
 impl Units<'_> {
     fn list(&mut self) {
-        let Some(prefix) = self.prefix.clone() else {
-            return;
+        // A script's root has no units of its own, only its dependencies'
+        let bases: &[&str] = if self.prefix.is_some() {
+            &["src", "tests"]
+        } else {
+            &[]
         };
-        for base in ["src", "tests"] {
-            let files = self
+        let prefix = self.prefix.clone().unwrap_or_default();
+        for &base in bases {
+            let (files, links) = self
                 .provider
-                .list(&format!("{prefix}{base}"))
+                .list_with_links(&format!("{prefix}{base}"))
                 .unwrap_or_default();
             let mut files: Vec<String> = files.into_iter().map(|f| f.replace('\\', "/")).collect();
             files.sort();
             for f in files {
                 self.list_unit(base, &f);
             }
+            let mut links: Vec<String> = links.into_iter().map(|f| f.replace('\\', "/")).collect();
+            links.sort();
+            for l in links {
+                self.links.push(self.display(&format!("{base}/{l}")));
+            }
+        }
+        // The units of the dependency packages (`docs/spec/packages.md` 3.7): their links are
+        // not followed, and not reported
+        for p in 0..self.packages.len() {
+            let root = self.packages[p].root.clone();
+            let (files, _) = self
+                .provider
+                .list_with_links(&format!("{root}src"))
+                .unwrap_or_default();
+            let mut files: Vec<String> = files.into_iter().map(|f| f.replace('\\', "/")).collect();
+            files.sort();
+            for f in files {
+                self.list_package_unit(p, &f);
+            }
+        }
+    }
+
+    /// Adds the file `f` under the `src/` of the dependency package `p` to the table of its
+    /// units, if it is a unit.
+    fn list_package_unit(&mut self, p: usize, f: &str) {
+        let Some(name) = unit_name_of(f) else {
+            return;
+        };
+        let rel = format!("src/{f}");
+        let lower = name.to_ascii_lowercase();
+        match self.package_units[p].get(&lower) {
+            Some(&i) => self.entries[i]
+                .files
+                .push(self.packages[p].root.clone() + &rel),
+            None => {
+                self.package_units[p].insert(lower, self.entries.len());
+                self.entries.push(UnitEntry {
+                    name,
+                    files: vec![self.packages[p].root.clone() + &rel],
+                    rel,
+                    front: None,
+                    visit: Visit::NotRead,
+                    broken: false,
+                    iface: None,
+                    stdlib: None,
+                    parts: Vec::new(),
+                    ext: None,
+                    internal_extension: false,
+                    in_tests: false,
+                    package: Some(p),
+                    program: None,
+                });
+            }
+        }
+    }
+
+    /// The unit `lower` among the units of the dependency package `p` that other packages see:
+    /// those under its prefix (`docs/spec/packages.md` 3.2).
+    fn package_unit(&self, p: usize, lower: &str) -> Option<usize> {
+        let idx = *self.package_units[p].get(lower)?;
+        self.packages[p]
+            .prefix
+            .covers(&self.entries[idx].name)
+            .then_some(idx)
+    }
+
+    /// The path of the unit `idx` in the unit section of the module: from the root of its
+    /// package, a dependency's under its module root (`docs/spec/packages.md` 3.5).
+    fn module_path(&self, idx: usize) -> String {
+        let e = &self.entries[idx];
+        if let Some(m) = &e.program {
+            return m.clone();
+        }
+        match e.package {
+            Some(p) => format!("{}{}", self.packages[p].module_root, e.rel),
+            None => e.rel.clone(),
+        }
+    }
+
+    /// W0036 for each symbolic link under `src/` and `tests/` (`docs/spec/packages.md` 3.4): it
+    /// is not followed, so a unit behind it is not found.
+    fn report_links(&self, sink: &mut DiagnosticSink) {
+        for l in &self.links {
+            sink.push(
+                Diagnostic::warning(
+                    Code::W(36),
+                    format!("`{l}` is a symbolic link, which is not followed"),
+                    Stage::Driver,
+                )
+                .with_note("the units of a package are the files under its `src/` and `tests/`")
+                .with_note("move or copy the files into the package"),
+            );
         }
     }
 
@@ -396,9 +580,53 @@ impl Units<'_> {
                     ext: None,
                     internal_extension: false,
                     in_tests,
+                    package: None,
+                    program: None,
                 });
             }
         }
+    }
+
+    /// Registers the program next to the test unit `file` (shown as `path`, `rel` from the
+    /// root, `root` its tree): `foo.pas` next to `foo_test.pas`, outside `src/` and `tests/`
+    /// (`docs/spec/units.md` 2.6). Nothing when its `uses` does not name it, or when the file
+    /// cannot be read.
+    fn add_adjacent(&mut self, file: FileId, root: &SyntaxNode, path: &str, rel: Option<&str>) {
+        if rel.is_some_and(|r| r.starts_with("src/") || r.starts_with("tests/")) {
+            return;
+        }
+        let Some((program, shown)) = adjacent_program(path) else {
+            return;
+        };
+        if !uses_items(root)
+            .iter()
+            .any(|i| i.name.eq_ignore_ascii_case(&program))
+        {
+            return;
+        }
+        if self.provider.read(&shown).is_err() {
+            return;
+        }
+        let module = rel
+            .and_then(adjacent_program)
+            .map_or_else(|| shown.clone(), |(_, r)| r);
+        self.adjacent.insert(file, self.entries.len());
+        self.entries.push(UnitEntry {
+            name: program,
+            rel: shown.clone(),
+            files: vec![shown],
+            front: None,
+            visit: Visit::NotRead,
+            broken: false,
+            iface: None,
+            stdlib: None,
+            parts: Vec::new(),
+            ext: None,
+            internal_extension: false,
+            in_tests: false,
+            package: None,
+            program: Some(module),
+        });
     }
 
     /// The display path of a file under the root (`docs/spec/units.md` 8.2).
@@ -410,8 +638,11 @@ impl Units<'_> {
     /// `<stdlib>/Name.pas` (`docs/spec/collections.md` 1.2).
     fn unit_path(&self, idx: usize) -> String {
         let e = &self.entries[idx];
-        if e.stdlib.is_some() || e.ext.is_some() {
+        if e.stdlib.is_some() || e.ext.is_some() || e.program.is_some() {
             return e.rel.clone();
+        }
+        if let Some(p) = e.package {
+            return format!("{}{}", self.packages[p].root, e.rel);
         }
         self.display(&e.rel)
     }
@@ -445,6 +676,8 @@ impl Units<'_> {
             ext: None,
             internal_extension: false,
             in_tests: false,
+            package: None,
+            program: None,
         });
         self.stdlib_by_name.insert(lower.to_string(), idx);
         Some(idx)
@@ -469,6 +702,8 @@ impl Units<'_> {
             ext: Some(ext),
             internal_extension: self.extensions.is_internal(lower),
             in_tests: false,
+            package: None,
+            program: None,
         });
         self.stdlib_by_name.insert(lower.to_string(), idx);
         Some(idx)
@@ -492,18 +727,35 @@ impl Units<'_> {
             }
             // The package first, then the standard library (`docs/spec/collections.md` 1.2); the
             // helper units under `tests/` only from the units there (`docs/spec/units.md` 2.5)
-            let (src, tests) = match self.prefix {
-                Some(_) => (
+            let in_package = self.file_package.get(&file).copied();
+            let (src, tests) = match (self.prefix.as_ref(), in_package) {
+                (_, Some(p)) => (self.package_units[p].get(&lower).copied(), None),
+                (Some(_), None) => (
                     self.by_name.get(&lower).copied(),
                     from_tests
                         .then(|| self.tests_by_name.get(&lower).copied())
                         .flatten(),
                 ),
-                None => (None, None),
+                (None, None) => (None, None),
             };
+            // Then the packages it depends on directly (`docs/spec/packages.md` 3.7)
+            let src = src.or_else(|| {
+                let deps = match in_package {
+                    Some(p) => &self.packages[p].dependencies,
+                    None => &self.root_dependencies,
+                };
+                deps.iter().find_map(|&d| self.package_unit(d, &lower))
+            });
+            // The program next to a test unit (`docs/spec/units.md` 2.6)
+            let adjacent = self
+                .adjacent
+                .get(&file)
+                .copied()
+                .filter(|&i| self.entries[i].name.eq_ignore_ascii_case(&lower));
             let span = Span::new(file, item.range);
-            let files: Vec<&String> = src
+            let files: Vec<&String> = adjacent
                 .iter()
+                .chain(src.iter())
                 .chain(tests.iter())
                 .flat_map(|&i| &self.entries[i].files)
                 .collect();
@@ -521,9 +773,21 @@ impl Units<'_> {
                 found.push((item.range, Found::Broken));
                 continue;
             }
-            let Some(idx) = tests.or(src).or_else(|| self.stdlib_unit(&lower)) else {
+            let Some(idx) = adjacent
+                .or(tests)
+                .or(src)
+                .or_else(|| self.stdlib_unit(&lower))
+            else {
+                if let Some(p) =
+                    (0..self.packages.len()).find(|&p| self.package_unit(p, &lower).is_some())
+                {
+                    let script = self.script && in_package.is_none();
+                    self.not_a_dependency(&item, span, p, script, sink);
+                    found.push((item.range, Found::Broken));
+                }
                 continue;
             };
+            self.check_spelling(&item, span, idx, sink);
             match self.entries[idx].visit {
                 Visit::Visiting => {
                     self.cycle(idx, span, sink);
@@ -541,7 +805,83 @@ impl Units<'_> {
             }
             found.push((item.range, Found::Unit(idx)));
         }
+        // Resolution and diagnostics at uses items still refer to their source positions.
+        found.sort_by_key(|(range, _)| range.start());
         self.found.insert(file, found);
+    }
+
+    /// E2511: the item of `uses` is spelled with other cases than the name of the unit found,
+    /// which is that of its file (or the declared name of a unit of the standard library or of an
+    /// extension; `docs/spec/units.md` 2.2).
+    fn check_spelling(&self, item: &UsesItem, span: Span, idx: usize, sink: &mut DiagnosticSink) {
+        let e = &self.entries[idx];
+        if item.name == e.name {
+            return;
+        }
+        // Outside the standard library an internal unit is E2508, whatever the spelling
+        let internal =
+            (e.stdlib.is_some() || e.internal_extension) && puy_stdlib::is_internal_name(&e.name);
+        if internal && !self.stdlib_files.contains(&span.file) {
+            return;
+        }
+        let mut d = Diagnostic::error(
+            Code::E(2511),
+            format!(
+                "unit name `{}` differs in case from the unit `{}`",
+                item.name, e.name
+            ),
+            Stage::Driver,
+        )
+        .with_primary(span, "")
+        .with_fix(Fix::safe(
+            format!("replace with `{}`", e.name),
+            vec![TextEdit::replace(span.file, span.range, e.name.clone())],
+        ));
+        d = if e.stdlib.is_some() || e.ext.is_some() {
+            d.with_note("write the name of a unit of the standard library as it is declared")
+        } else {
+            d.with_note(format!(
+                "write the name of a unit as its file is named: `{}`",
+                self.unit_path(idx)
+            ))
+        };
+        sink.push(d);
+    }
+
+    /// E2500: the item names a unit of a package that the using package does not depend on
+    /// directly (`docs/spec/packages.md` 3.7). `script`: the item is in a script with inline
+    /// metadata.
+    fn not_a_dependency(
+        &self,
+        item: &UsesItem,
+        span: Span,
+        p: usize,
+        script: bool,
+        sink: &mut DiagnosticSink,
+    ) {
+        let package = &self.packages[p].prefix.package;
+        let (user, place) = if script {
+            ("script", "the inline metadata")
+        } else {
+            ("package", "`puy.toml`")
+        };
+        sink.push(
+            Diagnostic::error(
+                Code::E(2500),
+                format!("unit `{}` not found", item.name),
+                Stage::Driver,
+            )
+            .with_primary(span, "")
+            .with_note(format!(
+                "unit `{}` is in the package `{package}`, which is not a direct dependency of this {user}",
+                item.name
+            ))
+            .with_note(if script {
+                format!("add `{package}` to `[dependencies]` in {place}")
+            } else {
+                format!("add `{package}` to `[dependencies]` in {place} (`puy add {package}`)")
+            }),
+        );
     }
 
     /// E2505: the item closes a cycle (`docs/spec/units.md` 3.3).
@@ -588,15 +928,20 @@ impl Units<'_> {
         let bytes = match bytes {
             Ok(b) => b,
             Err(why) => {
-                self.unusable
-                    .insert(idx, format!("cannot read unit `{name}`: {why}"));
+                self.unusable.insert(
+                    idx,
+                    (format!("cannot read unit `{name}`: {why}"), Vec::new()),
+                );
                 self.entries[idx].visit = Visit::Done;
                 self.entries[idx].broken = true;
                 return;
             }
         };
-        let file = sources.add(SourceFile::new(path, bytes));
+        let file = sources.add(SourceFile::new(path.clone(), bytes));
         self.files.push(file);
+        if let Some(p) = self.entries[idx].package {
+            self.file_package.insert(file, p);
+        }
         if let Some(unit) = &stdlib {
             self.stdlib_files.push(file);
             self.join_included(file, idx, unit, sources);
@@ -608,19 +953,33 @@ impl Units<'_> {
         // without them, for its `uses` and its identifiers only: it is parsed again with them
         // ([`Units::read_parts`]), and only the diagnostics of that parse are kept
         let provisional = stdlib.is_some_and(|u| !u.parts.is_empty()) && !self.parts_chosen;
+        let package = self.entries[idx].package;
+        let build = if stdlib.is_some() || ext.is_some() {
+            &self.library_build
+        } else if let Some(p) = package {
+            &self.package_builds[p]
+        } else {
+            &self.build
+        };
         let mut fr = if provisional {
             front(
                 file,
                 sources,
                 self.provider,
-                &self.build,
+                build,
                 &mut DiagnosticSink::new(),
             )
         } else {
-            front(file, sources, self.provider, &self.build, sink)
+            front(file, sources, self.provider, build, sink)
         };
         // Only the main file's tokens are kept (for the token dump); the parse is done with them
         fr.dir.tokens = Vec::new();
+        // The files a dependency's unit includes are its package's
+        if let Some(p) = package {
+            for (inc, _) in &fr.dir.include_positions {
+                self.file_package.insert(*inc, p);
+            }
+        }
         if fr.invalid_utf8 {
             // E0001 in the file; no E2500 on the item
             self.entries[idx].visit = Visit::Done;
@@ -628,8 +987,42 @@ impl Units<'_> {
             self.entries[idx].front = Some(fr);
             return;
         }
+        // The program next to a test is read as a unit without a heading to check
+        // (`docs/spec/units.md` 2.6)
+        if self.entries[idx].program.is_some() {
+            if !fr
+                .root
+                .children()
+                .any(|n| matches!(n.kind(), SyntaxKind::PROGRAM | SyntaxKind::SCRIPT))
+            {
+                self.unusable.insert(
+                    idx,
+                    (
+                        format!("`{name}` is not a program"),
+                        vec![
+                            format!("a test outside `src/` and `tests/` uses the program or script next to it: `{path}`"),
+                            "put a unit under `src/` and test it there".to_string(),
+                        ],
+                    ),
+                );
+                self.entries[idx].visit = Visit::Done;
+                self.entries[idx].broken = true;
+                self.entries[idx].front = Some(fr);
+                return;
+            }
+            let root = fr.root.clone();
+            self.entries[idx].front = Some(fr);
+            self.entries[idx].visit = Visit::Visiting;
+            self.stack.push(idx);
+            self.visit(file, &root, sources, sink);
+            self.stack.pop();
+            self.entries[idx].visit = Visit::Done;
+            self.loaded.push(idx);
+            return;
+        }
         let Some(unit) = fr.root.children().find(|n| n.kind() == SyntaxKind::UNIT) else {
-            self.unusable.insert(idx, format!("`{name}` is not a unit"));
+            self.unusable
+                .insert(idx, (format!("`{name}` is not a unit"), Vec::new()));
             self.entries[idx].visit = Visit::Done;
             self.entries[idx].broken = true;
             self.entries[idx].front = Some(fr);
@@ -643,6 +1036,11 @@ impl Units<'_> {
             "src"
         };
         check_unit_name(file, &unit, &name, base, builtin, false, sources, sink);
+        let unit_prefix = match self.entries[idx].package {
+            Some(p) => Some(&self.packages[p].prefix),
+            None => self.unit_prefix.as_ref(),
+        };
+        check_prefix(file, &unit, &name, base, builtin, false, unit_prefix, sink);
         let root = fr.root.clone();
         self.entries[idx].front = Some(fr);
         self.entries[idx].visit = Visit::Visiting;
@@ -650,7 +1048,7 @@ impl Units<'_> {
         self.visit(file, &root, sources, sink);
         self.stack.pop();
         self.entries[idx].visit = Visit::Done;
-        self.post.push(idx);
+        self.loaded.push(idx);
     }
 
     /// The source of the unit of the standard library `idx` with the parts it reads.
@@ -833,13 +1231,21 @@ impl Units<'_> {
 
     /// Whether the unit `j` names the unit `idx` in a `uses` clause.
     fn unit_uses(&self, j: usize, idx: usize) -> bool {
-        self.entries[j].front.as_ref().is_some_and(|fr| {
-            self.found.get(&fr.file).is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|(_, f)| matches!(f, Found::Unit(i) if *i == idx))
+        self.unit_dependencies(j).any(|i| i == idx)
+    }
+
+    /// The units resolved from both uses clauses of a unit.
+    fn unit_dependencies(&self, unit: usize) -> impl Iterator<Item = usize> + '_ {
+        self.entries[unit]
+            .front
+            .as_ref()
+            .and_then(|front| self.found.get(&front.file))
+            .into_iter()
+            .flatten()
+            .filter_map(|&(_, found)| match found {
+                Found::Unit(dep) => Some(dep),
+                Found::Broken => None,
             })
-        })
     }
 
     /// Reads the unit of the standard library `idx` again with the parts it now reads, in place
@@ -857,41 +1263,71 @@ impl Units<'_> {
         let bytes = self.stdlib_source(idx, &unit);
         sources.replace(file, SourceFile::new(path, bytes));
         self.join_included(file, idx, &unit, sources);
-        let mut fr = front(file, sources, self.provider, &self.build, sink);
+        let mut fr = front(file, sources, self.provider, &self.library_build, sink);
         fr.dir.tokens = Vec::new();
         let root = fr.root.clone();
         self.entries[idx].front = Some(fr);
         self.visit(file, &root, sources, sink);
     }
 
-    /// Places the implicit System unit before its users, with its own dependencies ahead of it.
-    fn order_system(&mut self, system: usize, post: &mut Vec<usize>) {
-        post.append(&mut self.post);
-        let mut dependencies = HashSet::from([system]);
-        let mut pending = vec![system];
+    /// Chooses the first ready unit by name, with System and its dependencies ahead of its
+    /// implicit users (`docs/spec/units.md` 5.2).
+    fn initialization_order(&self, system: Option<usize>) -> Vec<usize> {
+        let mut system_dependencies = HashSet::new();
+        let mut pending: Vec<usize> = system.into_iter().collect();
         while let Some(unit) = pending.pop() {
-            if let Some(front) = &self.entries[unit].front {
-                for (_, found) in self.found.get(&front.file).into_iter().flatten() {
-                    if let Found::Unit(dep) = *found
-                        && dependencies.insert(dep)
-                    {
-                        pending.push(dep);
-                    }
+            for dep in self.unit_dependencies(unit) {
+                if system_dependencies.insert(dep) {
+                    pending.push(dep);
                 }
             }
         }
-        let mut first = Vec::new();
-        post.retain(|&unit| {
-            if !dependencies.contains(&unit) {
-                return true;
+        let key = |unit| {
+            let priority = if system == Some(unit) {
+                1
+            } else if system_dependencies.contains(&unit) {
+                0
+            } else {
+                2
+            };
+            (priority, self.entries[unit].name.to_ascii_lowercase(), unit)
+        };
+
+        let mut remaining: HashMap<usize, usize> =
+            self.loaded.iter().map(|&unit| (unit, 0)).collect();
+        let mut dependents = vec![Vec::new(); self.entries.len()];
+        let mut ready = BTreeSet::new();
+        for &unit in &self.loaded {
+            for dep in self.unit_dependencies(unit) {
+                if remaining.contains_key(&dep) {
+                    dependents[dep].push(unit);
+                    *remaining.get_mut(&unit).expect("a loaded unit") += 1;
+                }
             }
-            if unit != system {
-                first.push(unit);
+            if remaining[&unit] == 0 {
+                ready.insert(key(unit));
             }
-            false
-        });
-        first.push(system);
-        post.splice(..0, first);
+        }
+        let mut order = Vec::with_capacity(self.loaded.len());
+        while let Some((_, _, unit)) = ready.pop_first() {
+            order.push(unit);
+            for &dependent in &dependents[unit] {
+                let count = remaining.get_mut(&dependent).expect("a loaded dependent");
+                *count -= 1;
+                if *count == 0 {
+                    ready.insert(key(dependent));
+                }
+            }
+        }
+        // The initial traversal marks cycle-closing edges as broken. If rereading a library
+        // unit ever leaves a cycle, keep analyzing the remaining files for diagnostics.
+        order.extend(
+            self.loaded
+                .iter()
+                .copied()
+                .filter(|unit| remaining[unit] != 0),
+        );
+        order
     }
 
     /// Reads `System` (its part written in Pascal) with the parts `wanted` too, or reads it again
@@ -901,7 +1337,6 @@ impl Units<'_> {
         &mut self,
         idx: usize,
         wanted: &[u32],
-        post: &mut Vec<usize>,
         sources: &mut SourceMap,
         sink: &mut DiagnosticSink,
     ) -> Vec<String> {
@@ -913,7 +1348,6 @@ impl Units<'_> {
         } else {
             self.read_again(idx, sources, sink);
         }
-        self.order_system(idx, post);
         let parts = &self.entries[idx].parts;
         puy_stdlib::SYSTEM_HELPER_MEMBERS
             .iter()
@@ -960,12 +1394,14 @@ impl Units<'_> {
             };
             for (range, found) in items {
                 if let Found::Unit(idx) = found
-                    && let Some(msg) = self.unusable.remove(idx)
+                    && let Some((msg, notes)) = self.unusable.remove(idx)
                 {
-                    sink.push(
-                        Diagnostic::error(Code::E(2500), msg, Stage::Driver)
-                            .with_primary(Span::new(*f, *range), ""),
-                    );
+                    let mut d = Diagnostic::error(Code::E(2500), msg, Stage::Driver)
+                        .with_primary(Span::new(*f, *range), "");
+                    for n in notes {
+                        d = d.with_note(n);
+                    }
+                    sink.push(d);
                 }
             }
         }
@@ -1005,6 +1441,118 @@ impl Units<'_> {
     }
 }
 
+/// E2507: a test file (`*_test.pas`) starts with inline metadata (`docs/spec/packages.md` 12):
+/// a test follows the dependencies of its package or of the script it tests.
+fn check_test_metadata(file: FileId, root: &SyntaxNode, sink: &mut DiagnosticSink) {
+    let first = root
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| {
+            !matches!(
+                t.kind(),
+                SyntaxKind::WHITESPACE
+                    | SyntaxKind::NEWLINE
+                    | SyntaxKind::SHEBANG
+                    | SyntaxKind::BOM
+            )
+        });
+    let Some(t) = first.filter(|t| t.kind() == SyntaxKind::BLOCK_COMMENT) else {
+        return;
+    };
+    let Some(body) = t.text().strip_prefix("(*") else {
+        return;
+    };
+    if !lexer::starts_like_inline_metadata(body.as_bytes()) {
+        return;
+    }
+    sink.push(
+        Diagnostic::error(
+            Code::E(2507),
+            "inline metadata is not allowed in a test",
+            Stage::Driver,
+        )
+        .with_primary(Span::new(file, t.text_range()), "")
+        .with_note("a test follows the dependencies of its package, or the inline metadata of the script it tests"),
+    );
+}
+
+/// The name in the heading of a unit (its `QUALIFIED_NAME`).
+fn heading_name(unit: &SyntaxNode) -> Option<SyntaxNode> {
+    unit.children()
+        .find(|n| n.kind() == SyntaxKind::UNIT_HEADER)
+        .and_then(|h| {
+            h.children()
+                .find(|n| n.kind() == SyntaxKind::QUALIFIED_NAME)
+        })
+}
+
+/// E2509: the unit `path_name` (named by its path) under `base` is not under the prefix of its
+/// package (`docs/spec/packages.md` 3.2). Only the units of the package under `src/` are checked;
+/// a test unit (`test`) paired with the root unit is not reported. Reported at the name in its
+/// heading.
+#[allow(clippy::too_many_arguments)]
+fn check_prefix(
+    file: FileId,
+    unit: &SyntaxNode,
+    path_name: &str,
+    base: &str,
+    builtin: bool,
+    test: bool,
+    prefix: Option<&UnitPrefix>,
+    sink: &mut DiagnosticSink,
+) {
+    let Some(prefix) = prefix else {
+        return;
+    };
+    if base != "src"
+        || builtin
+        || prefix.covers(path_name)
+        || (test && prefix.is_root_test(path_name))
+    {
+        return;
+    }
+    let Some(q) = heading_name(unit) else {
+        return;
+    };
+    let d = Diagnostic::error(
+        Code::E(2509),
+        format!(
+            "unit `{path_name}` is not under the prefix `{}` of the package `{}`",
+            prefix.prefix, prefix.package
+        ),
+        Stage::Driver,
+    )
+    .with_primary(Span::new(file, q.text_range()), "")
+    .with_note(format!(
+        "the units of the package are `{0}` and the units whose names start with `{0}.`",
+        prefix.prefix
+    ))
+    .with_note(format!(
+        "move the file to `{}`",
+        prefix_place(&prefix.prefix, path_name)
+    ));
+    sink.push(d);
+}
+
+/// Where the unit `name` goes under the prefix `prefix` (E2509): the parts of the prefix as
+/// folders, then the name without the leading parts it already shares with the prefix
+/// (case-insensitive): `Acme.JsonX.Extra` under `Acme.Json` goes to
+/// `src/Acme/Json/JsonX.Extra.pas`.
+fn prefix_place(prefix: &str, name: &str) -> String {
+    let shared = prefix
+        .split('.')
+        .zip(name.split('.'))
+        .take_while(|(p, n)| p.eq_ignore_ascii_case(n))
+        .count();
+    let rest: Vec<&str> = name.split('.').skip(shared).collect();
+    let folders = prefix.replace('.', "/");
+    if rest.is_empty() {
+        format!("src/{folders}.pas")
+    } else {
+        format!("src/{folders}/{}.pas", rest.join("."))
+    }
+}
+
 /// E2503: the name in the heading of a unit differs from the name of its path, or the name of a
 /// unit of the package is reserved for the standard library (`docs/spec/units.md` 2.2).
 #[allow(clippy::too_many_arguments)]
@@ -1018,14 +1566,7 @@ fn check_unit_name(
     sources: &SourceMap,
     sink: &mut DiagnosticSink,
 ) {
-    let Some(q) = unit
-        .children()
-        .find(|n| n.kind() == SyntaxKind::UNIT_HEADER)
-        .and_then(|h| {
-            h.children()
-                .find(|n| n.kind() == SyntaxKind::QUALIFIED_NAME)
-        })
-    else {
+    let Some(q) = heading_name(unit) else {
         return;
     };
     let range = q.text_range();
@@ -1090,14 +1631,7 @@ fn check_test_name(
     sources: &SourceMap,
     sink: &mut DiagnosticSink,
 ) {
-    let Some(q) = unit
-        .children()
-        .find(|n| n.kind() == SyntaxKind::UNIT_HEADER)
-        .and_then(|h| {
-            h.children()
-                .find(|n| n.kind() == SyntaxKind::QUALIFIED_NAME)
-        })
-    else {
+    let Some(q) = heading_name(unit) else {
         return;
     };
     let range = q.text_range();
@@ -1129,7 +1663,7 @@ struct UsesItem {
     in_path: Option<(String, TextRange)>,
 }
 
-/// The items of the `uses` clauses of a file in order (a unit's `interface` section first).
+/// The items of each `uses` clause by unit name (a unit's `interface` section first).
 fn uses_items(root: &SyntaxNode) -> Vec<UsesItem> {
     use SyntaxKind::*;
     let mut out = Vec::new();
@@ -1143,6 +1677,7 @@ fn uses_items(root: &SyntaxNode) -> Vec<UsesItem> {
         if !ok {
             continue;
         }
+        let start = out.len();
         for item in clause.children().filter(|n| n.kind() == USES_ITEM) {
             let Some(q) = item.children().find(|n| n.kind() == QUALIFIED_NAME) else {
                 continue;
@@ -1168,6 +1703,7 @@ fn uses_items(root: &SyntaxNode) -> Vec<UsesItem> {
                 in_path,
             });
         }
+        out[start..].sort_by_cached_key(|item| item.name.to_ascii_lowercase());
     }
     out
 }
@@ -1337,31 +1873,70 @@ fn compile_inner(
         sink.push(d.clone());
     }
     let mut stages = Stages::default();
+    // The prefix that reaches the root from the passed file; `{$I}` reads only under it
+    // (`docs/spec/directives.md` 5)
+    let prefix = test_set.prefix.clone().or_else(|| {
+        opts.package
+            .as_ref()
+            .filter(|p| !p.script)
+            .map(|p| root_prefix(path, p.levels))
+    });
+    let build = BuildConfig {
+        include_root: prefix.clone(),
+        ..opts.build.clone()
+    };
 
-    let mut main = front(file, &mut sources, provider, &opts.build, &mut sink);
+    let mut main = front(file, &mut sources, provider, &build, &mut sink);
     stages.tokens = Some(std::mem::take(&mut main.dir.tokens));
     stages.cst = Some(main.root.clone());
     let main_unit = main.root.children().find(|n| n.kind() == SyntaxKind::UNIT);
     let is_unit = main_unit.is_some();
 
-    // The units of the package (`docs/spec/units.md` 2)
+    // The units of the package (`docs/spec/units.md` 2) and of its dependencies
+    let packages: Vec<DependencyPackage> = opts
+        .package
+        .as_ref()
+        .map(|p| p.packages.clone())
+        .unwrap_or_default();
     let mut units = Units {
         provider,
         extra_stdlib,
         extensions: &opts.extensions,
-        build: opts.build.clone(),
-        prefix: test_set
-            .prefix
-            .clone()
-            .or_else(|| opts.package.as_ref().map(|p| root_prefix(path, p.levels))),
+        build: build.clone(),
+        library_build: BuildConfig {
+            warnings: Vec::new(),
+            include_root: None,
+            ..opts.build.clone()
+        },
+        prefix,
+        script: opts.package.as_ref().is_some_and(|p| p.script),
+        unit_prefix: opts.package.as_ref().and_then(|p| p.unit_prefix.clone()),
         entries: Vec::new(),
         by_name: HashMap::new(),
         tests_by_name: HashMap::new(),
         tests_files: HashSet::new(),
+        adjacent: HashMap::new(),
         stdlib_by_name: HashMap::new(),
         found: HashMap::new(),
+        links: Vec::new(),
+        packages: packages.clone(),
+        root_dependencies: opts
+            .package
+            .as_ref()
+            .map(|p| p.dependencies.clone())
+            .unwrap_or_default(),
+        package_units: vec![HashMap::new(); packages.len()],
+        file_package: HashMap::new(),
+        package_builds: packages
+            .iter()
+            .map(|p| BuildConfig {
+                warnings: p.warnings.clone(),
+                include_root: Some(p.root.clone()),
+                ..opts.build.clone()
+            })
+            .collect(),
         stack: Vec::new(),
-        post: Vec::new(),
+        loaded: Vec::new(),
         // The other test units come first, in name order (`docs/spec/test.md` 2)
         files: if test_set.others.is_empty() {
             vec![file]
@@ -1374,6 +1949,7 @@ fn compile_inner(
         included: HashMap::new(),
     };
     units.list();
+    units.report_links(&mut sink);
     let main_rel = opts.package.as_ref().and_then(|p| p.file.as_deref());
     // A passed unit under `src/` (or `tests/`) is the unit of that name (a `uses` of it is a
     // cycle)
@@ -1404,6 +1980,8 @@ fn compile_inner(
             "src"
         };
         check_unit_name(file, unit, &name, base, false, false, &sources, &mut sink);
+        let prefix = units.unit_prefix.as_ref();
+        check_prefix(file, unit, &name, base, false, false, prefix, &mut sink);
         units.entries[idx].visit = Visit::Visiting;
         units.stack.push(idx);
     }
@@ -1418,7 +1996,7 @@ fn compile_inner(
     for t in test_set.others {
         let f = sources.add(SourceFile::new(t.path.clone(), t.bytes.clone()));
         units.files.push(f);
-        let mut fr = front(f, &mut sources, units.provider, &opts.build, &mut sink);
+        let mut fr = front(f, &mut sources, units.provider, &build, &mut sink);
         fr.dir.tokens = Vec::new();
         let place = t.rel.as_deref().and_then(test_place);
         if place.as_ref().is_some_and(|p| p.2 == "tests") {
@@ -1428,12 +2006,24 @@ fn compile_inner(
         if let Some(unit) = fr.root.children().find(|n| n.kind() == SyntaxKind::UNIT) {
             if let Some((name, p, base)) = &place {
                 check_unit_name(f, &unit, name, base, false, true, &sources, &mut sink);
+                check_prefix(
+                    f,
+                    &unit,
+                    name,
+                    base,
+                    false,
+                    true,
+                    units.unit_prefix.as_ref(),
+                    &mut sink,
+                );
                 pair = p
                     .as_ref()
                     .and_then(|p| units.by_name.get(&p.to_ascii_lowercase()).copied());
             }
             check_test_name(f, &unit, &t.path, &mut test_names, &sources, &mut sink);
+            units.add_adjacent(f, &fr.root, &t.path, t.rel.as_deref());
         }
+        check_test_metadata(f, &fr.root, &mut sink);
         if !fr.invalid_utf8 {
             let root = fr.root.clone();
             units.visit(f, &root, &mut sources, &mut sink);
@@ -1451,12 +2041,21 @@ fn compile_inner(
         && let (Some((name, pair, base)), Some(unit)) = (main_rel.and_then(test_place), &main_unit)
     {
         check_unit_name(file, unit, &name, base, false, true, &sources, &mut sink);
+        let prefix = units.unit_prefix.as_ref();
+        check_prefix(file, unit, &name, base, false, true, prefix, &mut sink);
         pair_entry = pair.and_then(|p| units.by_name.get(&p.to_ascii_lowercase()).copied());
     }
     if !test_set.others.is_empty()
         && let Some(unit) = &main_unit
     {
         check_test_name(file, unit, path, &mut test_names, &sources, &mut sink);
+    }
+    if is_test {
+        units.add_adjacent(file, &main.root, path, main_rel);
+    }
+    // A file named as a test has no inline metadata of its own (`docs/spec/packages.md` 12)
+    if is_test_file(path) {
+        check_test_metadata(file, &main.root, &mut sink);
     }
     if !main.invalid_utf8 {
         let root = main.root.clone();
@@ -1504,12 +2103,23 @@ fn compile_inner(
         .script_name
         .clone()
         .unwrap_or_else(|| "Script".to_string());
-    let has_root = opts.package.is_some();
-    let mut post = std::mem::take(&mut units.post);
+    let has_root = opts.package.as_ref().is_some_and(|p| !p.script);
+    let mut script_dependencies: Vec<String> = if units.script {
+        units
+            .root_dependencies
+            .iter()
+            .map(|&index| units.packages[index].prefix.package.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    script_dependencies.sort_unstable();
+    let script_dependencies = script_dependencies.as_slice();
     // The part of `System` written in Pascal is read only when the analysis asks for a member it
     // declares or for a type it declares (`TInstant`), with the files of the helpers and types
     // asked for (`docs/spec/stdlib/System/README.md`); it is analyzed before its implicit users
     let mut system_helpers: Vec<String> = Vec::new();
+    let mut system = None;
     // Whether a nested routine is compiled as a closure is known only once the routine it is
     // nested in is analyzed: when the analysis finds closure-form routines it was not given, it
     // runs again with them, its first diagnostics dropped (`docs/spec/objects.md` 9.13)
@@ -1526,9 +2136,10 @@ fn compile_inner(
     if !first_system_parts.is_empty()
         && let Some(idx) = units.stdlib_unit("system")
     {
-        system_helpers =
-            units.read_system(idx, &first_system_parts, &mut post, &mut sources, &mut sink);
+        system_helpers = units.read_system(idx, &first_system_parts, &mut sources, &mut sink);
+        system = Some(idx);
     }
+    let mut order = units.initialization_order(system);
     let mut sema_from = sink.len();
     let mut plan = sema::ClosurePlan::default();
     let state = loop {
@@ -1538,11 +2149,18 @@ fn compile_inner(
             state.record_system_asks();
             state.analyze_all_put_off();
         }
-        for &idx in &post {
+        for &idx in &order {
             let e = &units.entries[idx];
             let resolutions = resolutions_for(&units, e.file());
             sema::analyze(
-                &unit_input(e, &resolutions, &sources, &script_name, has_root),
+                &unit_input(
+                    e,
+                    &resolutions,
+                    &sources,
+                    &script_name,
+                    has_root,
+                    script_dependencies,
+                ),
                 &mut state,
                 &mut sink,
             );
@@ -1559,6 +2177,7 @@ fn compile_inner(
                     script_name: &script_name,
                     uses: &resolutions,
                     has_root,
+                    script_dependencies,
                     from_tests: units.tests_files.contains(&o.front.file),
                     stdlib: false,
                     extension: None,
@@ -1566,6 +2185,7 @@ fn compile_inner(
                     test: Some(sema::TestUnit {
                         pair: o.pair.and_then(|i| units.entries[i].iface),
                     }),
+                    program_unit: None,
                 },
                 &mut state,
                 &mut sink,
@@ -1582,6 +2202,7 @@ fn compile_inner(
                     script_name: &script_name,
                     uses: &resolutions,
                     has_root,
+                    script_dependencies,
                     from_tests: units.tests_files.contains(&file),
                     stdlib: false,
                     extension: None,
@@ -1589,6 +2210,7 @@ fn compile_inner(
                     test: is_test.then(|| sema::TestUnit {
                         pair: pair_entry.and_then(|i| units.entries[i].iface),
                     }),
+                    program_unit: None,
                 },
                 &mut state,
                 &mut sink,
@@ -1597,7 +2219,7 @@ fn compile_inner(
         // The method bodies of the standard library's types the analyzed bodies use: only the
         // units of the standard library put bodies off (`docs/spec/units.md` 6.1)
         {
-            let stdlib: Vec<(&UnitEntry, Vec<sema::UsesResolution>)> = post
+            let stdlib: Vec<(&UnitEntry, Vec<sema::UsesResolution>)> = order
                 .iter()
                 .map(|&idx| &units.entries[idx])
                 .filter(|e| e.stdlib.is_some())
@@ -1605,7 +2227,16 @@ fn compile_inner(
                 .collect();
             let inputs: Vec<sema::SemaInput<'_>> = stdlib
                 .iter()
-                .map(|(e, uses)| unit_input(e, uses, &sources, &script_name, has_root))
+                .map(|(e, uses)| {
+                    unit_input(
+                        e,
+                        uses,
+                        &sources,
+                        &script_name,
+                        has_root,
+                        script_dependencies,
+                    )
+                })
                 .collect();
             sema::analyze_deferred(&inputs, &mut state, &mut sink);
         }
@@ -1622,7 +2253,8 @@ fn compile_inner(
                 .any(|&k| !units.entries[idx].parts[k as usize])
         {
             sink.truncate(sema_from);
-            system_helpers = units.read_system(idx, &wanted, &mut post, &mut sources, &mut sink);
+            system_helpers = units.read_system(idx, &wanted, &mut sources, &mut sink);
+            order = units.initialization_order(Some(idx));
             if let Some(n) = test_set.system_reruns {
                 n.set(n.get() + 1);
             }
@@ -1656,7 +2288,11 @@ fn compile_inner(
     // Warning post-processing: `{$WARN}` state and the `disable with` hint
     let mut dirs: Vec<&Front> = vec![&main];
     dirs.extend(others.iter().map(|o| &o.front));
-    dirs.extend(post.iter().filter_map(|&i| units.entries[i].front.as_ref()));
+    dirs.extend(
+        order
+            .iter()
+            .filter_map(|&i| units.entries[i].front.as_ref()),
+    );
     dirs.extend(
         units
             .entries
@@ -1669,6 +2305,7 @@ fn compile_inner(
 
     // Lowering and code generation: a unit has no module, but a test unit has one with its tests
     // (`docs/spec/attributes.md` 5.2)
+    let mut unit_packages: Vec<u32> = Vec::new();
     let ir = match (&program, has_errors || (is_unit && !is_test)) {
         (Some(p), false) => {
             let files: Vec<(&DirectiveOutput, FileId)> = p
@@ -1687,9 +2324,12 @@ fn compile_inner(
                 .iter()
                 .map(|u| {
                     if u.file == file {
+                        // From the root, with `/` between the parts
+                        // (`docs/spec/packages.md` 3.5)
                         test_set
                             .main_rel
                             .clone()
+                            .or_else(|| opts.package.as_ref().and_then(|p| p.file.clone()))
                             .unwrap_or_else(|| path.to_string())
                     } else if let Some(o) = others.iter().find(|o| o.front.file == u.file) {
                         o.module_path.clone()
@@ -1697,10 +2337,30 @@ fn compile_inner(
                         units
                             .entries
                             .iter()
-                            .find(|e| e.front.as_ref().is_some_and(|f| f.file == u.file))
-                            .map(|e| e.rel.clone())
+                            .position(|e| e.front.as_ref().is_some_and(|f| f.file == u.file))
+                            .map(|i| units.module_path(i))
                             .unwrap_or_default()
                     }
+                })
+                .collect();
+            // The package of each unit (`docs/spec/build.md` 5.2): the program's own units are
+            // 0, a dependency's its number from 1, the standard library's and the extensions'
+            // none
+            unit_packages = p
+                .units
+                .iter()
+                .map(|u| {
+                    units
+                        .entries
+                        .iter()
+                        .find(|e| e.front.as_ref().is_some_and(|f| f.file == u.file))
+                        .map_or(0, |e| {
+                            if e.stdlib.is_some() || e.ext.is_some() {
+                                crate::bytecode::NO_PACKAGE
+                            } else {
+                                e.package.map_or(0, |k| k as u32 + 1)
+                            }
+                        })
                 })
                 .collect();
             // The distinct types are erased first (`docs/spec/types.md` 1.3)
@@ -1717,13 +2377,44 @@ fn compile_inner(
     let module = ir
         .as_ref()
         .and_then(|ir| crate::codegen::generate(ir, &mut sink));
-    let module = if sink.has_errors() { None } else { module };
-    let bytes_out = module.as_ref().map(|m| m.encode(crate::VERSION));
+    let mut module = if sink.has_errors() { None } else { module };
+    if let Some(m) = &mut module {
+        m.build.clone_from(&opts.build_info);
+        m.resources.clone_from(&opts.resources);
+        // One row a unit, in the order of the program's units (`ir::lower::lower`)
+        for (u, &package) in m.units.iter_mut().zip(&unit_packages) {
+            u.package = package;
+        }
+    }
+    let bytes_out = module
+        .as_ref()
+        .and_then(|m| match m.encode(crate::VERSION) {
+            Ok(bytes) => Some(bytes),
+            Err(e) => {
+                let at = Span::new(FileId(0), module_anchor(&main.root));
+                sink.push(
+                    Diagnostic::error(Code::E(3400), e.to_string(), Stage::Codegen)
+                        .with_primary(at, ""),
+                );
+                None
+            }
+        });
     stages.module = module;
     stages.hir = program;
     stages.ir = ir;
     let order = file_order(&units.files, &dirs);
     let mut diagnostics = sink.into_vec();
+    // The warnings (and the hints of `{$MESSAGE HINT}`) of the dependency packages are not
+    // reported unless asked for (`docs/spec/packages.md` 6.5)
+    diagnostics.retain(|d| {
+        !matches!(d.severity, Severity::Warning | Severity::Note)
+            || d.primary.as_ref().is_none_or(|l| {
+                units
+                    .file_package
+                    .get(&l.span.file)
+                    .is_none_or(|&p| units.packages[p].show_warnings)
+            })
+    });
     diagnostics.sort_by_key(|d| sort_key(d, &order));
     for d in &mut diagnostics {
         resolve_spans(d, &sources);
@@ -1740,8 +2431,37 @@ fn compile_inner(
             .iter()
             .copied()
             .filter(|f| !units.stdlib_files.contains(f))
+            .filter(|f| {
+                units
+                    .file_package
+                    .get(f)
+                    .is_none_or(|&p| units.packages[p].editable)
+            })
             .collect(),
     }
+}
+
+/// Where E3400 of a module too large points (`docs/spec/diagnostics.md` 4.8): the name in the
+/// program's header, or else the first token that is not trivia (a script's first statement).
+fn module_anchor(root: &SyntaxNode) -> TextRange {
+    let tokens = |n: &SyntaxNode| {
+        n.descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .collect::<Vec<_>>()
+    };
+    if let Some(header) = root
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::PROGRAM_HEADER)
+        && let Some(name) = tokens(&header)
+            .into_iter()
+            .find(|t| t.kind() == SyntaxKind::IDENT)
+    {
+        return name.text_range();
+    }
+    tokens(root)
+        .into_iter()
+        .find(|t| !t.kind().is_trivia())
+        .map_or_else(|| TextRange::empty(0.into()), |t| t.text_range())
 }
 
 /// The input of the analysis of a visited unit: the same for its declarations and for its bodies
@@ -1752,6 +2472,7 @@ fn unit_input<'a>(
     sources: &'a SourceMap,
     script_name: &'a str,
     has_root: bool,
+    script_dependencies: &'a [String],
 ) -> sema::SemaInput<'a> {
     let fr = e.front.as_ref().expect("a visited unit was parsed");
     sema::SemaInput {
@@ -1762,11 +2483,18 @@ fn unit_input<'a>(
         script_name,
         uses,
         has_root,
+        // A dependency's units look up names through their own package's dependencies.
+        script_dependencies: if e.package.is_none() {
+            script_dependencies
+        } else {
+            &[]
+        },
         from_tests: e.in_tests,
         stdlib: e.stdlib.is_some(),
         extension: e.ext.map(|x| x.fingerprint),
         internal_extension: e.internal_extension,
         test: None,
+        program_unit: e.program.as_ref().map(|_| e.name.as_str()),
     }
 }
 
@@ -2008,7 +2736,10 @@ fn apply_warn_states(sink: &mut DiagnosticSink, fronts: &[&Front]) {
             continue;
         }
         // The switch table is looked up by position in the file the warning belongs to (a warning
-        // inside an included file uses the state at the including `{$I}`; `directives.md` chapter 5)
+        // inside an included file uses the state at the including `{$I}`; `directives.md` chapter 5).
+        // A warning in a file that is not a source (`puy.toml`) has the state of `[warnings]`,
+        // which `{$WARN}` does not change
+        let mut outside = false;
         let state = match &d.primary {
             Some(p) => {
                 let f = p.span.file;
@@ -2023,6 +2754,7 @@ fn apply_warn_states(sink: &mut DiagnosticSink, fronts: &[&Front]) {
                 }) {
                     fr.dir.switches.at(pos).warn_state(code)
                 } else {
+                    outside = true;
                     fronts[0].dir.switches.at(0.into()).warn_state(code)
                 }
             }
@@ -2034,14 +2766,21 @@ fn apply_warn_states(sink: &mut DiagnosticSink, fronts: &[&Front]) {
                 d.severity = Severity::Error;
             }
             WarnState::On => {
-                if let Some(name) = codes::warning_name(code) {
+                // A warning outside the sources says itself how to turn it off in `[warnings]`;
+                // so do the CLI's warnings on `resources` (W0039 on the inline metadata at the
+                // start of the source, before any `{$WARN}`; W0037 on the files of `overrides/`,
+                // without a place)
+                let cli = d.stage == Stage::Driver && matches!(d.code, Some(Code::W(37 | 39)));
+                if let Some(name) = codes::warning_name(code)
+                    && !outside
+                    && !cli
+                {
                     d.notes.push(format!("disable with `{{$WARN {name} OFF}}`"));
                 }
             }
         }
         kept.push(d);
     }
-    let _ = Stage::Driver;
     sink.extend_raw(kept);
 }
 
@@ -2563,7 +3302,8 @@ end.
         let names: Vec<&str> = puy_stdlib::UNITS
             .iter()
             .map(|u| u.name)
-            .filter(|n| !n.eq_ignore_ascii_case("System"))
+            // An internal unit is read through the unit that uses it (E2508 by name)
+            .filter(|n| !n.eq_ignore_ascii_case("System") && !puy_stdlib::is_internal_name(n))
             .collect();
         let src = format!("program P;\nuses {};\nbegin\nend.\n", names.join(", "));
         let table = RefCell::new(SystemUsesTable::new());
@@ -3029,6 +3769,21 @@ end.
         assert_eq!(unit_name_of("A.pp"), None);
     }
 
+    // The place E2509 suggests: the prefix as folders, then the name without the leading parts
+    // it shares with the prefix (`docs/spec/packages.md` 3.2).
+    #[test]
+    fn prefix_places() {
+        for (name, place) in [
+            ("Helpers", "src/Acme/Json/Helpers.pas"),
+            ("Models.User", "src/Acme/Json/Models.User.pas"),
+            ("Acme.JsonX.Extra", "src/Acme/Json/JsonX.Extra.pas"),
+            ("acme.Other", "src/Acme/Json/Other.pas"),
+            ("Acme", "src/Acme/Json.pas"),
+        ] {
+            assert_eq!(super::prefix_place("Acme.Json", name), place, "{name}");
+        }
+    }
+
     /// Lists `src/Bad.pas` but cannot read it (a case file cannot be unreadable).
     struct Unreadable;
 
@@ -3053,6 +3808,7 @@ end.
             package: Some(PackageRoot {
                 levels: 0,
                 file: Some("main.pas".into()),
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -3098,6 +3854,7 @@ end.
             package: Some(PackageRoot {
                 levels: 0,
                 file: Some("main.pas".into()),
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -3147,7 +3904,8 @@ end.
         let units: Vec<&str> = puy_stdlib::UNITS
             .iter()
             .map(|u| u.name)
-            .filter(|n| *n != "System")
+            // An internal unit cannot be used by name (E2508)
+            .filter(|n| *n != "System" && !puy_stdlib::is_internal_name(n))
             .collect();
         let mut src = format!(
             "program P;\nuses {};\nvar T: PTypeInfo;\nbegin\n",

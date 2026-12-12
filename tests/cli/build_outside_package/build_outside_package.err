@@ -1,0 +1,2 @@
+error: `build` needs a file outside a package (`puy.toml`)
+Try `puy build --help` for more information.

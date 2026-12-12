@@ -7,7 +7,7 @@ mod inflate;
 pub(crate) use deflate::Deflater;
 pub(crate) use inflate::{InflateError, Inflater};
 
-pub(super) const CHUNK: usize = 32 * 1024;
+pub(crate) const CHUNK: usize = 32 * 1024;
 const MIN_MATCH: usize = 3;
 const MAX_MATCH: usize = 258;
 
@@ -58,7 +58,7 @@ const fn crc_table() -> [u32; 256] {
     entries
 }
 
-pub(super) fn crc32(checksum: u32, data: &[u8]) -> u32 {
+pub(crate) fn crc32(checksum: u32, data: &[u8]) -> u32 {
     const TABLE: [u32; 256] = crc_table();
     let mut crc = !checksum;
     for &byte in data {

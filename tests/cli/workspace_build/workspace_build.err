@@ -1,0 +1,3 @@
+building release bytecode
+built `dist/tool.puyc`
+built `dist/greet.puyc`

@@ -6,7 +6,9 @@ program Parallel;
 // isolate read one frozen value without copying it whole.
 
 uses
-  System.SysUtils, Puy.Tasks, Puy.Isolates;
+  Puy.Isolates,
+  Puy.Tasks,
+  System.SysUtils;
 
 type
   TRange = record
@@ -66,11 +68,14 @@ begin
   var Futures: TArray<IFuture<Integer>> := nil;
   for var R in Ranges do
     // The anonymous method captures R, which is copied when the isolate starts.
-    Futures := Futures + [TIsolate.Run<Integer>(
-      function: Integer
-      begin
-        Result := CountPrimes(R);
-      end)];
+    Futures := Futures + [
+      TIsolate.Run<Integer>(
+        function: Integer
+        begin
+          Result := CountPrimes(R);
+        end
+      )
+    ];
   var Total := 0;
   for var I := 0 to High(Futures) do
   begin
@@ -105,7 +110,8 @@ begin
         Results.Send(Format('%d primes below %d', [CountPrimes(R), Limit]));
       end;
       Results.Close;
-    end);
+    end
+  );
   for var Line in Results do
     WriteLn('from the worker: ', Line);
   Worker.Wait;
@@ -115,11 +121,13 @@ procedure ShareTable;
 begin
   // TShared<T> freezes the value once; isolates read the parts they need.
   var Table := TShared<TArray<string>>.Create(['zero', 'one', 'two', 'three', 'four']);
-  var Picks := TParallel.Map<Integer, string>([4, 1, 3],
+  var Picks := TParallel.Map<Integer, string>(
+    [4, 1, 3],
     function(const I: Integer): string
     begin
       Result := Table.Value[I];
-    end);
+    end
+  );
   WriteLn('picked: ', string.Join(', ', Picks));
 end;
 

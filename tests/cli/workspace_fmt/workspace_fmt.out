@@ -1,0 +1,5 @@
+--- tools/release.pas
++++ tools/release.pas (formatted)
+@@ -1 +1 @@
+-WriteLn( 'release' )  ;
++WriteLn('release');

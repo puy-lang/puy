@@ -1,0 +1,61 @@
+error[E2513]: invalid pattern `src/**` in `package.resources`: the files under `src/` are the sources of the units
+  --> puy.toml:4:14
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |              ^^^^^^^^
+
+error[E2513]: invalid pattern `dist` in `package.resources`: the files under `dist/` are the built programs
+  --> puy.toml:4:24
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                        ^^^^^^
+
+error[E2513]: invalid pattern `puy.toml` in `package.resources`: `puy.toml` and `puy.lock` are not resources
+  --> puy.toml:4:32
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                                ^^^^^^^^^^
+
+error[E2513]: invalid pattern `puy.lock` in `package.resources`: `puy.toml` and `puy.lock` are not resources
+  --> puy.toml:4:44
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                                            ^^^^^^^^^^
+
+error[E2513]: invalid pattern `../shared/*` in `package.resources`: a part of the path is empty, `.` or `..`
+  --> puy.toml:4:56
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                                                        ^^^^^^^^^^^^^
+
+error[E2513]: invalid pattern `/abs` in `package.resources`: it must be a path from the package root, not an absolute path
+  --> puy.toml:4:71
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                                                                       ^^^^^^
+
+error[E2513]: invalid pattern `a\b` in `package.resources`: use `/` between the parts of the path
+  --> puy.toml:4:79
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                                                                               ^^^^^^
+
+error[E2513]: expected a string for element 8 of `package.resources`, found an integer
+  --> puy.toml:4:87
+   |
+ 4 | resources = ["src/**", "dist", "puy.toml", "puy.lock", "../shared/*", "/abs", "a\\b", 3, "ok/**"]
+   |                                                                                       ^
+
+error[E2513]: expected an array of strings for `executable.resources`, found a string
+  --> puy.toml:7:13
+   |
+ 7 | resources = "data"
+   |             ^^^^^^
+
+error[E2513]: invalid pattern `src` in `executable.app.resources`: the files under `src/` are the sources of the units
+   --> puy.toml:10:14
+    |
+ 10 | resources = ["src"]
+    |              ^^^^^
+
+error: aborting due to 10 errors

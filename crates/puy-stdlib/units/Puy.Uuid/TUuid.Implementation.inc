@@ -128,8 +128,10 @@ end;
 class function TUuid.Timestamp(const Value: TGUID): TInstant;
 begin
   if Version(Value) <> 7 then
-    raise EArgumentException.Create('the UUID is of version ' + IntToStr(Version(Value))
-      + ', not 7');
+    raise EArgumentException.Create(
+      'the UUID is of version ' + IntToStr(Version(Value)) +
+          ', not 7'
+    );
   Result := TInstant.FromUnixMillis(Int64(Value.D1) shl 16 or Value.D2);
 end;
 

@@ -15,20 +15,26 @@ begin
   FKey := Key;
 end;
 
-class function TVerifyingKey.FromSpki(Algorithm: TSignatureAlgorithm;
-  const Der: TBytes): TVerifyingKey;
+class function TVerifyingKey.FromSpki(
+  Algorithm: TSignatureAlgorithm;
+  const Der: TBytes
+): TVerifyingKey;
 begin
   Result := TVerifyingKey.Create(Algorithm, VerifierFromSpki(Ord(Algorithm), Der));
 end;
 
-class function TVerifyingKey.FromPem(Algorithm: TSignatureAlgorithm;
-  const Pem: string): TVerifyingKey;
+class function TVerifyingKey.FromPem(
+  Algorithm: TSignatureAlgorithm;
+  const Pem: string
+): TVerifyingKey;
 begin
   Result := TVerifyingKey.Create(Algorithm, VerifierFromPem(Ord(Algorithm), Pem));
 end;
 
-class function TVerifyingKey.FromRaw(Algorithm: TSignatureAlgorithm;
-  const Bytes: TBytes): TVerifyingKey;
+class function TVerifyingKey.FromRaw(
+  Algorithm: TSignatureAlgorithm;
+  const Bytes: TBytes
+): TVerifyingKey;
 begin
   Result := TVerifyingKey.Create(Algorithm, VerifierFromRaw(Ord(Algorithm), Bytes));
 end;
@@ -62,18 +68,23 @@ class function TSigningKey.Generate(Algorithm: TSignatureAlgorithm): TSigningKey
 begin
   if Algorithm >= TSignatureAlgorithm.saRsaPkcs1Sha256 then
     raise ENotSupportedException.Create(
-      'RSA keys cannot be generated: read a key made elsewhere with FromPkcs8 or FromPem');
+      'RSA keys cannot be generated: read a key made elsewhere with FromPkcs8 or FromPem'
+    );
   Result := TSigningKey.Create(Algorithm, SignerGenerate(Ord(Algorithm)));
 end;
 
-class function TSigningKey.FromPkcs8(Algorithm: TSignatureAlgorithm;
-  const Der: TBytes): TSigningKey;
+class function TSigningKey.FromPkcs8(
+  Algorithm: TSignatureAlgorithm;
+  const Der: TBytes
+): TSigningKey;
 begin
   Result := TSigningKey.Create(Algorithm, SignerFromPkcs8(Ord(Algorithm), Der));
 end;
 
-class function TSigningKey.FromPem(Algorithm: TSignatureAlgorithm;
-  const Pem: string): TSigningKey;
+class function TSigningKey.FromPem(
+  Algorithm: TSignatureAlgorithm;
+  const Pem: string
+): TSigningKey;
 begin
   Result := TSigningKey.Create(Algorithm, SignerFromPem(Ord(Algorithm), Pem));
 end;

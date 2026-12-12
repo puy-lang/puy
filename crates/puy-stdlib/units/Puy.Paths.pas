@@ -9,8 +9,8 @@ unit Puy.Paths;
 interface
 
 uses
-  System.SysUtils,
-  System.IOUtils;
+  System.IOUtils,
+  System.SysUtils;
 
 type
   // A path. The value is the string it was made from; Normalize and Resolve make new values.
@@ -59,17 +59,17 @@ type
     function Entries(const Pattern: string): TArray<TFilePath>; overload;
     function Entries(const Option: TSearchOption): TArray<TFilePath>; overload;
     function Entries(const Pattern: string; const Option: TSearchOption): TArray<TFilePath>;
-      overload;
+        overload;
     function Files: TArray<TFilePath>; overload;
     function Files(const Pattern: string): TArray<TFilePath>; overload;
     function Files(const Option: TSearchOption): TArray<TFilePath>; overload;
     function Files(const Pattern: string; const Option: TSearchOption): TArray<TFilePath>;
-      overload;
+        overload;
     function Directories: TArray<TFilePath>; overload;
     function Directories(const Pattern: string): TArray<TFilePath>; overload;
     function Directories(const Option: TSearchOption): TArray<TFilePath>; overload;
     function Directories(const Pattern: string; const Option: TSearchOption): TArray<TFilePath>;
-      overload;
+        overload;
 
     function GetHashCode: Int64;
 
@@ -217,8 +217,10 @@ begin
     raise EArgumentException.Create('invalid extension ''' + AExtension + '''');
   // A name that is all extension (.bashrc) would be left with no name
   if (E = '') and (Stem = '') then
-    raise EArgumentException.Create('cannot remove the extension of ''' + FPath +
-      ''': it is the whole name');
+    raise EArgumentException.Create(
+      'cannot remove the extension of ''' + FPath +
+          ''': it is the whole name'
+    );
   var T := Trimmed;
   Result := Make(Copy(T, 1, Length(T) - Length(Extension)) + E);
 end;
@@ -226,8 +228,8 @@ end;
 function TFilePath.IsAbsolute: Boolean;
 begin
   if OnWindows then
-    Result := (IsPathDelimiter(FPath, 1) and IsPathDelimiter(FPath, 2))
-      or ((Length(FPath) >= 3) and (FPath[2] = ':') and IsPathDelimiter(FPath, 3))
+    Result := (IsPathDelimiter(FPath, 1) and IsPathDelimiter(FPath, 2)) or
+        ((Length(FPath) >= 3) and (FPath[2] = ':') and IsPathDelimiter(FPath, 3))
   else
     Result := IsPathDelimiter(FPath, 1);
 end;
@@ -240,8 +242,9 @@ begin
   var Rest := Copy(FPath, Length(Root) + 1, MaxInt);
   // A root with a separator (`/`, `C:\`, `\\server\share`) has nothing above it; `C:` (the
   // working directory of the drive) does
-  var Anchored := (Root <> '') and (IsPathDelimiter(Root, 1) or
-    IsPathDelimiter(Root, Length(Root)));
+  var Anchored := (Root <> '') and
+      (IsPathDelimiter(Root, 1) or
+      IsPathDelimiter(Root, Length(Root)));
   if OnWindows then
     Root := StringReplace(Root, '/', '\', [TReplaceFlag.rfReplaceAll]);
   // The names of Rest, with `.` dropped and `..` taking off the name before it
@@ -285,8 +288,10 @@ begin
     on E: EInOutError do
       if E.ErrorKind = TIOErrorKind.ekNotFound then
       begin
-        var F := EFileNotFoundException.Create('cannot resolve path ''' + FPath +
-          ''': file not found');
+        var F := EFileNotFoundException.Create(
+          'cannot resolve path ''' + FPath +
+              ''': file not found'
+        );
         F.ErrorKind := TIOErrorKind.ekNotFound;
         F.ErrorCode := E.ErrorCode;
         raise F;
@@ -421,8 +426,10 @@ begin
   Result := ToPaths(TDirectory.GetDirectories(FPath, Option));
 end;
 
-function TFilePath.Directories(const Pattern: string;
-  const Option: TSearchOption): TArray<TFilePath>;
+function TFilePath.Directories(
+  const Pattern: string;
+  const Option: TSearchOption
+): TArray<TFilePath>;
 begin
   Result := ToPaths(TDirectory.GetDirectories(FPath, Pattern, Option));
 end;

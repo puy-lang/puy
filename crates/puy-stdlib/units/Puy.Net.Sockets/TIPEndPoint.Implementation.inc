@@ -33,7 +33,7 @@ begin
   begin
     var Close := Pos(']', S);
     if (Close = 0) or not TIPAddress.TryParse(Copy(S, 2, Close - 2), Address) or
-      (Address.Family <> TAddressFamily.IPv6) then
+        (Address.Family <> TAddressFamily.IPv6) then
       Exit(False);
     if (Close = Length(S)) or (S[Close + 1] <> ':') then
       Exit(False);
@@ -43,7 +43,7 @@ begin
   begin
     var Colon := Pos(':', S);
     if (Colon = 0) or not TIPAddress.TryParse(Copy(S, 1, Colon - 1), Address) or
-      (Address.Family <> TAddressFamily.IPv4) then
+        (Address.Family <> TAddressFamily.IPv4) then
       Exit(False);
     PortStart := Colon + 1;
   end;

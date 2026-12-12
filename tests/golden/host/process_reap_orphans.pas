@@ -27,11 +27,18 @@ begin
   WriteLn(TProcesses.ReapOrphans);
   RunMany(ProgramName);
 
-  // A child that ends while nobody waits keeps its status for a later TryWait and Wait.
-  var Child := TCommand.Create(ProgramName).Arg('exit=4').Spawn;
+  // A child that ends while nobody waits keeps its status for a later TryWait and Wait. The
+  // child ends late on purpose. A Sleep between the polls would not hold the stopped clock of
+  // the case (nothing waits for I/O) and would run out the time limit within milliseconds, so
+  // each poll waits for a short helper child instead, which holds the clock.
+  var Child := TCommand.Create(ProgramName).Args(['sleep=100', 'exit=4']).Spawn;
   var Status: TExitStatus;
-  while not Child.TryWait(Status) do
-    Sleep(10);
+  var Polls := 0;
+  while not Child.TryWait(Status) and (Polls < 500) do
+  begin
+    TCommand.Create(ProgramName).Arg('sleep=20').Status;
+    Inc(Polls);
+  end;
   WriteLn(Status.ToString, ' ', Child.Wait.ToString);
   WriteLn(TCommand.Create(ProgramName).Args(['out=hello', 'exit=5']).Output(False).StdoutText.Trim,
     ' ', TCommand.Create(ProgramName).Arg('exit=6').Status.Code);

@@ -1,7 +1,11 @@
 program DeliverySlots;
 
 uses
-  System.SysUtils, System.DateUtils, System.Math, Puy.Lazy, Puy.Random;
+  Puy.Lazy,
+  Puy.Random,
+  System.DateUtils,
+  System.Math,
+  System.SysUtils;
 
 // Calculate how many slots the parcels need and shuffle them with a repeatable seed.
 function MakeSlots: TArray<Integer>;

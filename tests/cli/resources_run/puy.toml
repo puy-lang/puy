@@ -1,0 +1,4 @@
+[package]
+name = "@acme/app"
+edition = "2027"
+resources = ["templates", "static/*.css", "**/*.md"]

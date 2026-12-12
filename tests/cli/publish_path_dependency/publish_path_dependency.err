@@ -1,0 +1,9 @@
+error[E2513]: `puy publish` cannot publish a package with the path dependency `@acme/util`
+  --> puy.toml:8:1
+   |
+ 8 | "@acme/util" = { path = "util" }
+   | ^^^^^^^^^^^^
+   |
+   = note: a published package takes its dependencies from the repository it is in; publish the dependency there and name it by its version range
+
+error: aborting due to 1 error

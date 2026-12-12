@@ -7,7 +7,10 @@ unit Puy.Net.HttpClient;
 interface
 
 uses
-  System.SysUtils, System.Classes, Puy.Net.Http, Puy.Net.Tls;
+  Puy.Net.Http,
+  Puy.Net.Tls,
+  System.Classes,
+  System.SysUtils;
 
 {$I Puy.Net.HttpClient/TCookieManager.Interface.inc}
 {$I Puy.Net.HttpClient/THTTPClient.Interface.inc}
@@ -15,7 +18,14 @@ uses
 implementation
 
 uses
-  System.Math, System.Diagnostics, System.Generics.Defaults, System.Generics.Collections, Puy.IO, Puy.Net.Sockets, Puy.Runtime, Puy.Tasks;
+  Puy.IO,
+  Puy.Net.Sockets,
+  Puy.Runtime,
+  Puy.Tasks,
+  System.Diagnostics,
+  System.Generics.Collections,
+  System.Generics.Defaults,
+  System.Math;
 
 {$I Puy.Net.HttpClient/THTTPClient.Implementation.inc}
 {$I Puy.Net.HttpClient/TCookieManager.Implementation.inc}

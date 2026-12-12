@@ -1,0 +1,7 @@
+# `[package]` is required
+[sources]
+team = { path = "repo" }
+default = "team"
+
+[dependencies]
+"@acme/json" = "^2.1"

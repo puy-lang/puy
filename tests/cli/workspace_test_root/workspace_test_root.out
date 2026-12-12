@@ -1,0 +1,11 @@
+member `core`
+running 1 test (seed 1)
+ok    Core_test.Greets (Nms)
+
+test result: ok. 1 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+member `cli`
+running 1 test (seed 1)
+ok    Cli_test.SeesCore (Nms)
+
+test result: ok. 1 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

@@ -35,7 +35,10 @@ begin
   Result := Parse(Stream, TJSONParseOptions.Default);
 end;
 
-class function TJSONValue.Parse(const Stream: TStream; const Options: TJSONParseOptions): TJSONValue;
+class function TJSONValue.Parse(
+  const Stream: TStream;
+  const Options: TJSONParseOptions
+): TJSONValue;
 begin
   Result := ReadJsonTree(TJsonTextReader.Create(Stream, Options));
 end;
@@ -196,30 +199,31 @@ begin
   begin
     case Path[I] of
       '.':
-        begin
-          Inc(I);
-          Result := JsonChild(Result, JsonPathName(Path, I));
-        end;
+      begin
+        Inc(I);
+        Result := JsonChild(Result, JsonPathName(Path, I));
+      end;
       '[':
+      begin
+        Inc(I);
+        if I > Size then
+          raise JsonPathError(Path);
+        if Path[I] in ['''', '"'] then
+          Result := JsonChild(Result, JsonPathQuotedName(Path, I))
+        else
         begin
-          Inc(I);
-          if I > Size then
-            raise JsonPathError(Path);
-          if Path[I] in ['''', '"'] then
-            Result := JsonChild(Result, JsonPathQuotedName(Path, I))
+          var Index := JsonPathArrayIndex(Path, I);
+          if (Result is TJSONArray) and (Index >= 0) and (Index < TJSONArray(Result).Count) then
+            Result := TJSONArray(Result)[Index]
           else
-          begin
-            var Index := JsonPathArrayIndex(Path, I);
-            if (Result is TJSONArray) and (Index >= 0) and (Index < TJSONArray(Result).Count) then
-              Result := TJSONArray(Result)[Index]
-            else
-              Result := nil;
-          end;
-          if (I > Size) or (Path[I] <> ']') then
-            raise JsonPathError(Path);
-          Inc(I);
+            Result := nil;
         end;
-      else raise JsonPathError(Path);
+        if (I > Size) or (Path[I] <> ']') then
+          raise JsonPathError(Path);
+        Inc(I);
+      end;
+    else
+      raise JsonPathError(Path);
     end;
   end;
 end;
@@ -232,8 +236,10 @@ end;
 procedure RequireJsonKind(const Node: TJSONValue; Kind: TClass; const TargetName: string);
 begin
   if not Node.InheritsFrom(Kind) then
-    raise EJSONException.Create('cannot convert JSON ' + JsonValueKind(Node) + ' to `' +
-      TargetName + '`');
+    raise EJSONException.Create(
+      'cannot convert JSON ' + JsonValueKind(Node) + ' to `' +
+          TargetName + '`'
+    );
 end;
 
 function TJSONValue.ConvertTo(const Target: PTypeInfo): TValue;
@@ -243,72 +249,78 @@ begin
   var Name := Typ.Name;
   case Typ.TypeKind of
     TTypeKind.tkClass:
-      begin
-        var ClassType := Typ.AsInstance.MetaclassType;
-        if not ClassType.InheritsFrom(TJSONValue) then
-          raise JsonConversionError(Name);
-        RequireJsonKind(Self, ClassType, Name);
-        Exit(TValue.From<TJSONValue>(Self));
-      end;
+    begin
+      var ClassType := Typ.AsInstance.MetaclassType;
+      if not ClassType.InheritsFrom(TJSONValue) then
+        raise JsonConversionError(Name);
+      RequireJsonKind(Self, ClassType, Name);
+      Exit(TValue.From<TJSONValue>(Self));
+    end;
     TTypeKind.tkUString:
       if Target = TypeInfo(string) then
       begin
         if not ((Self is TJSONString) or (Self is TJSONNumber) or (Self is TJSONBool)) then
-          raise EJSONException.Create('cannot convert JSON ' + JsonValueKind(Self) + ' to `' +
-            Name + '`');
+          raise EJSONException.Create(
+            'cannot convert JSON ' + JsonValueKind(Self) + ' to `' +
+                Name + '`'
+          );
         Exit(TValue.From<string>(Value));
       end;
     TTypeKind.tkInteger, TTypeKind.tkInt64:
       if (Target = TypeInfo(Byte)) or (Target = TypeInfo(ShortInt)) or
-        (Target = TypeInfo(Word)) or (Target = TypeInfo(SmallInt)) or
-        (Target = TypeInfo(Integer)) or (Target = TypeInfo(Cardinal)) or
-        (Target = TypeInfo(Int64)) or (Target = TypeInfo(UInt64)) then
+          (Target = TypeInfo(Word)) or (Target = TypeInfo(SmallInt)) or
+          (Target = TypeInfo(Integer)) or (Target = TypeInfo(Cardinal)) or
+          (Target = TypeInfo(Int64)) or (Target = TypeInfo(UInt64)) then
       begin
         RequireJsonKind(Self, TJSONNumber, Name);
         var Number := TJSONNumber(Self);
         if Target = TypeInfo(UInt64) then
           Exit(TValue.From<UInt64>(Number.AsUInt64));
         var Ordinal := Typ.AsOrdinal;
-        Exit(TValue.FromOrdinal(Target,
-          Number.ReadInt64(Name, Ordinal.MinValue, Ordinal.MaxValue)));
+        Exit(
+          TValue.FromOrdinal(
+            Target,
+            Number.ReadInt64(Name, Ordinal.MinValue, Ordinal.MaxValue)
+          )
+        );
       end;
     TTypeKind.tkFloat:
+    begin
+      if Target = TypeInfo(Single) then
       begin
-        if Target = TypeInfo(Single) then
-        begin
-          RequireJsonKind(Self, TJSONNumber, Name);
-          var SingleValue := Single(TJSONNumber(Self).ReadDouble(Name));
-          if IsInfinite(SingleValue) then
-            raise JsonNumberRangeError(Value, Name);
-          Exit(TValue.From<Single>(SingleValue));
-        end;
-        if Target = TypeInfo(Double) then
-        begin
-          RequireJsonKind(Self, TJSONNumber, Name);
-          Exit(TValue.From<Double>(TJSONNumber(Self).AsDouble));
-        end;
-        if Target = TypeInfo(Currency) then
-        begin
-          RequireJsonKind(Self, TJSONNumber, Name);
-          Exit(TValue.From<Currency>(TJSONNumber(Self).AsCurrency));
-        end;
-        // The distinct types of Double for dates and times: the days as a number
-        if Target = TypeInfo(TDateTime) then
-        begin
-          RequireJsonKind(Self, TJSONNumber, Name);
-          Exit(TValue.From<TDateTime>(TJSONNumber(Self).AsDouble));
-        end;
-        if Target = TypeInfo(TDate) then
-        begin
-          RequireJsonKind(Self, TJSONNumber, Name);
-          Exit(TValue.From<TDate>(TJSONNumber(Self).AsDouble));
-        end;
-        if Target = TypeInfo(TTime) then
-        begin
-          RequireJsonKind(Self, TJSONNumber, Name);
-          Exit(TValue.From<TTime>(TJSONNumber(Self).AsDouble));
-        end;
+        RequireJsonKind(Self, TJSONNumber, Name);
+        var SingleValue := Single(TJSONNumber(Self).ReadDouble(Name));
+        if IsInfinite(SingleValue) then
+          raise JsonNumberRangeError(Value, Name);
+        Exit(TValue.From<Single>(SingleValue));
       end;
+      if Target = TypeInfo(Double) then
+      begin
+        RequireJsonKind(Self, TJSONNumber, Name);
+        Exit(TValue.From<Double>(TJSONNumber(Self).AsDouble));
+      end;
+      if Target = TypeInfo(Currency) then
+      begin
+        RequireJsonKind(Self, TJSONNumber, Name);
+        Exit(TValue.From<Currency>(TJSONNumber(Self).AsCurrency));
+      end;
+      // The distinct types of Double for dates and times: the days as a number
+      if Target = TypeInfo(TDateTime) then
+      begin
+        RequireJsonKind(Self, TJSONNumber, Name);
+        Exit(TValue.From<TDateTime>(TJSONNumber(Self).AsDouble));
+      end;
+      if Target = TypeInfo(TDate) then
+      begin
+        RequireJsonKind(Self, TJSONNumber, Name);
+        Exit(TValue.From<TDate>(TJSONNumber(Self).AsDouble));
+      end;
+      if Target = TypeInfo(TTime) then
+      begin
+        RequireJsonKind(Self, TJSONNumber, Name);
+        Exit(TValue.From<TTime>(TJSONNumber(Self).AsDouble));
+      end;
+    end;
     TTypeKind.tkEnumeration:
       if Target = TypeInfo(Boolean) then
       begin

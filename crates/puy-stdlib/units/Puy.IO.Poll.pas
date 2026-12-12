@@ -6,7 +6,10 @@ unit Puy.IO.Poll;
 interface
 
 uses
-  System.SysUtils, Puy.Platform, Puy.IO, Puy.IO.Native;
+  Puy.IO,
+  Puy.IO.Native,
+  Puy.Platform,
+  System.SysUtils;
 
 type
   TPollReady = record
@@ -178,11 +181,13 @@ begin
     Masks := PollSet.Wait(True)
   else
     try
-      Masks := TTask.WithTimeout<TArray<Integer>>(Cardinal(Timeout),
+      Masks := TTask.WithTimeout<TArray<Integer>>(
+        Cardinal(Timeout),
         function: TArray<Integer>
         begin
           Result := PollSet.Wait(True);
-        end);
+        end
+      );
     except
       on ETimeoutError do
         Masks := nil;

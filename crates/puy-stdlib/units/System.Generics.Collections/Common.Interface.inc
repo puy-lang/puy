@@ -1,4 +1,4 @@
-  // ===== Common (chapter 4) =====
+// ===== Common (chapter 4) =====
 type
   // The common parent of the containers (4.1): another container can be passed where a
   // TEnumerable<T> is taken. Iterating a value whose static type is TEnumerable<T> walks a copy

@@ -1,0 +1,3 @@
+task `hello`: puy run tools/say.pas hello
+task `both`: puy run tools/say.pas one
+task `both`: puy run tools/say.pas two more

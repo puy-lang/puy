@@ -1,0 +1,11 @@
+# The translations of `[translations]` are embedded without `resources`: the files with the
+# extension `.po` directly in the folder (not `messages.pot`, nor those in folders under it)
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[dependencies]
+"@acme/ui" = { path = "ui" }
+
+[translations]

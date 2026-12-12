@@ -1,0 +1,1 @@
+--format json build a --emit bytecode --debug

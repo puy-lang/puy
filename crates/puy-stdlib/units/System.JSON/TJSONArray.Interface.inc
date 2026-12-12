@@ -1,15 +1,16 @@
 type
   TJSONArray = class(TJSONValue)
-  public type
-    TEnumerator = record
-    private
-      FArray: TJSONArray;
-      FIndex: Integer;
-      function GetCurrent: TJSONValue;
-    public
-      function MoveNext: Boolean;
-      property Current: TJSONValue read GetCurrent;
-    end;
+  public
+    type
+      TEnumerator = record
+      private
+        FArray: TJSONArray;
+        FIndex: Integer;
+        function GetCurrent: TJSONValue;
+      public
+        function MoveNext: Boolean;
+        property Current: TJSONValue read GetCurrent;
+      end;
   private
     // The elements are FItems[0..FCount - 1] (a dynamic array, not a TList: releasing a tree
     // then costs no notification per element)

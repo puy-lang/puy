@@ -1,4 +1,4 @@
-  // ===== TDictionary<K, V> (chapter 7) =====
+// ===== TDictionary<K, V> (chapter 7) =====
 type
   // A hash table that keeps its entries in insertion order (7.3). The entries live in four
   // arrays in the order they were added (the keys, the values, the hashes and the next entries;

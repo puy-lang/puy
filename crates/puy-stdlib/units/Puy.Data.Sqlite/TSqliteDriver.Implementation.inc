@@ -78,8 +78,12 @@ type
     // the waits for it.
     function Serve(const First: TSqliteNativeResult; ToEnd: Boolean = False): TSqliteNativeResult;
     // Carries out one request on FFs: Code is an answer (SqliteAnswerOk, …).
-    procedure Carry(const R: TSqliteNativeResult; out Code: Integer; out Value: Int64;
-      out Data: TBytes);
+    procedure Carry(
+      const R: TSqliteNativeResult;
+      out Code: Integer;
+      out Value: Int64;
+      out Data: TBytes
+    );
     // The index of the file Id in FFiles (-1: none); SQLite has a few files open at most.
     function FileIndex(const Id: Int64): Integer;
     function FileOf(const Id: Int64): IFileHandle;
@@ -282,7 +286,10 @@ begin
   SqliteCheck(Serve(FNative.Close, True));
 end;
 
-function TSqliteConnection.Serve(const First: TSqliteNativeResult; ToEnd: Boolean): TSqliteNativeResult;
+function TSqliteConnection.Serve(
+  const First: TSqliteNativeResult;
+  ToEnd: Boolean
+): TSqliteNativeResult;
 var
   Code: Integer;
   Value: Int64;
@@ -323,8 +330,12 @@ begin
   Result := FFiles[I];
 end;
 
-procedure TSqliteConnection.Carry(const R: TSqliteNativeResult; out Code: Integer;
-  out Value: Int64; out Data: TBytes);
+procedure TSqliteConnection.Carry(
+  const R: TSqliteNativeResult;
+  out Code: Integer;
+  out Value: Int64;
+  out Data: TBytes
+);
 var
   H: IFileHandle;
   Part: TBytes;
@@ -336,75 +347,75 @@ begin
   try
     case R.Request of
       SqliteRequestOpen:
-        begin
-          if (R.Flags and SqliteOpenReadOnly) <> 0 then
-            H := FFs.OpenFile(R.Path, TFileOpenMode.omRead)
-          else
-            try
-              H := FFs.OpenFile(R.Path, TFileOpenMode.omReadWrite);
-            except
-              on E: EInOutError do
-                if (E.ErrorKind = TIOErrorKind.ekNotFound) and
+      begin
+        if (R.Flags and SqliteOpenReadOnly) <> 0 then
+          H := FFs.OpenFile(R.Path, TFileOpenMode.omRead)
+        else
+          try
+            H := FFs.OpenFile(R.Path, TFileOpenMode.omReadWrite);
+          except
+            on E: EInOutError do
+              if (E.ErrorKind = TIOErrorKind.ekNotFound) and
                   ((R.Flags and SqliteOpenCreate) <> 0) then
-                  H := FFs.OpenFile(R.Path, TFileOpenMode.omCreate)
-                else
-                  raise;
-            end;
-          if H = nil then
-            Code := SqliteAnswerFailed
+                H := FFs.OpenFile(R.Path, TFileOpenMode.omCreate)
+              else
+                raise;
+          end;
+        if H = nil then
+          Code := SqliteAnswerFailed
+        else
+        begin
+          N := Length(FFiles);
+          SetLength(FFileIds, N + 1);
+          SetLength(FFiles, N + 1);
+          FFileIds[N] := R.FileId;
+          FFiles[N] := H;
+        end;
+      end;
+      SqliteRequestRead:
+      begin
+        H := FileOf(R.FileId);
+        H.Seek(R.Offset, TFileSeekOrigin.fsoBeginning);
+        // A read may give fewer bytes before the end of the file
+        while Length(Data) < R.Size do
+        begin
+          Part := H.Read(R.Size - Length(Data));
+          if Length(Part) = 0 then
+            Break;
+          if Data = nil then
+            Data := Part
           else
           begin
-            N := Length(FFiles);
-            SetLength(FFileIds, N + 1);
-            SetLength(FFiles, N + 1);
-            FFileIds[N] := R.FileId;
-            FFiles[N] := H;
+            N := Length(Data);
+            SetLength(Data, N + Length(Part));
+            for var I := 0 to High(Part) do
+              Data[N + I] := Part[I];
           end;
         end;
-      SqliteRequestRead:
-        begin
-          H := FileOf(R.FileId);
-          H.Seek(R.Offset, TFileSeekOrigin.fsoBeginning);
-          // A read may give fewer bytes before the end of the file
-          while Length(Data) < R.Size do
-          begin
-            Part := H.Read(R.Size - Length(Data));
-            if Length(Part) = 0 then
-              Break;
-            if Data = nil then
-              Data := Part
-            else
-            begin
-              N := Length(Data);
-              SetLength(Data, N + Length(Part));
-              for var I := 0 to High(Part) do
-                Data[N + I] := Part[I];
-            end;
-          end;
-        end;
+      end;
       SqliteRequestWrite:
-        begin
-          H := FileOf(R.FileId);
-          H.Seek(R.Offset, TFileSeekOrigin.fsoBeginning);
-          H.Write(R.Data, 0, Length(R.Data));
-        end;
+      begin
+        H := FileOf(R.FileId);
+        H.Seek(R.Offset, TFileSeekOrigin.fsoBeginning);
+        H.Write(R.Data, 0, Length(R.Data));
+      end;
       SqliteRequestTruncate: FileOf(R.FileId).SetSize(R.Size);
       SqliteRequestSync: FileOf(R.FileId).Flush;
       SqliteRequestSize: Value := FileOf(R.FileId).GetSize;
       SqliteRequestClose:
+      begin
+        N := FileIndex(R.FileId);
+        if N >= 0 then
         begin
-          N := FileIndex(R.FileId);
-          if N >= 0 then
-          begin
-            H := FFiles[N];
-            // The last file takes the place of the one closed
-            FFileIds[N] := FFileIds[High(FFileIds)];
-            FFiles[N] := FFiles[High(FFiles)];
-            SetLength(FFileIds, Length(FFileIds) - 1);
-            SetLength(FFiles, Length(FFiles) - 1);
-            H.Close;
-          end;
+          H := FFiles[N];
+          // The last file takes the place of the one closed
+          FFileIds[N] := FFileIds[High(FFileIds)];
+          FFiles[N] := FFiles[High(FFiles)];
+          SetLength(FFileIds, Length(FFileIds) - 1);
+          SetLength(FFiles, Length(FFiles) - 1);
+          H.Close;
         end;
+      end;
       SqliteRequestDelete: FFs.RemoveFile(R.Path);
       SqliteRequestAccess:
         try
@@ -577,16 +588,20 @@ procedure SqliteCheckOptions(const Options: TSqliteOptions);
 begin
   if Options.BusyTimeout < TTimeSpan.Zero then
     raise EArgumentOutOfRangeException.Create(
-      'TSqliteDriver.Create: the busy timeout must not be negative');
+      'TSqliteDriver.Create: the busy timeout must not be negative'
+    );
   if (Options.FetchRows < 0) or (Options.FetchRows > SqliteMaxFetchRows) then
     raise EArgumentOutOfRangeException.Create(
       'TSqliteDriver.Create: FetchRows must be 0 to ' + IntToStr(SqliteMaxFetchRows) +
-      ', not ' + IntToStr(Options.FetchRows));
-  if (Options.FetchBytes <> 0) and ((Options.FetchBytes < SqliteMinFetchBytes) or
-    (Options.FetchBytes > SqliteMaxFetchBytes)) then
+          ', not ' + IntToStr(Options.FetchRows)
+    );
+  if (Options.FetchBytes <> 0) and
+      ((Options.FetchBytes < SqliteMinFetchBytes) or
+      (Options.FetchBytes > SqliteMaxFetchBytes)) then
     raise EArgumentOutOfRangeException.Create(
       'TSqliteDriver.Create: FetchBytes must be 0 or ' + IntToStr(SqliteMinFetchBytes) + ' to ' +
-      IntToStr(SqliteMaxFetchBytes) + ', not ' + IntToStr(Options.FetchBytes));
+          IntToStr(SqliteMaxFetchBytes) + ', not ' + IntToStr(Options.FetchBytes)
+    );
 end;
 
 constructor TSqliteDriver.Create(const Options: TSqliteOptions);
@@ -598,7 +613,7 @@ end;
 
 const
   SqliteJournalNames: array[TSqliteJournalMode] of string =
-    ('', 'DELETE', 'TRUNCATE', 'PERSIST', 'MEMORY', 'WAL', 'OFF');
+      ('', 'DELETE', 'TRUNCATE', 'PERSIST', 'MEMORY', 'WAL', 'OFF');
 
 function TSqliteDriver.Connect(const ConnectionString: string): TDbDriverConnection;
 var
@@ -618,7 +633,8 @@ begin
       Fs := TFileSystem.Host;
     if (Fs <> nil) and (FOptions.JournalMode = TSqliteJournalMode.jmWal) then
       raise EDbError.Create(
-        'the journal mode jmWal needs the file system of the OS, not the program''s');
+        'the journal mode jmWal needs the file system of the OS, not the program''s'
+      );
   end;
   FetchRows := FOptions.FetchRows;
   if FetchRows = 0 then
@@ -631,12 +647,25 @@ begin
   C.FNative := N;
   C.FFs := Fs;
   C.FTransactionMode := FOptions.TransactionMode;
-  R := C.Serve(N.Open(ConnectionString, FOptions.ReadOnly, FOptions.CreateIfMissing,
-    Round(FOptions.BusyTimeout.TotalMilliseconds), FOptions.ForeignKeys,
-    SqliteJournalNames[FOptions.JournalMode], FetchRows, FetchBytes, Fs <> nil));
+  R := C.Serve(
+    N.Open(
+      ConnectionString,
+      FOptions.ReadOnly,
+      FOptions.CreateIfMissing,
+      Round(FOptions.BusyTimeout.TotalMilliseconds),
+      FOptions.ForeignKeys,
+      SqliteJournalNames[FOptions.JournalMode],
+      FetchRows,
+      FetchBytes,
+      Fs <> nil
+    )
+  );
   if R.Code <> 0 then
-    raise SqliteException('cannot open the database ''' + ConnectionString + ''': ' + R.Message,
-      R.Code, R.ExtendedCode);
+    raise SqliteException(
+      'cannot open the database ''' + ConnectionString + ''': ' + R.Message,
+      R.Code,
+      R.ExtendedCode
+    );
   Result := C;
 end;
 
@@ -649,7 +678,7 @@ function TSqliteDriver.MaxConnections(const ConnectionString: string): Integer;
 begin
   // A connection of puy-fs holds its database alone (docs/design/data.md 7.2)
   if IsMemoryDatabase(ConnectionString) or (TFileSystem.Installed <> nil) or
-    (HostFileSystem = SqliteHostOther) then
+      (HostFileSystem = SqliteHostOther) then
     Result := 1
   else
     Result := 0;

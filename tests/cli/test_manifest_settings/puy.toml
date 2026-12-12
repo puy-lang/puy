@@ -1,0 +1,11 @@
+# `puy test` uses `[warnings]` and `[runtime]` of the package
+[package]
+name = "settings"
+edition = "2027"
+
+[warnings]
+unused-variable = "off"
+unused-parameter = "on"
+
+[runtime]
+shutdown-grace = 250

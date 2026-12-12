@@ -24,10 +24,17 @@ enum Open {
     },
 }
 
-/// One part of a dotted key, with its byte offset.
+/// One part of a dotted key, with its byte offset and the offset just past it.
 struct KeyPart {
     name: String,
     offset: usize,
+    end: usize,
+}
+
+impl KeyPart {
+    fn range(&self) -> std::ops::Range<usize> {
+        self.offset..self.end
+    }
 }
 
 struct Parser<'a> {
@@ -269,7 +276,11 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(self.error(self.pos, "expected a key")),
         };
-        Ok(KeyPart { name, offset })
+        Ok(KeyPart {
+            name,
+            offset,
+            end: self.pos,
+        })
     }
 
     fn key(&mut self) -> Result<Vec<KeyPart>> {
@@ -336,7 +347,7 @@ impl<'a> Parser<'a> {
                         value: Value::Table(Table::new(Origin::Implicit)),
                         offset: part.offset,
                     };
-                    t.push(part.name.clone(), item)
+                    t.push(part.name.clone(), part.range(), item)
                 }
             };
             match &t.entry_mut(i).value {
@@ -386,7 +397,7 @@ impl<'a> Parser<'a> {
                     value: Value::Table(Table::new(Origin::Header)),
                     offset: last.offset,
                 };
-                t.push(last.name.clone(), item)
+                t.push(last.name.clone(), last.range(), item)
             }
             (None, true) => {
                 let element = Item {
@@ -399,6 +410,7 @@ impl<'a> Parser<'a> {
                 };
                 t.push(
                     last.name.clone(),
+                    last.range(),
                     Item {
                         value: Value::Array(a),
                         offset: last.offset,
@@ -1108,7 +1120,7 @@ fn insert_dotted(
                     value: Value::Table(Table::new(Origin::Dotted)),
                     offset: part.offset,
                 };
-                t.push(part.name.clone(), item)
+                t.push(part.name.clone(), part.range(), item)
             }
         };
         let shown = || shown_key(names.iter().map(String::as_str));
@@ -1152,6 +1164,6 @@ fn insert_dotted(
             ),
         ));
     }
-    t.push(last.name.clone(), value);
+    t.push(last.name.clone(), last.range(), value);
     Ok(())
 }

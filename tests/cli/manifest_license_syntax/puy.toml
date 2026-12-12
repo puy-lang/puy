@@ -1,0 +1,5 @@
+# A syntax error is reported alone
+[package]
+name = "app"
+edition = "2027"
+license = "(MIT OR foo, Zlib"

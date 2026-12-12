@@ -21,8 +21,7 @@ begin
     Exit(False);
   for var C in S do
     case C of
-      '0'..'9', 'A'..'Z', 'a'..'z', '!', '#', '$', '%', '&', '''', '*', '+',
-        '-', '.', '^', '_', '`', '|', '~': ;
+      '0'..'9', 'A'..'Z', 'a'..'z', '!', '#', '$', '%', '&', '''', '*', '+', '-', '.', '^', '_', '`', '|', '~': ;
     else
       Exit(False);
     end;
@@ -169,7 +168,7 @@ end;
 function LongPart(const Spans: TBytes; var Span: Integer): Integer;
 begin
   Result := Spans[Span] or (Spans[Span + 1] shl 8) or (Spans[Span + 2] shl 16) or
-    (Spans[Span + 3] shl 24);
+      (Spans[Span + 3] shl 24);
   Inc(Span, 4);
 end;
 
@@ -198,7 +197,9 @@ procedure CheckHeaderValue(const Name, Value: string);
 begin
   // Pos looks in one instruction; a loop over the characters takes several for each
   if (Pos(#13, Value) > 0) or (Pos(#10, Value) > 0) or (Pos(#0, Value) > 0) then
-    raise EArgumentException.Create('the value of the HTTP header `' + Name + '` contains CR, LF or NUL');
+    raise EArgumentException.Create(
+      'the value of the HTTP header `' + Name + '` contains CR, LF or NUL'
+    );
 end;
 
 constructor THttpHeaders.Create;
@@ -252,8 +253,12 @@ end;
 // values alternate in Text from the character Pos on, with their lengths in Spans from the byte
 // Span on (NextPart). The lengths come from the parse that made Text, so the ranges hold:
 // written without range and overflow checks.
-{$IFOPT Q+}{$DEFINE PARTS_Q_ON}{$Q-}{$ENDIF}
-{$IFOPT R+}{$DEFINE PARTS_R_ON}{$R-}{$ENDIF}
+{$IFOPT Q+} {$DEFINE PARTS_Q_ON}
+  {$Q-}
+{$ENDIF}
+{$IFOPT R+} {$DEFINE PARTS_R_ON}
+  {$R-}
+{$ENDIF}
 procedure THttpHeaders.AssignParts(const Text: string; const Spans: TBytes; Span, Pos: Integer);
 begin
   // Each length takes a byte at least: Count is a bound, and the loop stops at the end
@@ -281,8 +286,12 @@ begin
   FCount := Count;
   Inc(FRevision);
 end;
-{$IFDEF PARTS_Q_ON}{$Q+}{$UNDEF PARTS_Q_ON}{$ENDIF}
-{$IFDEF PARTS_R_ON}{$R+}{$UNDEF PARTS_R_ON}{$ENDIF}
+{$IFDEF PARTS_Q_ON}
+  {$Q+} {$UNDEF PARTS_Q_ON}
+{$ENDIF}
+{$IFDEF PARTS_R_ON}
+  {$R+} {$UNDEF PARTS_R_ON}
+{$ENDIF}
 
 procedure THttpHeaders.Add(const Name, Value: string);
 begin

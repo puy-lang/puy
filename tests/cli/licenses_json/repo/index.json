@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "packages": {
+    "@acme/json": [
+      {
+        "version": "1.2.0",
+        "archive": "packages/@acme/json/1.2.0.tar.gz",
+        "sha256": "2a3ac210f6ecc4065234a374ffd57118e754c3cc373b700b87940846ad12f725",
+        "edition": "2027",
+        "dependencies": {
+          "@acme/text": "^1.0"
+        },
+        "yanked": false,
+        "published": "2025-12-09T00:00:00Z"
+      }
+    ],
+    "@acme/text": [
+      {
+        "version": "1.0.0",
+        "archive": "packages/@acme/text/1.0.0.tar.gz",
+        "sha256": "9ac7060f57e29c220bfb362abf8804b17fe05d96dc1f9b2b884820718ab9cfda",
+        "edition": "2027",
+        "dependencies": {},
+        "yanked": false,
+        "published": "2025-12-09T00:00:00Z"
+      }
+    ]
+  }
+}

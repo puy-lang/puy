@@ -7,8 +7,12 @@ end;
 
 function ReplaceText(const AText, AFromText, AToText: string): string;
 begin
-  Result := StringReplace(AText, AFromText, AToText,
-    [TReplaceFlag.rfReplaceAll, TReplaceFlag.rfIgnoreCase]);
+  Result := StringReplace(
+    AText,
+    AFromText,
+    AToText,
+    [TReplaceFlag.rfReplaceAll, TReplaceFlag.rfIgnoreCase]
+  );
 end;
 
 function AnsiReplaceStr(const AText, AFromText, AToText: string): string;
@@ -67,7 +71,7 @@ begin
   begin
     // A low surrogate after a high one: the pair goes over in its own order
     if (I > 1) and (AText[I] >= #$DC00) and (AText[I] <= #$DFFF) and (AText[I - 1] >= #$D800) and
-      (AText[I - 1] <= #$DBFF) then
+        (AText[I - 1] <= #$DBFF) then
     begin
       Result[J] := AText[I - 1];
       Result[J + 1] := AText[I];

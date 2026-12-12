@@ -1,0 +1,14 @@
+# The shape of each dependency is E2513 (the names and ranges are not checked yet)
+[package]
+name = "demo"
+edition = "2027"
+
+[dependencies]
+"@acme/two" = { path = "../two", git = "https://example.com/two.git" }
+"@acme/tag" = { version = "1.0", tag = "v1" }
+"@acme/refs" = { git = "https://example.com/refs.git", tag = "v1", branch = "main" }
+"@acme/number" = 3
+"@acme/empty" = {}
+"@acme/typo" = { verison = "1.0" }
+"@acme/path" = { path = 1 }
+"@acme/member" = { workspace = true }

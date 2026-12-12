@@ -85,8 +85,9 @@ function TomlKey(const Key: string): string;
 begin
   var Bare := Key <> '';
   for var C in Key do
-    if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or ((C >= '0') and
-      (C <= '9')) or (C = '_') or (C = '-')) then
+    if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
+        ((C >= '0') and
+        (C <= '9')) or (C = '_') or (C = '-')) then
     begin
       Bare := False;
       Break;
@@ -131,7 +132,7 @@ begin
   if D.DateTimeKind <> TTomlDateTimeKind.dkLocalTime then
     Result := Result + 'T';
   Result := Result + TomlDigits(D.Hour, 2) + ':' + TomlDigits(D.Minute, 2) + ':' +
-    TomlDigits(D.Second, 2);
+      TomlDigits(D.Second, 2);
   // The fraction in 3, 6 or 9 digits, the fewest that hold it
   var N := D.Nanosecond;
   if N mod 1000000 = 0 then
@@ -172,36 +173,36 @@ begin
         Text.Add('false');
     TTomlKind.tkDateTime: Text.Add(TomlDateTimeText(TTomlDateTime(V)));
     TTomlKind.tkArray:
+    begin
+      var A := TTomlArray(V);
+      Text.Add('[');
+      for var I := 0 to A.Count - 1 do
       begin
-        var A := TTomlArray(V);
-        Text.Add('[');
-        for var I := 0 to A.Count - 1 do
-        begin
-          if I > 0 then
-            Text.Add(', ');
-          TomlInline(A[I], Text);
-        end;
-        Text.Add(']');
+        if I > 0 then
+          Text.Add(', ');
+        TomlInline(A[I], Text);
       end;
+      Text.Add(']');
+    end;
     TTomlKind.tkTable:
+    begin
+      var T := TTomlTable(V);
+      if T.Count = 0 then
       begin
-        var T := TTomlTable(V);
-        if T.Count = 0 then
-        begin
-          Text.Add('{}');
-          Exit;
-        end;
-        Text.Add('{ ');
-        for var I := 0 to T.Count - 1 do
-        begin
-          if I > 0 then
-            Text.Add(', ');
-          Text.Add(TomlKey(T.Keys[I]));
-          Text.Add(' = ');
-          TomlInline(T.Pairs[I].Value, Text);
-        end;
-        Text.Add(' }');
+        Text.Add('{}');
+        Exit;
       end;
+      Text.Add('{ ');
+      for var I := 0 to T.Count - 1 do
+      begin
+        if I > 0 then
+          Text.Add(', ');
+        Text.Add(TomlKey(T.Keys[I]));
+        Text.Add(' = ');
+        TomlInline(T.Pairs[I].Value, Text);
+      end;
+      Text.Add(' }');
+    end;
   end;
 end;
 
@@ -220,7 +221,7 @@ end;
 function TomlIsSection(const V: TTomlValue): Boolean;
 begin
   Result := ((V.Kind = TTomlKind.tkTable) and not TTomlTable(V).IsInline) or
-    TomlIsTableArray(V);
+      TomlIsTableArray(V);
 end;
 
 procedure TomlStartSection(var Text: TTomlText; const Header: string);
@@ -447,17 +448,23 @@ begin
   end;
 end;
 
-constructor TTomlDateTime.Create(AKind: TTomlDateTimeKind; AYear, AMonth, ADay, AHour, AMinute,
-  ASecond: Integer; ANanosecond: Integer; AOffsetMinutes: Integer);
+constructor TTomlDateTime.Create(
+  AKind: TTomlDateTimeKind;
+  AYear, AMonth, ADay, AHour, AMinute, ASecond: Integer;
+  ANanosecond: Integer;
+  AOffsetMinutes: Integer
+);
 begin
   inherited Create;
   FDateTimeKind := AKind;
   if AKind <> TTomlDateTimeKind.dkLocalTime then
   begin
     if (AYear < 0) or (AYear > 9999) or (AMonth < 1) or (AMonth > 12) or (ADay < 1) or
-      (ADay > TomlDaysInMonth(AYear, AMonth)) then
-      raise EArgumentException.Create('invalid TOML date ' + IntToStr(AYear) + '-' +
-        IntToStr(AMonth) + '-' + IntToStr(ADay));
+        (ADay > TomlDaysInMonth(AYear, AMonth)) then
+      raise EArgumentException.Create(
+        'invalid TOML date ' + IntToStr(AYear) + '-' +
+            IntToStr(AMonth) + '-' + IntToStr(ADay)
+      );
     FYear := AYear;
     FMonth := AMonth;
     FDay := ADay;
@@ -465,9 +472,11 @@ begin
   if AKind <> TTomlDateTimeKind.dkLocalDate then
   begin
     if (AHour < 0) or (AHour > 23) or (AMinute < 0) or (AMinute > 59) or (ASecond < 0) or
-      (ASecond > 59) or (ANanosecond < 0) or (ANanosecond > 999999999) then
-      raise EArgumentException.Create('invalid TOML time ' + IntToStr(AHour) + ':' +
-        IntToStr(AMinute) + ':' + IntToStr(ASecond) + '.' + IntToStr(ANanosecond));
+        (ASecond > 59) or (ANanosecond < 0) or (ANanosecond > 999999999) then
+      raise EArgumentException.Create(
+        'invalid TOML time ' + IntToStr(AHour) + ':' +
+            IntToStr(AMinute) + ':' + IntToStr(ASecond) + '.' + IntToStr(ANanosecond)
+      );
     FHour := AHour;
     FMinute := AMinute;
     FSecond := ASecond;
@@ -476,14 +485,18 @@ begin
   if AKind = TTomlDateTimeKind.dkOffsetDateTime then
   begin
     if (AOffsetMinutes <= -1440) or (AOffsetMinutes >= 1440) then
-      raise EArgumentException.Create('invalid TOML offset of ' + IntToStr(AOffsetMinutes) +
-        ' minutes');
+      raise EArgumentException.Create(
+        'invalid TOML offset of ' + IntToStr(AOffsetMinutes) +
+            ' minutes'
+      );
     FOffsetMinutes := AOffsetMinutes;
   end;
 end;
 
-class function TTomlDateTime.FromDateTime(const V: TDateTime;
-  AKind: TTomlDateTimeKind): TTomlDateTime;
+class function TTomlDateTime.FromDateTime(
+  const V: TDateTime;
+  AKind: TTomlDateTimeKind
+): TTomlDateTime;
 begin
   if AKind = TTomlDateTimeKind.dkOffsetDateTime then
     raise EArgumentException.Create('a TDateTime has no offset; use TTomlDateTime.FromInstant');
@@ -501,12 +514,16 @@ begin
   Result := TTomlDateTime.Create(AKind, Y, M, D, H, Mi, S, Ms * 1000000);
 end;
 
-class function TTomlDateTime.FromInstant(const V: TInstant;
-  AOffsetMinutes: Integer): TTomlDateTime;
+class function TTomlDateTime.FromInstant(
+  const V: TInstant;
+  AOffsetMinutes: Integer
+): TTomlDateTime;
 begin
   if (AOffsetMinutes <= -1440) or (AOffsetMinutes >= 1440) then
-    raise EArgumentException.Create('invalid TOML offset of ' + IntToStr(AOffsetMinutes) +
-      ' minutes');
+    raise EArgumentException.Create(
+      'invalid TOML offset of ' + IntToStr(AOffsetMinutes) +
+          ' minutes'
+    );
   // The wall-clock time at the offset, as days since 1970-01-01 and nanoseconds in the day
   var Nanos := V.ToUnixNanos;
   var Days := Nanos div TomlNanosPerDay;
@@ -532,8 +549,17 @@ begin
   var D: Word := 0;
   DecodeDate(Days + TomlUnixEpoch, Y, M, D);
   var Seconds := InDay div 1000000000;
-  Result := TTomlDateTime.Create(TTomlDateTimeKind.dkOffsetDateTime, Y, M, D, Seconds div 3600,
-    Seconds div 60 mod 60, Seconds mod 60, InDay mod 1000000000, AOffsetMinutes);
+  Result := TTomlDateTime.Create(
+    TTomlDateTimeKind.dkOffsetDateTime,
+    Y,
+    M,
+    D,
+    Seconds div 3600,
+    Seconds div 60 mod 60,
+    Seconds mod 60,
+    InDay mod 1000000000,
+    AOffsetMinutes
+  );
 end;
 
 function TTomlDateTime.Kind: TTomlKind;
@@ -607,8 +633,10 @@ end;
 procedure TTomlArray.CheckIndex(Index, Limit: Integer);
 begin
   if (Index < 0) or (Index >= Limit) then
-    raise EArgumentOutOfRangeException.Create('index ' + IntToStr(Index) +
-      ' is out of the bounds of the TOML array');
+    raise EArgumentOutOfRangeException.Create(
+      'index ' + IntToStr(Index) +
+          ' is out of the bounds of the TOML array'
+    );
 end;
 
 function TTomlArray.GetItem(Index: Integer): TTomlValue;
@@ -745,8 +773,10 @@ end;
 function TTomlTable.GetKey(Index: Integer): string;
 begin
   if (Index < 0) or (Index >= FCount) then
-    raise EArgumentOutOfRangeException.Create('index ' + IntToStr(Index) +
-      ' is out of the bounds of the TOML table');
+    raise EArgumentOutOfRangeException.Create(
+      'index ' + IntToStr(Index) +
+          ' is out of the bounds of the TOML table'
+    );
   Result := FKeys[Index];
 end;
 

@@ -1,0 +1,1 @@
+check bin/hello.pas

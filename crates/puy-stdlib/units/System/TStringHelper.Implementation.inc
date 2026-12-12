@@ -16,8 +16,10 @@ end;
 function TStringHelper.GetChars(Index: Integer): Char;
 begin
   if (Index < 0) or (Index >= System.Length(Self)) then
-    raise ERangeError.Create('string index ' + IntToStr(Index) + ' is out of range 0..' +
-      IntToStr(System.Length(Self) - 1));
+    raise ERangeError.Create(
+      'string index ' + IntToStr(Index) + ' is out of range 0..' +
+          IntToStr(System.Length(Self) - 1)
+    );
   Result := Self[Index + 1];
 end;
 
@@ -70,8 +72,12 @@ begin
 end;
 
 // The first (or, Backward, the last) character in AnyOf from StartIndex on (or back), or -1.
-function StrFindAny(const S: string; const AnyOf: array of Char; StartIndex: Integer;
-  Backward: Boolean): Integer;
+function StrFindAny(
+  const S: string;
+  const AnyOf: array of Char;
+  StartIndex: Integer;
+  Backward: Boolean
+): Integer;
 var
   I: Integer;
 begin
@@ -104,7 +110,11 @@ begin
     Result := S + StringOfChar(PaddingChar, TotalWidth - Length(S));
 end;
 
-function StrTrimChars(const S: string; const TrimChars: array of Char; Left, Right: Boolean): string;
+function StrTrimChars(
+  const S: string;
+  const TrimChars: array of Char;
+  Left, Right: Boolean
+): string;
 var
   First, Last: Integer;
 begin

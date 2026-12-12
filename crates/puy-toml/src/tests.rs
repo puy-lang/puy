@@ -387,6 +387,44 @@ fn item_offsets() {
     assert_eq!(t.get("b").map(|i| i.offset), Some(7));
 }
 
+// The key ranges cover the key as written (quotes included), the last part of a dotted key or a
+// header, and the part a table was first made by.
+#[test]
+fn key_ranges() {
+    let src = "a = 1\n\"q k\" = 2\nd.e = 3\n[x.y]\n[x]\nz = { 'w' = 4 }";
+    let t = parse(src).expect("valid");
+    let shown = |t: &Table, k: &str| t.key_range(k).map(|r| &src[r]);
+    assert_eq!(shown(&t, "a"), Some("a"));
+    assert_eq!(shown(&t, "q k"), Some("\"q k\""));
+    assert_eq!(shown(&t, "d"), Some("d"));
+    let Some(Item {
+        value: Value::Table(d),
+        ..
+    }) = t.get("d")
+    else {
+        panic!("`d` is a table");
+    };
+    assert_eq!(d.key_range("e"), Some(18..19));
+    assert_eq!(t.key_range("x"), Some(25..26));
+    let Some(Item {
+        value: Value::Table(x),
+        ..
+    }) = t.get("x")
+    else {
+        panic!("`x` is a table");
+    };
+    assert_eq!(x.key_range("y"), Some(27..28));
+    let Some(Item {
+        value: Value::Table(z),
+        ..
+    }) = x.get("z")
+    else {
+        panic!("`z` is a table");
+    };
+    assert_eq!(shown(z, "w"), Some("'w'"));
+    assert_eq!(t.key_range("missing"), None);
+}
+
 // Inputs made of random pieces of TOML never panic.
 #[test]
 fn random_inputs_do_not_panic() {

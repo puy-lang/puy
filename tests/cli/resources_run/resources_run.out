@@ -1,0 +1,28 @@
+hello
+6
+  README.md
+  notes/a.md
+  static/site.css
+  templates/page.html
+  templates/sub/a.txt
+  @acme/app/templates/page.html
+  @acme/app/templates/sub/a.txt
+TRUE FALSE FALSE
+EFileNotFoundException: resource `other.txt` not found: the file is on the disk, but no pattern of `resources` in `puy.toml` names it
+EFileNotFoundException: resource `static/site.js` not found: the file is on the disk, but no pattern of `resources` in `puy.toml` names it
+EFileNotFoundException: resource `src/inside.md` not found: the file is on the disk, but no pattern of `resources` in `puy.toml` names it
+EFileNotFoundException: resource `Templates/page.html` not found
+EFileNotFoundException: resource `templates/Page.html` not found
+EFileNotFoundException: resource `@acme/other/a.txt` not found
+EArgumentException: invalid resource name `templates/../other.txt`: a part of the name is empty, `.` or `..`
+EArgumentException: invalid resource name `/templates/page.html`: it must be a name from the root of the package, not an absolute path
+EArgumentException: invalid resource name `templates\page.html`: use `/` between the parts of the name
+EArgumentException: invalid resource name ``: it names no file
+1
+page.html FALSE
+sub TRUE
+/templates/page.html
+4 2
+EInOutError: seek position is out of range
+TRUE 6
+EInOutError TRUE: the resources are read-only ('templates/page.html')

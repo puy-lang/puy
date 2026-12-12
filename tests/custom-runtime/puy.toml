@@ -1,0 +1,9 @@
+# An application with an extension crate (docs/spec/build.md 6): the test
+# `custom_runtime_with_cargo` of crates/puy-cli/tests/cli.rs builds its custom puy and runtime
+# with Cargo (only with `PUY_TEST_CARGO=1`)
+[package]
+name = "greet-app"
+edition = "2027"
+
+[extensions]
+greet = { path = "native/greet" }

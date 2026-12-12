@@ -1,7 +1,7 @@
 //! Scanners shared by the block and inline parsers: character classes, character
 //! references, link labels, destinations and titles, and HTML tags.
 
-use crate::tables::{ENTITIES, PUNCTUATION};
+use crate::tables::{ENTITY_ENDS, ENTITY_TEXT, PUNCTUATION};
 
 /// The longest link label, in characters (CommonMark: "at most 999 characters").
 pub(crate) const MAX_LABEL_CHARS: usize = 999;
@@ -87,8 +87,36 @@ pub(crate) fn entity_at(s: &str, pos: usize) -> Option<(EntityText, usize)> {
         return None;
     }
     let name = &s[start..i];
-    let idx = ENTITIES.binary_search_by(|(n, _)| n.cmp(&name)).ok()?;
-    Some((EntityText::Str(ENTITIES[idx].1), i + 1))
+    Some((EntityText::Str(named_entity(name)?), i + 1))
+}
+
+/// The characters of the named character reference `name` (without the `&` and `;`).
+fn named_entity(name: &str) -> Option<&'static str> {
+    let (mut lo, mut hi) = (0, ENTITY_ENDS.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let (entry, chars) = entity(mid);
+        match entry.cmp(name) {
+            std::cmp::Ordering::Equal => return Some(chars),
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    None
+}
+
+/// The name and the characters of the `i`-th named character reference of the tables.
+fn entity(i: usize) -> (&'static str, &'static str) {
+    let start = match i {
+        0 => 0,
+        _ => usize::from(ENTITY_ENDS[i - 1].1),
+    };
+    let (name_end, end) = ENTITY_ENDS[i];
+    let name_end = usize::from(name_end);
+    (
+        &ENTITY_TEXT[start..name_end],
+        &ENTITY_TEXT[name_end..usize::from(end)],
+    )
 }
 
 pub(crate) enum EntityText {

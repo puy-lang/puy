@@ -54,11 +54,13 @@ begin
   if Timeout = -1 then
     Handle := ConnectNamedPipe(Path, Name)
   else
-    Handle := TTask.WithTimeout<TPipeHandle>(Cardinal(Timeout),
+    Handle := TTask.WithTimeout<TPipeHandle>(
+      Cardinal(Timeout),
       function: TPipeHandle
       begin
         Result := ConnectNamedPipe(Path, Name);
-      end);
+      end
+    );
   Result := TNamedPipeClient.Create(Handle);
 end;
 
@@ -84,7 +86,9 @@ end;
 function TNamedPipeListener.Accept(Timeout: Integer): TNamedPipeClient;
 begin
   if Timeout < -1 then
-    raise EArgumentOutOfRangeException.Create('TNamedPipeListener.Accept: the timeout must be -1 or more');
+    raise EArgumentOutOfRangeException.Create(
+      'TNamedPipeListener.Accept: the timeout must be -1 or more'
+    );
   CheckOpen;
   var Handle := FHandle;
   var Accepted: TPipeHandle;
@@ -92,11 +96,13 @@ begin
     if Timeout = -1 then
       Accepted := Handle.Accept
     else
-      Accepted := TTask.WithTimeout<TPipeHandle>(Cardinal(Timeout),
+      Accepted := TTask.WithTimeout<TPipeHandle>(
+        Cardinal(Timeout),
         function: TPipeHandle
         begin
           Result := Handle.Accept;
-        end);
+        end
+      );
   except
     on E: EPipeHandleClosed do
       raise EInOutError.Create(E.Message);

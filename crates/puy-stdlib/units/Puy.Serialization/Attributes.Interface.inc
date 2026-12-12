@@ -74,8 +74,16 @@ type
   private
     FTypes: TArray<TClass>;
   public
-    constructor Create(C1: TClass; C2: TClass = nil; C3: TClass = nil; C4: TClass = nil;
-      C5: TClass = nil; C6: TClass = nil; C7: TClass = nil; C8: TClass = nil);
+    constructor Create(
+      C1: TClass;
+      C2: TClass = nil;
+      C3: TClass = nil;
+      C4: TClass = nil;
+      C5: TClass = nil;
+      C6: TClass = nil;
+      C7: TClass = nil;
+      C8: TClass = nil
+    );
     property Types: TArray<TClass> read FTypes;
   end;
 

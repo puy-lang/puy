@@ -1,4 +1,4 @@
-init Sections 6
 init Legacy
+init Sections 6
 main 6
 fini Sections

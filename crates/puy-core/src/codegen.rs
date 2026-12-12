@@ -86,6 +86,8 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
                 fini: u.fini,
                 first_global: u.first_global,
                 global_count: u.global_count,
+                // The driver sets the packages (`docs/spec/build.md` 5.2)
+                package: 0,
             })
             .collect(),
         included: m.included.clone(),
@@ -96,6 +98,8 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
         tests: m.tests.clone(),
         debug: None,
         res_strs: std::mem::take(&mut consts.res_strs),
+        build: None,
+        resources: None,
     };
     // The extension sections (`docs/spec/extensions.md` 4): the classes take their type indexes
     // (an extension unit's exception classes are put in the type section, so that the VM finds

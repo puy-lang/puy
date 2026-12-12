@@ -1,0 +1,8 @@
+# The tests read the files of a path dependency from the disk, with those of `overrides/` in
+# place (docs/spec/packages.md 10.2)
+[package]
+name = "@acme/app"
+edition = "2027"
+
+[dependencies]
+"@acme/ui" = { path = "ui" }

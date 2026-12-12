@@ -24,9 +24,9 @@ type
     function OSHandleCore(Detach: Boolean): TOSHandle; override;
   public
     class function Connect(const Host: string; Port: Word; Timeout: Integer = -1): TTcpClient;
-      overload; static;
+        overload; static;
     class function Connect(const EndPoint: TIPEndPoint; Timeout: Integer = -1): TTcpClient;
-      overload; static;
+        overload; static;
     procedure ShutdownWrite;
     property LocalEndPoint: TIPEndPoint read GetLocalEndPoint;
     property RemoteEndPoint: TIPEndPoint read GetRemoteEndPoint;

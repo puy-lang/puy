@@ -1,0 +1,10 @@
+[package]
+name = "app"
+version = "1.0.0"
+edition = "2027"
+
+[warnings]
+icon-size = "error"
+
+[executable]
+icon = "icon.png"

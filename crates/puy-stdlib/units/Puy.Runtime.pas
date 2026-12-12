@@ -85,17 +85,35 @@ type
     end;
   end;
 
-  // The runtime itself (docs/spec/stdlib/Puy.Runtime/README.md 4, 5).
+  // Whether the program was built for debugging or for release
+  // (docs/spec/stdlib/Puy.Runtime/README.md 6).
+  TBuildKind = (bkDebug, bkRelease);
+
+  // How the running program was built (docs/spec/stdlib/Puy.Runtime/README.md 6).
+  TBuildInfo = record
+    Kind: TBuildKind;
+    PackageName: string;
+    PackageVersion: string;
+    ProgramName: string;
+    ToolchainVersion: string;
+    ToolchainCommit: string;
+    ToolchainDirty: Boolean;
+  end;
+
+  // The runtime itself (docs/spec/stdlib/Puy.Runtime/README.md 4-6).
   TRuntime = record
   public
     class function Version: string; static;
     class function Snapshot: TRuntimeSnapshot; static;
     class function SnapshotJson: string; static;
+    class function BuildInfo: TBuildInfo; static;
   end;
 
 implementation
 
-uses System.SysUtils, Puy.Runtime.Native;
+uses
+  Puy.Runtime.Native,
+  System.SysUtils;
 
 class function TRuntime.Version: string;
 begin
@@ -141,6 +159,22 @@ end;
 class function TRuntime.SnapshotJson: string;
 begin
   Result := Puy.Runtime.Native.SnapshotJson;
+end;
+
+class function TRuntime.BuildInfo: TBuildInfo;
+begin
+  var Info := Puy.Runtime.Native.BuildInfo;
+  Result := Default(TBuildInfo);
+  if Info.Release then
+    Result.Kind := TBuildKind.bkRelease
+  else
+    Result.Kind := TBuildKind.bkDebug;
+  Result.PackageName := Info.PackageName;
+  Result.PackageVersion := Info.PackageVersion;
+  Result.ProgramName := Info.ProgramName;
+  Result.ToolchainVersion := Info.ToolchainVersion;
+  Result.ToolchainCommit := Info.ToolchainCommit;
+  Result.ToolchainDirty := Info.ToolchainDirty;
 end;
 
 class function TTaskStats.GetAbandonedOperations: Int64;
@@ -203,8 +237,10 @@ end;
 class procedure TMemory.SetIsolateLimit(Bytes: Int64);
 begin
   if Bytes < 0 then
-    raise EArgumentOutOfRangeException.Create('TMemory.SetIsolateLimit: ' + IntToStr(Bytes) +
-      ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      'TMemory.SetIsolateLimit: ' + IntToStr(Bytes) +
+          ' is negative'
+    );
   IsolateSetLimit(Bytes);
 end;
 
@@ -212,8 +248,10 @@ end;
 class procedure TMemory.SetLimit(Bytes: Int64);
 begin
   if Bytes < 0 then
-    raise EArgumentOutOfRangeException.Create('TMemory.SetLimit: ' + IntToStr(Bytes) +
-      ' is negative');
+    raise EArgumentOutOfRangeException.Create(
+      'TMemory.SetLimit: ' + IntToStr(Bytes) +
+          ' is negative'
+    );
   ProcessSetLimit(Bytes);
 end;
 

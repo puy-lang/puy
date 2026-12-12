@@ -1,0 +1,11 @@
+error[E2512]: cannot resolve the dependencies of `my-app`
+   --> puy.toml:11:1
+    |
+ 11 | "@acme/json" = "^1.0"
+    | ^^^^^^^^^^^^
+    |
+    = note: Because my-app depends on @acme/json ^1.0.0 which depends on @acme/text ^1.0.0, @acme/text ^1.0.0 is required.
+    = note: So, because my-app depends on @acme/text ^2.0.0, version solving failed.
+    = note: `"@acme/text" = "^1.0"` in `[dependencies]` resolves them (with `@acme/text` 1.0.0)
+
+error: aborting due to 1 error
