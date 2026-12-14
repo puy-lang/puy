@@ -21,6 +21,35 @@ fn spew(mut writer: impl Write, count: usize, fill: u8) -> io::Result<()> {
     writer.flush()
 }
 
+/// Ignores SIGTERM (Ctrl+Break and the other console events on Windows) from here on, like a
+/// child that hangs and does not stop when asked.
+#[cfg(unix)]
+fn ignore_term() {
+    unsafe extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+    // SIGTERM is 15 and SIG_IGN is 1 on Linux and macOS.
+    // SAFETY: installs the ignore disposition, which runs no handler code in this process.
+    unsafe { signal(15, 1) };
+}
+
+#[cfg(windows)]
+fn ignore_term() {
+    extern "system" fn handled(_event: u32) -> i32 {
+        1
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+    // SAFETY: registers a handler that only returns TRUE (the event is handled), for the whole
+    // life of the process.
+    unsafe { SetConsoleCtrlHandler(Some(handled), 1) };
+}
+
+#[cfg(not(any(unix, windows)))]
+fn ignore_term() {}
+
 fn main() -> io::Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(step) = args.next() {
@@ -44,6 +73,7 @@ fn main() -> io::Result<()> {
                 line(pipe, "late")?;
             }
             "cwd" => line(io::stdout(), &std::env::current_dir()?.to_string_lossy())?,
+            "ignore-term" => ignore_term(),
             "cat" => {
                 let mut stdout = io::stdout().lock();
                 let mut stdin = io::stdin().lock();

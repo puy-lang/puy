@@ -35,6 +35,9 @@ uses
 
 implementation
 
+uses
+  System.Generics.Collections.Internal;
+
 {$I System.Generics.Collections/Common.Implementation.inc}
 
 {$I System.Generics.Collections/List.Implementation.inc}

@@ -1,0 +1,7 @@
+error[W0045]: `msgstr[1]` reads the `Format` arguments `0:s`, but the original reads `0:d` (invalid-translation)
+  --> po/de.po:7:1
+   |
+ 7 | msgid "%d file"
+   | ^
+
+error: aborting due to 1 error

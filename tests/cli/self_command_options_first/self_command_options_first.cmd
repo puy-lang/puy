@@ -1,0 +1,1 @@
+--define EXTRA --log-level warn run main.pas

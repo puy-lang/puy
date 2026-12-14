@@ -4023,11 +4023,9 @@ pub fn disassemble_one(code: &[u32], pc: usize) -> (String, usize) {
     let Some(info) = op::resolve(opc, c) else {
         return (format!("<unknown {opc} {c}>"), len);
     };
-    let name = if wide {
-        format!("w.{}", info.name)
-    } else {
-        info.name.to_string()
-    };
+    let wide_prefix = if wide { "w." } else { "" };
+    let ext_prefix = if needs_ext(opc) { "x." } else { "" };
+    let name = format!("{wide_prefix}{ext_prefix}{}", info.name);
     let bx = bx_at(code, pc);
     let sbx = signed_bx(bx, wide);
     let sc = signed_c(c, wide);
@@ -6371,7 +6369,7 @@ mod tests {
     }
 
     // An instruction numbered past 255 is its `op` after the prefix `Ext` (1.2): `Ext` adds a
-    // word, comes after `Wide`, and the instruction verifies and shows by its own number and name.
+    // word, comes after `Wide`, and is shown as `x.` or `w.x.` in the disassembly.
     #[test]
     fn ext_instruction_decodes_verifies_and_disassembles() {
         let ext = 0x0000_00FE;
@@ -6384,7 +6382,12 @@ mod tests {
         assert_eq!(m.verify(), Ok(()));
         assert_eq!(
             disassemble_one(&m.funcs[0].code, 0),
-            ("TestExt      r0, r1, r2".to_string(), 2)
+            ("x.TestExt    r0, r1, r2".to_string(), 2)
+        );
+        let dump = disassemble(&m);
+        assert!(
+            dump.contains("  0000  x.TestExt    r0, r1, r2\n  0002  RetVoid\n"),
+            "{dump}"
         );
         // `Wide`, `Ext`, then `TestExt r300, r1, r2` and the extension word
         m.funcs[0].code = vec![0x0000_0001, ext, 0x0201_2C10, 0x0000_0100, ret_void];
@@ -6393,7 +6396,12 @@ mod tests {
         assert_eq!(m.verify(), Ok(()));
         assert_eq!(
             disassemble_one(&m.funcs[0].code, 0),
-            ("w.TestExt    r300, r1, r2".to_string(), 4)
+            ("w.x.TestExt  r300, r1, r2".to_string(), 4)
+        );
+        let dump = disassemble(&m);
+        assert!(
+            dump.contains("  0000  w.x.TestExt  r300, r1, r2\n  0004  RetVoid\n"),
+            "{dump}"
         );
         // The words after the prefixes are not instruction boundaries: `Jmp +1` lands on the word
         // of `TestExt`

@@ -100,13 +100,14 @@ type
     ToolchainDirty: Boolean;
   end;
 
-  // The runtime itself (docs/spec/stdlib/Puy.Runtime/README.md 4-6).
+  // The runtime itself (docs/spec/stdlib/Puy.Runtime/README.md 4-7).
   TRuntime = record
   public
     class function Version: string; static;
     class function Snapshot: TRuntimeSnapshot; static;
     class function SnapshotJson: string; static;
     class function BuildInfo: TBuildInfo; static;
+    class function SelfCommand: TArray<string>; static;
   end;
 
 implementation
@@ -175,6 +176,11 @@ begin
   Result.ToolchainVersion := Info.ToolchainVersion;
   Result.ToolchainCommit := Info.ToolchainCommit;
   Result.ToolchainDirty := Info.ToolchainDirty;
+end;
+
+class function TRuntime.SelfCommand: TArray<string>;
+begin
+  Result := Puy.Runtime.Native.SelfCommand;
 end;
 
 class function TTaskStats.GetAbandonedOperations: Int64;

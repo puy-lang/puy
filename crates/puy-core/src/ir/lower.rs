@@ -1602,6 +1602,20 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 } if self.program.routines[routine.0 as usize].ret.is_none() => {
                     self.call_routine(*routine, args, *dispatch, None)
                 }
+                // Nor does a function whose unmanaged result is dropped: the result stays in the
+                // frame, and the arguments start where a procedure call's would (so that they
+                // line up with the operands of another instruction in the other branch, as the
+                // instance and the key of `HashLookupInt` in `TDictionary.IndexOfKey`)
+                ExprKind::Call {
+                    routine,
+                    args,
+                    dispatch,
+                } if self.program.routines[routine.0 as usize]
+                    .ret
+                    .is_some_and(|rt| !self.managed(rt)) =>
+                {
+                    self.call_routine(*routine, args, *dispatch, None)
+                }
                 ExprKind::CallValue { callee, args } if e.ty.is_error() => {
                     self.call_value(callee, args, None, None)
                 }
@@ -6555,10 +6569,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
         match &e.kind {
             // A constant once the type is known: no instruction (`docs/spec/bytecode.md` 2.23)
-            ExprKind::Builtin {
-                func: func @ (Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey),
-                args,
-            } => {
+            ExprKind::Builtin { func, args } if func.is_fixed_by_type() => {
                 if self.is_plain(*func, args[0].ty) == jump_if {
                     self.jump(target);
                 }
@@ -7780,14 +7791,14 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.terminate(Term::Raise(x));
     }
 
-    /// The value of a condition fixed by the type: `IsPlainKey(X)` / `IsPlainOrder(X)` or its
-    /// `not` (`docs/spec/bytecode.md` 2.22, 2.23). `None` for any other condition.
+    /// The value of a condition fixed by the type: `IsPlainKey(X)`, `IsPlainOrder(X)`,
+    /// `IsFrozenKey(X)` or `HoldsReference(X)`, or its `not` (`docs/spec/bytecode.md` 2.22, 2.23;
+    /// [`Builtin::is_fixed_by_type`]). `None` for any other condition.
     fn fixed_cond(&self, e: &Expr) -> Option<bool> {
         match &e.kind {
-            ExprKind::Builtin {
-                func: func @ (Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey),
-                args,
-            } => Some(self.is_plain(*func, args[0].ty)),
+            ExprKind::Builtin { func, args } if func.is_fixed_by_type() => {
+                Some(self.is_plain(*func, args[0].ty))
+            }
             ExprKind::Unary {
                 op: UnOp::Not,
                 operand,
@@ -7797,12 +7808,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
     }
 
-    /// `IsPlainKey` / `IsPlainOrder` of the type `ty` (`docs/spec/bytecode.md` 2.22, 2.23).
+    /// The value of a built-in fixed by the type ([`Builtin::is_fixed_by_type`]) for the type
+    /// `ty` (`docs/spec/bytecode.md` 2.22, 2.23).
     fn is_plain(&self, func: Builtin, ty: Ty) -> bool {
         match func {
             Builtin::IsPlainKey => self.is_plain_key(ty),
             Builtin::IsFrozenKey => self.frozen_key(ty).is_some(),
-            _ => self.sort_kind(ty).is_some(),
+            Builtin::HoldsReference => self.program.types.managed(ty),
+            Builtin::IsPlainOrder => self.sort_kind(ty).is_some(),
+            _ => unreachable!("not a built-in fixed by the type: {func:?}"),
         }
     }
 
@@ -7861,15 +7875,71 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let k = self.alloc_arg(Some(key.ty));
         self.borrowed_into(base, this);
         self.borrowed_into(key, k);
+        let slot = self.obj_slot(base.ty, *slot);
         self.plain(
             opc,
             vec![
                 Operand::Reg(dst),
                 Operand::Reg(this),
                 Operand::Reg(k),
-                Operand::Imm(i64::from(*slot)),
+                Operand::Imm(i64::from(slot)),
             ],
         );
+    }
+
+    /// Whether `HashAppend` writes the keys or values of `ty` itself (`docs/spec/bytecode.md`
+    /// 2.23): a value of one slot, which an element of a dynamic array holds as it is (not a flat
+    /// record or static array, whose register holds a box, nor `Byte`, whose array holds bytes).
+    fn is_slot_elem(&self, ty: Ty) -> bool {
+        !self.is_flat(ty) && ty != Ty::Byte
+    }
+
+    /// `HashAppend` (`docs/spec/bytecode.md` 2.23), whose arguments are the key, the value, the
+    /// hash and the eight fields of `Self`: when it writes keys and values of their types,
+    /// `Self` (read without counting), the key and the value (read without counting: the
+    /// intrinsic counts what it keeps), the hash and the slot of the first field in consecutive
+    /// registers, then `I106`; otherwise the constant `False` (nothing is evaluated).
+    fn hash_append(&mut self, args: &[Expr], dst: Reg) {
+        let ExprKind::ObjField { base, slot, .. } = &args[3].kind else {
+            unreachable!("sema checks the fields of `HashAppend` are fields of `Self`")
+        };
+        if !(self.is_slot_elem(args[0].ty) && self.is_slot_elem(args[1].ty)) {
+            self.load_int(dst, 0);
+            return;
+        }
+        let this = self.alloc_arg(Some(base.ty));
+        let regs: Vec<Reg> = args[..3]
+            .iter()
+            .map(|e| self.alloc_arg(Some(e.ty)))
+            .collect();
+        let first = self.alloc_arg(Some(Ty::Int64));
+        self.borrowed_into(base, this);
+        for (e, r) in args[..3].iter().zip(&regs) {
+            self.borrowed_into(e, *r);
+        }
+        let slot = self.obj_slot(base.ty, *slot);
+        self.load_int(first, i64::from(slot));
+        self.intrinsic(
+            op::intr::HASH_APPEND,
+            &[dst, this, regs[0], regs[1], regs[2], first],
+        );
+    }
+
+    /// `HashRemove` (`docs/spec/bytecode.md` 2.23), whose arguments are the index and the eight
+    /// fields of `Self`: `Self` (read without counting), the index and the slot of the first
+    /// field in consecutive registers, then `I107`.
+    fn hash_remove(&mut self, args: &[Expr], dst: Reg) {
+        let ExprKind::ObjField { base, slot, .. } = &args[1].kind else {
+            unreachable!("sema checks the fields of `HashRemove` are fields of `Self`")
+        };
+        let this = self.alloc_arg(Some(base.ty));
+        let index = self.alloc_arg(Some(args[0].ty));
+        let first = self.alloc_arg(Some(Ty::Int64));
+        self.borrowed_into(base, this);
+        self.borrowed_into(&args[0], index);
+        let slot = self.obj_slot(base.ty, *slot);
+        self.load_int(first, i64::from(slot));
+        self.intrinsic(op::intr::HASH_REMOVE, &[dst, this, index, first]);
     }
 
     /// The value of `e`, read only right away, in `dst` (a call-argument temporary): a field
@@ -8122,6 +8192,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             Builtin::HashFind => self.hash_find(args, dst),
             Builtin::HashLookup => self.hash_lookup(args, dst),
+            Builtin::HashAppend => self.hash_append(args, dst),
+            Builtin::HashRemove => self.hash_remove(args, dst),
             Builtin::FrozenFind => self.frozen_find(args, dst),
             Builtin::FrozenLookup => self.frozen_lookup(args, dst),
             Builtin::FullTypeName => {
@@ -8129,7 +8201,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let name = self.program.types.full_name(args[0].ty);
                 self.load_text(dst, &name);
             }
-            Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey => {
+            Builtin::IsPlainKey
+            | Builtin::IsPlainOrder
+            | Builtin::IsFrozenKey
+            | Builtin::HoldsReference => {
                 // `docs/spec/bytecode.md` 2.22, 2.23: a constant of the type (`X` is not
                 // evaluated)
                 let plain = self.is_plain(func, args[0].ty);

@@ -9,6 +9,13 @@
 
 use super::*;
 
+/// The version of a container after a change of its structure (`NextVersion` of
+/// `docs/spec/collections.md` 3.3: one more, from `MaxInt` back to 0; `HashAppend`,
+/// `HashRemove`).
+fn next_version(v: Slot) -> Slot {
+    v.wrapping_add(1) & Slot::from(i32::MAX)
+}
+
 /// How a hash table lookup of the instance compares the keys (`HashLookupInt` /
 /// `HashLookupStr`; `docs/spec/bytecode.md` 2.23): the 64 bits of the slots (as `EqInt`), or as
 /// strings (as `EqStr`). It also picks the hash of the key (`HashInt` / `HashStr`).
@@ -224,8 +231,8 @@ impl Isolate {
             op::word::HASH_STR => self.op_hash_str(ra, rb),
             // `docs/spec/bytecode.md` 2.23
             op::word::HASH_FIND => self.op_hash_find(ra, rb),
-            op::word::HASH_LOOKUP_INT => self.op_hash_lookup(ra, rb, c, KeyCmp::Int),
-            op::word::HASH_LOOKUP_STR => self.op_hash_lookup(ra, rb, c, KeyCmp::Str),
+            op::word::HASH_LOOKUP_INT => self.op_hash_lookup_int(ra, rb, c),
+            op::word::HASH_LOOKUP_STR => self.op_hash_lookup_str(ra, rb, c),
             // `docs/spec/bytecode.md` 2.26: a lookup in a frozen dictionary or set
             op::word::FROZEN_FIND => self.op_frozen_find(ra, rb),
             op::word::FROZEN_LOOKUP => self.op_frozen_lookup(ra, rb, false),
@@ -345,6 +352,9 @@ impl Isolate {
                     self.op_new_cell(ra, id)
                 }
                 Ok(op::intr::MAKE_CLOSURE) => self.op_make_closure(ra, rb),
+                // `docs/spec/bytecode.md` 2.23: on the fast path, as the lookups
+                Ok(op::intr::HASH_APPEND) => self.op_hash_append(ra, rb),
+                Ok(op::intr::HASH_REMOVE) => self.op_hash_remove(ra, rb),
                 // The check of `Self` before an inlined method (`docs/design/inlining.md` 7): a
                 // `nil` or freed instance is left to step, which raises. Here rather than in its
                 // own arm of the run loop, which slowed the loop down by moving its code
@@ -964,10 +974,26 @@ impl Isolate {
         Ok(())
     }
 
+    /// `HashLookupInt A B C` (`docs/spec/bytecode.md` 2.23): [`Isolate::op_hash_lookup`] with
+    /// the keys compared as integers. A body of its own for each kind of key, so that neither
+    /// asks which it is.
+    #[inline(never)]
+    fn op_hash_lookup_int(&mut self, ra: usize, rb: usize, slot: usize) -> Result<(), RefError> {
+        self.op_hash_lookup(ra, rb, slot, KeyCmp::Int)
+    }
+
+    /// `HashLookupStr A B C` (`docs/spec/bytecode.md` 2.23): [`Isolate::op_hash_lookup`] with
+    /// the keys compared as strings.
+    #[inline(never)]
+    fn op_hash_lookup_str(&mut self, ra: usize, rb: usize, slot: usize) -> Result<(), RefError> {
+        self.op_hash_lookup(ra, rb, slot, KeyCmp::Str)
+    }
+
     /// `HashLookupInt A B C` / `HashLookupStr A B C` (`docs/spec/bytecode.md` 2.23): the entry
     /// whose key equals `r(B+1)` in the table of the instance `rB`, whose buckets, hashes, next
     /// entries and keys are its slots `C` to `C + 3` (read as `ObjGet` reads them), looked for
     /// with the hash `HashInt` / `HashStr` gives the key; -1 if there is none.
+    #[inline(always)]
     fn op_hash_lookup(
         &mut self,
         ra: usize,
@@ -979,14 +1005,7 @@ impl Isolate {
         // as `ObjGet` tells it
         let arrays = match self.heap.obj_fields_fast::<4>(self.task.regs[rb], slot) {
             Some(a) => a,
-            None => {
-                let index = self.heap.obj_index(self.task.regs[rb])?;
-                let mut arrays = [0; 4];
-                for (k, a) in arrays.iter_mut().enumerate() {
-                    *a = self.obj_slot(index, slot + k)?;
-                }
-                arrays
-            }
+            None => self.hash_fields_slow(rb, slot)?,
         };
         let key = self.task.regs[rb + 1];
         let h = match cmp {
@@ -995,8 +1014,94 @@ impl Isolate {
             // it (`Fatal`) before it follows the chain
             KeyCmp::Str => Slot::from(self.heap.str_hash(key, &self.hash_keys)?),
         };
-        self.task.regs[ra] = self.hash_chain(h, arrays, -1, Some((cmp, key)))?;
+        self.task.regs[ra] = match self.hash_lookup_fast(h, arrays, key, cmp) {
+            Some(i) => i,
+            None => self.hash_lookup_slow(h, arrays, key, cmp)?,
+        };
         Ok(())
+    }
+
+    /// [`Isolate::hash_chain`] for `HashLookupInt` / `HashLookupStr`, out of their way: the
+    /// tables [`Isolate::hash_lookup_fast`] does not follow.
+    #[cold]
+    #[inline(never)]
+    fn hash_lookup_slow(
+        &self,
+        h: Slot,
+        arrays: [Slot; 4],
+        key: Slot,
+        cmp: KeyCmp,
+    ) -> Result<Slot, RefError> {
+        self.hash_chain(h, arrays, -1, Some((cmp, key)))
+    }
+
+    /// The four fields `HashLookupInt` / `HashLookupStr` read from the instance `rB`, when
+    /// [`heap::Heap::obj_fields_fast`] does not give them: read one by one as `ObjGet` reads them, so
+    /// that a handle that does not check or a lent slot is reported as `ObjGet` reports it.
+    #[cold]
+    #[inline(never)]
+    fn hash_fields_slow(&mut self, rb: usize, slot: usize) -> Result<[Slot; 4], RefError> {
+        let index = self.heap.obj_index(self.task.regs[rb])?;
+        let mut arrays = [0; 4];
+        for (k, a) in arrays.iter_mut().enumerate() {
+            *a = self.obj_slot(index, slot + k)?;
+        }
+        Ok(arrays)
+    }
+
+    /// The lookup of [`Isolate::op_hash_lookup`] when the table is as the standard library makes it:
+    /// the arrays of one-slot elements, the hashes, the next entries and the keys of one length,
+    /// no buckets or a power of 2 of them, every entry met in range, the strings compared strings.
+    /// `None` for anything else (keys of bytes, an error), which [`Isolate::hash_chain`] looks at
+    /// again, so that it gives the same entry or reports what it reports.
+    #[inline(always)]
+    fn hash_lookup_fast(&self, h: Slot, arrays: [Slot; 4], key: Slot, cmp: KeyCmp) -> Option<Slot> {
+        let heap = &self.heap;
+        let [buckets, hashes, next, keys] = heap.hash_arrays_fast(arrays)?;
+        let n = next.len();
+        if hashes.len() != n || keys.len() != n {
+            return None;
+        }
+        // The key looked for, as it is compared (a key that is no string goes the other way,
+        // which refuses it before it follows the chain, even in an empty table)
+        let wanted = match cmp {
+            KeyCmp::Int => None,
+            KeyCmp::Str => Some(heap.hash_key_str(key).ok()?),
+        };
+        // An empty table (no buckets) has no chain to follow, as `hash_chain` gives it
+        if buckets.is_empty() {
+            return Some(-1);
+        }
+        if !buckets.len().is_power_of_two() {
+            return None;
+        }
+        // Of one length, so that one comparison with `n` checks the index in all three
+        let (hashes, keys) = (&hashes[..n], &keys[..n]);
+        let mut i = buckets[(h as u64 & (buckets.len() as u64 - 1)) as usize];
+        let mut steps = 0usize;
+        while i >= 0 {
+            let at = i as usize;
+            steps += 1;
+            if at >= n || steps > n {
+                return None;
+            }
+            if hashes[at] == h {
+                let k = keys[at];
+                // The same block (or both empty) is equal without reading it
+                let found = k == key
+                    || match wanted {
+                        None => false,
+                        Some(w) => heap.hash_key_str(k).ok()?.equals(w),
+                    };
+                if found {
+                    break;
+                }
+            }
+            i = next[at];
+        }
+        #[cfg(test)]
+        executed::add(steps as u64);
+        Some(i.max(-1))
     }
 
     /// The chain of a hash table (`docs/spec/bytecode.md` 2.23) followed: from the bucket of
@@ -1123,6 +1228,240 @@ impl Isolate {
         let _linked = self.heap.hash_relink(buckets, hashes, next, n)?;
         #[cfg(test)]
         executed::add(_linked as u64);
+        Ok(())
+    }
+
+    /// The eight fields of the hash table of the instance `this` whose first is its slot `first`
+    /// (`HashAppend`, `HashRemove`; `docs/spec/bytecode.md` 2.23): the buckets, the hashes, the
+    /// next entries, the keys, the values, the entries in use, the count and the version, read
+    /// as `ObjGet` reads them, after the slab index of the instance and the slot of the first.
+    fn hash_table_fields(
+        &mut self,
+        this: Slot,
+        first: Slot,
+    ) -> Result<(usize, usize, [Slot; 8]), RefError> {
+        let index = self.heap.obj_index(this)?;
+        let first = usize::try_from(first)
+            .map_err(|_| RefError::Fatal(format!("slot {first} out of range in an instance")))?;
+        // Nothing lent: the eight slots at once
+        if !self.heap.lending()
+            && let Some(f) = self.heap.obj_fields_at_mut(index, first, 8)
+        {
+            let mut fields = [0; 8];
+            fields.copy_from_slice(f);
+            return Ok((index, first, fields));
+        }
+        let mut fields = [0; 8];
+        for (k, f) in fields.iter_mut().enumerate() {
+            *f = self.obj_slot(index, first + k)?;
+        }
+        Ok((index, first, fields))
+    }
+
+    /// Writes the entries in use, the count and the version of the hash table whose fields
+    /// [`Isolate::hash_table_fields`] read (slots `first + 5` to `first + 7` of the instance at
+    /// `index`), in place.
+    fn hash_table_counts(
+        &mut self,
+        index: usize,
+        first: usize,
+        counts: [Slot; 3],
+    ) -> Result<(), RefError> {
+        match self.heap.obj_fields_at_mut(index, first + 5, 3) {
+            Some(f) => {
+                f.copy_from_slice(&counts);
+                Ok(())
+            }
+            None => Err(RefError::Fatal(format!(
+                "slot {} out of range in an instance",
+                first + 7
+            ))),
+        }
+    }
+
+    /// `HashAppend A B` (`I106`; `docs/spec/bytecode.md` 2.23): the entry of the key `r(B+1)`,
+    /// the value `r(B+2)` and the hash `r(B+3)` added to the table of the instance `rB` whose
+    /// fields start at its slot `r(B+4)`, and `rA := 1`; `rA := 0` with nothing changed when
+    /// every entry is in use.
+    pub(super) fn op_hash_append(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
+        let r = &self.task.regs;
+        let (this, key, value, hash, first) = (r[rb], r[rb + 1], r[rb + 2], r[rb + 3], r[rb + 4]);
+        let (index, first, [buckets, hashes, next, keys, values, used, count, version]) =
+            self.hash_table_fields(this, first)?;
+        let fatal = |m: String| Err(RefError::Fatal(m));
+        let [b, h, x, k, v] = self.heap.hash_arrays(
+            [buckets, hashes, next, keys, values],
+            [
+                "the buckets",
+                "the hashes",
+                "the next entries",
+                "the keys",
+                "the values",
+            ],
+        )?;
+        let n = x.len();
+        if h.len() != n || k.len() != n || v.len() != n {
+            return fatal("the arrays of a hash table of different lengths".into());
+        }
+        let Some(u) = usize::try_from(used).ok().filter(|u| *u <= n) else {
+            return fatal(format!("{used} entries in use of a hash table of {n}"));
+        };
+        if !(0..=used).contains(&count) {
+            return fatal(format!("{count} entries of a hash table of {used} in use"));
+        }
+        if u == n {
+            // No room: the caller makes some
+            self.task.regs[ra] = 0;
+            return Ok(());
+        }
+        if !b.len().is_power_of_two() {
+            return fatal(format!(
+                "the buckets of a hash table: length {} is not a power of 2",
+                b.len()
+            ));
+        }
+        let bucket = (hash as u64 & (b.len() as u64 - 1)) as usize;
+        let head = b[bucket];
+        let key_kind = self.heap.hash_elem_kind(keys);
+        let value_kind = self.heap.hash_elem_kind(values);
+        // Refused before anything changes, as `DynSet` refuses a lent element or a value holding
+        // a lent location
+        if self.heap.lending() {
+            for (arr, i) in [
+                (keys, u),
+                (values, u),
+                (hashes, u),
+                (next, u),
+                (buckets, bucket),
+            ] {
+                self.heap.check_slot(arr, i as i64)?;
+            }
+            for (x, kind) in [(key, key_kind), (value, value_kind)] {
+                if kind != bytecode::SLOT_PLAIN {
+                    self.heap.check_share(x)?;
+                }
+            }
+        }
+        // The key and the value are counted, as `DynSet` of their kinds counts them (the old
+        // ones, the default in an entry not in use, let go of after)
+        for (arr, x, kind) in [(keys, key, key_kind), (values, value, value_kind)] {
+            self.heap.add_ref_kind(x, kind)?;
+            let old = self.heap.hash_put(arr, u, x)?;
+            self.heap.release_kind(old, kind)?;
+        }
+        self.heap.hash_put(hashes, u, hash)?;
+        self.heap.hash_put(next, u, head)?;
+        self.heap.hash_put(buckets, bucket, u as i64)?;
+        self.hash_table_counts(index, first, [used + 1, count + 1, next_version(version)])?;
+        self.task.regs[ra] = 1;
+        Ok(())
+    }
+
+    /// `HashRemove A B` (`I107`; `docs/spec/bytecode.md` 2.23): the entry `r(B+1)` removed from
+    /// the table of the instance `rB` whose fields start at its slot `r(B+2)` (out of its chain,
+    /// a hole, its key and value let go of), and `rA :=` the number of holes.
+    pub(super) fn op_hash_remove(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
+        let r = &self.task.regs;
+        let (this, at, first) = (r[rb], r[rb + 1], r[rb + 2]);
+        let (index, first, [buckets, hashes, next, keys, values, used, count, version]) =
+            self.hash_table_fields(this, first)?;
+        let fatal = |m: String| Err(RefError::Fatal(m));
+        let heap = &self.heap;
+        let [b, h, x] = heap.hash_arrays(
+            [buckets, hashes, next],
+            ["the buckets", "the hashes", "the next entries"],
+        )?;
+        let n = x.len();
+        if h.len() != n {
+            return fatal("the arrays of a hash table of different lengths".into());
+        }
+        // The keys and the values: dynamic arrays of any elements, of the same length
+        let mut shapes = [(0, 1); 2];
+        for (s, (arr, what)) in shapes
+            .iter_mut()
+            .zip([(keys, "the keys"), (values, "the values")])
+        {
+            match heap.dyn_shape(arr) {
+                Some((ty, len, w)) if len == n => *s = (ty, w),
+                _ => {
+                    return fatal(format!(
+                        "{what} of a hash table: heap block {arr} is not a dynamic array of {n} elements"
+                    ));
+                }
+            }
+        }
+        if !(1..=used).contains(&count) || used as u64 > n as u64 {
+            return fatal(format!(
+                "{count} entries of a hash table of {used} in use and {n}"
+            ));
+        }
+        let Some(i) = usize::try_from(at)
+            .ok()
+            .filter(|i| (*i as i64) < used && x[*i] != heap::HASH_HOLE)
+        else {
+            return fatal(format!(
+                "`HashRemove` of the entry {at}, which is not in use"
+            ));
+        };
+        if !b.len().is_power_of_two() {
+            return fatal(format!(
+                "the buckets of a hash table: length {} is not a power of 2",
+                b.len()
+            ));
+        }
+        let bucket = (h[i] as u64 & (b.len() as u64 - 1)) as usize;
+        let after = x[i];
+        // The entry before it in the chain of its bucket (`None` when it is the first)
+        let mut before = None;
+        let mut j = b[bucket];
+        let mut steps = 1usize;
+        while j != i as i64 {
+            let Some(&nj) = usize::try_from(j).ok().and_then(|j| x.get(j)) else {
+                return fatal(format!(
+                    "`HashRemove` of the entry {i}, which is not in the chain of its bucket"
+                ));
+            };
+            steps += 1;
+            if steps > n {
+                return fatal("a chain of a hash table that goes round".into());
+            }
+            if nj == i as i64 {
+                before = Some(j as usize);
+            }
+            j = nj;
+        }
+        #[cfg(test)]
+        executed::add(steps as u64);
+        if self.heap.lending() {
+            match before {
+                Some(j) => self.heap.check_slot(next, j as i64)?,
+                None => self.heap.check_slot(buckets, bucket as i64)?,
+            }
+            self.heap.check_slot(next, i as i64)?;
+            for (arr, (_, w)) in [keys, values].into_iter().zip(shapes) {
+                let lo = (i * w) as i64;
+                self.heap.check_slots(arr, lo, lo + w as i64)?;
+            }
+        }
+        match before {
+            Some(j) => self.heap.hash_put(next, j, after)?,
+            None => self.heap.hash_put(buckets, bucket, after)?,
+        };
+        self.heap.hash_put(next, i, heap::HASH_HOLE)?;
+        self.hash_table_counts(index, first, [used, count - 1, next_version(version)])?;
+        // The key and the value let go of once the table is whole again, as `DynSet` of the
+        // default lets go of each slot of the element by its kind (a byte is set to 0)
+        for (arr, (ty, w)) in [keys, values].into_iter().zip(shapes) {
+            if self.heap.is_bytes_type(ty) {
+                self.heap.slot_replace(arr, i as i64, 0)?;
+                continue;
+            }
+            for k in 0..w {
+                let old = self.heap.hash_put(arr, i * w + k, 0)?;
+                self.heap.release_kind(old, self.heap.slot_kind(ty, k))?;
+            }
+        }
+        self.task.regs[ra] = used - (count - 1);
         Ok(())
     }
 

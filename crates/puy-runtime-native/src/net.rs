@@ -15,6 +15,8 @@ use puy_host::{UnixListener, UnixStream};
 use crate::Reactor;
 
 #[cfg(any(unix, windows))]
+pub(crate) mod passed;
+#[cfg(any(unix, windows))]
 mod sys;
 #[cfg(any(unix, windows))]
 mod tcp;
@@ -31,6 +33,9 @@ pub(crate) struct NativeNet {
 
 impl NativeNet {
     pub(crate) fn new(inline: InlineHint, reactor: Option<&Rc<Reactor>>) -> Self {
+        // Before any child starts: the listeners a parent passed are not for the children.
+        #[cfg(any(unix, windows))]
+        passed::claim();
         Self {
             inline,
             reactor: reactor.cloned(),
@@ -69,6 +74,15 @@ impl Net for NativeNet {
         backlog: u32,
     ) -> Result<Box<dyn TcpListener>, HostError> {
         tcp::listen(self.reactor()?, at, backlog)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn take_passed_tcp_listeners(&mut self) -> Result<Vec<Box<dyn TcpListener>>, HostError> {
+        let reactor = self.reactor()?;
+        passed::take()?
+            .into_iter()
+            .map(|listener| tcp::adopt(reactor, listener))
+            .collect()
     }
 
     #[cfg(any(unix, windows))]

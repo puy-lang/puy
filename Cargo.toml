@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/puy-lang/puy"
@@ -15,19 +15,19 @@ license = "MIT"
 # (`cargo publish` drops such dev-dependencies).
 # Without the compiler by default, so that the runtimes do not carry it (`docs/design/build.md` 3.1):
 # the crates that compile ask for `features = ["compiler"]`.
-puy-core = { path = "crates/puy-core", version = "0.1.0", default-features = false }
-puy-host = { path = "crates/puy-host", version = "0.1.0" }
-puy-ext = { path = "crates/puy-ext", version = "0.1.0" }
-puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.1.0" }
-puy-stdlib = { path = "crates/puy-stdlib", version = "0.1.0" }
-puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.1.0" }
-puy-fmt = { path = "crates/puy-fmt", version = "0.1.0" }
-puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.1.0" }
-puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.1.0" }
-puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.1.0" }
-puy-po = { path = "crates/puy-po", version = "0.1.0" }
-puy-markdown = { path = "crates/puy-markdown", version = "0.1.0" }
-puy-toml = { path = "crates/puy-toml", version = "0.1.0" }
+puy-core = { path = "crates/puy-core", version = "0.1.1", default-features = false }
+puy-host = { path = "crates/puy-host", version = "0.1.1" }
+puy-ext = { path = "crates/puy-ext", version = "0.1.1" }
+puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.1.1" }
+puy-stdlib = { path = "crates/puy-stdlib", version = "0.1.1" }
+puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.1.1" }
+puy-fmt = { path = "crates/puy-fmt", version = "0.1.1" }
+puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.1.1" }
+puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.1.1" }
+puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.1.1" }
+puy-po = { path = "crates/puy-po", version = "0.1.1" }
+puy-markdown = { path = "crates/puy-markdown", version = "0.1.1" }
+puy-toml = { path = "crates/puy-toml", version = "0.1.1" }
 puy-testsuite = { path = "crates/puy-testsuite" }
 
 # The CST of puy-core (docs/design/compiler-pipeline.md 3.1). MIT / Apache-2.0. Works on WASM

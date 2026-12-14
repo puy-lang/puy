@@ -24,17 +24,6 @@ begin
   Value := AValue;
 end;
 
-// The capacity after Current when one more item is needed: doubled, and at least 4 (3.5).
-function GrownCapacity(Current: Integer): Integer;
-begin
-  if Current < 2 then
-    Result := 4
-  else if Current > MaxInt div 2 then
-    Result := MaxInt
-  else
-    Result := Current * 2;
-end;
-
 // Whether RemoveAll (TList<T>, TStack<T>, TQueue<T>) lets go of the whole array rather than
 // writing Default(T) to each of the Count slots in use: always when the container is being freed
 // (not KeepCapacity), and otherwise unless only a few of the Capacity slots are in use, where
@@ -42,17 +31,6 @@ end;
 function ReleasesWholeArray(KeepCapacity: Boolean; Count, Capacity: Integer): Boolean;
 begin
   Result := not KeepCapacity or (Count > Capacity div 4);
-end;
-
-// The exception for a capacity below the count (3.2). Kind is `stack`, `queue`, ...
-function CapacityError(const Kind: string; Value, Count: Integer): ERangeError;
-begin
-  Result := ERangeError.Create(
-    Format(
-      '%s capacity %d is less than the count %d',
-      [Kind, Value, Count]
-    )
-  );
 end;
 
 // The exception for a change during enumeration (3.3).

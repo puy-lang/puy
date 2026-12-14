@@ -297,9 +297,39 @@ impl TextBuf {
         })
     }
 
+    /// An empty buffer writing into `units` (cleared; its capacity is kept, so that a buffer
+    /// used again allocates nothing for a text that fits).
+    pub fn reuse(mut units: Vec<u16>) -> TextBuf {
+        units.clear();
+        TextBuf {
+            units,
+            failed: false,
+        }
+    }
+
+    /// Empties the buffer, keeping its capacity.
+    pub fn clear(&mut self) {
+        self.units.clear();
+        self.failed = false;
+    }
+
+    /// Room for `n` more units ([`TextBuf::with_room`] for a buffer used again).
+    pub fn reserve(&mut self, n: usize) -> Result<(), OutOfMemory> {
+        self.check()?;
+        try_reserve(&mut self.units, n)
+    }
+
     pub fn push_units(&mut self, units: &[u16]) -> Result<(), OutOfMemory> {
         self.check()?;
         try_extend(&mut self.units, units)
+    }
+
+    /// Appends one-byte characters (all below U+0080) as code units.
+    pub fn push_ascii(&mut self, bytes: &[u8]) -> Result<(), OutOfMemory> {
+        self.check()?;
+        grow(&mut self.units, bytes.len())?;
+        self.units.extend(bytes.iter().map(|b| u16::from(*b)));
+        Ok(())
     }
 
     /// Appends `n` copies of `unit`.
@@ -327,7 +357,13 @@ impl TextBuf {
         Ok(self.units)
     }
 
-    fn check(&self) -> Result<(), OutOfMemory> {
+    /// The buffer, whatever was written to it (to use it again with [`TextBuf::reuse`]).
+    pub fn into_units(self) -> Vec<u16> {
+        self.units
+    }
+
+    /// `OutOfMemory` if any write was refused.
+    pub fn check(&self) -> Result<(), OutOfMemory> {
         if self.failed {
             Err(OutOfMemory)
         } else {
@@ -1803,6 +1839,17 @@ impl Heap {
             .ok_or_else(|| BadHandle::Fatal(format!("slot {i} out of range in an instance")))
     }
 
+    /// Slots `i` to `i + n - 1` of the live instance at slab index `index` (from
+    /// [`Heap::obj_index`]) for writing in place, or `None` when they are not all in it (the
+    /// fields of a hash table `HashAppend` and `HashRemove` read and write; the caller checks
+    /// the loans).
+    pub fn obj_fields_at_mut(&mut self, index: usize, i: usize, n: usize) -> Option<&mut [i64]> {
+        match &mut self.blocks[index].body {
+            Some(Body::Obj { slots, .. }) => slots.get_mut(i..i.checked_add(n)?),
+            _ => unreachable!("obj_index returns instances"),
+        }
+    }
+
     /// The slots of the live instance a handle refers to, or `None` when the handle does not
     /// check or one of the instance's slots is lent (the fast path of `ObjGet` / `ObjSet`;
     /// [`Heap::obj_index`] and [`Heap::check_slot`] report why).
@@ -2455,6 +2502,60 @@ impl Heap {
             }
         }
         Ok(out)
+    }
+
+    /// The kind of the slots of the elements of the dynamic array `r` of one-slot elements that
+    /// [`Heap::hash_arrays`] accepted (`HashAppend`): how its keys or values are counted.
+    pub fn hash_elem_kind(&self, r: StrRef) -> u8 {
+        match slab_index(r).and_then(|i| self.blocks.get(i)?.body.as_ref()) {
+            Some(Body::Agg { ty, .. }) => self.slot_kind(*ty, 0),
+            _ => SLOT_PLAIN,
+        }
+    }
+
+    /// The type, the number of elements and the number of slots of an element of the dynamic
+    /// array `r` (a dynamic array of bytes too; `None` for anything else, 0 included): the keys
+    /// and values `HashRemove` lets go of.
+    pub fn dyn_shape(&self, r: StrRef) -> Option<(u32, usize, usize)> {
+        if (r as u64) >> 32 != 0 {
+            return None;
+        }
+        match self.blocks.get(slab_index(r)?)?.body.as_ref()? {
+            Body::Agg { ty, slots } if self.is_dyn_type(*ty) => {
+                let w = self.width_of(*ty).max(1);
+                Some((*ty, slots.len() / w, w))
+            }
+            Body::Bytes { ty, bytes } => Some((*ty, bytes.len(), 1)),
+            _ => None,
+        }
+    }
+
+    /// Replaces slot `i` of the dynamic array `r` (a block of slots; `i` counts slots, not
+    /// elements, and is in range), in place while shared as `DynSet` writes, and returns the old
+    /// value (`HashAppend`, `HashRemove`; one look at the block).
+    pub fn hash_put(&mut self, r: StrRef, i: usize, v: i64) -> Result<i64, BadRef> {
+        match slab_index(r).and_then(|k| self.blocks.get_mut(k)?.body.as_mut()) {
+            Some(Body::Agg { slots, .. }) if i < slots.len() => {
+                Ok(std::mem::replace(&mut slots[i], v))
+            }
+            _ => Err(BadRef {
+                message: format!("slot {i} out of range in heap block {r}"),
+            }),
+        }
+    }
+
+    /// [`Heap::hash_arrays`] without the errors (the fast path of `HashLookupInt` /
+    /// `HashLookupStr`): `None` when one of the blocks is not a dynamic array of one-slot
+    /// elements, and the caller goes the way that reports it.
+    #[inline(always)]
+    pub fn hash_arrays_fast<const N: usize>(&self, refs: [StrRef; N]) -> Option<[&[i64]; N]> {
+        let mut out: [&[i64]; N] = [&[]; N];
+        for (o, &r) in out.iter_mut().zip(&refs) {
+            if r != 0 {
+                *o = self.hash_slots(r)?;
+            }
+        }
+        Some(out)
     }
 
     /// Element `i` of the dynamic or open array `r` (0 is empty) whose elements take one slot

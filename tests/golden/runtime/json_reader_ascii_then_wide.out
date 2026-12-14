@@ -1,0 +1,14 @@
+first past the first chunk: stream TRUE, text reader TRUE, last: end 2:11:9912
+first in the first chunk: stream TRUE, text reader TRUE, last: end 1:9901:9900
+all ASCII: stream TRUE, text reader TRUE, last: end 1:9897:9896
+cut first characters: TRUE
+error after it: stream TRUE, text reader TRUE, last: expected ',' or ']' at line 1, column 9900 @9899
+bad escape after it: stream TRUE, text reader TRUE, last: invalid escape sequence '\q' at line 1, column 6007 (path /1) @6006
+invalid UTF-8 after it: invalid UTF-8 byte sequence at line 1, column 9948 (path /1001) @9947
+bytes: 9904
+limit 9892: input exceeds the maximum of 9892 bytes at line 1, column 9893 (path /1000) @9892
+limit 9894: input exceeds the maximum of 9894 bytes at line 1, column 9894 (path /1000) @9893
+limit 9895: input exceeds the maximum of 9895 bytes at line 1, column 9894 (path /1000) @9893
+limit 9903: input exceeds the maximum of 9903 bytes at line 1, column 9898 @9897
+limit 9904: end 1:9899:9898
+dom: 1001 {"ü":"€😀"}

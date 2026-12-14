@@ -18,22 +18,34 @@ error[E2513]: expected a string for `runtime.log-level`, found an integer
  10 | log-level = 3
     |             ^
 
-error[E2513]: invalid value for `runtime.reap-orphans`: expected `0` or `1`, found `yes`
-   --> puy.toml:11:16
+error[E2513]: invalid value for `runtime.long-host-operation`: expected milliseconds from 0 to 2147483647, found `-1`
+   --> puy.toml:11:23
     |
- 11 | reap-orphans = "yes"
+ 11 | long-host-operation = -1
+    |                       ^^
+
+error[E2513]: invalid value for `runtime.reap-orphans`: expected `0` or `1`, found `yes`
+   --> puy.toml:12:16
+    |
+ 12 | reap-orphans = "yes"
     |                ^^^^^
 
-error[E2513]: expected an integer or a string for `runtime.shutdown-grace`, found a boolean
-   --> puy.toml:12:18
+error[E2513]: invalid value for `runtime.runtime-warnings`: `unused-variable` is not a runtime warning (the runtime warnings are `long-host-operation`, `unretrieved-task-exception`, `isolate-still-running`, `unretrieved-isolate-exception`, `tls-verification-disabled`, `log-handler-failed`, `invalid-package-translation`)
+   --> puy.toml:13:20
     |
- 12 | shutdown-grace = true
+ 13 | runtime-warnings = "unused-variable=off"
+    |                    ^^^^^^^^^^^^^^^^^^^^^
+
+error[E2513]: expected an integer or a string for `runtime.shutdown-grace`, found a boolean
+   --> puy.toml:14:18
+    |
+ 14 | shutdown-grace = true
     |                  ^^^^
 
 error[E2513]: expected a boolean or a string for `runtime.tls-require-os-store`, found an integer
-   --> puy.toml:13:24
+   --> puy.toml:15:24
     |
- 13 | tls-require-os-store = 2
+ 15 | tls-require-os-store = 2
     |                        ^
 
-error: aborting due to 6 errors
+error: aborting due to 8 errors

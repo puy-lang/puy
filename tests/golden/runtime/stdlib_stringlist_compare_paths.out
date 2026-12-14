@@ -1,0 +1,19 @@
+TRUE 12: TRUE
+  Ab0#5 Ab0#11 B0#1 B0#7 ab0#4 ab0#10 b0#0 b0#6 Ä0#3 Ä0#9 ä0#2 ä0#8 
+FALSE 12: TRUE
+  ab0#4 Ab0#5 ab0#10 Ab0#11 b0#0 B0#1 b0#6 B0#7 ä0#2 Ä0#3 ä0#8 Ä0#9 
+TRUE 200: TRUE
+FALSE 200: TRUE
+0 -1
+2 3 -1
+A,B,a,b TRUE 2 1
+A,a,B,b TRUE 0 -1
+by length: a,b,aa,bb,ccc 3 -1
+sorted by length: a,b,c,aa,bb,ccc,dddd TRUE 3
+upper: 1 -1
+rewritten: a,c,zzz
+the list was changed while it was being sorted
+grown: a,c,zzz,aaa
+10
+list capacity 2 is less than the count 4
+4 4 4 4 8 8 8 8 16 TRUE 64

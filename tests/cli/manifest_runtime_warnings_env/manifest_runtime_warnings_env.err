@@ -1,0 +1,4 @@
+WARN  puy.runtime: exception in task 1 was never retrieved: EConvertError: lost code=W0030 name=unretrieved-task-exception task=1
+  at Main.<main>.<anon1> (main.pas:21)
+  task started at:
+  at Main.<main> (main.pas:18)

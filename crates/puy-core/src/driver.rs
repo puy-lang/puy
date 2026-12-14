@@ -2769,8 +2769,9 @@ fn apply_warn_states(sink: &mut DiagnosticSink, fronts: &[&Front]) {
                 // A warning outside the sources says itself how to turn it off in `[warnings]`;
                 // so do the CLI's warnings on `resources` (W0039 on the inline metadata at the
                 // start of the source, before any `{$WARN}`; W0037 on the files of `overrides/`,
-                // without a place)
-                let cli = d.stage == Stage::Driver && matches!(d.code, Some(Code::W(37 | 39)));
+                // without a place) and on the translations (W0045, without a place when a file
+                // cannot be read)
+                let cli = d.stage == Stage::Driver && matches!(d.code, Some(Code::W(37 | 39 | 45)));
                 if let Some(name) = codes::warning_name(code)
                     && !outside
                     && !cli

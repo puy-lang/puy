@@ -1,0 +1,2 @@
+error: `i18n update` needs a program file: the package has no program in `bin/` and no unit in `src/`
+Try `puy i18n update --help` for more information.

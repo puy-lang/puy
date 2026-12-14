@@ -5,7 +5,8 @@ interface
 implementation
 
 uses
-  Puy.Testing, Site;
+  Puy.Testing,
+  Site;
 
 [Test]
 procedure GreetsByName;

@@ -8,10 +8,16 @@
 //! offsets of its matches are mapped back by walking forward from the last mapped position, so
 //! that a whole search costs O(length of the string). The text between the matches is copied
 //! from the string's own code units, so that lone surrogates outside the matches are kept.
+//!
+//! The compiled pattern is shared, not copied, by the engine and the subjects of its matches
+//! (`Arc<Compiled>`): a copy of a `Regex` starts with empty caches of its own, so copying it for
+//! each `TMatch` rebuilt the lazy DFA on every search. A `Regex` keeps its caches in a pool that
+//! is safe to use from several threads at once.
 
 #[puy_ext::pascal_module(unit = "System.RegularExpressions.Native")]
 pub mod native {
     use std::borrow::Cow;
+    use std::sync::Arc;
 
     use puy_ext::prelude::*;
     use regex::{CaptureLocations, Regex, RegexBuilder};
@@ -28,9 +34,14 @@ pub mod native {
     const IGNORE_PATTERN_SPACE: i32 = 1 << 6;
     const NOT_EMPTY: i32 = 1 << 7;
 
-    /// A compiled pattern and the groups Pascal sees.
+    /// A compiled pattern, shared by the engine and the subjects of its matches.
     #[pascal_class(name = "TRegexEngine")]
     pub struct Engine {
+        compiled: Arc<Compiled>,
+    }
+
+    /// A compiled pattern and the groups Pascal sees.
+    struct Compiled {
         re: Regex,
         /// The engine's index of each group Pascal sees: all of them, or with
         /// `roExplicitCapture` the whole match and the named groups.
@@ -65,21 +76,24 @@ pub mod native {
                 }
             }
             Ok(Engine {
-                re,
-                groups,
-                names,
-                not_empty: options & NOT_EMPTY != 0,
+                compiled: Arc::new(Compiled {
+                    re,
+                    groups,
+                    names,
+                    not_empty: options & NOT_EMPTY != 0,
+                }),
             })
         }
 
         /// The number of groups, the whole match (group 0) included.
         pub fn group_count(&self) -> i32 {
-            count(self.groups.len())
+            count(self.compiled.groups.len())
         }
 
         /// The number of the group named `Name`, or -1.
         pub fn group_number(&self, name: PasStr<'_>) -> i32 {
-            self.names
+            self.compiled
+                .names
                 .iter()
                 .position(|n| n.as_deref().is_some_and(|n| name == *n))
                 .map_or(-1, count)
@@ -88,7 +102,7 @@ pub mod native {
         /// Whether a match starts at or after the 0-based code unit `Start` of `Input`.
         pub fn is_match(&self, input: PasStr<'_>, start: i32) -> bool {
             let subject = Text::borrowed(input, input.len());
-            let mut search = Search::new(self, &subject);
+            let mut search = Search::new(&self.compiled, &subject);
             let pos = search.text.to_byte(unit(start));
             search.next(pos, None)
         }
@@ -96,7 +110,7 @@ pub mod native {
         /// The units `0..Stop` of `Input`, kept for the searches of a `TMatch`.
         pub fn subject(&self, input: PasStr<'_>, stop: i32) -> Subject {
             Subject {
-                engine: self.clone_parts(),
+                engine: Arc::clone(&self.compiled),
                 text: Text::owned(input, unit(stop)),
             }
         }
@@ -104,9 +118,9 @@ pub mod native {
         /// `Input` with the first `Count` matches (all of them if `Count` is 0 or less) replaced
         /// by `Replacement` with its references expanded.
         pub fn replace(&self, input: PasStr<'_>, replacement: PasStr<'_>, count: i32) -> PasString {
-            let template = Template::parse(replacement, self);
+            let template = Template::parse(replacement, &self.compiled);
             let text = Text::borrowed(input, input.len());
-            let mut search = Search::new(self, &text);
+            let mut search = Search::new(&self.compiled, &text);
             let mut out = Vec::with_capacity(input.len());
             let mut copied = 0;
             let mut done = 0;
@@ -128,21 +142,10 @@ pub mod native {
         }
     }
 
-    impl Engine {
-        fn clone_parts(&self) -> Engine {
-            Engine {
-                re: self.re.clone(),
-                groups: self.groups.clone(),
-                names: self.names.clone(),
-                not_empty: self.not_empty,
-            }
-        }
-    }
-
     /// The text a `TMatch` searches: the string up to the end of its range, converted once.
     #[pascal_class(name = "TRegexSubject")]
     pub struct Subject {
-        engine: Engine,
+        engine: Arc<Compiled>,
         text: Text<'static>,
     }
 
@@ -343,13 +346,13 @@ pub mod native {
 
     /// One search over a [`Text`], with the engine's places for the groups.
     struct Search<'e, 't, 'a> {
-        engine: &'e Engine,
+        engine: &'e Compiled,
         text: &'t Text<'a>,
         locs: CaptureLocations,
     }
 
     impl<'e, 't, 'a> Search<'e, 't, 'a> {
-        fn new(engine: &'e Engine, text: &'t Text<'a>) -> Self {
+        fn new(engine: &'e Compiled, text: &'t Text<'a>) -> Self {
             Search {
                 engine,
                 text,
@@ -426,7 +429,7 @@ pub mod native {
     struct Template(Vec<Part>);
 
     impl Template {
-        fn parse(s: PasStr<'_>, engine: &Engine) -> Template {
+        fn parse(s: PasStr<'_>, engine: &Compiled) -> Template {
             let units: Vec<u16> = s.units().collect();
             let groups = engine.groups.len();
             let mut parts = Vec::new();

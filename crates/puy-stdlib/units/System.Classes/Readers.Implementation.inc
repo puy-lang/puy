@@ -397,10 +397,12 @@ begin
     Exit;
   while True do
   begin
-    var I := FTextPos;
+    // The break is searched in Rust (System.Classes.Native): I is its 1-based position, or
+    // Last + 1 when the text read has none
     var Last := Length(FText);
-    while (I <= Last) and (FText[I] <> #10) and (FText[I] <> #13) do
-      Inc(I);
+    var I := LineBreakIndex(FText, FTextPos - 1) + 1;
+    if I = 0 then
+      I := Last + 1;
     Result := Result + Copy(FText, FTextPos, I - FTextPos);
     FTextPos := I;
     if I <= Last then

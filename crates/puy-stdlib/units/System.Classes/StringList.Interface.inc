@@ -131,10 +131,12 @@ type
   // The order of CustomSort: negative when the string at Index1 goes before the one at Index2.
   TStringListSortCompare = function(List: TStringList; Index1, Index2: Integer): Integer;
 
-  // The list of strings (TStringList.md 3): the lines are kept in a TList<TStringItem>.
+  // The list of strings (TStringList.md 3): the lines are kept in FItems[0 .. FCount - 1]; the
+  // slots after them hold Default(TStringItem), so Length(FItems) is the capacity.
   TStringList = class(TStrings)
   private
-    FList: TList<TStringItem>;
+    FItems: TArray<TStringItem>;
+    FCount: Integer;
     FSorted: Boolean;
     FDuplicates: TDuplicates;
     FCaseSensitive: Boolean;
@@ -148,6 +150,17 @@ type
     procedure CheckOwnable(AObject: TObject);
     procedure CheckIndex(Index, Max: Integer);
     procedure CheckUnsorted(const What: string);
+    // The string at Index; ERangeError outside 0..Count - 1 (whatever Get does in a descendant).
+    function GetString(Index: Integer): string;
+    // Writes Item at Index; ERangeError outside 0..Count - 1.
+    procedure SetItem(Index: Integer; const Item: TStringItem);
+    // Puts Item in front of Index (0..Count), growing the array as TList<T> does.
+    procedure InsertAt(Index: Integer; const Item: TStringItem);
+    // Takes the line at Index (0..Count - 1) out.
+    procedure RemoveAt(Index: Integer);
+    // Whether the order of the list is the one CompareStrings has here (not overridden), which
+    // Sort, Find and IndexOf then compare directly.
+    function HasOwnOrder: Boolean;
     // Sorts with Compare whether or not the list is Sorted.
     procedure SortBy(Compare: TStringListSortCompare);
     // Frees Items[From..] in order; when one Free raises, the rest are still freed, and the

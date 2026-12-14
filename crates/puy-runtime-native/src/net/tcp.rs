@@ -77,6 +77,20 @@ pub(super) fn listen(
     }))
 }
 
+/// A listener this process took over (a parent passed it), already nonblocking.
+pub(super) fn adopt(
+    reactor: &Rc<Reactor>,
+    listener: std::net::TcpListener,
+) -> Result<Box<dyn TcpListener>, HostError> {
+    let listener = reactor
+        .register(MioListener::from_std(listener), Interest::READABLE)
+        .map_err(|err| HostError::from_io(&err))?;
+    Ok(Box::new(Listener {
+        endpoint: Endpoint::new(listener),
+        reactor: Rc::clone(reactor),
+    }))
+}
+
 struct Tcp {
     endpoint: Endpoint<MioStream>,
     /// The peer `accept` reported: `getpeername` fails once the peer has reset.

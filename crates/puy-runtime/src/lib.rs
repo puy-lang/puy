@@ -47,6 +47,8 @@ pub fn main_with(crates: Vec<NativeCrate>) -> ExitCode {
     };
     let code = runtime::launch::run_on_big_stack(move || match attached {
         Ok(Some(puyc)) => {
+            // The executable alone starts the same program again
+            runtime::set_self_arguments(Vec::new());
             // Every argument is the program's (`docs/spec/build.md` 1.5)
             let argv = std::iter::once(argv0)
                 .chain(args)
@@ -176,7 +178,11 @@ fn dispatch(args: Vec<OsString>) -> u8 {
             0
         }
         Some(Some("run")) => match program_args(&args[1..]) {
-            Some((file, program)) => run(file, program),
+            Some((file, program)) => {
+                // `run`, the module made absolute and `--` start the same program again
+                runtime::set_self_arguments(runtime::run_self_arguments(&[], &file));
+                run(file, program)
+            }
             None => usage_error(),
         },
         _ => usage_error(),

@@ -8,7 +8,9 @@ edition = "2027"
 stdout-bufering = "line"
 io-threads = 0
 log-level = 3
+long-host-operation = -1
 reap-orphans = "yes"
+runtime-warnings = "unused-variable=off"
 shutdown-grace = true
 tls-require-os-store = 2
 log-output = "no-such-dir/x.log"

@@ -5,7 +5,8 @@ interface
 implementation
 
 uses
-  Puy.Testing, Acme.TextKit;
+  Acme.TextKit,
+  Puy.Testing;
 
 [Test]
 procedure GreetsByName;

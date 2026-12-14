@@ -1,0 +1,2 @@
+run --define EXTRA --log-level warn TRUE --
+child: EXTRA is defined

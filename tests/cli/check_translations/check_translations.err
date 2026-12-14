@@ -1,0 +1,43 @@
+warning[W0045]: `locales/ko.po`: the file is not valid UTF-8 (invalid-translation)
+
+warning[W0045]: no `Plural-Forms` header; using `nplurals=2; plural=(n != 1);` (invalid-translation)
+  --> locales/de.po:1:1
+   |
+ 1 | msgid ""
+   | ^
+   |
+   = note: disable with `invalid-translation = "off"` in `[warnings]`
+
+warning[W0045]: `msgstr[0]` reads the `Format` arguments none, but the original reads `0:d` (invalid-translation)
+  --> locales/de.po:6:1
+   |
+ 6 | msgid "%d file"
+   | ^
+   |
+   = note: disable with `invalid-translation = "off"` in `[warnings]`
+
+warning[W0045]: `msgstr[1]` reads the `Format` arguments `0:s`, but the original reads `0:d` (invalid-translation)
+  --> locales/de.po:6:1
+   |
+ 6 | msgid "%d file"
+   | ^
+   |
+   = note: disable with `invalid-translation = "off"` in `[warnings]`
+
+warning[W0045]: unterminated PO string (invalid-translation)
+  --> locales/fr.po:6:9
+   |
+ 6 | msgid "x
+   |         ^
+   |
+   = note: disable with `invalid-translation = "off"` in `[warnings]`
+
+warning[W0045]: expected `msgstr[0]`, `msgstr[1]`, `msgstr[2]` (`nplurals=3`), found `msgstr[0]`, `msgstr[1]` (invalid-translation)
+  --> locales/pl.po:7:1
+   |
+ 7 | msgid "%d file"
+   | ^
+   |
+   = note: disable with `invalid-translation = "off"` in `[warnings]`
+
+warning: 6 warnings emitted

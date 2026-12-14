@@ -48,6 +48,8 @@ type
 
 {$I System.SysUtils/StrToCurr.Interface.inc}
 
+{$I System.SysUtils/TStringBuilder.Interface.inc}
+
 implementation
 
 uses
@@ -71,6 +73,8 @@ uses
 {$I System.SysUtils/GUID.Implementation.inc}
 
 {$I System.SysUtils/StrToCurr.Implementation.inc}
+
+{$I System.SysUtils/TStringBuilder.Implementation.inc}
 
 finalization
 

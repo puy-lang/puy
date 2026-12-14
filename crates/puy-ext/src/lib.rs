@@ -454,11 +454,38 @@ impl PasString {
     /// The string of the UTF-16 code units `units` (lone surrogates are kept, as Pascal keeps
     /// them).
     pub fn from_utf16(units: Vec<u16>) -> PasString {
-        if units.iter().all(|&u| u < 0x80) {
-            let s = units.iter().map(|&u| u as u8 as char).collect();
-            return PasString(PasStringRepr::Ascii(s));
+        match PasString::ascii_of_units(&units) {
+            Some(string) => string,
+            None => PasString(PasStringRepr::Utf16(units)),
         }
-        PasString(PasStringRepr::Utf16(units))
+    }
+
+    /// The string of the UTF-16 code units `units`, copied (one byte each when all are below
+    /// U+0080, without a UTF-16 copy between).
+    pub fn from_utf16_slice(units: &[u16]) -> PasString {
+        PasString::ascii_of_units(units)
+            .unwrap_or_else(|| PasString(PasStringRepr::Utf16(units.to_vec())))
+    }
+
+    /// The one-byte string of `units` when all are below U+0080: the one place of the rule that
+    /// keeps such text in the one-byte form.
+    fn ascii_of_units(units: &[u16]) -> Option<PasString> {
+        if !units.iter().all(|&u| u < 0x80) {
+            return None;
+        }
+        let bytes = units.iter().map(|&u| u as u8).collect();
+        let s = String::from_utf8(bytes).expect("units below U+0080 are ASCII");
+        Some(PasString(PasStringRepr::Ascii(s)))
+    }
+
+    /// The one-byte string of the bytes `bytes`, which must all be below 0x80 (ASCII); otherwise
+    /// `bytes` is given back. The bytes are kept without a copy.
+    pub fn from_ascii(bytes: Vec<u8>) -> Result<PasString, Vec<u8>> {
+        if !bytes.is_ascii() {
+            return Err(bytes);
+        }
+        let s = String::from_utf8(bytes).expect("ASCII bytes are UTF-8");
+        Ok(PasString(PasStringRepr::Ascii(s)))
     }
 
     /// The one-byte text, or the UTF-16 code units.
@@ -2156,6 +2183,42 @@ mod tests {
             fut.as_mut().poll(&mut cx),
             std::task::Poll::Ready(Ok(7))
         ));
+    }
+
+    // `PasString::from_ascii` keeps ASCII bytes in the one-byte form and gives back any other
+    // bytes, so a non-ASCII byte never enters the one-byte form the VM takes as it is.
+    #[test]
+    fn from_ascii_takes_ascii_bytes_only() {
+        assert_eq!(
+            PasString::from_ascii(b"ab1".to_vec()).map(|s| s.into_parts()),
+            Ok(Ok("ab1".to_string()))
+        );
+        assert_eq!(
+            PasString::from_ascii(vec![b'a', 0xC3, 0xA9]),
+            Err(vec![b'a', 0xC3, 0xA9])
+        );
+    }
+
+    // UTF-16 code units below U+0080 take the one-byte form, from an owned or a borrowed buffer;
+    // any other unit (a lone surrogate included) keeps the UTF-16 form.
+    #[test]
+    fn from_utf16_keeps_ascii_in_one_byte() {
+        assert_eq!(
+            PasString::from_utf16(vec![0x61, 0x7F]).into_parts(),
+            Ok("a\u{7f}".to_string())
+        );
+        assert_eq!(
+            PasString::from_utf16_slice(&[0x61, 0x7F]).into_parts(),
+            Ok("a\u{7f}".to_string())
+        );
+        assert_eq!(
+            PasString::from_utf16(vec![0x61, 0x80]).into_parts(),
+            Err(vec![0x61, 0x80])
+        );
+        assert_eq!(
+            PasString::from_utf16_slice(&[0xD800]).into_parts(),
+            Err(vec![0xD800])
+        );
     }
 
     // The fingerprint is FNV-1a 64: the empty text is the offset basis, and one byte changes it.

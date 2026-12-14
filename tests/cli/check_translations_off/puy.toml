@@ -1,0 +1,10 @@
+# `[warnings]` turns W0045 off: `puy check` does not read the translations
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[warnings]
+invalid-translation = "off"
+
+[translations]

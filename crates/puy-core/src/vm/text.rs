@@ -6,16 +6,17 @@ use super::heap::{OutOfMemory, PStr, try_extend, try_push, try_reserve};
 
 /// The range of `units` without the leading (`left`) or trailing (`right`) characters whose
 /// code unit is at most `' '` (`Trim`, `TrimLeft`, `TrimRight`).
-pub fn trimmed(units: &[u16], left: bool, right: bool) -> (usize, usize) {
+/// `units` are code units of either width (one-byte strings are read in place).
+pub fn trimmed<T: Copy + Into<u16>>(units: &[T], left: bool, right: bool) -> (usize, usize) {
     let mut start = 0;
     let mut end = units.len();
     if left {
-        while start < end && units[start] <= 32 {
+        while start < end && units[start].into() <= 32 {
             start += 1;
         }
     }
     if right {
-        while end > start && units[end - 1] <= 32 {
+        while end > start && units[end - 1].into() <= 32 {
             end -= 1;
         }
     }

@@ -21,6 +21,8 @@ mod fs;
 mod io_backend;
 pub mod launch;
 mod log;
+#[cfg(all(target_arch = "x86_64", target_env = "musl"))]
+mod musl_mem;
 mod os;
 /// The forms of the program attached to an executable (moved to `puy-host`, which `puy-stub` shares).
 pub use puy_host::payload;
@@ -29,6 +31,10 @@ mod pool;
 mod reactor;
 mod runtime_info;
 mod settings;
+// Tested on Linux only: elsewhere (macOS) the thread-locals may be gone before the destructors
+// of the keys run, and the layer is only used with musl
+#[cfg(any(target_env = "musl", all(test, target_os = "linux")))]
+mod thread_cache;
 mod tz;
 #[cfg(not(target_family = "wasm"))]
 mod tzdata;
@@ -71,7 +77,7 @@ mod net;
 pub use fs::StdFs;
 pub use io_backend::{IO_BACKEND_VAR, IoBackendSetting, io_backend_setting, set_io_backend};
 pub use log::{LogOutput, LogWriter, ProcessLog, set_log_output};
-pub use os::{StdOs, set_outer_executable};
+pub use os::{StdOs, run_self_arguments, set_outer_executable, set_self_arguments};
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{IO_THREADS_VAR, io_threads, io_threads_setting, set_io_threads};
 pub use puy_host::alloc::ProcessMemory;
@@ -304,13 +310,53 @@ impl puy_host::Random for OsRandom {
 }
 
 /// Global allocator wrapper that counts usage. Use it as `#[global_allocator]` in the runtime
-/// executable.
+/// executable. On musl, small blocks go through a cache per thread in front of `malloc`
+/// (`thread_cache`); the usage counts the sizes asked for either way.
 pub struct CountingAlloc;
 
-// SAFETY: delegates allocation and deallocation to the same shared counting allocator.
+/// The class of the cache of small blocks that serves a request, on the builds that have it.
+#[inline]
+fn small_class(size: usize, align: usize) -> Option<usize> {
+    #[cfg(target_env = "musl")]
+    {
+        thread_cache::class_of(size, align)
+    }
+    #[cfg(not(target_env = "musl"))]
+    {
+        let _ = (size, align);
+        None
+    }
+}
+
+// The methods are out of line, and each passes its arguments through `black_box`, so that the
+// code that allocates (above all the VM's loop, `Isolate::run_loop`) is the same machine code
+// whatever the wrapper does: only a call with the arguments of `GlobalAlloc`. Out of line alone
+// was not enough: LLVM still dropped the arguments a wrapper does not read (the alignment of a
+// glibc `dealloc`), which changed the caller. The speed of `run_loop` depends on where its code
+// falls against the 64-byte lines, and the code of the wrapper inlined into it moved its hot code
+// by 32 bytes and made the benchmarks that hardly allocate up to a third slower
+// (`docs/design/vm.md` 3.14, `docs/notes/benchmark-m5g/M5-392.md`).
+//
+// SAFETY: small blocks of the musl builds go through the cache, which hands out blocks of
+// `malloc` at least as large as asked and aligned to its classes; the rest is delegated to the
+// shared counting allocator. The usage is recorded only for successful allocations and
+// resizings.
 unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
+    #[inline(never)]
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        let p = unsafe { puy_host::alloc::CountingAlloc.alloc(layout) };
+        let layout = std::hint::black_box(layout);
+        let p = match small_class(layout.size(), layout.align()) {
+            #[cfg(target_env = "musl")]
+            Some(class) => {
+                // SAFETY: the class comes from `class_of`
+                let p = unsafe { thread_cache::alloc(class) };
+                if !p.is_null() {
+                    puy_host::alloc::count_alloc(layout.size());
+                }
+                p
+            }
+            _ => unsafe { puy_host::alloc::CountingAlloc.alloc(layout) },
+        };
         if p.is_null() && !puy_host::alloc::in_fallible() {
             // Rust would abort on this refusal (SIGABRT, not 101), so the wrapper ends the
             // process itself (`docs/design/host-interface.md` 3.8). A refusal under the mark
@@ -320,8 +366,45 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
         p
     }
 
+    #[inline(never)]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-        unsafe { puy_host::alloc::CountingAlloc.dealloc(ptr, layout) }
+        let (ptr, layout) = std::hint::black_box((ptr, layout));
+        match small_class(layout.size(), layout.align()) {
+            #[cfg(target_env = "musl")]
+            Some(class) => {
+                puy_host::alloc::count_free(layout.size());
+                // SAFETY: the block was allocated for a request of this class
+                unsafe { thread_cache::dealloc(ptr, class) }
+            }
+            _ => unsafe { puy_host::alloc::CountingAlloc.dealloc(ptr, layout) },
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        let (ptr, layout, new_size) = std::hint::black_box((ptr, layout, new_size));
+        let small = small_class(layout.size(), layout.align()).is_some()
+            || small_class(new_size, layout.align()).is_some();
+        let p = if small {
+            #[cfg(target_env = "musl")]
+            {
+                // SAFETY: the block was allocated for `layout`, by the cache if it is small
+                let p = unsafe { thread_cache::realloc(ptr, layout, new_size) };
+                if !p.is_null() {
+                    puy_host::alloc::count_resize(layout.size(), new_size);
+                }
+                p
+            }
+            #[cfg(not(target_env = "musl"))]
+            unreachable!("only the musl builds have small classes")
+        } else {
+            unsafe { puy_host::alloc::CountingAlloc.realloc(ptr, layout, new_size) }
+        };
+        if p.is_null() && !puy_host::alloc::in_fallible() {
+            // A refused growth is handled like a refused allocation (`alloc` above)
+            out_of_memory(new_size);
+        }
+        p
     }
 }
 

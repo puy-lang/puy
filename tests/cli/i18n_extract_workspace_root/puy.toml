@@ -1,0 +1,3 @@
+# A workspace root is not a package: `puy i18n extract` needs the program files there
+[workspace]
+members = []

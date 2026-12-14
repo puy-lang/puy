@@ -1,0 +1,1 @@
+run runtime_warnings_invalid.pas

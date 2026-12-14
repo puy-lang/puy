@@ -81,8 +81,9 @@ type
     // entries in insertion order, holes included: four arrays whose length is the capacity, the
     // hash of each key as it was added, the next entry in the same bucket (-1 at the end of the
     // chain, or HOLE for an entry that was removed), the keys and the values.
-    // HashLookup reads the first four fields, which must stay declared one after another in
-    // this order (spec/bytecode.md 2.23).
+    // HashLookup reads the first four fields, and HashAppend and HashRemove the first eight
+    // (through FVersion), which must stay declared one after another in this order
+    // (spec/bytecode.md 2.23).
     FBuckets: TArray<Integer>;
     FHashes: TArray<Int64>;
     FNext: TArray<Integer>;
@@ -91,6 +92,8 @@ type
     // How many entries are in use (live entries and holes).
     FUsed: Integer;
     FCount: Integer;
+    // Changed by every change of the structure (3.3).
+    FVersion: Integer;
     // Length(FBuckets) - 1, which takes the bucket of a hash (-1 when there are no buckets), and
     // Length(FHashes): kept beside the arrays so that adding and removing read no lengths. Set
     // again wherever the arrays are made again (Place, RemoveAll).
@@ -100,8 +103,6 @@ type
     // Whether FComparer is nil (the keys are compared with KeyEquals / KeyHash): kept apart so
     // that a lookup does not compare the interface with nil.
     FByKey: Boolean;
-    // Changed by every change of the structure (3.3).
-    FVersion: Integer;
     // Whether KeyNotify and ValueNotify are called (NOTIFY_*): learned when there is first
     // something to tell (12.1).
     FKeyNotify: Integer;
@@ -129,12 +130,16 @@ type
     function FindCompared(const Key: K; out Index: Integer): Int64;
     // The entry whose key equals Key, or -1: Find without the hash, for the lookups.
     function IndexOfKey(const Key: K): Integer;
-    // Small enough to be inlined into its callers; making room is left to MakeRoom.
+    // Small enough to be inlined into its callers: HashAppend adds the entry, and AppendSlow when
+    // it cannot (no room, or keys or values of a type it does not write).
     procedure Append(const Key: K; const Value: V; Hash: Int64);
+    procedure AppendSlow(const Key: K; const Value: V; Hash: Int64);
     procedure MakeRoom;
     // Removes the entry at Index; when Tell, KeyNotify and ValueNotify hear of it afterwards
     // (RemoveTelling).
     procedure RemoveAt(Index: Integer; Tell: Boolean);
+    // Checks every key but the one at Index when removing it is to squeeze the holes out.
+    procedure CheckBeforeSqueeze(Index: Integer);
     procedure RemoveTelling(Index: Integer);
     // Clear, and when the dictionary is being freed (not KeepCapacity) also lets go of the
     // arrays instead of making new ones.

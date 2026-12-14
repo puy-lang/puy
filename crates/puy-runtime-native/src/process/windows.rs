@@ -3,14 +3,14 @@ use super::*;
 use std::ffi::{OsStr, c_void};
 use std::mem::{MaybeUninit, size_of, size_of_val};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, AsRawSocket, FromRawHandle, OwnedHandle, OwnedSocket};
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use puy_host::StdioSpec;
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE,
-    HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CSTR_LESS_THAN, CompareStringOrdinal};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -336,6 +336,37 @@ fn inheritable(original: HANDLE) -> io::Result<OwnedHandle> {
     }
 }
 
+/// Inheritable duplicates of the listeners passed to a child, which the parent closes once the
+/// child has started. Only that child inherits them (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`).
+fn passed_listeners(
+    listeners: &[Arc<puy_host::OwnedOsHandle>],
+) -> Result<Vec<OwnedSocket>, HostError> {
+    listeners
+        .iter()
+        .map(|handle| {
+            let puy_host::OwnedOsHandle::Socket(socket) = &**handle else {
+                return Err(HostError::new(
+                    HostErrorKind::InvalidInput,
+                    "only a socket can be passed to a child as a listener",
+                ));
+            };
+            let socket = socket.try_clone().map_err(from_io)?;
+            // SAFETY: the socket is open and owned here; a socket is a handle.
+            let ok = unsafe {
+                SetHandleInformation(
+                    socket.as_raw_socket() as HANDLE,
+                    HANDLE_FLAG_INHERIT,
+                    HANDLE_FLAG_INHERIT,
+                )
+            };
+            if ok == 0 {
+                return Err(from_io(io::Error::last_os_error()));
+            }
+            Ok(socket)
+        })
+        .collect()
+}
+
 pub(super) fn spawn_child(
     watcher: &Watcher,
     spec: SpawnSpec,
@@ -356,7 +387,11 @@ pub(super) fn spawn_child(
         quote_windows_argument(arg, &mut command);
     }
     let mut command = wide(OsStr::new(&command));
-    let env = environment(spec.env);
+    let listeners = passed_listeners(&spec.listeners)?;
+    let numbers: Vec<u64> = listeners.iter().map(AsRawSocket::as_raw_socket).collect();
+    let mut env = spec.env;
+    crate::net::passed::set_var(&mut env, &numbers);
+    let env = environment(env);
 
     let mut child_handles: [Option<OwnedHandle>; 3] = [None, None, None];
     let mut pipes = [None, None, None];
@@ -403,6 +438,11 @@ pub(super) fn spawn_child(
     let inherited: Vec<_> = handles
         .into_iter()
         .filter(|handle| !handle.is_null())
+        .chain(
+            listeners
+                .iter()
+                .map(|socket| socket.as_raw_socket() as HANDLE),
+        )
         .collect();
     let mut info = STARTUPINFOEXW::default();
     let mut flags = CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
@@ -457,6 +497,7 @@ pub(super) fn spawn_child(
     };
     drop(attributes);
     drop(child_handles);
+    drop(listeners);
     let pid = created.dwProcessId;
     let abort = |error| {
         // SAFETY: process is live here. Do not leave a child running or suspended if

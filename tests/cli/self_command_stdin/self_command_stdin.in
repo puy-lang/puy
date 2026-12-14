@@ -1,0 +1,19 @@
+program Main;
+
+// A program read from standard input cannot be read again: TRuntime.SelfCommand is empty and
+// TCommand.CreateSelf raises ENotSupportedException (docs/spec/stdlib/Puy.Runtime/README.md 7).
+
+uses
+  Puy.Process,
+  Puy.Runtime,
+  System.SysUtils;
+
+begin
+  WriteLn('length = ', Length(TRuntime.SelfCommand));
+  try
+    TCommand.CreateSelf;
+  except
+    on E: ENotSupportedException do
+      WriteLn(E.Message);
+  end;
+end.

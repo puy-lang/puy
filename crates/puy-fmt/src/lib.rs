@@ -30,6 +30,7 @@ use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage};
 use puy_core::source::{SourceProvider, TextRange, TextSize};
 
 pub use fragment::Fragment;
+pub use uses::uses_sort_key;
 pub use verify::{MeaningChange, check_meaning};
 
 /// The longest line, in display columns ([`width::str_width`]), the formatter keeps lines within.

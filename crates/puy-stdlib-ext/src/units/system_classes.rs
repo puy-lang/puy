@@ -31,6 +31,26 @@ pub mod native {
         BROKEN.to_string()
     }
 
+    /// The 0-based position of the first line break (CR or LF) at or after the code unit
+    /// `StartIndex` (0-based) of `S`, or -1 when there is none: the search of
+    /// `TStreamReader.ReadLine`, done in place on the decoded text so that a line costs one call
+    /// instead of a VM loop over its characters (`docs/spec/stdlib/System.Classes/Readers.md`).
+    #[pascal_function]
+    pub fn line_break_index(s: PasStr<'_>, start_index: i32) -> i32 {
+        let start = usize::try_from(start_index).unwrap_or(0);
+        let found = match s {
+            PasStr::Ascii(b) => b
+                .get(start..)
+                .and_then(|b| b.iter().position(|&c| c == b'\n' || c == b'\r')),
+            PasStr::Utf16(u) => u
+                .get(start..)
+                .and_then(|u| u.iter().position(|&c| c == 10 || c == 13)),
+        };
+        found.map_or(-1, |i| {
+            i32::try_from(start + i).expect("a string's length fits in Integer")
+        })
+    }
+
     /// The ways `OpenFile` opens a file.
     const OPEN_READ: i32 = 0;
     const OPEN_WRITE: i32 = 1;

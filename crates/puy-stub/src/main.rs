@@ -27,8 +27,15 @@ use puy_host::payload::bundle::{self, Header};
 enum Failure {
     /// The bundle attached to the stub cannot be read or is broken (F0004).
     Broken(String),
-    /// The runtime cannot be unpacked or started (F0008).
-    Start(String),
+    /// The runtime cannot be unpacked or started (F0008), with the notes to write after it.
+    Start(String, Vec<String>),
+}
+
+impl Failure {
+    /// The failure to start for `why`, without notes.
+    fn start(why: impl Into<String>) -> Failure {
+        Failure::Start(why.into(), Vec::new())
+    }
 }
 
 /// The bundle attached to this executable: its header and the compressed runtime.
@@ -47,20 +54,21 @@ fn main() -> ExitCode {
     let attached = match attached() {
         Ok(Some(attached)) => attached,
         Ok(None) => return ExitCode::from(dispatch()),
-        Err(why) => return fatal("F0004", &cannot_read(&exe, &why)),
+        Err(why) => return fatal("F0004", &cannot_read(&exe, &why), &[]),
     };
     // The runtime is told the path of this executable (`PUY_PAYLOAD_FROM`); without it, it
     // could neither read the program nor report `GetExecutablePath`
     let failure = if exe.is_empty() {
-        Failure::Start("cannot find the path of this executable".to_string())
+        Failure::start("cannot find the path of this executable")
     } else {
         start(attached, &exe)
     };
     match failure {
-        Failure::Broken(why) => fatal("F0004", &cannot_read(&exe, &why)),
-        Failure::Start(why) => fatal(
+        Failure::Broken(why) => fatal("F0004", &cannot_read(&exe, &why), &[]),
+        Failure::Start(why, notes) => fatal(
             "F0008",
             &format!("cannot start the compressed executable `{exe}`: {why}"),
+            &notes,
         ),
     }
 }
@@ -69,9 +77,13 @@ fn cannot_read(exe: &str, why: &str) -> String {
     format!("cannot read the program attached to `{exe}`: {why}")
 }
 
-/// Writes the fatal error `code` (`docs/spec/diagnostics.md` 4.9) and returns the exit code 101.
-fn fatal(code: &str, message: &str) -> ExitCode {
+/// Writes the fatal error `code` (`docs/spec/diagnostics.md` 4.9) with its `notes`, as the
+/// diagnostics without a location are written, and returns the exit code 101.
+fn fatal(code: &str, message: &str, notes: &[String]) -> ExitCode {
     eprintln!("fatal[{code}]: {message}");
+    for note in notes {
+        eprintln!("  = note: {note}");
+    }
     ExitCode::from(101)
 }
 

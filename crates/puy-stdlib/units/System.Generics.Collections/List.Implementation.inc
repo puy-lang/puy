@@ -383,13 +383,17 @@ begin
   // the slots are in use. The items are let go of in index order either way.
   N := Length(FItems);
   WholeArray := ReleasesWholeArray(KeepCapacity, Count, N);
-  // When the slots are written one at a time, the items are copied out first and let go of
-  // from the copy, so that writing a slot lets go of nothing and an item a destructor adds to a
-  // slot is not written over afterwards
-  if Tell or not WholeArray then
+  // When the slots are written one at a time, the items that hold a reference are copied out
+  // first and let go of from the copy, so that writing a slot lets go of nothing and an item a
+  // destructor adds to a slot is not written over afterwards. Items that hold no reference let
+  // go of nothing, so they need no copy unless the notification takes them (the condition on the
+  // type is a constant: spec/bytecode.md 2.22).
+  Removed := nil;
+  if Tell then
     Removed := Copy(FItems, 0, Count)
-  else
-    Removed := nil;
+  else if HoldsReference(Default(T)) then
+    if not WholeArray then
+      Removed := Copy(FItems, 0, Count);
   // The list holds no items while they are let go of, so that a destructor that looks at the
   // list sees it empty whichever way they go, and the items a destructor adds stay in the list
   // (collections.md 9.4).

@@ -11,7 +11,10 @@ use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 use std::time::Duration;
 
-use puy_core::log::{LOG_LEVELS_EXPECTED, LogConfig, LogFormat, LogLevels, LogTime};
+use puy_core::log::{
+    LOG_LEVELS_EXPECTED, LogConfig, LogFormat, LogLevels, LogTime, RUNTIME_WARNINGS_EXPECTED,
+    RuntimeWarnings, RuntimeWarningsError,
+};
 use puy_core::vm::StdoutBuffering;
 use puy_host::{RuntimeSettings, SettingSource};
 
@@ -36,8 +39,16 @@ pub const LOG_FORMAT_VAR: &str = "PUY_LOG_FORMAT";
 pub const LOG_OUTPUT_VAR: &str = "PUY_LOG_OUTPUT";
 pub const LOG_TIME_VAR: &str = "PUY_LOG_TIME";
 
+/// The environment variables of the runtime warnings (`docs/spec/tasks.md` 10.0): the time of
+/// the warning of a long operation (W0029), and the warnings turned off.
+pub const LONG_HOST_OPERATION_VAR: &str = "PUY_LONG_HOST_OPERATION";
+pub const RUNTIME_WARNINGS_VAR: &str = "PUY_RUNTIME_WARNINGS";
+
 /// The grace period without [`SHUTDOWN_GRACE_VAR`].
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+
+/// The time of the warning of a long operation without [`LONG_HOST_OPERATION_VAR`].
+const DEFAULT_LONG_HOST_OPERATION: Duration = Duration::from_secs(10);
 
 /// The name of the setting of the environment variable `var` in the table: without `PUY_`, in
 /// lower case, with `-` for `_` (`PUY_IO_THREADS` is `io-threads`; the form of the keys of
@@ -159,6 +170,11 @@ pub static SETTINGS: &[SettingSpec] = &[
         check: Some(|v| log_time_from(v).map(drop)),
     },
     SettingSpec {
+        var: LONG_HOST_OPERATION_VAR,
+        value: ConfigValue::Integer,
+        check: Some(|v| long_host_operation_from(Some(v)).map(drop)),
+    },
+    SettingSpec {
         var: "PUY_PARALLEL_THREADS",
         value: ConfigValue::Integer,
         check: Some(check_parallel_threads),
@@ -182,6 +198,11 @@ pub static SETTINGS: &[SettingSpec] = &[
         var: RUNTIME_INFO_FILE_VAR,
         value: ConfigValue::Text,
         check: None,
+    },
+    SettingSpec {
+        var: RUNTIME_WARNINGS_VAR,
+        value: ConfigValue::Text,
+        check: Some(|v| runtime_warnings_from(v).map(drop)),
     },
     SettingSpec {
         var: SHUTDOWN_GRACE_VAR,
@@ -388,9 +409,13 @@ pub struct StartupSettings {
     /// The random seed fixed (`PUY_RANDOM_SEED`, or the seed of the run of `puy test`).
     pub random_seed: Option<u64>,
     pub shutdown_grace: Duration,
+    /// The time of the warning of a long operation (`IsolateConfig::long_host_operation`; zero:
+    /// never).
+    pub long_host_operation: Duration,
     /// `PUY_REAP_ORPHANS=1` asked for the reaping of orphans (`docs/design/process.md` 5.4).
     pub reap_orphans: bool,
-    /// The level, the form and the time of the records of the log (`IsolateConfig::log`).
+    /// The level, the form and the time of the records of the log, and the runtime warnings
+    /// turned off (`IsolateConfig::log`).
     pub log: LogConfig,
     /// Where and when the runtime information is written (`None`: it is not).
     pub runtime_info: Option<RuntimeInfoOutput>,
@@ -620,8 +645,23 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         SHUTDOWN_GRACE_VAR,
         puy_host::grace_millis(shutdown_grace).to_string(),
     );
+    // The runtime warnings (`docs/spec/tasks.md` 10.0)
+    let long = var(LONG_HOST_OPERATION_VAR);
+    let long_host_operation =
+        long_host_operation_from(long.as_deref())?.unwrap_or(DEFAULT_LONG_HOST_OPERATION);
+    table.env(
+        lookup,
+        LONG_HOST_OPERATION_VAR,
+        long_host_operation.as_millis().to_string(),
+    );
+    let warnings = match var(RUNTIME_WARNINGS_VAR) {
+        Some(v) => runtime_warnings_from(&v)?,
+        None => RuntimeWarnings::default(),
+    };
+    table.env(lookup, RUNTIME_WARNINGS_VAR, warnings.to_string());
     // The log, last: it opens its file
-    let (log, log_output) = read_log_settings(lookup, run, &mut table)?;
+    let (mut log, log_output) = read_log_settings(lookup, run, &mut table)?;
+    log.warnings = warnings;
     // The runtime information, after the log: it opens its file too
     let runtime_info = match *run {
         SettingsFor::Program {
@@ -635,6 +675,7 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         stdout_buffering,
         random_seed,
         shutdown_grace,
+        long_host_operation,
         reap_orphans,
         log,
         runtime_info,
@@ -715,6 +756,7 @@ fn read_log_settings<F: Fn(&str) -> Option<OsString>>(
         levels,
         format,
         time,
+        ..LogConfig::default()
     };
     Ok((config, output))
 }
@@ -805,17 +847,52 @@ fn stdout_buffering_from(v: &OsStr) -> Result<BufferingSetting, String> {
 /// The grace period from the value of `PUY_SHUTDOWN_GRACE`: milliseconds from 0 (no waiting) to
 /// `High(Integer)`, as `TSignals.ShutdownGrace` takes; `None` without the variable.
 fn shutdown_grace_from(value: Option<&OsStr>) -> Result<Option<Duration>, String> {
+    millis_from(SHUTDOWN_GRACE_VAR, value)
+}
+
+/// The time of the warning of a long operation from the value of `PUY_LONG_HOST_OPERATION`:
+/// milliseconds from 0 (never) to `High(Integer)`; `None` without the variable.
+fn long_host_operation_from(value: Option<&OsStr>) -> Result<Option<Duration>, String> {
+    millis_from(LONG_HOST_OPERATION_VAR, value)
+}
+
+/// A time from the value of `var`: milliseconds from 0 to `High(Integer)`; `None` without the
+/// variable.
+fn millis_from(var: &str, value: Option<&OsStr>) -> Result<Option<Duration>, String> {
     let Some(v) = value else {
         return Ok(None);
     };
     match v.to_str().and_then(|t| t.parse::<u32>().ok()) {
         Some(ms) if i32::try_from(ms).is_ok() => Ok(Some(Duration::from_millis(u64::from(ms)))),
         _ => Err(invalid(
-            SHUTDOWN_GRACE_VAR,
+            var,
             &format!("expected milliseconds from 0 to {}", i32::MAX),
             v,
         )),
     }
+}
+
+/// The runtime warnings turned off from the value of `PUY_RUNTIME_WARNINGS`.
+fn runtime_warnings_from(v: &OsStr) -> Result<RuntimeWarnings, String> {
+    let text =
+        text_of(v).ok_or_else(|| invalid(RUNTIME_WARNINGS_VAR, RUNTIME_WARNINGS_EXPECTED, v))?;
+    RuntimeWarnings::parse(text).map_err(|e| match e {
+        RuntimeWarningsError::Form => invalid(RUNTIME_WARNINGS_VAR, RUNTIME_WARNINGS_EXPECTED, v),
+        RuntimeWarningsError::Unknown(name) => {
+            let names: Vec<String> = puy_core::diagnostics::codes::RUNTIME_WARNINGS
+                .iter()
+                .filter_map(|&c| puy_core::diagnostics::codes::warning_name(c))
+                .map(|n| format!("`{n}`"))
+                .collect();
+            invalid_setting(
+                RUNTIME_WARNINGS_VAR,
+                format!(
+                    "`{name}` is not a runtime warning (the runtime warnings are {})",
+                    names.join(", ")
+                ),
+            )
+        }
+    })
 }
 
 /// The random seed from the value of `PUY_RANDOM_SEED` (`docs/spec/equality.md` 7.1,
@@ -902,6 +979,43 @@ mod tests {
         };
         let settings = read_with(&[], &config, &argument).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
+    }
+
+    // The settings of the runtime warnings: the time of W0029 (10 s by default, in milliseconds
+    // in the table) and the warnings turned off, which the log of the isolates carries
+    // (docs/spec/tasks.md 10.0).
+    #[test]
+    fn runtime_warning_settings() {
+        let settings = read(&[], &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "long-host-operation"), "10000 (default)");
+        assert_eq!(row(&settings, "runtime-warnings"), " (default)");
+        assert_eq!(settings.long_host_operation, Duration::from_secs(10));
+        let config = [
+            ("long-host-operation", "0"),
+            ("runtime-warnings", "tls-verification-disabled=off"),
+        ];
+        let env = [(RUNTIME_WARNINGS_VAR, "log-handler-failed=off")];
+        let settings = read_with(&env, &config, &PROGRAM).unwrap();
+        assert_eq!(row(&settings, "long-host-operation"), "0 (config)");
+        assert_eq!(
+            row(&settings, "runtime-warnings"),
+            "log-handler-failed=off (environment)"
+        );
+        assert_eq!(settings.long_host_operation, Duration::ZERO);
+        assert!(!settings.log.warnings.enabled("log-handler-failed"));
+        assert!(settings.log.warnings.enabled("tls-verification-disabled"));
+        assert_eq!(
+            read(&[(LONG_HOST_OPERATION_VAR, "10s")], &PROGRAM).unwrap_err(),
+            "invalid runtime setting `PUY_LONG_HOST_OPERATION`: expected milliseconds from 0 to 2147483647, found `10s`"
+        );
+        assert_eq!(
+            read(
+                &[(RUNTIME_WARNINGS_VAR, "tls-verification-disabled")],
+                &PROGRAM
+            )
+            .unwrap_err(),
+            "invalid runtime setting `PUY_RUNTIME_WARNINGS`: expected `name=on` and `name=off` items, separated by `,`, found `tls-verification-disabled`"
+        );
     }
 
     // A value of `[runtime]` that cannot be used names the key, not the environment variable; one

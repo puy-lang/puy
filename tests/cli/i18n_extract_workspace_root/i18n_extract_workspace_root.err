@@ -1,0 +1,2 @@
+error: `i18n extract` needs at least one program file outside a package
+Try `puy i18n extract --help` for more information.

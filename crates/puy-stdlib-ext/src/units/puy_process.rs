@@ -7,7 +7,8 @@ pub mod native {
 
     use puy_ext::prelude::*;
     use puy_ext::{
-        Child, ExitStatus, HostError, HostErrorKind, KillHow, SpawnSpec, SpawnUser, StdioSpec,
+        Child, ExitStatus, HostError, HostErrorKind, KillHow, OwnedOsHandle, SpawnSpec, SpawnUser,
+        StdioSpec,
         same_env_name,
     };
 
@@ -210,6 +211,32 @@ pub mod native {
         pub append: bool,
     }
 
+    /// The listeners passed to a child (`TCommand.PassListener`): duplicates of their OS
+    /// handles, taken at each start, which the parent's listeners outlive.
+    #[pascal_class(name = "TNativeListeners")]
+    pub struct NativeListeners {
+        handles: Vec<Arc<OwnedOsHandle>>,
+    }
+
+    #[pascal_function]
+    pub fn new_listeners() -> NativeListeners {
+        NativeListeners { handles: Vec::new() }
+    }
+
+    #[pascal_methods]
+    impl NativeListeners {
+        /// Adds a duplicate of the handle a listener lends (`TTcpListener.OSHandle`).
+        pub fn add(&mut self, handle: PasObj<OsHandle>) -> Result<(), PasError> {
+            let handle = handle.borrow()?;
+            let duplicate = handle.raw()?.get().try_clone_to_owned().map_err(|error| {
+                let error = HostError::from_io(&error);
+                PasError::host(&error, format!("cannot pass the listener: {}", error.fixed_text()))
+            })?;
+            self.handles.push(Arc::new(duplicate));
+            Ok(())
+        }
+    }
+
     #[pascal_record(name = "TNativeSpawnOptions")]
     pub struct SpawnOptions {
         pub new_process_group: bool,
@@ -248,6 +275,7 @@ pub mod native {
         stdio: [NativeStdio; 3],
         handles: [Option<PasObj<OsHandle>>; 3],
         options: SpawnOptions,
+        listeners: Option<PasObj<NativeListeners>>,
     ) -> Result<SpawnSpec, PasError> {
         // Report the missing capability before consulting the environment.
         ctx.host().process()?;
@@ -279,6 +307,10 @@ pub mod native {
             new_process_group: options.new_process_group,
             kill_on_parent_exit: options.kill_on_parent_exit,
             user,
+            listeners: match listeners {
+                Some(listeners) => listeners.borrow()?.handles.clone(),
+                None => Vec::new(),
+            },
         })
     }
 
@@ -296,12 +328,13 @@ pub mod native {
         output_handle: Option<PasObj<OsHandle>>,
         error_handle: Option<PasObj<OsHandle>>,
         options: SpawnOptions,
+        listeners: Option<PasObj<NativeListeners>>,
     ) -> impl Future<Output = Result<NativeChild, PasError>> + 'static {
         let handles = [input_handle, output_handle, error_handle];
         let new_process_group = options.new_process_group;
         let started = stdio.try_into()
             .map_err(|_| PasError::argument("a child needs three standard streams"))
-            .and_then(|stdio| spawn_spec(ctx, program_name, args, changes, clear_env, dir, stdio, handles, options))
+            .and_then(|stdio| spawn_spec(ctx, program_name, args, changes, clear_env, dir, stdio, handles, options, listeners))
             .and_then(|spec| Ok(ctx.host().process()?.spawn(&spec)));
         let program = program_name.to_owned();
         ctx.set_wait_target(&program);

@@ -48,6 +48,23 @@ pub enum BorrowedOsHandle<'a> {
     None(PhantomData<&'a ()>, std::convert::Infallible),
 }
 
+impl BorrowedOsHandle<'_> {
+    /// A new handle to the same OS object (`dup`, or a duplicate of the Windows handle or
+    /// socket), which the caller owns. It is not inherited by children.
+    pub fn try_clone_to_owned(&self) -> std::io::Result<OwnedOsHandle> {
+        match *self {
+            #[cfg(unix)]
+            Self::Fd(fd) => fd.try_clone_to_owned().map(OwnedOsHandle::Fd),
+            #[cfg(windows)]
+            Self::Socket(socket) => socket.try_clone_to_owned().map(OwnedOsHandle::Socket),
+            #[cfg(windows)]
+            Self::Handle(handle) => handle.try_clone_to_owned().map(OwnedOsHandle::Handle),
+            #[cfg(not(any(unix, windows)))]
+            Self::None(_, never) => match never {},
+        }
+    }
+}
+
 /// An OS handle handed over: dropping it closes it.
 #[derive(Debug)]
 pub enum OwnedOsHandle {

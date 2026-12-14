@@ -541,6 +541,9 @@ pub mod intr {
         NUMERIC_VALUE = 103, "NumericValue", AB;
         READ_END = 104, "ReadEnd", None;
         CHAR_CLASS = 105, "CharClass", AB;
+        // `docs/spec/bytecode.md` 2.23 (the units of the standard library only)
+        HASH_APPEND = 106, "HashAppend", ABRange5;
+        HASH_REMOVE = 107, "HashRemove", ABRange3;
         // `docs/spec/bytecode.md` 2.22 (the units of the standard library only)
         BYTES_COPY = 109, "BytesCopy", ABRange4;
         BYTES_FILL = 110, "BytesFill", ABRange3;
@@ -841,7 +844,9 @@ mod tests {
         assert_eq!(resolve(INTRINSIC, 103).unwrap().name, "NumericValue");
         assert_eq!(resolve(INTRINSIC, 104).unwrap().name, "ReadEnd");
         assert_eq!(resolve(INTRINSIC, 105).unwrap().name, "CharClass");
-        assert!(resolve(INTRINSIC, 106).is_none());
+        assert_eq!(resolve(INTRINSIC, 106).unwrap().name, "HashAppend");
+        assert_eq!(resolve(INTRINSIC, 107).unwrap().name, "HashRemove");
+        assert!(resolve(INTRINSIC, 108).is_none());
         assert_eq!(resolve(INTRINSIC, 109).unwrap().name, "BytesCopy");
         assert_eq!(resolve(INTRINSIC, 110).unwrap().name, "BytesFill");
         assert!(resolve(INTRINSIC, 111).is_none());

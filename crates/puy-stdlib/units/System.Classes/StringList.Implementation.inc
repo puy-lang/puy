@@ -640,20 +640,151 @@ end;
 
 function StringListCompareStrings(List: TStringList; Index1, Index2: Integer): Integer;
 begin
-  Result := List.CompareStrings(List.FList[Index1].FString, List.FList[Index2].FString);
+  Result := List.CompareStrings(List.GetString(Index1), List.GetString(Index2));
+end;
+
+// The stable order of Keys by the default CompareStrings of TStringList (CompareStr when
+// CaseSensitive, else AnsiCompareText), compared directly: the indexes of Keys from the first
+// to the last. The same merge sort as TArray.SortItems<T> (runs sorted by insertion, then
+// merged in pairs; equal keys keep their order), on the indexes.
+function StringListSortOrder(const Keys: TArray<string>; CaseSensitive: Boolean): TArray<Integer>;
+const
+  // The length of the runs sorted by insertion before merging.
+  RunLength = 8;
+var
+  N, Lo, Mid, Hi, Width, I, J, L, R, C, X, Y: Integer;
+  Src, Dst, Swap: TArray<Integer>;
+  A, B: string;
+begin
+  N := Length(Keys);
+  SetLength(Src, N);
+  for I := 0 to N - 1 do
+    Src[I] := I;
+  Lo := 0;
+  while Lo < N do
+  begin
+    if N - Lo > RunLength then
+      Hi := Lo + RunLength
+    else
+      Hi := N;
+    for I := Lo + 1 to Hi - 1 do
+    begin
+      Y := Src[I];
+      B := Keys[Y];
+      J := I - 1;
+      while J >= Lo do
+      begin
+        X := Src[J];
+        if CaseSensitive then
+          C := CompareStr(Keys[X], B)
+        else
+          C := AnsiCompareText(Keys[X], B);
+        if C <= 0 then
+          Break;
+        Src[J + 1] := X;
+        Dec(J);
+      end;
+      Src[J + 1] := Y;
+    end;
+    Lo := Hi;
+  end;
+  if N <= RunLength then
+    Exit(Src);
+  SetLength(Dst, N);
+  Width := RunLength;
+  while Width < N do
+  begin
+    Lo := 0;
+    while Lo < N do
+    begin
+      if N - Lo > Width then
+        Mid := Lo + Width
+      else
+        Mid := N;
+      if N - Mid > Width then
+        Hi := Mid + Width
+      else
+        Hi := N;
+      L := Lo;
+      R := Mid;
+      I := Lo;
+      if Mid < Hi then
+      begin
+        // Already in order (one comparison): the runs are copied as they are
+        if CaseSensitive then
+          C := CompareStr(Keys[Src[Mid - 1]], Keys[Src[Mid]])
+        else
+          C := AnsiCompareText(Keys[Src[Mid - 1]], Keys[Src[Mid]]);
+        if C > 0 then
+        begin
+          // X and Y are Src[L] and Src[R], A and B their keys; ties take the left run first
+          X := Src[L];
+          A := Keys[X];
+          Y := Src[R];
+          B := Keys[Y];
+          while True do
+          begin
+            if CaseSensitive then
+              C := CompareStr(A, B)
+            else
+              C := AnsiCompareText(A, B);
+            if C <= 0 then
+            begin
+              Dst[I] := X;
+              Inc(I);
+              Inc(L);
+              if L = Mid then
+                Break;
+              X := Src[L];
+              A := Keys[X];
+            end
+            else
+            begin
+              Dst[I] := Y;
+              Inc(I);
+              Inc(R);
+              if R = Hi then
+                Break;
+              Y := Src[R];
+              B := Keys[Y];
+            end;
+          end;
+        end;
+      end;
+      while L < Mid do
+      begin
+        Dst[I] := Src[L];
+        Inc(L);
+        Inc(I);
+      end;
+      while R < Hi do
+      begin
+        Dst[I] := Src[R];
+        Inc(R);
+        Inc(I);
+      end;
+      Lo := Hi;
+    end;
+    Swap := Src;
+    Src := Dst;
+    Dst := Swap;
+    if Width > N div 2 then
+      Width := N
+    else
+      Width := Width * 2;
+  end;
+  Result := Src;
 end;
 
 constructor TStringList.Create;
 begin
   inherited Create;
-  FList := TList<TStringItem>.Create;
   FDuplicates := TDuplicates.dupIgnore;
 end;
 
 constructor TStringList.Create(OwnsObjects: Boolean);
 begin
   inherited Create;
-  FList := TList<TStringItem>.Create;
   FDuplicates := TDuplicates.dupIgnore;
   FOwnsObjects := OwnsObjects;
 end;
@@ -663,14 +794,16 @@ begin
   FOnChange := nil;
   FOnChanging := nil;
   try
-    if FOwnsObjects and (FList.Count > 0) then
+    if FOwnsObjects and (FCount > 0) then
     begin
-      var Items := FList.ToArray;
-      FList.Clear;
+      var Items := Copy(FItems, 0, FCount);
+      FItems := nil;
+      FCount := 0;
       FreeObjects(Items, 0);
     end;
   finally
-    FList.Free;
+    FItems := nil;
+    FCount := 0;
     inherited Destroy;
   end;
 end;
@@ -716,50 +849,95 @@ begin
     raise EStringListError.Create('cannot ' + What + ' a sorted list');
 end;
 
+function TStringList.GetString(Index: Integer): string;
+begin
+  if (Index < 0) or (Index >= FCount) then
+    CheckIndex(Index, FCount - 1);
+  Result := FItems[Index].FString;
+end;
+
+procedure TStringList.SetItem(Index: Integer; const Item: TStringItem);
+begin
+  if (Index < 0) or (Index >= FCount) then
+    CheckIndex(Index, FCount - 1);
+  FItems[Index] := Item;
+end;
+
+procedure TStringList.InsertAt(Index: Integer; const Item: TStringItem);
+begin
+  CheckIndex(Index, FCount);
+  if FCount = Length(FItems) then
+    SetLength(FItems, GrownCapacity(FCount));
+  FItems[FCount] := Item;
+  ArrayMoveRange(FItems, FCount, Index, 1);
+  FCount := FCount + 1;
+end;
+
+procedure TStringList.RemoveAt(Index: Integer);
+begin
+  CheckIndex(Index, FCount - 1);
+  ArrayMoveRange(FItems, Index, FCount - 1, 1);
+  FCount := FCount - 1;
+  FItems[FCount] := Default(TStringItem);
+end;
+
+function TStringList.HasOwnOrder: Boolean;
+begin
+  Result := not IsOverridden(CompareStrings);
+end;
+
 function TStringList.Get(Index: Integer): string;
 begin
-  Result := FList[Index].FString;
+  if (Index < 0) or (Index >= FCount) then
+    CheckIndex(Index, FCount - 1);
+  Result := FItems[Index].FString;
 end;
 
 function TStringList.GetCount: Integer;
 begin
-  Result := FList.Count;
+  Result := FCount;
 end;
 
 function TStringList.GetObject(Index: Integer): TObject;
 begin
-  Result := FList[Index].FObject;
+  if (Index < 0) or (Index >= FCount) then
+    CheckIndex(Index, FCount - 1);
+  Result := FItems[Index].FObject;
 end;
 
 procedure TStringList.Put(Index: Integer; const S: string);
 begin
-  var Item := FList[Index];
+  CheckIndex(Index, FCount - 1);
+  var Item := FItems[Index];
   CheckUnsorted('change a string of');
   Changing;
   Item.FString := S;
-  FList[Index] := Item;
+  SetItem(Index, Item);
   Changed;
 end;
 
 // The object written over is not freed, even when the list owns its objects.
 procedure TStringList.PutObject(Index: Integer; AObject: TObject);
 begin
-  var Item := FList[Index];
+  CheckIndex(Index, FCount - 1);
+  var Item := FItems[Index];
   CheckOwnable(AObject);
   Changing;
   Item.FObject := AObject;
-  FList[Index] := Item;
+  SetItem(Index, Item);
   Changed;
 end;
 
 function TStringList.GetCapacity: Integer;
 begin
-  Result := FList.Capacity;
+  Result := Length(FItems);
 end;
 
 procedure TStringList.SetCapacity(NewCapacity: Integer);
 begin
-  FList.Capacity := NewCapacity;
+  if NewCapacity < FCount then
+    raise CapacityError('list', NewCapacity, FCount);
+  SetLength(FItems, NewCapacity);
 end;
 
 procedure TStringList.SetUpdateState(Updating: Boolean);
@@ -797,7 +975,7 @@ end;
 
 function TStringList.AddObject(const S: string; AObject: TObject): Integer;
 begin
-  Result := FList.Count;
+  Result := FCount;
   if FSorted and Find(S, Result) then
     case FDuplicates of
       TDuplicates.dupIgnore:
@@ -812,23 +990,30 @@ procedure TStringList.InsertItem(Index: Integer; const S: string; AObject: TObje
 var
   Item: TStringItem;
 begin
-  CheckIndex(Index, FList.Count);
+  CheckIndex(Index, FCount);
   CheckOwnable(AObject);
   Item := Default(TStringItem);
   Item.FString := S;
   Item.FObject := AObject;
   Changing;
-  FList.Insert(Index, Item);
+  InsertAt(Index, Item);
   Changed;
 end;
 
 procedure TStringList.Clear;
+var
+  I, N: Integer;
 begin
-  if FList.Count = 0 then
+  if FCount = 0 then
     Exit;
   Changing;
-  var Items := FList.ToArray;
-  FList.Clear;
+  // The lines leave the list before they are let go of (and their objects freed), keeping the
+  // capacity, as TList<T>.Clear
+  N := FCount;
+  var Items := Copy(FItems, 0, N);
+  FCount := 0;
+  for I := 0 to N - 1 do
+    FItems[I] := Default(TStringItem);
   try
     if FOwnsObjects then
       FreeObjects(Items, 0);
@@ -839,9 +1024,10 @@ end;
 
 procedure TStringList.Delete(Index: Integer);
 begin
-  var Item := FList[Index];
+  CheckIndex(Index, FCount - 1);
+  var Item := FItems[Index];
   Changing;
-  FList.Delete(Index);
+  RemoveAt(Index);
   try
     if FOwnsObjects then
       Item.FObject.Free;
@@ -852,11 +1038,15 @@ end;
 
 procedure TStringList.Exchange(Index1, Index2: Integer);
 begin
-  CheckIndex(Index1, FList.Count - 1);
-  CheckIndex(Index2, FList.Count - 1);
+  CheckIndex(Index1, FCount - 1);
+  CheckIndex(Index2, FCount - 1);
   CheckUnsorted('reorder');
   Changing;
-  FList.Exchange(Index1, Index2);
+  CheckIndex(Index1, FCount - 1);
+  CheckIndex(Index2, FCount - 1);
+  var Item := FItems[Index1];
+  FItems[Index1] := FItems[Index2];
+  FItems[Index2] := Item;
   Changed;
 end;
 
@@ -866,11 +1056,45 @@ var
 begin
   Result := False;
   L := 0;
-  H := FList.Count - 1;
+  H := FCount - 1;
+  if HasOwnOrder then
+  begin
+    // CompareStrings, written out
+    if FCaseSensitive then
+      while L <= H do
+      begin
+        M := (L + H) div 2;
+        C := CompareStr(FItems[M].FString, S);
+        if C < 0 then
+          L := M + 1
+        else
+        begin
+          H := M - 1;
+          if C = 0 then
+            Result := True;
+        end;
+      end
+    else
+      while L <= H do
+      begin
+        M := (L + H) div 2;
+        C := AnsiCompareText(FItems[M].FString, S);
+        if C < 0 then
+          L := M + 1
+        else
+        begin
+          H := M - 1;
+          if C = 0 then
+            Result := True;
+        end;
+      end;
+    Index := L;
+    Exit;
+  end;
   while L <= H do
   begin
     M := (L + H) div 2;
-    C := CompareStrings(FList[M].FString, S);
+    C := CompareStrings(GetString(M), S);
     if C < 0 then
       L := M + 1
     else
@@ -884,12 +1108,32 @@ begin
 end;
 
 function TStringList.IndexOf(const S: string): Integer;
+var
+  I: Integer;
 begin
-  if not FSorted then
+  if FSorted then
+  begin
+    Result := 0;
+    if not Find(S, Result) then
+      Result := -1;
+    Exit;
+  end;
+  // TStrings.IndexOf reads the lines with Get and GetCount, and compares them with
+  // CompareStrings; when none of them is overridden, the lines are compared here directly
+  // (CompareStr is 0 exactly for equal strings, AnsiCompareText exactly when AnsiSameText)
+  if not HasOwnOrder or IsOverridden(Get) or IsOverridden(GetCount) then
     Exit(inherited IndexOf(S));
-  Result := 0;
-  if not Find(S, Result) then
-    Result := -1;
+  if FCaseSensitive then
+  begin
+    for I := 0 to FCount - 1 do
+      if FItems[I].FString = S then
+        Exit(I);
+  end
+  else
+    for I := 0 to FCount - 1 do
+      if AnsiSameText(FItems[I].FString, S) then
+        Exit(I);
+  Result := -1;
 end;
 
 procedure TStringList.Insert(Index: Integer; const S: string);
@@ -906,13 +1150,15 @@ end;
 // Moves the line with its object; the object is not freed.
 procedure TStringList.Move(CurIndex, NewIndex: Integer);
 begin
-  CheckIndex(CurIndex, FList.Count - 1);
-  CheckIndex(NewIndex, FList.Count - 1);
+  CheckIndex(CurIndex, FCount - 1);
+  CheckIndex(NewIndex, FCount - 1);
   CheckUnsorted('reorder');
   if CurIndex = NewIndex then
     Exit;
   Changing;
-  FList.Move(CurIndex, NewIndex);
+  CheckIndex(CurIndex, FCount - 1);
+  CheckIndex(NewIndex, FCount - 1);
+  ArrayMoveRange(FItems, CurIndex, NewIndex, 1);
   Changed;
 end;
 
@@ -929,36 +1175,51 @@ end;
 
 // Sorts the indexes stably and then puts the lines in that order: Compare sees the list as it
 // was while it sorts. A Compare that changes the count gets EInvalidOperation, and the list
-// keeps its change. Changed is called even when Compare raises.
+// keeps its change. Changed is called even when Compare raises. The order of CompareStrings
+// (StringListCompareStrings, not overridden) is sorted without calling it: nothing can change
+// the list while it sorts.
 procedure TStringList.SortBy(Compare: TStringListSortCompare);
 var
   Order: TArray<Integer>;
   Items: TArray<TStringItem>;
+  Keys: TArray<string>;
   I: Integer;
 begin
-  var N := FList.Count;
+  var N := FCount;
   if N < 2 then
     Exit;
-  SetLength(Order, N);
-  for I := 0 to N - 1 do
-    Order[I] := I;
   Changing;
   try
-    var List := Self;
-    TArray.Sort<Integer>(
-      Order,
-      TComparer<Integer>.Construct(
-        function(const Left, Right: Integer): Integer
-        begin
-          Result := Compare(List, Left, Right);
-        end
-      )
-    );
-    if FList.Count <> N then
+    // OnChanging may have changed the list: the order is then found by calling Compare, which
+    // sees the change as it did
+    if (Compare = StringListCompareStrings) and HasOwnOrder and (FCount = N) then
+    begin
+      SetLength(Keys, N);
+      for I := 0 to N - 1 do
+        Keys[I] := FItems[I].FString;
+      Order := StringListSortOrder(Keys, FCaseSensitive);
+    end
+    else
+    begin
+      SetLength(Order, N);
+      for I := 0 to N - 1 do
+        Order[I] := I;
+      var List := Self;
+      TArray.Sort<Integer>(
+        Order,
+        TComparer<Integer>.Construct(
+          function(const Left, Right: Integer): Integer
+          begin
+            Result := Compare(List, Left, Right);
+          end
+        )
+      );
+    end;
+    if FCount <> N then
       raise EInvalidOperation.Create('the list was changed while it was being sorted');
-    Items := FList.ToArray;
+    Items := Copy(FItems, 0, N);
     for I := 0 to N - 1 do
-      FList[I] := Items[Order[I]];
+      FItems[I] := Items[Order[I]];
   finally
     Changed;
   end;
@@ -989,8 +1250,8 @@ var
   I: Integer;
 begin
   if Value and not FOwnsObjects then
-    for I := 0 to FList.Count - 1 do
-      if IsRefCountedObject(FList[I].FObject) then
-        raise StringListOwnError(FList[I].FObject.ClassName);
+    for I := 0 to FCount - 1 do
+      if IsRefCountedObject(FItems[I].FObject) then
+        raise StringListOwnError(FItems[I].FObject.ClassName);
   FOwnsObjects := Value;
 end;

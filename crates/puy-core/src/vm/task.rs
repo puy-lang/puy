@@ -356,7 +356,6 @@ pub(super) struct Scheduler {
     /// `IsolateConfig::long_host_operation` and `log` (`warn.rs`).
     pub(super) long_host_operation: std::time::Duration,
     pub(super) log: crate::log::LogConfig,
-    pub(super) warn_tls_verification_disabled: bool,
     /// What the running call of an extension asked for its wait (`ext.rs`).
     pub(super) call_wait: super::ext::CallWait,
     /// The scope and cause of the exception about to be made for a cancel scope of the running
@@ -416,7 +415,6 @@ impl Scheduler {
             watch_due: None,
             long_host_operation: std::time::Duration::ZERO,
             log: crate::log::LogConfig::default(),
-            warn_tls_verification_disabled: true,
             call_wait: super::ext::CallWait::default(),
             raising: None,
             locks: HashMap::default(),

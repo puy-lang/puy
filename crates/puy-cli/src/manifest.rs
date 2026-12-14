@@ -1025,6 +1025,58 @@ pub fn translations_dir_here() -> String {
     found.unwrap_or_else(|| DEFAULT_TRANSLATIONS_DIR.to_string())
 }
 
+/// The files `puy i18n extract` / `update` compile when none is given (`docs/spec/i18n.md` 1):
+/// the programs directly in `bin/` and the units under `src/` (not the test units; symbolic links
+/// are not followed) of the package around the working directory, each in the order of its path.
+/// `None` without a package: no `puy.toml`, or that of a workspace root. A `puy.toml` that cannot
+/// be read as TOML is taken for a package, whose compilation reports the error.
+pub fn package_programs_here() -> Option<Vec<String>> {
+    let (shown, bytes) = find_manifest("<eval>")?;
+    let workspace = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|t| puy_toml::parse(t).ok())
+        .is_some_and(|root| root.get("workspace").is_some());
+    if workspace {
+        return None;
+    }
+    let prefix = shown.strip_suffix("puy.toml").unwrap_or("").to_string();
+    let mut programs: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(format!("{prefix}bin")) {
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".pas"))
+            .collect();
+        names.sort();
+        programs.extend(names.into_iter().map(|n| format!("{prefix}bin/{n}")));
+    }
+    let mut units = Vec::new();
+    units_under(&format!("{prefix}src"), "", &mut units);
+    units.sort();
+    programs.extend(units.into_iter().map(|u| format!("{prefix}src/{u}")));
+    Some(programs)
+}
+
+/// The units under the folder `dir`, as paths from it after `rel` (`docs/spec/units.md` 2.2):
+/// the files whose path makes a unit name, without following symbolic links.
+fn units_under(dir: &str, rel: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.filter_map(Result::ok) {
+        let (Ok(kind), Ok(name)) = (e.file_type(), e.file_name().into_string()) else {
+            continue;
+        };
+        let path = format!("{rel}{name}");
+        if kind.is_dir() {
+            units_under(&format!("{dir}/{name}"), &format!("{path}/"), out);
+        } else if kind.is_file() && puy_core::driver::unit_name_of(&path).is_some() {
+            out.push(path);
+        }
+    }
+}
+
 /// Checks the text of a `puy.toml` (`file`) of the package itself (`puy add` / `remove` check
 /// the text they would write; `docs/spec/packages.md` 9.5).
 pub fn check_manifest(file: FileId, bytes: &[u8]) -> (Vec<Diagnostic>, Option<Manifest>) {
@@ -2353,6 +2405,22 @@ impl Checker<'_> {
                 self.diags.push(d);
                 continue;
             };
+            // The runtime warnings are switched by the runtime settings (`docs/spec/packages.md`
+            // 2.1), so that a built program has them too
+            if codes::is_runtime_warning(code) {
+                let d = Diagnostic::new(
+                    Code::E(2513),
+                    Severity::Error,
+                    format!("`{key}` is a runtime warning and cannot be set in `[warnings]`"),
+                    Stage::Driver,
+                )
+                .with_primary(self.span(range), "")
+                .with_note(format!(
+                    "set it with `runtime-warnings = \"{key}=off\"` in `[runtime]`"
+                ));
+                self.diags.push(d);
+                continue;
+            }
             let shown = format!("`warnings.{key}`");
             let Some(state) = self.string(t, key, item, &shown) else {
                 continue;

@@ -498,6 +498,19 @@ impl Plan {
         out
     }
 
+    /// The translations of the program's package (`docs/spec/packages.md` 10.4), from its root and
+    /// in name order: the files of the pattern of `[translations]`, found as the package's files
+    /// are (so the same files as the package carries).
+    pub fn translation_files(&self) -> Vec<String> {
+        match &self.translations {
+            Some(dir) => walk(&self.root, &[translations_pattern(dir)])
+                .0
+                .into_iter()
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
     /// The folders of the translations by package number (`Resources::translations`).
     pub fn translation_dirs(&self) -> Vec<(u32, String)> {
         let own = self.translations.iter().map(|d| (0, d.clone()));

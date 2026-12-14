@@ -24,13 +24,12 @@ pub(super) fn install(signal: Signal) -> Result<(), HostError> {
     }
     INSTALLED
         .get_or_init(|| {
-            // SAFETY: plain calls; the handler is a function that lives for the process.
-            unsafe {
-                // Take Ctrl+C even if the parent started this process with it ignored.
-                SetConsoleCtrlHandler(None, FALSE);
-                if SetConsoleCtrlHandler(Some(handler), TRUE) == 0 {
-                    return Err(HostError::from_io(&io::Error::last_os_error()));
-                }
+            // The flag that ignores Ctrl+C stays as inherited: a child started in a new process
+            // group (as `TSupervisor` starts its children) gets no console Ctrl+C, and only its
+            // parent stops it (`docs/design/process.md` 5.1, 6.4). Ctrl+Break comes regardless.
+            // SAFETY: a plain call; the handler is a function that lives for the process.
+            if unsafe { SetConsoleCtrlHandler(Some(handler), TRUE) } == 0 {
+                return Err(HostError::from_io(&io::Error::last_os_error()));
             }
             Ok(())
         })

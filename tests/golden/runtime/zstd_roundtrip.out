@@ -1,0 +1,12 @@
+default limit: 268435456
+empty: 0 -> TRUE TRUE
+short: 11 -> TRUE TRUE
+1 MiB shrinks: TRUE
+1 MiB: 1048576 -> TRUE TRUE
+日本語と English
+[]
+input at end: TRUE
+compressed at end: TRUE
+Astream data
+empty stream: TRUE 0
+pipe: TRUE

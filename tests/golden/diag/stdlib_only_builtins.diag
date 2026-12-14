@@ -22,52 +22,64 @@ error[E0700]: undeclared identifier `IsOverridden`
  17 |   B := IsOverridden(B);
     |        ^^^^^^^^^^^^
 
-error[E0700]: undeclared identifier `ArrayMoveRange`
-   --> stdlib_only_builtins.pas:18:10
+error[E0700]: undeclared identifier `HoldsReference`
+   --> stdlib_only_builtins.pas:18:8
     |
- 18 |   System.ArrayMoveRange(A, 0, 1, 1);
+ 18 |   B := HoldsReference(A);
+    |        ^^^^^^^^^^^^^^
+
+error[E0700]: undeclared identifier `HoldsReference`
+   --> stdlib_only_builtins.pas:19:15
+    |
+ 19 |   B := System.HoldsReference(O);
+    |               ^^^^^^^^^^^^^^
+
+error[E0700]: undeclared identifier `ArrayMoveRange`
+   --> stdlib_only_builtins.pas:20:10
+    |
+ 20 |   System.ArrayMoveRange(A, 0, 1, 1);
     |          ^^^^^^^^^^^^^^
 
 error[E0700]: undeclared identifier `MathFunc1`
-   --> stdlib_only_builtins.pas:19:11
+   --> stdlib_only_builtins.pas:21:11
     |
- 19 |   WriteLn(MathFunc1(0, 1.0));
+ 21 |   WriteLn(MathFunc1(0, 1.0));
     |           ^^^^^^^^^
 
 error[E0700]: undeclared identifier `MathFunc2`
-   --> stdlib_only_builtins.pas:20:18
+   --> stdlib_only_builtins.pas:22:18
     |
- 20 |   WriteLn(System.MathFunc2(1, 2.0, 3.0));
+ 22 |   WriteLn(System.MathFunc2(1, 2.0, 3.0));
     |                  ^^^^^^^^^
 
 error[E0700]: undeclared identifier `UnicodeCategory`
-   --> stdlib_only_builtins.pas:21:11
+   --> stdlib_only_builtins.pas:23:11
     |
- 21 |   WriteLn(UnicodeCategory(65));
+ 23 |   WriteLn(UnicodeCategory(65));
     |           ^^^^^^^^^^^^^^^
 
 error[E0700]: undeclared identifier `CodePointClass`
-   --> stdlib_only_builtins.pas:22:18
+   --> stdlib_only_builtins.pas:24:18
     |
- 22 |   WriteLn(System.CodePointClass(65));
+ 24 |   WriteLn(System.CodePointClass(65));
     |                  ^^^^^^^^^^^^^^
 
 error[E0700]: undeclared identifier `NumericValue`
-   --> stdlib_only_builtins.pas:23:11
+   --> stdlib_only_builtins.pas:25:11
     |
- 23 |   WriteLn(NumericValue(65));
+ 25 |   WriteLn(NumericValue(65));
     |           ^^^^^^^^^^^^
 
 error[E0700]: undeclared identifier `RequestLeakReport`
-   --> stdlib_only_builtins.pas:24:3
+   --> stdlib_only_builtins.pas:26:3
     |
- 24 |   RequestLeakReport;
+ 26 |   RequestLeakReport;
     |   ^^^^^^^^^^^^^^^^^
 
 error[E0700]: undeclared identifier `RequestLeakReport`
-   --> stdlib_only_builtins.pas:25:10
+   --> stdlib_only_builtins.pas:27:10
     |
- 25 |   System.RequestLeakReport;
+ 27 |   System.RequestLeakReport;
     |          ^^^^^^^^^^^^^^^^^
 
-error: aborting due to 12 errors
+error: aborting due to 14 errors

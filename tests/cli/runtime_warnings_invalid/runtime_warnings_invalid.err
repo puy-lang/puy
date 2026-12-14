@@ -1,0 +1,1 @@
+fatal[F0006]: invalid runtime setting `PUY_RUNTIME_WARNINGS`: `unused-variable` is not a runtime warning (the runtime warnings are `long-host-operation`, `unretrieved-task-exception`, `isolate-still-running`, `unretrieved-isolate-exception`, `tls-verification-disabled`, `log-handler-failed`, `invalid-package-translation`)

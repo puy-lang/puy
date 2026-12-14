@@ -1,37 +1,45 @@
 error[E2513]: unknown warning name `SYMBOL_DEPRECATED` in `[warnings]`
-  --> puy.toml:7:1
+  --> puy.toml:8:1
    |
- 7 | SYMBOL_DEPRECATED = "off"
+ 8 | SYMBOL_DEPRECATED = "off"
    | ^^^^^^^^^^^^^^^^^
    |
    = suggestion: replace with `deprecated`
 
 error[E2513]: unknown warning name `Unused-Variable` in `[warnings]`
-  --> puy.toml:8:1
+  --> puy.toml:9:1
    |
- 8 | Unused-Variable = "off"
+ 9 | Unused-Variable = "off"
    | ^^^^^^^^^^^^^^^
    |
    = suggestion: replace with `unused-variable`
 
 error[E2513]: unknown warning name `unused-vaule` in `[warnings]`
-  --> puy.toml:9:1
-   |
- 9 | unused-vaule = "off"
-   | ^^^^^^^^^^^^
-   |
-   = suggestion: replace with `unused-value`
+   --> puy.toml:10:1
+    |
+ 10 | unused-vaule = "off"
+    | ^^^^^^^^^^^^
+    |
+    = suggestion: replace with `unused-value`
 
 error[E2513]: expected `on`, `off` or `error` for `warnings.unreachable-code`, found `OFF`
-   --> puy.toml:10:20
+   --> puy.toml:11:20
     |
- 10 | unreachable-code = "OFF"
+ 11 | unreachable-code = "OFF"
     |                    ^^^^^
 
 error[E2513]: expected a string for `warnings.empty-statement`, found a boolean
-   --> puy.toml:11:19
+   --> puy.toml:12:19
     |
- 11 | empty-statement = false
+ 12 | empty-statement = false
     |                   ^^^^^
 
-error: aborting due to 5 errors
+error[E2513]: `long-host-operation` is a runtime warning and cannot be set in `[warnings]`
+   --> puy.toml:13:1
+    |
+ 13 | long-host-operation = "off"
+    | ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: set it with `runtime-warnings = "long-host-operation=off"` in `[runtime]`
+
+error: aborting due to 6 errors

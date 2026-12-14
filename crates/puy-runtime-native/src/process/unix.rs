@@ -3,7 +3,7 @@ use super::*;
 use std::ffi::{CStr, CString};
 use std::io::Read;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
@@ -329,12 +329,31 @@ pub(super) fn spawn_child(
     program: &Path,
     dir: Option<&Path>,
 ) -> Result<Started, HostError> {
+    let listeners = passed_listeners(&spec.listeners)?;
+    let numbers: Vec<u64> = listeners.iter().map(|fd| fd.as_raw_fd() as u64).collect();
+    let mut env = spec.env;
+    crate::net::passed::set_var(&mut env, &numbers);
     let mut command = Command::new(program);
     command
         .arg0(&spec.program)
         .args(spec.args)
         .env_clear()
-        .envs(spec.env);
+        .envs(env);
+    if !listeners.is_empty() {
+        let fds: Vec<RawFd> = listeners.iter().map(AsRawFd::as_raw_fd).collect();
+        // SAFETY: fcntl is async-signal-safe, and the descriptors stay open in the parent
+        // (`listeners`) until the child has started.
+        unsafe {
+            command.pre_exec(move || {
+                for &fd in &fds {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -380,6 +399,7 @@ pub(super) fn spawn_child(
         })
         .transpose()?;
     let pid = command.spawn().map_err(from_io)?.id();
+    drop(listeners);
     let child = Arc::new(ChildState {
         pid,
         new_process_group: spec.new_process_group,
@@ -561,6 +581,26 @@ fn set_parent_death_signal(parent: libc::pid_t) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The parent's duplicates of the listeners passed to a child: closed on exec in the parent,
+/// above the standard streams (which the child's setup replaces), and made inheritable only in
+/// the child.
+fn passed_listeners(listeners: &[Arc<OwnedOsHandle>]) -> Result<Vec<OwnedFd>, HostError> {
+    listeners
+        .iter()
+        .map(|handle| {
+            let OwnedOsHandle::Fd(fd) = &**handle;
+            // SAFETY: fcntl on an open descriptor; a new descriptor it returns is owned here.
+            unsafe {
+                let dup = libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3);
+                if dup == -1 {
+                    return Err(from_io(io::Error::last_os_error()));
+                }
+                Ok(OwnedFd::from_raw_fd(dup))
+            }
+        })
+        .collect()
 }
 
 fn null_stdio(input: bool) -> Result<OwnedFd, HostError> {

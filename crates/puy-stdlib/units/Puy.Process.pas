@@ -7,6 +7,7 @@ uses
   Puy.IO.Pipes,
   Puy.IO.Pipes.Native,
   Puy.Isolates,
+  Puy.Net.Sockets,
   Puy.OS,
   Puy.Process.Native,
   Puy.Signals,
@@ -99,6 +100,7 @@ type
     FInput: TBytes;
     FHasInput: Boolean;
     FOptions: TNativeSpawnOptions;
+    FListeners: TArray<TTcpListener>;
     procedure ChangeEnv(const Name, Value: string; Remove: Boolean);
     function CommandLine: string;
     function Launch(
@@ -109,6 +111,7 @@ type
     function Start(const Operation: string; DefaultOut: TStdio): TChildProcess;
   public
     constructor Create(const Program_: string);
+    constructor CreateSelf;
     function Arg(const Value: string): TCommand;
     function Args(const Values: array of string): TCommand;
     function Env(const Name, Value: string): TCommand;
@@ -124,6 +127,7 @@ type
     function KillOnParentExit(Value: Boolean = True): TCommand;
     function User(const Name: string): TCommand;
     function UserId(Uid: Cardinal; Gid: Cardinal): TCommand;
+    function PassListener(const Listener: TTcpListener): TCommand;
     function Spawn: TChildProcess;
     function Output(Check: Boolean = True): TProcessOutput;
     function Status: TExitStatus;
@@ -229,6 +233,7 @@ type
     procedure Stop;
     procedure Restart(const Name: string);
     procedure Signal(const Name: string; Signal: TSignal);
+    procedure Kill(const Name: string);
     function Status: TArray<TChildInfo>;
     property MaxRestarts: Integer read FMaxRestarts write SetMaxRestarts;
     property RestartPeriod: Integer read FRestartPeriod write SetRestartPeriod;
@@ -240,6 +245,7 @@ type
 implementation
 
 uses
+  Puy.Runtime,
   System.Classes;
 
 procedure CheckText(const Value, Operation, Field: string; AllowEmpty: Boolean);
@@ -614,6 +620,22 @@ begin
   FProgram := Program_;
 end;
 
+// The command that starts this program again: the executable, then what makes it run the same
+// program (docs/spec/stdlib/Puy.Process/README.md 2.3).
+constructor TCommand.CreateSelf;
+begin
+  inherited Create;
+  var Command := TRuntime.SelfCommand;
+  if Length(Command) = 0 then
+    raise ENotSupportedException.Create(
+      'TCommand.CreateSelf: this program cannot be started again'
+    );
+  FProgram := Command[0];
+  SetLength(FArgs, Length(Command) - 1);
+  for var I := 1 to High(Command) do
+    FArgs[I - 1] := Command[I];
+end;
+
 function TCommand.Arg(const Value: string): TCommand;
 begin
   CheckText(Value, 'TCommand.Arg', 'argument', True);
@@ -757,6 +779,14 @@ begin
   Result := Self;
 end;
 
+function TCommand.PassListener(const Listener: TTcpListener): TCommand;
+begin
+  if Listener = nil then
+    raise EArgumentException.Create('TCommand.PassListener: the listener is nil');
+  FListeners := FListeners + [Listener];
+  Result := Self;
+end;
+
 function TCommand.Spawn: TChildProcess;
 begin
   Result := Launch(FStdin, FStdout, FStderr, FOptions);
@@ -820,6 +850,14 @@ function TCommand.Launch(
   const Options: TNativeSpawnOptions
 ): TChildProcess;
 begin
+  // Duplicates of the listeners' handles: the parent keeps listening on its own.
+  var Listeners: TNativeListeners := nil;
+  if Length(FListeners) > 0 then
+  begin
+    Listeners := NewListeners;
+    for var Listener in FListeners do
+      Listeners.Add(Listener.OSHandle);
+  end;
   var InStream: TIOStream := nil;
   var OutStream: TIOStream := nil;
   var ErrStream: TIOStream := nil;
@@ -841,7 +879,8 @@ begin
         InHandle,
         OutHandle,
         ErrHandle,
-        Options
+        Options,
+        Listeners
       )
     );
   finally
@@ -1115,6 +1154,28 @@ begin
       ]) then
     raise EInvalidOperation.Create('TSupervisor.Signal: the child `' + Name + '` is not running');
   Slot.FProcess.SendSignal(Signal);
+end;
+
+// Kills the group of a running child at once, without waiting for it to end: Run then handles
+// its end as a crash (or ends the stop that was waiting for it).
+procedure TSupervisor.Kill(const Name: string);
+begin
+  var Slot := Find(Name, 'TSupervisor.Kill');
+  if not FRunning then
+    raise EInvalidOperation.Create('TSupervisor.Kill: the supervisor is not running');
+  if (Slot.FProcess = nil) or
+      not (Slot.FState in
+      [
+        TChildState.Starting,
+        TChildState.Running,
+        TChildState.Stopping
+      ]) then
+    raise EInvalidOperation.Create('TSupervisor.Kill: the child `' + Name + '` is not running');
+  // Best effort, as when stopping: a child that already ended is handled as it is
+  try
+    Slot.FProcess.KillGroup;
+  except
+  end;
 end;
 
 function TSupervisor.Status: TArray<TChildInfo>;

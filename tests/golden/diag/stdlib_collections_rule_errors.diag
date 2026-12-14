@@ -23,8 +23,8 @@ error[E0734]: ambiguous call to overloaded `TObjectDictionary<TFoo, TFoo>.Create
     ::: <stdlib>/System.Generics.Collections/Owning.Interface.inc:90:17
   90 |     constructor Create(Ownerships: TDictionaryOwnerships); overload;
      |                 ------ candidate
-    ::: <stdlib>/System.Generics.Collections/Dictionary.Interface.inc:187:17
- 187 |     constructor Create(const Values: array of TPair<K, V>); overload;
+    ::: <stdlib>/System.Generics.Collections/Dictionary.Interface.inc:192:17
+ 192 |     constructor Create(const Values: array of TPair<K, V>); overload;
      |                 ------ candidate
 
 error[E0768]: `doOwnsKeys` needs a class type for the keys of `TObjectDictionary<string, TFoo>`, but `string` is not a class

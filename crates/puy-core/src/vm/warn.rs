@@ -15,11 +15,13 @@ use super::heap::BadRef;
 use super::report::{RuntimeWarning, StackFrame, WarningField};
 use super::task::{PROGRAM_TASK, Start, TaskId, Watch, tasks_unit_function};
 use super::{Isolate, Slot};
+use crate::diagnostics::{Code, codes};
 use crate::log::{LogLevel, LogTime, LogTimestamp, RUNTIME_LOGGER};
 
 impl Isolate {
+    /// W0033: a TLS stream to `server_name` does not verify certificates.
     pub(super) fn warn_tls_verification_disabled(&mut self, server_name: String) {
-        if self.sched.warn_tls_verification_disabled {
+        if self.runtime_warning_on(Code::W(33)) {
             let (stack, omitted, serial) = self.task_stack(self.sched.current);
             self.write_warning(&tls_verification_disabled(
                 server_name,
@@ -28,6 +30,17 @@ impl Isolate {
                 serial,
             ));
         }
+    }
+
+    /// Whether the runtime warning `code` is written: the setting `runtime-warnings` does not
+    /// turn it off, and `puy.runtime` writes `Warn` (`docs/spec/tasks.md` 10.0).
+    pub(super) fn runtime_warning_on(&self, code: Code) -> bool {
+        self.sched.log.warnings.enabled_code(code)
+            && self
+                .sched
+                .log
+                .levels
+                .enabled(LogLevel::Warn, RUNTIME_LOGGER)
     }
 
     /// W0043: the translation `place` (its name, with the line and column of a parse error) of
@@ -44,7 +57,7 @@ impl Isolate {
     /// the warning is off, or the host has no clock).
     pub(super) fn watch_due(&mut self) -> Option<u64> {
         let limit = self.sched.long_host_operation;
-        if limit.is_zero() {
+        if limit.is_zero() || !self.runtime_warning_on(Code::W(29)) {
             return None;
         }
         let now = self.host.clock.as_mut()?.monotonic_nanos().ok()?;
@@ -274,12 +287,13 @@ impl Isolate {
     /// Writes a runtime warning as a record of the log (`docs/spec/tasks.md` 10), unless the
     /// levels of the log leave out `Warn` for `puy.runtime`.
     pub(super) fn write_warning(&mut self, w: &RuntimeWarning) {
-        if !self
-            .sched
-            .log
-            .levels
-            .enabled(LogLevel::Warn, RUNTIME_LOGGER)
-        {
+        let code = codes::warning_by_name(w.name);
+        debug_assert!(
+            code.is_some_and(codes::is_runtime_warning),
+            "`{}` is not the name of a runtime warning",
+            w.name
+        );
+        if !code.is_none_or(|c| self.runtime_warning_on(c)) {
             return;
         }
         let time = self.log_time();

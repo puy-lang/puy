@@ -12,8 +12,13 @@
 //! task's language (or the default one), from a table of the module's resource strings resolved
 //! once per catalog, or the original text, a string constant of the module made on first use like
 //! the one `LoadConst` loads.
+//!
+//! The choices that resolve to the same catalogs share a [`Resolved`]: the table of the module's
+//! resource strings translated by them. The isolate keeps each one while a choice holds it, so
+//! that a table without a live choice is found by its count alone, without looking at the
+//! language of every task.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -56,14 +61,20 @@ struct Registered {
 }
 
 /// A language chosen for the isolate or for a task: what it resolved to among the registered
-/// translations when it was chosen (none: the original texts).
+/// translations when it was chosen.
 pub(super) struct Choice {
     tag: String,
-    catalog: Option<Arc<Catalog>>,
-    /// The catalog of each dependency package by its number (none at 0, the program's package).
-    packages: Box<[Option<Arc<Catalog>>]>,
-    /// The index of the catalog's table in [`ResStrs::tables`], once a read resolved it.
-    table: Cell<Option<usize>>,
+    /// The catalogs it resolved to and their table (none: no catalog, the original texts).
+    resolved: Option<Rc<Resolved>>,
+}
+
+/// Catalogs that choices resolved to, shared by those choices, and the table of the module's
+/// resource strings they translate, once a read resolved it.
+struct Resolved {
+    key: TableKey,
+    /// The translated text of each entry of the resource string section. The table holds a
+    /// reference to each string, and 0 means the original is read.
+    table: RefCell<Option<Box<[Slot]>>>,
 }
 
 /// The language of a task.
@@ -88,15 +99,16 @@ pub(super) struct ResStrs {
     /// The language of each task that chose one or was started with one (kept here rather than
     /// in the task, so that a task costs nothing more without it).
     tasks: HashMap<TaskId, TaskLang, NumberHash>,
-    /// The resource strings of the module resolved for a catalog: the translated text of each
-    /// entry of the resource string section. The table holds a reference to each string, and
-    /// 0 means the original is read. Registration or selection releases tables without a live
-    /// choice. The remaining tables are released when the isolate finishes.
-    tables: Vec<(TableKey, Box<[Slot]>)>,
+    /// The catalogs the choices resolved to, each once (a choice holds a reference to its own).
+    /// Registration or selection releases those that no choice holds any longer (their count is
+    /// 1, this one), with their tables. The remaining tables are released when the isolate
+    /// finishes.
+    resolved: Vec<Rc<Resolved>>,
 }
 
 /// The catalogs a table of resource strings is resolved with: the application's, and each
-/// dependency package's.
+/// dependency package's (by its number; none at 0, the program's package).
+#[derive(Clone)]
 struct TableKey {
     catalog: Option<Arc<Catalog>>,
     packages: Box<[Option<Arc<Catalog>>]>,
@@ -112,20 +124,18 @@ fn same_catalog(a: &Option<Arc<Catalog>>, b: &Option<Arc<Catalog>>) -> bool {
 }
 
 impl TableKey {
-    /// Whether `choice` resolves to the catalogs of the table.
-    fn is_of(&self, choice: &Choice) -> bool {
-        same_catalog(&self.catalog, &choice.catalog)
-            && self.packages.len() == choice.packages.len()
+    /// Whether the two are the same catalogs.
+    fn same(&self, other: &TableKey) -> bool {
+        same_catalog(&self.catalog, &other.catalog)
+            && self.packages.len() == other.packages.len()
             && self
                 .packages
                 .iter()
-                .zip(&choice.packages)
+                .zip(&other.packages)
                 .all(|(a, b)| same_catalog(a, b))
     }
-}
 
-impl Choice {
-    /// Whether it resolved to no catalog (the original texts are read).
+    /// Whether it is no catalog (the original texts are read).
     fn is_original(&self) -> bool {
         self.catalog.is_none() && self.packages.iter().all(Option::is_none)
     }
@@ -138,8 +148,7 @@ pub(super) struct TranslationSeed {
     registered: Vec<Registered>,
     packages: Vec<Vec<Registered>>,
     auto_registered: bool,
-    #[allow(clippy::type_complexity)]
-    default: Option<(String, Option<Arc<Catalog>>, Box<[Option<Arc<Catalog>>]>)>,
+    default: Option<(String, Option<TableKey>)>,
 }
 
 /// The registration of `layer` that `tag` resolves to: the tag itself, then without its last
@@ -173,7 +182,29 @@ fn tag_key(tag: &str) -> String {
 impl ResStrs {
     #[cfg(test)]
     pub(super) fn table_count(&self) -> usize {
-        self.tables.len()
+        self.resolved
+            .iter()
+            .filter(|r| r.table.borrow().is_some())
+            .count()
+    }
+
+    /// The choice of `tag` that resolved to `key`: it shares the [`Resolved`] of the same
+    /// catalogs, or adds one.
+    fn make_choice(&mut self, tag: String, key: Option<TableKey>) -> Rc<Choice> {
+        let resolved = key.filter(|k| !k.is_original()).map(|key| {
+            match self.resolved.iter().find(|r| r.key.same(&key)) {
+                Some(r) => Rc::clone(r),
+                None => {
+                    let r = Rc::new(Resolved {
+                        key,
+                        table: RefCell::new(None),
+                    });
+                    self.resolved.push(Rc::clone(&r));
+                    r
+                }
+            }
+        });
+        Rc::new(Choice { tag, resolved })
     }
 
     /// The registered translation of the application's layer `tag` resolves to.
@@ -236,7 +267,7 @@ impl ResStrs {
     }
 
     /// The choice of `tag` (none for `''`): the catalogs it resolves to now, if parsed.
-    fn choice(&self, tag: &str) -> Option<Rc<Choice>> {
+    fn choice(&mut self, tag: &str) -> Option<Rc<Choice>> {
         if tag.is_empty() {
             return None;
         }
@@ -246,12 +277,11 @@ impl ResStrs {
                 _ => None,
             })
         };
-        Some(Rc::new(Choice {
-            tag: tag.to_owned(),
+        let key = TableKey {
             catalog: parsed(&self.registered),
             packages: self.packages.iter().map(|l| parsed(l)).collect(),
-            table: Cell::new(None),
-        }))
+        };
+        Some(self.make_choice(tag.to_owned(), Some(key)))
     }
 
     /// What a new isolate starts with.
@@ -263,27 +293,22 @@ impl ResStrs {
             default: self
                 .default
                 .as_ref()
-                .map(|c| (c.tag.clone(), c.catalog.clone(), c.packages.clone())),
+                .map(|c| (c.tag.clone(), c.resolved.as_ref().map(|r| r.key.clone()))),
         }
     }
 
     /// The translations of a new isolate.
     pub(super) fn from_seed(seed: TranslationSeed) -> ResStrs {
-        ResStrs {
+        let mut rs = ResStrs {
             registered: seed.registered,
             packages: seed.packages,
             auto_registered: seed.auto_registered,
-            default: seed.default.map(|(tag, catalog, packages)| {
-                Rc::new(Choice {
-                    tag,
-                    catalog,
-                    packages,
-                    table: Cell::new(None),
-                })
-            }),
-            tables: Vec::new(),
+            default: None,
+            resolved: Vec::new(),
             tasks: HashMap::default(),
-        }
+        };
+        rs.default = seed.default.map(|(tag, key)| rs.make_choice(tag, key));
+        rs
     }
 
     /// The task `child` started by `parent` starts with its language.
@@ -354,50 +379,32 @@ impl Isolate {
             .or(rs.default.as_ref())
     }
 
-    /// The table of the running task's language, resolved on first use (`None`: the original
-    /// texts are read).
-    fn res_str_table(&mut self) -> Result<Option<usize>, RefError> {
-        let Some(choice) = self.current_choice() else {
-            return Ok(None);
+    /// The translated text of entry `i` of the resource string section in the running task's
+    /// language, its table resolved on first use (0: the original text is read).
+    fn res_str_translated(&mut self, i: usize) -> Result<Slot, RefError> {
+        let Some(resolved) = self.current_choice().and_then(|c| c.resolved.as_ref()) else {
+            return Ok(0);
         };
-        if let Some(t) = choice.table.get() {
-            return Ok(Some(t));
+        if let Some(table) = &*resolved.table.borrow() {
+            return Ok(table[i]);
         }
-        if choice.is_original() {
-            return Ok(None);
-        }
-        let choice = Rc::clone(choice);
-        let t = match self
-            .res_strs
-            .tables
-            .iter()
-            .position(|(k, _)| k.is_of(&choice))
-        {
-            Some(t) => t,
-            None => {
-                let table = self.resolve_table(&choice)?;
-                let key = TableKey {
-                    catalog: choice.catalog.clone(),
-                    packages: choice.packages.clone(),
-                };
-                self.res_strs.tables.push((key, table));
-                self.res_strs.tables.len() - 1
-            }
-        };
-        choice.table.set(Some(t));
-        Ok(Some(t))
+        let resolved = Rc::clone(resolved);
+        let table = self.resolve_table(&resolved.key)?;
+        let x = table[i];
+        *resolved.table.borrow_mut() = Some(table);
+        Ok(x)
     }
 
-    /// The module's resource strings translated by the catalogs of `choice`: the full name is
-    /// the context, compared ignoring case, and the original text the `msgid`. A string of a
+    /// The module's resource strings translated by the catalogs of `key`: the full name is the
+    /// context, compared ignoring case, and the original text the `msgid`. A string of a
     /// dependency package is looked up in the application's catalog, then in its package's.
-    fn resolve_table(&mut self, choice: &Choice) -> Result<Box<[Slot]>, RefError> {
-        let found = choice
+    fn resolve_table(&mut self, key: &TableKey) -> Result<Box<[Slot]>, RefError> {
+        let found = key
             .catalog
             .as_deref()
             .map(contextual_translations)
             .unwrap_or_default();
-        let package_found: Vec<HashMap<(String, &str), &str>> = choice
+        let package_found: Vec<HashMap<(String, &str), &str>> = key
             .packages
             .iter()
             .map(|c| {
@@ -459,29 +466,15 @@ impl Isolate {
         Ok(())
     }
 
-    /// Releases the resolved tables that no current or saved language choice can read.
+    /// Releases the resolved tables that no current or saved language choice can read: those
+    /// of the catalogs that no choice holds any longer.
     fn release_unused_res_str_tables(&mut self) -> Result<(), BadRef> {
-        let rs = &mut self.res_strs;
-        if rs.tables.is_empty() {
-            return Ok(());
-        }
-        let choices = rs.default.iter().chain(
-            rs.tasks
-                .values()
-                .flat_map(|lang| lang.current.iter().chain(lang.saved.iter().flatten())),
-        );
-        let mut unused = rs
-            .tables
-            .extract_if(.., |(key, _)| {
-                !choices.clone().any(|choice| key.is_of(choice))
-            })
-            .peekable();
-        if unused.peek().is_some() {
-            // Removing a table can shift the indices cached by the remaining choices.
-            for choice in choices.clone() {
-                choice.table.set(None);
-            }
-            for (_, table) in unused {
+        let unused = self
+            .res_strs
+            .resolved
+            .extract_if(.., |r| Rc::strong_count(r) == 1);
+        for r in unused {
+            if let Some(table) = r.table.take() {
                 Self::release_table(&mut self.heap, &table)?;
             }
         }
@@ -490,8 +483,10 @@ impl Isolate {
 
     /// Lets go of the strings of the resolved tables (the end of the finishing stage).
     pub(super) fn release_res_strs(&mut self) -> Result<(), BadRef> {
-        for (_, table) in std::mem::take(&mut self.res_strs.tables) {
-            Self::release_table(&mut self.heap, &table)?;
+        for r in std::mem::take(&mut self.res_strs.resolved) {
+            if let Some(table) = r.table.take() {
+                Self::release_table(&mut self.heap, &table)?;
+            }
         }
         Ok(())
     }
@@ -499,9 +494,7 @@ impl Isolate {
     /// The constant of the original text of entry `i` of the resource string section, when the
     /// read of the entry gives it (no translation).
     pub(super) fn res_str_original(&mut self, i: usize) -> Result<Option<usize>, RefError> {
-        if let Some(t) = self.res_str_table()?
-            && self.res_strs.tables[t].1[i] != 0
-        {
+        if self.res_str_translated(i)? != 0 {
             return Ok(None);
         }
         Ok(Some(self.module.res_strs[i].text as usize))
@@ -511,12 +504,10 @@ impl Isolate {
     /// `Ok(false)` when the original text is a constant not made yet (`step` makes it, as for
     /// `LoadConst`).
     pub(super) fn op_res_str(&mut self, ra: usize, i: usize) -> Result<bool, RefError> {
-        if let Some(t) = self.res_str_table()? {
-            let v = self.res_strs.tables[t].1[i];
-            if v != 0 {
-                self.put_shared(ra, v)?;
-                return Ok(true);
-            }
+        let v = self.res_str_translated(i)?;
+        if v != 0 {
+            self.put_shared(ra, v)?;
+            return Ok(true);
         }
         self.op_load_cached_const(ra, self.module.res_strs[i].text as usize)
     }
@@ -643,8 +634,9 @@ impl Isolate {
             regs[rb + 3],
             regs[rb + 4],
         );
-        let found = match self.current_choice().map(Rc::clone) {
-            Some(choice) if !choice.is_original() => {
+        let found = match self.current_choice().and_then(|c| c.resolved.clone()) {
+            Some(resolved) => {
+                let key = &resolved.key;
                 let ctx = if has_ctx {
                     Some(self.tr_text(ctx)?)
                 } else {
@@ -658,15 +650,15 @@ impl Isolate {
                         .map(str::to_owned)
                 };
                 // The application's catalog, then that of the package of the caller of `TrN`
-                lookup(&choice.catalog).or_else(|| {
-                    if choice.packages.iter().all(Option::is_none) {
+                lookup(&key.catalog).or_else(|| {
+                    if key.packages.iter().all(Option::is_none) {
                         return None;
                     }
                     let package = self.caller_package();
-                    lookup(choice.packages.get(package as usize)?)
+                    lookup(key.packages.get(package as usize)?)
                 })
             }
-            _ => None,
+            None => None,
         };
         match found {
             Some(t) => self.tr_put_text(ra, &t),

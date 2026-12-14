@@ -116,6 +116,8 @@ fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, Str
         .env_remove("PUY_LOG_OUTPUT")
         .env_remove("PUY_RUNTIME_INFO")
         .env_remove("PUY_RUNTIME_INFO_FILE")
+        .env_remove("PUY_LONG_HOST_OPERATION")
+        .env_remove("PUY_RUNTIME_WARNINGS")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         // Same environment variables as the runner's (puy-testsuite) `FixedEnv`
@@ -471,94 +473,138 @@ fn strip_cli_help_lines(stderr: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Whether `runner_cases_through_puy_run` runs the case: it executes (has `.out`, `.code` or
+/// `.err`) and needs no condition the CLI cannot set.
+fn runs_through_puy_run(pas: &Path) -> bool {
+    let src = fs::read(pas).unwrap();
+    let cfg = puy_testsuite::parse_config(&src).unwrap();
+    // Skip cases with conditions the CLI cannot set (host presence, limits, release, merged stderr)
+    if cfg.release
+        || cfg.no_console
+        || cfg.no_env
+        || cfg.stack_limit.is_some()
+        || cfg.memory_limit.is_some()
+        || cfg.merge_stderr
+        || cfg.test_ext
+        || cfg.test_fs
+        || cfg.no_fs
+        || cfg.no_process
+        || cfg.test_net
+        || cfg.tls
+        || cfg.no_net
+        || cfg.test_pipes
+        || cfg.test_child
+        || cfg.absent_unsupported
+        || cfg.clock.is_some()
+        || cfg.no_clock
+        || cfg.random.is_some()
+        || cfg.no_random
+        || cfg.long_host_operation_ms.is_some()
+    {
+        return false;
+    }
+    // Only cases that execute (have `.out`, `.code`, or `.err`)
+    ["out", "code", "err"]
+        .iter()
+        .any(|ext| sibling(pas, ext).is_some())
+}
+
+/// Runs one case with `puy run` and returns what differs from its expectation, if anything.
+fn run_case_through_puy_run(pas: &Path) -> Option<String> {
+    let src = fs::read(pas).unwrap();
+    let cfg = puy_testsuite::parse_config(&src).unwrap();
+    let out = sibling(pas, "out");
+    let code = sibling(pas, "code");
+    let err = sibling(pas, "err");
+    let name = pas.file_name().unwrap().to_string_lossy().to_string();
+    let mut args = vec!["run".to_string()];
+    if let Some(b) = &cfg.stdout_buffering {
+        args.push("--stdout-buffering".into());
+        args.push(b.clone());
+    }
+    if let Some(l) = &cfg.log_level {
+        args.push("--log-level".into());
+        args.push(l.clone());
+    }
+    if let Some(f) = &cfg.log_format {
+        args.push("--log-format".into());
+        args.push(f.clone());
+    }
+    for d in &cfg.defines {
+        args.push("--define".into());
+        args.push(d.clone());
+    }
+    args.push(name.clone());
+    if let Some(a) = sibling(pas, "args") {
+        args.extend(parse_args(&a));
+    }
+    let stdin = sibling(pas, "in").unwrap_or_default();
+    let env = match &cfg.log_time {
+        Some(t) => vec![("PUY_LOG_TIME".to_string(), t.clone())],
+        None => Vec::new(),
+    };
+    let r = run_with_env(pas.parent().unwrap(), &args, &stdin, env);
+    let mut expected_err = sibling(pas, "diag").unwrap_or_default();
+    expected_err.extend(err.unwrap_or_default());
+    let mut f = Vec::new();
+    compare("stdout", &out.unwrap_or_default(), &r.stdout, None, &mut f);
+    compare(
+        "stderr",
+        &expected_err,
+        &strip_cli_help_lines(&r.stderr),
+        None,
+        &mut f,
+    );
+    let want_code = code.map(|c| parse_code(&c)).unwrap_or(0);
+    if r.code != want_code {
+        f.push(format!("exit code: expected {want_code}, got {}", r.code));
+    }
+    if f.is_empty() {
+        None
+    } else {
+        Some(format!("[{name}]\n{}", f.join("")))
+    }
+}
+
+/// Runs the cases of the runner through `puy run`, as many at a time as there are CPUs (one `puy`
+/// process each): one after another they took over three minutes on the slower CI machines.
+/// Each case has an entry of its own in the cache of compiled programs, written atomically, so
+/// the runs do not get in each other's way.
 #[test]
 fn runner_cases_through_puy_run() {
-    let mut failures = Vec::new();
-    let mut count = 0;
-    for pas in runnable_cases() {
-        let src = fs::read(&pas).unwrap();
-        let cfg = puy_testsuite::parse_config(&src).unwrap();
-        // Skip cases with conditions the CLI cannot set (host presence, limits, release, merged stderr)
-        if cfg.release
-            || cfg.no_console
-            || cfg.no_env
-            || cfg.stack_limit.is_some()
-            || cfg.memory_limit.is_some()
-            || cfg.merge_stderr
-            || cfg.test_ext
-            || cfg.test_fs
-            || cfg.no_fs
-            || cfg.no_process
-            || cfg.test_net
-            || cfg.tls
-            || cfg.no_net
-            || cfg.test_pipes
-            || cfg.test_child
-            || cfg.absent_unsupported
-            || cfg.clock.is_some()
-            || cfg.no_clock
-            || cfg.random.is_some()
-            || cfg.no_random
-            || cfg.long_host_operation_ms.is_some()
-        {
-            continue;
-        }
-        // Only cases that execute (have `.out`, `.code`, or `.err`)
-        let out = sibling(&pas, "out");
-        let code = sibling(&pas, "code");
-        let err = sibling(&pas, "err");
-        if out.is_none() && code.is_none() && err.is_none() {
-            continue;
-        }
-        let name = pas.file_name().unwrap().to_string_lossy().to_string();
-        let mut args = vec!["run".to_string()];
-        if let Some(b) = &cfg.stdout_buffering {
-            args.push("--stdout-buffering".into());
-            args.push(b.clone());
-        }
-        if let Some(l) = &cfg.log_level {
-            args.push("--log-level".into());
-            args.push(l.clone());
-        }
-        if let Some(f) = &cfg.log_format {
-            args.push("--log-format".into());
-            args.push(f.clone());
-        }
-        for d in &cfg.defines {
-            args.push("--define".into());
-            args.push(d.clone());
-        }
-        args.push(name.clone());
-        if let Some(a) = sibling(&pas, "args") {
-            args.extend(parse_args(&a));
-        }
-        let stdin = sibling(&pas, "in").unwrap_or_default();
-        let env = match &cfg.log_time {
-            Some(t) => vec![("PUY_LOG_TIME".to_string(), t.clone())],
-            None => Vec::new(),
-        };
-        let r = run_with_env(pas.parent().unwrap(), &args, &stdin, env);
-        let mut expected_err = sibling(&pas, "diag").unwrap_or_default();
-        expected_err.extend(err.unwrap_or_default());
-        let mut f = Vec::new();
-        compare("stdout", &out.unwrap_or_default(), &r.stdout, None, &mut f);
-        compare(
-            "stderr",
-            &expected_err,
-            &strip_cli_help_lines(&r.stderr),
-            None,
-            &mut f,
-        );
-        let want_code = code.map(|c| parse_code(&c)).unwrap_or(0);
-        if r.code != want_code {
-            f.push(format!("exit code: expected {want_code}, got {}", r.code));
-        }
-        if !f.is_empty() {
-            failures.push(format!("[{name}]\n{}", f.join("")));
-        }
-        count += 1;
-    }
-    assert!(count > 0, "no runnable cases found");
+    let cases: Vec<PathBuf> = runnable_cases()
+        .into_iter()
+        .filter(|pas| runs_through_puy_run(pas))
+        .collect();
+    assert!(!cases.is_empty(), "no runnable cases found");
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(cases.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<(usize, String)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(pas) = cases.get(i) else { break };
+                        if let Some(f) = run_case_through_puy_run(pas) {
+                            found.push((i, f));
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a worker running the cases panicked"))
+            .collect()
+    });
+    // In the order of the cases, whichever worker ran them
+    results.sort_by_key(|(i, _)| *i);
+    let failures: Vec<String> = results.into_iter().map(|(_, f)| f).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1167,6 +1213,230 @@ fn kill_on_parent_exit_on_normal_exit() {
 #[test]
 fn kill_on_parent_exit_on_abrupt_death() {
     check_kill_on_parent_exit(true);
+}
+
+/// The child program of the console Ctrl+C tests: it reports once it watches `sigTerm`, then
+/// waits for it and ends normally. Ctrl+C reaching it would end it by the default shutdown.
+#[cfg(windows)]
+const CTRL_C_CHILD: &str = "program CtrlCChild;
+uses Puy.Signals;
+begin
+  var W := TSignals.Watch([TSignal.sigTerm]);
+  WriteLn('up');
+  W.Receive;
+  WriteLn('stopping');
+end.
+";
+
+/// Runs `parent.pas` in `dir` as the helper of `console_ctrl_c_through_a_new_console`: a
+/// supervisor of the command in `PUY_TEST_COMMAND`, sent a console Ctrl+C once its child is up.
+#[cfg(windows)]
+fn send_console_ctrl_c_to_supervisor(dir: &Path) {
+    use std::io::{BufRead, BufReader, Read};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+    const CTRL_C_EVENT: u32 = 0;
+
+    // The supervisor takes Ctrl+C even if this process was started with it ignored
+    // SAFETY: a plain call
+    unsafe { SetConsoleCtrlHandler(None, 0) };
+    let mut parent = Command::new(puy())
+        .args(["run", "parent.pas"])
+        .current_dir(dir)
+        .env("PUY_HOME", puy_home_for(dir))
+        .env("PUY_STDOUT_BUFFERING", "line")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the supervisor");
+    // Only after the spawn, so that the supervisor does not inherit it
+    // SAFETY: a plain call
+    unsafe { SetConsoleCtrlHandler(None, 1) };
+    // Read while the supervisor runs, so that a long report on it cannot block it
+    let mut errors = parent.stderr.take().expect("piped stderr");
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = errors.read_to_string(&mut text);
+        text
+    });
+    let mut output = BufReader::new(parent.stdout.take().expect("piped stdout"));
+    let (ready, first_line) = mpsc::channel();
+    let (finished, remainder) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let first = output.read_line(&mut line).map(|_| line);
+        if ready.send(first).is_ok() {
+            let mut rest = String::new();
+            let _ = finished.send(output.read_to_string(&mut rest).map(|_| rest));
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let line = first_line.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    if matches!(&line, Ok(Ok(line)) if line.trim_end() == "child: up") {
+        // To every process of this console: this one ignores it
+        // SAFETY: a plain call
+        let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) };
+        assert_ne!(sent, 0, "{}", io::Error::last_os_error());
+    }
+    let rest = remainder.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    if rest.is_err() {
+        let _ = parent.kill();
+    }
+    let status = parent.wait().expect("reap the supervisor");
+    let stderr = errors.join().expect("read the supervisor's stderr");
+    let line = line.expect("the child is up within 60 seconds").unwrap();
+    let rest = rest
+        .expect("the supervisor ends within 60 seconds")
+        .unwrap();
+    assert_eq!(
+        format!("{line}{rest}"),
+        "child: up\nchild: stopping\nreturned\nexit code 0\n",
+        "stderr:\n{stderr}"
+    );
+    assert!(status.success(), "{status}, stderr:\n{stderr}");
+}
+
+/// Writes the supervisor of `command` in `dir`, then runs this test again, in a console of its
+/// own, as the helper that sends the supervisor a console Ctrl+C (which reaches every process of
+/// a console, the test runner's included).
+#[cfg(windows)]
+fn console_ctrl_c_through_a_new_console(test: &str, dir: &Path, command: &Path) {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+    fs::write(
+        dir.join("parent.pas"),
+        "program CtrlCParent;
+uses System.SysUtils, Puy.Isolates, Puy.Process;
+begin
+  var S := TSupervisor.Create;
+  var Cmd := TCommand.Create(GetEnvironmentVariable('PUY_TEST_COMMAND'));
+  if GetEnvironmentVariable('PUY_TEST_SCRIPT') <> '' then
+    Cmd := Cmd.Args(['run', GetEnvironmentVariable('PUY_TEST_SCRIPT')]);
+  var C := TSupervisedChild.Create('child', Cmd);
+  C.StartSeconds := 0;
+  C.Output := TChildOutput.Callback;
+  C.OnLine :=
+    procedure(Name: string; IsStderr: Boolean; Line: string)
+    begin
+      WriteLn(Name, ': ', Line);
+    end;
+  S.Add(C);
+  S.Run;
+  WriteLn('returned');
+  WriteLn(S.Status[0].LastExit.ToString);
+end.
+",
+    )
+    .unwrap();
+    // `puy` runs the source; a built executable is the program itself
+    let script = if command == Path::new(puy()) {
+        "child.pas"
+    } else {
+        ""
+    };
+    let mut helper = Command::new(std::env::current_exe().expect("the test executable"))
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .env("PUY_TEST_CTRL_C_HELPER", dir)
+        .env("PUY_TEST_COMMAND", command)
+        .env("PUY_TEST_SCRIPT", script)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the helper");
+    // Read while the helper runs, so that a long report of its failure cannot block it
+    let drain = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let stdout = drain(Box::new(helper.stdout.take().expect("piped stdout")));
+    let stderr = drain(Box::new(helper.stderr.take().expect("piped stderr")));
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while helper.try_wait().expect("poll the helper").is_none() {
+        if Instant::now() > deadline {
+            let _ = helper.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status = helper.wait().expect("reap the helper");
+    let stdout = stdout.join().expect("read the helper's stdout");
+    let stderr = stderr.join().expect("read the helper's stderr");
+    assert!(
+        status.success(),
+        "{status}\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
+    );
+}
+
+/// The folder of a console Ctrl+C test, with the child program; `None` in the helper, which
+/// runs the supervisor in the folder it was given instead.
+#[cfg(windows)]
+fn console_ctrl_c_case(name: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("PUY_TEST_CTRL_C_HELPER") {
+        send_console_ctrl_c_to_supervisor(Path::new(&dir));
+        return None;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("child.pas"), CTRL_C_CHILD).unwrap();
+    Some(dir)
+}
+
+// A Puy child of a `TSupervisor`, in a new process group, keeps the ignored console Ctrl+C it
+// inherits (`docs/spec/stdlib/Puy.Process` 8.6): only the supervisor's Ctrl+Break stops it, and
+// it ends normally (exit code 0) instead of by the default shutdown (0xC000013A).
+#[cfg(windows)]
+#[test]
+fn supervised_puy_child_ignores_console_ctrl_c() {
+    let name = "supervised_puy_child_ignores_console_ctrl_c";
+    if let Some(dir) = console_ctrl_c_case(name) {
+        console_ctrl_c_through_a_new_console(name, &dir, Path::new(puy()));
+    }
+}
+
+// The same through an executable of `puy build --compress`: its stub starts the runtime in the
+// stub's process group, so the runtime inherits the ignored Ctrl+C too.
+#[cfg(windows)]
+#[test]
+fn supervised_compressed_child_ignores_console_ctrl_c() {
+    let name = "supervised_compressed_child_ignores_console_ctrl_c";
+    if let Some(dir) = console_ctrl_c_case(name) {
+        ensure_runtime();
+        let r = run(
+            &dir,
+            &[
+                "build".into(),
+                "--compress".into(),
+                "child.pas".into(),
+                "-o".into(),
+                "child.exe".into(),
+            ],
+            b"",
+        );
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        console_ctrl_c_through_a_new_console(name, &dir, &dir.join("child.exe"));
+    }
 }
 
 /// A file operation a deadline abandons (`AbandonBlocking`) leaves its stream broken
@@ -2002,52 +2272,62 @@ fn serve_tls_answers_over_https() {
     check_serve_log(&line, &["GET", "/a.txt", "200", "3"]);
 }
 
-// Each template of `puy init` makes a package whose own tests pass and whose program compiles
-// (`docs/spec/packages.md` 9.6): the files themselves are compared by the `init_*` cases.
+// Each template of `puy init` makes a formatted package whose tests pass and program compiles.
+// Use package names that sort on both sides of the standard units.
 #[test]
 fn init_templates_pass_their_tests() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("init-templates");
     let _ = fs::remove_dir_all(&root);
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     for (template, program) in [
         ("cli", Some("bin/kit.pas")),
         ("lib", None),
         ("web", Some("bin/kit.pas")),
     ] {
-        let dir = root.join(template);
-        fs::create_dir_all(&dir).unwrap();
-        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let made = run(
-            &dir,
-            &args(&["init", "--template", template, "--name", "@acme/kit"]),
-            b"",
-        );
-        assert_eq!(
-            made.code,
-            0,
-            "{template}: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        let tested = run(&dir, &args(&["test"]), b"");
-        assert_eq!(
-            tested.code,
-            0,
-            "{template}: {}{}",
-            String::from_utf8_lossy(&tested.stdout),
-            String::from_utf8_lossy(&tested.stderr)
-        );
-        assert!(
-            String::from_utf8_lossy(&tested.stdout).contains("2 ok; 0 failed"),
-            "{template}: {}",
-            String::from_utf8_lossy(&tested.stdout)
-        );
-        if let Some(p) = program {
-            let checked = run(&dir, &args(&["check", p]), b"");
-            assert_eq!(
-                checked.code,
-                0,
-                "{template}: {}",
-                String::from_utf8_lossy(&checked.stderr)
+        for name in ["@acme/kit", "@zeta/kit"] {
+            let dir = root.join(template).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let made = run(
+                &dir,
+                &args(&["init", "--template", template, "--name", name]),
+                b"",
             );
+            assert_eq!(
+                made.code,
+                0,
+                "{template} {name}: {}",
+                String::from_utf8_lossy(&made.stderr)
+            );
+            let formatted = run(&dir, &args(&["fmt", "--check"]), b"");
+            assert_eq!(
+                formatted.code,
+                0,
+                "{template} {name}: {}{}",
+                String::from_utf8_lossy(&formatted.stdout),
+                String::from_utf8_lossy(&formatted.stderr)
+            );
+            let tested = run(&dir, &args(&["test"]), b"");
+            assert_eq!(
+                tested.code,
+                0,
+                "{template} {name}: {}{}",
+                String::from_utf8_lossy(&tested.stdout),
+                String::from_utf8_lossy(&tested.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&tested.stdout).contains("2 ok; 0 failed"),
+                "{template} {name}: {}",
+                String::from_utf8_lossy(&tested.stdout)
+            );
+            if let Some(p) = program {
+                let checked = run(&dir, &args(&["check", p]), b"");
+                assert_eq!(
+                    checked.code,
+                    0,
+                    "{template} {name}: {}",
+                    String::from_utf8_lossy(&checked.stderr)
+                );
+            }
         }
     }
 }
@@ -3042,6 +3322,45 @@ fn built_executable_runs_its_program() {
     );
 }
 
+// The executable `puy build` makes starts itself again with the executable alone
+// (`TRuntime.SelfCommand`; `docs/spec/stdlib/Puy.Runtime/README.md` 7): the child runs the same
+// program and gets every argument, even the runtime's own `--describe`.
+#[cfg(target_os = "linux")]
+#[test]
+fn built_executable_starts_itself() {
+    let dir = build_package("build-self-command");
+    fs::write(
+        dir.join("bin/app.pas"),
+        "uses Puy.OS, Puy.Process, Puy.Runtime;\n\
+         if ParamStr(1) = 'child' then\n\
+         begin\n\
+         \x20 WriteLn('child ', ParamCount, ' ', ParamStr(2));\n\
+         \x20 Halt(0);\n\
+         end;\n\
+         var C := TRuntime.SelfCommand;\n\
+         WriteLn(Length(C), ' ', C[0] = GetExecutablePath);\n\
+         Write(TCommand.CreateSelf.Args(['child', '--describe']).Output.StdoutText);\n",
+    )
+    .unwrap();
+    let r = run(&dir, &["build".into()], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
+    let out = Command::new(&exe)
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "1 TRUE\nchild 2 --describe\n"
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
 // The same input builds the same bytes, the runtime with the `.puyc` attached after it
 // (`docs/spec/build.md` 2.5, 2.8).
 #[cfg(target_os = "linux")]
@@ -3486,6 +3805,89 @@ fn compressed_executable_runs_from_memory() {
     assert_eq!(out.status.code(), Some(101));
 }
 
+// Where the runtime cannot run from memory and the cache cannot be used either, the compressed
+// executable says why it used the cache and how to get past it: a folder that can be written or
+// whose programs can run, or an executable built without `--compress` (`docs/spec/build.md`
+// 7.3). Four open files are too few for the file in memory (the standard ones and the stub's
+// own file take them), and a limit of 512 bytes on the size of a file cuts it short.
+#[cfg(target_os = "linux")]
+#[test]
+fn compressed_executable_without_memory_or_cache_explains() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-compressed-no-cache");
+    let exe = build_compressed(&dir);
+    let file = dir.join("not-a-folder");
+    fs::write(&file, b"").unwrap();
+    let start = |limit: &str, cache: Option<&Path>| {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", &format!("trap '' XFSZ; {limit} && exec \"$0\"")])
+            .arg(&exe)
+            .env_remove("HOME")
+            .env_remove("XDG_CACHE_HOME");
+        if let Some(cache) = cache {
+            command.env("XDG_CACHE_HOME", cache);
+        }
+        let out = command.output().expect("run the executable");
+        assert_eq!(out.status.code(), Some(101));
+        assert!(out.stdout.is_empty());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let notes = "  = note: the runtime cannot run from memory here (Too many open files (os error 24)), \
+                 so it is unpacked into a folder\n  \
+                 = note: set `XDG_CACHE_HOME` to a writable folder, or build the executable \
+                 without `--compress`\n";
+    assert_eq!(
+        start("ulimit -n 4", Some(&file)),
+        format!(
+            "fatal[F0008]: cannot start the compressed executable `{}`: cannot write `{}`: \
+             Not a directory (os error 20)\n{notes}",
+            exe.display(),
+            file.join("puy").join("unpacked").display()
+        )
+    );
+    assert_eq!(
+        start("ulimit -n 4", None),
+        format!(
+            "fatal[F0008]: cannot start the compressed executable `{}`: there is no folder to \
+             unpack the runtime into (`HOME` is not set)\n{notes}",
+            exe.display()
+        )
+    );
+
+    // The runtime already in the cache, under the name of its SHA-256 (from the header of the
+    // bundle at the offset of the footer), but not allowed to run
+    let bytes = fs::read(&exe).unwrap();
+    let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+    let bundle = word(&bytes, bytes.len() - 24);
+    let name: String = bytes[bundle + 24..bundle + 56]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let cache = dir.join("cache");
+    let unpacked = cache.join("puy").join("unpacked");
+    fs::create_dir_all(&unpacked).unwrap();
+    let runtime = Path::new(puy()).parent().unwrap().join("puy-runtime");
+    let cached = unpacked.join(&name);
+    fs::copy(&runtime, &cached).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&cached, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    assert_eq!(
+        start("ulimit -f 1", Some(&cache)),
+        format!(
+            "fatal[F0008]: cannot start the compressed executable `{}`: cannot run `{}`: \
+             permission denied\n  \
+             = note: the runtime cannot run from memory here (File too large (os error 27)), so \
+             it is unpacked into a folder\n  \
+             = note: set `XDG_CACHE_HOME` to a folder where programs can run, or build the \
+             executable without `--compress`\n",
+            exe.display(),
+            cached.display()
+        )
+    );
+}
+
 // On macOS and Windows the executable `puy build --compress` makes unpacks its runtime once into
 // the cache, under the name of its SHA-256, runs it from there, and unpacks it again when the
 // file in the cache has changed (`docs/spec/build.md` 7.4).
@@ -3677,6 +4079,26 @@ fn run_custom(dir: &Path, home: &Path, args: &[&str]) -> std::process::Output {
         .expect("run puy")
 }
 
+/// Sets the modification time of every file under `dir` to a minute ago, so that a build right
+/// after copying sees them as older than 2 seconds before its start and records the state
+/// (`docs/spec/build.md` 6.5): the next run then needs no Cargo.
+fn age_tree(dir: &Path) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    for entry in fs::read_dir(dir).expect("read the folder") {
+        let p = entry.expect("an entry").path();
+        if p.is_dir() {
+            age_tree(&p);
+        } else {
+            fs::File::options()
+                .write(true)
+                .open(&p)
+                .expect("open the copied file")
+                .set_modified(t)
+                .expect("set the modification time");
+        }
+    }
+}
+
 // An application with an extension crate (`tests/custom-runtime/`) runs with the custom puy that
 // Cargo builds, uses it again without Cargo, builds an executable with the custom runtime, lists
 // the crate, and is built again when the crate changes (`docs/spec/build.md` 6). Cargo takes
@@ -3691,6 +4113,7 @@ fn custom_runtime_with_cargo() {
     let dir = tmp.join("custom-runtime");
     let _ = fs::remove_dir_all(&dir);
     copy_tree(&tests_dir().join("custom-runtime"), &dir);
+    age_tree(&dir);
     // Kept between runs, so that Cargo's `target` is reused
     let home = tmp.join("custom-runtime-home");
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
@@ -3768,6 +4191,7 @@ fn examples_expr_calc_with_cargo() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/expr_calc"),
         &dir,
     );
+    age_tree(&dir);
     // Kept between runs, so that Cargo's `target` is reused
     let home = tmp.join("expr-calc-home");
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();

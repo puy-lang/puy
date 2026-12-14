@@ -53,6 +53,7 @@ System.StrUtils/Edit: TStringHelper
 System.StrUtils/Search: TStringHelper
 System.SysUtils/GUID: TGUID
 System.SysUtils/TDateTimeHelper: TTimeSpan
+System.SysUtils/TStringBuilder: TValue
 System.TimeSpan: TTimeSpan
 System/Nullable: TStringHelper
 Xml.XMLDoc/TXMLDocument: TValue

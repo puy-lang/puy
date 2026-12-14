@@ -1132,10 +1132,12 @@ procedure THttpServer.AddListener(
   const Tls: TTlsServerOptions
 );
 begin
+  // First, as it fails on a closed listener: the server then keeps none of it.
+  var EndPoint := Listener.LocalEndPoint;
   FListeners := FListeners + [Listener];
   FListenerTls := FListenerTls + [IsTls];
   FListenerTlsOptions := FListenerTlsOptions + [Tls];
-  FEndPoints := FEndPoints + [Listener.LocalEndPoint];
+  FEndPoints := FEndPoints + [EndPoint];
 end;
 
 procedure THttpServer.Listen(Port: Word);
@@ -1150,6 +1152,17 @@ begin
   if FRun <> nil then
     raise EInvalidOperation.Create('THttpServer.Listen: the server is running');
   AddListener(TTcpListener.Listen(EndPoint), False, Default(TTlsServerOptions));
+end;
+
+// A listener made elsewhere, such as one the parent process passed: the server owns it from now
+// on and closes it as it closes its own.
+procedure THttpServer.Listen(const Listener: TTcpListener);
+begin
+  if Listener = nil then
+    raise EArgumentNilException.Create('THttpServer.Listen: the listener is nil');
+  if FRun <> nil then
+    raise EInvalidOperation.Create('THttpServer.Listen: the server is running');
+  AddListener(Listener, False, Default(TTlsServerOptions));
 end;
 
 // The TLS settings of a listener: the server speaks only HTTP/1.1, so ALPN offers only that.

@@ -1,0 +1,25 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+#: bin/count.pas:6
+#, object-pascal-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Demo/App.pas:10
+msgctxt "Demo.App.STitle"
+msgid "Demo"
+msgstr ""
+
+#. Extracted although no program uses the unit
+#: src/Demo/App/Unused.pas:9
+msgctxt "Demo.App.Unused.SUnused"
+msgid "Not used yet"
+msgstr ""
+
+#: bin/greet.pas:6
+msgctxt "Greet.SHello"
+msgid "Hello"
+msgstr ""

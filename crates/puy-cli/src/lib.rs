@@ -42,6 +42,7 @@ use std::process::ExitCode;
 
 use args::{Command, Format, Options};
 use puy_core::diagnostics::{self, Code, Diagnostic, Severity, Stage};
+use puy_core::directives::WarnState;
 use puy_core::driver::{CompileOptions, compile};
 
 #[cfg(not(target_os = "wasi"))]
@@ -620,6 +621,9 @@ fn run(
         plan.map(|p| std::sync::Arc::new(p.disk()) as std::sync::Arc<dyn puy_host::Resources>);
     co.run = true;
     co.build_info = Some(build_info);
+    if let Some(args) = self_arguments(source, opts) {
+        runtime::set_self_arguments(args);
+    }
     let mut argv = vec![match source {
         Source::File(p) => p.clone(),
         _ => String::new(),
@@ -665,6 +669,25 @@ fn run(
         cache::clean_automatically();
     }
     runtime::launch::execute(&bytes, argv, &output::reporter(opts), settings)
+}
+
+/// What follows `puy` to run the program of `puy run` once more (`TRuntime.SelfCommand`;
+/// `docs/spec/stdlib/Puy.Runtime/README.md` 7): `run`, the options as they were written and the
+/// entry file made absolute (the program may change its working directory), or the options and
+/// `-e` with its statements; then `--`, so that every argument after it is the program's. `None`
+/// for a program read from standard input, which cannot be read again.
+fn self_arguments(source: &Source, opts: &Options) -> Option<Vec<String>> {
+    match source {
+        Source::File(path) => Some(runtime::run_self_arguments(&opts.written, path)),
+        Source::Eval(stmts) => Some(
+            opts.written
+                .iter()
+                .cloned()
+                .chain(["-e".to_string(), stmts.clone(), "--".to_string()])
+                .collect(),
+        ),
+        Source::Stdin => None,
+    }
 }
 
 /// The build information and the runtime settings a program compiled from `source` carries
@@ -826,10 +849,15 @@ fn check(source: Source, dump: Option<args::Dump>, opts: &Options) -> u8 {
         Ok(x) => x,
         Err(code) => return code,
     };
-    let (co, mut provider) = match compile_options(&path, &bytes, script_name, opts) {
-        Ok(x) => x,
-        Err(u) => return u.emit(&path, &bytes, opts, true),
-    };
+    let loaded = manifest::load_for_file(&path, &bytes);
+    let (mut co, mut provider, plan) =
+        match compile_options_with(&path, &bytes, script_name, loaded, opts) {
+            Ok(x) => x,
+            Err(u) => return u.emit(&path, &bytes, opts, true),
+        };
+    if let Some(plan) = &plan {
+        check_translations(&path, plan, &mut co);
+    }
     let out = compile(&path, bytes, &mut provider, &co);
     let has_errors = out.diagnostics.iter().any(|d| d.is_error());
     // A unit has no entry, so no module to dump (`docs/spec/units.md` 8.3); a test unit has one
@@ -877,6 +905,80 @@ fn check(source: Source, dump: Option<args::Dump>, opts: &Options) -> u8 {
         matches!(source, Source::File(_)).then_some(out.files.as_slice()),
     );
     if has_errors { 1 } else { 0 }
+}
+
+/// W0045 for the errors and warnings that `puy i18n check` finds in the translations of
+/// `[translations]` of the package of `path`, checked without a template
+/// (`docs/spec/packages.md` 10.4), unless `[warnings]` turns it off. A translation with a problem
+/// at a place joins the files of the diagnostics.
+fn check_translations(path: &str, plan: &resources::Plan, co: &mut CompileOptions) {
+    let state = co
+        .build
+        .warnings
+        .iter()
+        .find(|(c, _)| *c == Code::W(45))
+        .map(|(_, s)| *s);
+    if state == Some(WarnState::Off) {
+        return;
+    }
+    let prefix = program_root(path).0;
+    for rel in plan.translation_files() {
+        let shown = format!("{prefix}{rel}");
+        let (bytes, problems) = i18n::check::translation_problems(&shown);
+        if problems.is_empty() {
+            continue;
+        }
+        let mut file = None;
+        for p in problems {
+            let mut d = if p.line == 0 {
+                Diagnostic::warning(
+                    Code::W(45),
+                    format!("`{shown}`: {}", p.message),
+                    Stage::Driver,
+                )
+            } else {
+                let id = *file.get_or_insert_with(|| {
+                    co.extra_files.push((shown.clone(), bytes.clone()));
+                    puy_core::source::FileId(co.extra_files.len() as u32)
+                });
+                let range = place_range(&bytes, p.line, p.column);
+                Diagnostic::warning(Code::W(45), p.message, Stage::Driver)
+                    .with_primary(puy_core::source::Span::new(id, range), "")
+            };
+            if state != Some(WarnState::Error) {
+                d = d.with_note("disable with `invalid-translation = \"off\"` in `[warnings]`");
+            }
+            co.extra_diagnostics.push(d);
+        }
+    }
+}
+
+/// The range of the character at `line` and `column` (from 1, the column in Unicode scalar
+/// values) of the text `bytes`, empty at the end of a line or of the text.
+fn place_range(bytes: &[u8], line: usize, column: usize) -> puy_core::source::TextRange {
+    let mut start = bytes
+        .split_inclusive(|&b| b == b'\n')
+        .take(line.saturating_sub(1))
+        .map(<[u8]>::len)
+        .sum::<usize>();
+    // A leading BOM is not counted in the columns
+    if line == 1 && bytes.starts_with("\u{feff}".as_bytes()) {
+        start += 3;
+    }
+    let text = String::from_utf8_lossy(&bytes[start.min(bytes.len())..]);
+    let rest = text.split('\n').next().unwrap_or("");
+    let at: usize = rest
+        .chars()
+        .take(column.saturating_sub(1))
+        .map(char::len_utf8)
+        .sum();
+    let len = rest[at..]
+        .chars()
+        .next()
+        .filter(|c| *c != '\r')
+        .map_or(0, char::len_utf8);
+    let from = start + at;
+    puy_core::source::TextRange::new((from as u32).into(), ((from + len) as u32).into())
 }
 
 fn fix(file: &str, opts: &Options) -> u8 {

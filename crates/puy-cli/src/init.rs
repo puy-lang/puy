@@ -82,6 +82,12 @@ fn package_table(name: &str, edition: &str, toolchain: &str, license_hint: bool)
     out
 }
 
+/// A template's `uses` clause in the formatter's order and layout (`docs/spec/fmt.md` 2.2 and 8.1).
+fn template_uses<const N: usize>(mut units: [&str; N]) -> String {
+    units.sort_by_cached_key(|unit| puy_fmt::uses_sort_key(unit));
+    format!("uses\n  {};", units.join(",\n  "))
+}
+
 /// The files of a template for the package `name` (`docs/spec/packages.md` 9.6).
 fn template_files(name: &str, template: Template) -> Result<Vec<NewFile>, Failure> {
     let prefix = manifest::unit_prefix(name);
@@ -115,9 +121,10 @@ fn template_files(name: &str, template: Template) -> Result<Vec<NewFile>, Failur
     let last = prefix.rsplit('.').next().unwrap_or(&prefix);
     let test_rel = format!("tests/{last}_test.pas");
     let test = format!(
-        "unit {last}_test;\n\ninterface\n\nimplementation\n\nuses\n  Puy.Testing, {prefix};\n\n\
+        "unit {last}_test;\n\ninterface\n\nimplementation\n\n{uses}\n\n\
          [Test]\nprocedure GreetsByName;\nbegin\n  Assert(Greeting('Puy') = 'Hello, Puy!');\nend;\n\n\
-         [Test]\nprocedure GreetsTheWorld;\nbegin\n  Assert(Greeting('') = 'Hello, world!');\nend;\n\nend.\n"
+         [Test]\nprocedure GreetsTheWorld;\nbegin\n  Assert(Greeting('') = 'Hello, world!');\nend;\n\nend.\n",
+        uses = template_uses(["Puy.Testing", &prefix]),
     );
     let greeting = "function Greeting(const Name: string): string;\nbegin\n  if Name = '' then\n    \
          Result := 'Hello, world!'\n  else\n    Result := 'Hello, ' + Name + '!';\nend;\n";
@@ -138,8 +145,9 @@ fn template_files(name: &str, template: Template) -> Result<Vec<NewFile>, Failur
                 files.push(NewFile {
                     rel: bin,
                     text: format!(
-                        "program Main;\n\nuses\n  {prefix};\n\nbegin\n  if ParamCount > 0 then\n    \
-                         WriteLn(Greeting(ParamStr(1)))\n  else\n    WriteLn(Greeting(''));\nend.\n"
+                        "program Main;\n\n{uses}\n\nbegin\n  if ParamCount > 0 then\n    \
+                         WriteLn(Greeting(ParamStr(1)))\n  else\n    WriteLn(Greeting(''));\nend.\n",
+                        uses = template_uses([&prefix]),
                     ),
                 });
             }
@@ -148,7 +156,7 @@ fn template_files(name: &str, template: Template) -> Result<Vec<NewFile>, Failur
             files.push(NewFile {
                 rel: format!("{unit_path}.pas"),
                 text: format!(
-                    "unit {prefix};\n\ninterface\n\nuses\n  Puy.Net.HttpServer;\n\n\
+                    "unit {prefix};\n\ninterface\n\n{uses}\n\n\
                      // The greeting for Name (the world when it is empty).\n\
                      function Greeting(const Name: string): string;\n\
                      // Answers a request: the greeting at `/` (`/?name=Puy`), 404 elsewhere.\n\
@@ -157,7 +165,8 @@ fn template_files(name: &str, template: Template) -> Result<Vec<NewFile>, Failur
                      function Handle(const Request: THttpServerRequest): THttpServerResponse;\nbegin\n  \
                      if Request.Path = '/' then\n    \
                      Result := THttpServerResponse.Text(Greeting(Request.QueryParam('name')))\n  else\n    \
-                     Result := THttpServerResponse.Text('not found', 404);\nend;\n\nend.\n"
+                     Result := THttpServerResponse.Text('not found', 404);\nend;\n\nend.\n",
+                    uses = template_uses(["Puy.Net.HttpServer"]),
                 ),
             });
             files.push(NewFile {
@@ -167,11 +176,12 @@ fn template_files(name: &str, template: Template) -> Result<Vec<NewFile>, Failur
             files.push(NewFile {
                 rel: bin,
                 text: format!(
-                    "program Main;\n\nuses\n  Puy.Net.Sockets, Puy.Net.HttpServer, {prefix};\n\n\
+                    "program Main;\n\n{uses}\n\n\
                      begin\n  var Server := THttpServer.Create(Handle);\n  \
                      Server.Listen(TIPEndPoint.Create(TIPAddress.Loopback, 8080));\n  \
                      WriteLn('serving on http://', Server.LocalEndPoints[0].ToString);\n  \
-                     Server.Run;\nend.\n"
+                     Server.Run;\nend.\n",
+                    uses = template_uses(["Puy.Net.Sockets", "Puy.Net.HttpServer", &prefix]),
                 ),
             });
         }

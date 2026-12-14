@@ -1,0 +1,3 @@
+6 --define EXTRA -e -- parent
+child 2 --
+EXTRA is defined

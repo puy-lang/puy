@@ -1,0 +1,8 @@
+# Without files, `puy i18n update` needs a program in `bin/` or a unit in `src/`: the program at
+# the root is not one, and the translation is left as it is
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[translations]

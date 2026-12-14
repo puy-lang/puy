@@ -31,13 +31,13 @@ error[E0734]: ambiguous call to overloaded `TDictionary<string, Integer>.Create`
      |
   28 |   D := TDictionary<string, Integer>.Create(nil);
      |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    ::: <stdlib>/System.Generics.Collections/Dictionary.Interface.inc:185:17
- 185 |     constructor Create(const AComparer: IEqualityComparer<K>); overload;
+    ::: <stdlib>/System.Generics.Collections/Dictionary.Interface.inc:190:17
+ 190 |     constructor Create(const AComparer: IEqualityComparer<K>); overload;
      |                 ------ candidate
- 186 |     constructor Create(ACapacity: Integer; const AComparer: IEqualityComparer<K>); overload;
- 187 |     constructor Create(const Values: array of TPair<K, V>); overload;
+ 191 |     constructor Create(ACapacity: Integer; const AComparer: IEqualityComparer<K>); overload;
+ 192 |     constructor Create(const Values: array of TPair<K, V>); overload;
      |                 ------ candidate
- 188 |     constructor Create(const Source: TEnumerable<TPair<K, V>>); overload;
+ 193 |     constructor Create(const Source: TEnumerable<TPair<K, V>>); overload;
      |                 ------ candidate
 
 error[E0734]: ambiguous call to overloaded `THashSet<Integer>.Create`

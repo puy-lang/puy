@@ -1,0 +1,10 @@
+length = 6
+executable = TRUE
+options = run --define EXTRA
+entry = TRUE
+last = --
+child: main 4
+  [--]
+  [-e]
+  [a b]
+  EXTRA is defined

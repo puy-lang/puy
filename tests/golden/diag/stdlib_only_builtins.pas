@@ -15,6 +15,8 @@ begin
   FreeIfClass(O);
   B := IsRefCountedObject(O);
   B := IsOverridden(B);
+  B := HoldsReference(A);
+  B := System.HoldsReference(O);
   System.ArrayMoveRange(A, 0, 1, 1);
   WriteLn(MathFunc1(0, 1.0));
   WriteLn(System.MathFunc2(1, 2.0, 3.0));

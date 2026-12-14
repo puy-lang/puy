@@ -575,6 +575,7 @@ fn test_package(
         snapshots: Arc::clone(&snapshots),
         config: IsolateConfig {
             shutdown_grace,
+            long_host_operation: settings.long_host_operation,
             parallel_tests: summary.jobs > 1,
             stdout_buffering: settings.stdout_buffering,
             leak_check: true,

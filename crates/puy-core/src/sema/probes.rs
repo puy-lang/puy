@@ -126,10 +126,7 @@ impl<S: ProbeSource> Rewrite<'_, S> {
             | ExprKind::TryStrToInt { .. }
             | ExprKind::Weak(_) => true,
             // The built-in functions the code generator reads as a shape stay as they are
-            ExprKind::Builtin { func, .. } => !matches!(
-                func,
-                Builtin::IsPlainKey | Builtin::IsPlainOrder | Builtin::IsFrozenKey
-            ),
+            ExprKind::Builtin { func, .. } => !func.is_fixed_by_type(),
             // An implicit conversion has the range of its operand, whose value is shown
             ExprKind::Convert { operand, .. } => operand.span != e.span,
             _ => false,

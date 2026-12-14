@@ -142,12 +142,7 @@ pub mod native {
 
     impl Texts {
         fn push<T: Unit>(&mut self, text: &[T]) {
-            let string = if text.iter().all(|u| u.get() < 0x80) {
-                PasString::from(text.iter().map(|u| char::from(u.get() as u8)).collect::<String>())
-            } else {
-                PasString::from_utf16(text.iter().map(|u| u.get()).collect())
-            };
-            self.0.push(string);
+            self.0.push(T::text(text));
         }
 
         fn len(&self) -> usize {
@@ -217,17 +212,32 @@ pub mod native {
     /// The code units the scanner reads: a string as the VM holds it, or the scanner's buffer.
     trait Unit: Copy {
         fn get(self) -> u16;
+
+        /// The string of the units `units` (the text of a token).
+        fn text(units: &[Self]) -> PasString;
     }
 
     impl Unit for u8 {
         fn get(self) -> u16 {
             u16::from(self)
         }
+
+        /// One-byte units come from a one-byte string, which is all ASCII: the bytes are copied
+        /// as they are.
+        fn text(units: &[u8]) -> PasString {
+            PasString::from_ascii(units.to_vec())
+                .unwrap_or_else(|bytes| PasString::from_utf16(bytes.into_iter().map(u16::from).collect()))
+        }
     }
 
     impl Unit for u16 {
         fn get(self) -> u16 {
             self
+        }
+
+        /// One byte each when all the units are below U+0080 (`PasString::from_utf16_slice`).
+        fn text(units: &[u16]) -> PasString {
+            PasString::from_utf16_slice(units)
         }
     }
 

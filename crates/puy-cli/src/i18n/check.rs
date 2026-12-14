@@ -160,12 +160,42 @@ fn check(args: &I18nArgs, opts: &Options, warnings: &mut Vec<String>) -> Res<Vec
 /// (`puy publish` refuses a translation with errors; `docs/spec/packages.md` 10.4): its line and
 /// column (0 without a position) and the message.
 pub(crate) fn translation_errors(path: &str) -> Vec<(usize, usize, String)> {
-    check_file(path, None)
-        .problems
+    translation_problems(path)
+        .1
         .into_iter()
-        .filter(|p| p.severity == Severity::Error)
+        .filter(|p| p.error)
         .map(|p| (p.line, p.column, p.message))
         .collect()
+}
+
+/// An error or a warning of `puy i18n check` in a translation, checked without a template.
+pub(crate) struct TranslationProblem {
+    pub error: bool,
+    /// 0 when the problem has no position in the file.
+    pub line: usize,
+    /// In Unicode scalar values from 1, as the diagnostics count them.
+    pub column: usize,
+    pub message: String,
+}
+
+/// The errors and warnings of the translation `path` as `puy i18n check` reports them without a
+/// template (`puy check` gives them as W0045; `docs/spec/packages.md` 10.4), in the order
+/// `puy i18n check` gives them, with the bytes read (empty when the file cannot be read), which
+/// the positions are in. The counts of the summary (fuzzy, untranslated) are not problems.
+pub(crate) fn translation_problems(path: &str) -> (Vec<u8>, Vec<TranslationProblem>) {
+    let read = std::fs::read(path);
+    let bytes = read.as_ref().map(Vec::clone).unwrap_or_default();
+    let problems = check_read(path, read, None)
+        .problems
+        .into_iter()
+        .map(|p| TranslationProblem {
+            error: p.severity == Severity::Error,
+            line: p.line,
+            column: p.column,
+            message: p.message,
+        })
+        .collect();
+    (bytes, problems)
 }
 
 /// `1 error`, `2 errors`.
@@ -229,6 +259,11 @@ fn json(
 }
 
 fn check_file(path: &str, template: Option<&Catalog>) -> Report {
+    check_read(path, std::fs::read(path), template)
+}
+
+/// The check of the translation `path`, whose bytes are `read`.
+fn check_read(path: &str, read: std::io::Result<Vec<u8>>, template: Option<&Catalog>) -> Report {
     let language = Path::new(path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -248,7 +283,7 @@ fn check_file(path: &str, template: Option<&Catalog>) -> Report {
         column,
         message,
     };
-    let text = match std::fs::read(path) {
+    let text = match read {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(_) => {

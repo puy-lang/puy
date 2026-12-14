@@ -1,0 +1,39 @@
+empty: 0 8 []
+end: abcd!
+short: 2 [ab]
+long: 4 97 98 99 100
+empty old value error: EAccessViolation
+empty old value: abab
+smaller capacity: 4 4 abab
+1: ERangeError
+2: ERangeError
+3: ERangeError
+4: ERangeError
+5: ERangeError
+6: ERangeError
+7: ERangeError
+8: ERangeError
+9: ok
+10: ERangeError
+11: ERangeError
+12: ERangeError
+13: ERangeError
+14: ERangeError
+15: ok
+16: ok
+17: ERangeError
+18: ERangeError
+19: EAccessViolation
+after invalid ranges: 4 4 abab
+clear: 0 16 []
+length after clear: 97 98
+zero capacity: 0
+regrow: 3 6 abc
+length within capacity: 4 6 0
+append growth: 4
+length growth: 8 0
+char growth: 10 63
+insert growth: 20
+replace growth: 40
+clear large: 16
+negative constructor: ERangeError

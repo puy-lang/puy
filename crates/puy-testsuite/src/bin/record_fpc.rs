@@ -54,6 +54,12 @@ mod native {
         ("rtti_published_no_m", "no System.Rtti"),
         // FPC 3.2.2's `TGUID` has no `=` / `<>` and its helper has no `Empty`
         ("tguid_methods", "no TGUID = or TGUID.Empty"),
+        // FPC 3.2.2 does not resolve `TStringBuilder.Append` for Unicode `Char`.
+        ("tstringbuilder", "ambiguous TStringBuilder.Append(Char)"),
+        (
+            "tstringbuilder_bounds",
+            "ambiguous TStringBuilder.Append(Char)",
+        ),
         // FPC 3.2.2's `DateUtils` has no `TTimeZone`
         ("timezone_offsets", "no TTimeZone"),
         ("timezone_rules", "no TTimeZone"),

@@ -91,16 +91,18 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     command(
         "i18n extract",
-        "[options] <files...>",
+        "[options] [files...]",
         "Write the texts to translate to a template",
-        "Write the texts to translate of the programs to a template (`locales/messages.pot`).",
+        "Write the texts to translate of the programs to a template (`locales/messages.pot`).\n\
+         Without files, the programs of `bin/` and the units of `src/` of the package.",
     ),
     command(
         "i18n update",
-        "[options] <files...>",
+        "[options] [files...]",
         "Extract and merge the template into each translation",
         "Extract the texts to translate and merge the template into each translation\n\
-         (`locales/*.po`).",
+         (`locales/*.po`). Without files, the programs of `bin/` and the units of `src/` of the\n\
+         package.",
     ),
     command(
         "i18n init",
@@ -874,6 +876,10 @@ pub struct Options {
     /// `--rebuild-extensions`: Cargo builds the custom `puy` and runtime even when they are up to
     /// date (`docs/spec/build.md` 6.5).
     pub rebuild_extensions: bool,
+    /// The options as they were written, each with its value, in their order: what
+    /// `TRuntime.SelfCommand` gives again to start the program of `puy run` once more
+    /// (`docs/spec/stdlib/Puy.Runtime/README.md` 7).
+    pub written: Vec<String>,
 }
 
 impl Default for Options {
@@ -893,6 +899,7 @@ impl Default for Options {
             offline: false,
             no_cache: false,
             rebuild_extensions: false,
+            written: Vec::new(),
         }
     }
 }
@@ -1263,11 +1270,17 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
     let mut yank: Option<(String, bool)> = None;
     let mut build = BuildArgs::default();
     let mut fmt = FmtArgs::default();
+    // Where the option before this argument started, to keep it as it was written with its value
+    let mut option_start: Option<usize> = None;
     while i < argv.len() {
+        if let Some(start) = option_start.take() {
+            opts.written.extend(argv[start..i].iter().map(prog_arg));
+        }
         let a = to_str(&argv[i])?;
         i += 1;
         if let Some(o) = option_spec(&a) {
             given.push(o.long);
+            option_start = Some(i - 1);
         }
         match a.as_str() {
             // After a command, the help of the command (of `i18n extract` when the operand names
@@ -1675,6 +1688,9 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             }
         }
     }
+    if let Some(start) = option_start {
+        opts.written.extend(argv[start..i].iter().map(prog_arg));
+    }
     let cmd = command.as_deref().unwrap_or("run");
     check_options(&given, cmd)?;
     // The WASI runtime does not write the runtime information
@@ -1905,11 +1921,26 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             if operands.iter().any(|o| o == "-") {
                 return Err(usage_error("`i18n` cannot read from stdin"));
             }
+            let mut operands = operands;
             match command {
+                // Without files, the programs and units of the package (`docs/spec/i18n.md` 1)
                 I18nCommand::Extract | I18nCommand::Update if operands.is_empty() => {
-                    return Err(usage_error(&format!(
-                        "`i18n {name}` needs at least one program file"
-                    )));
+                    match crate::manifest::package_programs_here() {
+                        Some(programs) if !programs.is_empty() => operands = programs,
+                        // An empty template would make every translated entry obsolete on
+                        // `update`
+                        Some(_) => {
+                            return Err(usage_error(&format!(
+                                "`i18n {name}` needs a program file: the package has no program \
+                                 in `bin/` and no unit in `src/`"
+                            )));
+                        }
+                        None => {
+                            return Err(usage_error(&format!(
+                                "`i18n {name}` needs at least one program file outside a package"
+                            )));
+                        }
+                    }
                 }
                 I18nCommand::Init => {
                     let [tag] = operands.as_slice() else {

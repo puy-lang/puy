@@ -14,7 +14,10 @@ EArgumentException: TSupervisor.Restart: no child named `b`
 EInvalidOperation: TSupervisor.Restart: the supervisor is not running
 EArgumentException: TSupervisor.Signal: no child named `b`
 EInvalidOperation: TSupervisor.Signal: the child `a` is not running
+EArgumentException: TSupervisor.Kill: no child named `b`
+EInvalidOperation: TSupervisor.Kill: the supervisor is not running
 no error
+EInvalidOperation: TSupervisor.Kill: the child `done` is not running
 EInvalidOperation: TSupervisor.Run: the supervisor is already running
 EInvalidOperation: TSupervisor.Add: the supervisor is running
 TRUE

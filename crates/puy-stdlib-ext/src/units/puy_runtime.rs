@@ -136,6 +136,16 @@ pub mod native {
         }
     }
 
+    /// The command that starts the running program again (`Os.self_command`), or an empty list
+    /// without the OS information.
+    #[pascal_function]
+    pub fn self_command(ctx: &mut CallCtx<'_>) -> Result<Vec<String>, PasError> {
+        match ctx.host().os.as_deref_mut() {
+            Some(os) => os.self_command().map_err(PasError::from),
+            None => Ok(Vec::new()),
+        }
+    }
+
     #[pascal_function]
     pub fn live_types(ctx: &mut CallCtx<'_>) -> Vec<MemoryTypeUsage> {
         let mut types = ctx.isolate_live_types();

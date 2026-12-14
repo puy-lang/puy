@@ -1,0 +1,9 @@
+running: hung Running restarts=1 killed=TRUE
+new pid: TRUE
+restart: hung Running restarts=2 killed=TRUE
+limit: hung Running restarts=4 killed=TRUE
+fatal: hung Fatal restarts=4 killed=TRUE
+never: once Exited restarts=0 killed=TRUE
+EInvalidOperation: TSupervisor.Kill: the child `once` is not running
+returned
+stopped: keeper Stopped restarts=0 killed=TRUE

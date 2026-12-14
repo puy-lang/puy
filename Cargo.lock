@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "puy"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "puy-core",
  "puy-fmt",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "puy-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libm",
  "puy-ext",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "puy-ext"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "puy-ext-macros",
  "puy-host",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "puy-ext-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "puy-fmt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -630,22 +630,22 @@ dependencies = [
 
 [[package]]
 name = "puy-host"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "puy-markdown"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "puy-po"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "puy-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "puy-core",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-wasi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -695,11 +695,11 @@ dependencies = [
 
 [[package]]
 name = "puy-stdlib"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "puy-stdlib-ext"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "getrandom 0.2.17",
@@ -714,12 +714,13 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "shiguredo_zstd",
  "subtle",
 ]
 
 [[package]]
 name = "puy-stub"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "puy-host",
@@ -730,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "puy-testsuite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "puy-core",
  "puy-ext",
@@ -747,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "puy-tls-roots"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ring",
  "rustls-pki-types",
@@ -758,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "puy-toml"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "quote"

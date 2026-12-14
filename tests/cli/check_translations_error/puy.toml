@@ -1,0 +1,12 @@
+# `[warnings]` makes W0045 an error: `puy check` ends with exit code 1, without the note on
+# turning it off
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[warnings]
+invalid-translation = "error"
+
+[translations]
+dir = "po"

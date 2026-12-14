@@ -75,6 +75,8 @@ fn runtime(args: &[&str], env: &[(&str, &str)]) -> Output {
         "PUY_SHUTDOWN_GRACE",
         "PUY_RUNTIME_INFO",
         "PUY_RUNTIME_INFO_FILE",
+        "PUY_LONG_HOST_OPERATION",
+        "PUY_RUNTIME_WARNINGS",
     ] {
         command.env_remove(var);
     }
@@ -128,6 +130,45 @@ fn runs_a_module_with_its_arguments() {
     assert_eq!(out.status.code(), Some(3));
 }
 
+// `run <file.puyc>` starts itself again with `run`, the module made absolute and `--`
+// (`TRuntime.SelfCommand`; `docs/spec/stdlib/Puy.Runtime/README.md` 7): the child runs the same
+// module and gets every argument after `--` as the program's.
+#[test]
+fn run_starts_the_same_module_again() {
+    let (dir, path) = puyc(
+        "self",
+        "uses Puy.OS, Puy.Process, Puy.Runtime, System.SysUtils;
+if ParamStr(1) = 'child' then
+begin
+  WriteLn('child ', ParamCount, ' ', ParamStr(2));
+  Halt(0);
+end;
+var C := TRuntime.SelfCommand;
+WriteLn(Length(C), ' ', C[0] = GetExecutablePath, ' ', C[1], ' ', C[2] = ExpandFileName(ParamStr(0)),
+  ' ', C[2] <> ParamStr(0), ' ', C[3]);
+Write(TCommand.CreateSelf.Args(['child', '--']).Output.StdoutText);
+",
+        None,
+    );
+    // A relative module, so that the absolute one differs from it. It is resolved from the working
+    // directory as the OS reports it (on macOS `/private/var/…` for the temporary `/var/…`), as
+    // `ExpandFileName` resolves it
+    let relative = std::path::Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("a file name")
+        .to_string();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_puy-runtime"));
+    command
+        .args(["run", &relative])
+        .current_dir(&dir.0)
+        .env_remove("PUY_RUNTIME_INFO");
+    let out = command.output().expect("run puy-runtime");
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "4 TRUE run TRUE TRUE --\nchild 2 --\n");
+    assert_eq!(out.status.code(), Some(0));
+}
+
 // The build section gives `TRuntime.BuildInfo`, and its settings stand where `[runtime]` stands:
 // source `rsConfig` (1), below an environment variable (`rsEnvironment`, 2).
 #[test]
@@ -143,6 +184,47 @@ fn build_section_gives_build_info_and_settings() {
     assert_eq!(
         text(&out.stdout),
         "1 app 1.2.0 hello TRUE 0123456789abcdef0123456789abcdef01234567 FALSE\n100 2\n"
+    );
+}
+
+// The runtime warnings of the build section are the program's (`docs/spec/tasks.md` 10.0): the
+// exception of a task nobody reads is not warned of, unless an environment variable turns the
+// warning on again; the time of the warning of a long operation is in the table.
+#[test]
+fn build_section_sets_runtime_warnings() {
+    let build = BuildSection {
+        settings: vec![
+            ("long-host-operation".into(), "2500".into()),
+            (
+                "runtime-warnings".into(),
+                "unretrieved-task-exception=off".into(),
+            ),
+        ],
+        ..release_build()
+    };
+    let source = "uses System.SysUtils, Puy.Tasks, Puy.Runtime;
+for var S in TRuntime.Snapshot.Settings do
+  if (S.Name = 'long-host-operation') or (S.Name = 'runtime-warnings') then
+    WriteLn(S.Name, ' ', S.Value, ' ', Ord(S.Source));
+TTask.Detached(procedure begin raise EConvertError.Create('lost') end);
+TTask.Yield;
+";
+    let (_dir, path) = puyc("warnings", source, Some(build));
+    let out = runtime(&["run", &path], &[]);
+    assert_eq!(
+        text(&out.stdout),
+        "long-host-operation 2500 1\nruntime-warnings unretrieved-task-exception=off 1\n"
+    );
+    assert_eq!(text(&out.stderr), "");
+    let out = runtime(&["run", &path], &[("PUY_RUNTIME_WARNINGS", "")]);
+    assert_eq!(
+        text(&out.stdout),
+        "long-host-operation 2500 1\nruntime-warnings  2\n"
+    );
+    assert!(
+        text(&out.stderr).contains("code=W0030 name=unretrieved-task-exception"),
+        "{}",
+        text(&out.stderr)
     );
 }
 

@@ -1,0 +1,15 @@
+1|two|FF|4|Z|    6|7    |eig|nine|10|eleven
+b a b 2 3 4 5 6 7 8 9
+[日本語] [    日本] [αβ    ] [ÄÖ]
+日本 42 語 x
+[héllo wörld] [héll] []
+FF FFFE 8000000000000000 255
+-9223372036854775808 -0000009223372036854775808 7FFFFFFFFFFFFFFF
+[    12] [12    ] [00012]
+5000      1|
+123456    -7
+EConvertError: format '日本 %d' invalid or incompatible with argument
+[ab c] [ab  ] [  ab]
+[日本 語] [日本] [日本]
+[ascii in a wide 日] [] []
+40 41 80

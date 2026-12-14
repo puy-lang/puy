@@ -1,0 +1,9 @@
+# The environment variables (manifest_runtime_warnings_env.env) win over `[runtime]`, which turns the warning of an exception nobody reads (W0030) off and sets the time of the
+# warning of a long operation (docs/spec/tasks.md 10.0)
+[package]
+name = "warnings"
+edition = "2027"
+
+[runtime]
+runtime-warnings = "unretrieved-task-exception=off"
+long-host-operation = 2500

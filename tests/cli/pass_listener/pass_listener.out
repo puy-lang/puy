@@ -1,0 +1,14 @@
+parent: passed 0
+hello from child 1
+hello from child 2
+child 1: passed 1, again 0
+child 1: same port TRUE
+  grandchild: passed 0
+exit: exit code 0
+child 2: passed 1, again 0
+child 2: same port TRUE
+  grandchild: passed 0
+exit: exit code 0
+parent accepts: TRUE
+EArgumentException: TCommand.PassListener: the listener is nil
+EInOutError: the listener is closed

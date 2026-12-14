@@ -1,0 +1,8 @@
+# `puy test` uses the runtime warnings of `[runtime]` as `puy run` does (docs/spec/tasks.md 10.0)
+[package]
+name = "warnings"
+edition = "2027"
+
+[runtime]
+runtime-warnings = "unretrieved-task-exception=off"
+long-host-operation = 2500

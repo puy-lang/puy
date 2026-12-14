@@ -23,6 +23,8 @@ ring.workspace = true
 md-5.workspace = true
 argon2.workspace = true
 subtle.workspace = true
+# Zstandard for Puy.Zstd, on every target (the crate is also the one of `puy build --compress`)
+shiguredo_zstd.workspace = true
 rustls = { workspace = true, optional = true }
 puy-tls-roots = { workspace = true, optional = true, features = ["pem"] }
 rusqlite = { workspace = true, optional = true }

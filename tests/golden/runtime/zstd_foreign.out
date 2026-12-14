@@ -1,0 +1,12 @@
+hello, zstd
+repeated: 50000 TRUE
+hello, zstd and more
+formatted ID: 12345
+{"id": 7, "name": "user7", "role": "member", "active": true}
+{"id": 42, "name": "user42"}
+raw ID: 0
+raw shrinks: TRUE
+the content of a raw dictionary, again
+EZstdDecompressionError: the dictionary does not match the compressed data
+EZstdDecompressionError: the dictionary does not match the compressed data
+EZstdDecompressionError: the dictionary does not match the compressed data

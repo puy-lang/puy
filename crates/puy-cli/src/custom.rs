@@ -294,31 +294,29 @@ impl Project {
         if !opts.rebuild_extensions && out.is_file() && up_to_date(&state, &key) {
             return Ok(out);
         }
-        self.cargo_build(artifact, opts)?;
         let bin = self.bin(artifact);
-        let built = self
+        let deps = self
             .target
             .join(artifact.profile())
-            .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
-        let copied = std::fs::create_dir_all(out.parent().expect("in `bin/`"))
-            .and_then(|()| copy_executable(&built, &out));
-        if let Err(e) = copied {
-            return fail(error(format!(
-                "cannot write `{}`: {}",
-                out.display(),
-                io_text(&e)
-            )));
-        }
-        // The key with the lock file Cargo may have written
-        let written = self.read_written();
-        let inputs = local_inputs(
-            &self
+            .join(format!("{bin}.d"));
+        build_recorded(&state, &deps, &self.target, &self.dir, || {
+            self.cargo_build(artifact, opts)?;
+            let built = self
                 .target
                 .join(artifact.profile())
-                .join(format!("{bin}.d")),
-            &self.target,
-        );
-        write_state(&state, &self.key_of(artifact, &written), &inputs);
+                .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+            let copied = std::fs::create_dir_all(out.parent().expect("in `bin/`"))
+                .and_then(|()| copy_executable(&built, &out));
+            if let Err(e) = copied {
+                return fail(error(format!(
+                    "cannot write `{}`: {}",
+                    out.display(),
+                    io_text(&e)
+                )));
+            }
+            // The key with the lock file Cargo may have written
+            Ok(self.key_of(artifact, &self.read_written()))
+        })?;
         Ok(out)
     }
 
@@ -836,6 +834,71 @@ fn dep_paths(list: &str) -> Vec<String> {
     out
 }
 
+/// What the state file holds while an artifact is being built: it matches no key, so an
+/// interrupted build or one whose inputs changed meanwhile is built again.
+const BUILDING_STATE: &str = "building\n";
+
+/// Runs `build` (which builds the artifact and gives its key) and records the state of the
+/// artifact from the dep-info file `deps` it leaves, unless a local file changed while it ran:
+/// one whose contents differ from what it had before the build (as the previous dep-info file
+/// lists it), or one written during the build, from shortly before it started to when it
+/// ended (the state file's times when [`BUILDING_STATE`] was written before and after it). The
+/// executable may have been built from what such a file had before, so the next run builds
+/// again (`docs/spec/build.md` 6.5). The files under `generated` (the generated project, which
+/// puy writes just before the build) are compared by their contents alone.
+fn build_recorded(
+    state: &Path,
+    deps: &Path,
+    target: &Path,
+    generated: &Path,
+    build: impl FnOnce() -> Result<String, Box<Diagnostic>>,
+) -> Result<(), Box<Diagnostic>> {
+    let before = local_inputs(deps, target);
+    let started = mark_building(state);
+    let key = build()?;
+    let inputs = local_inputs(deps, target);
+    let ended = mark_building(state);
+    if settled(&inputs, &before, generated, started.zip(ended)) {
+        write_state(state, &key, &inputs);
+    }
+    Ok(())
+}
+
+/// Writes [`BUILDING_STATE`] to the state file `state` and gives its modification time in
+/// nanoseconds since the Unix epoch (`None` when it cannot be written or read).
+fn mark_building(state: &Path) -> Option<u128> {
+    std::fs::write(state, BUILDING_STATE)
+        .ok()
+        .and_then(|()| std::fs::metadata(state).ok())
+        .and_then(|m| time_nanos(&m))
+}
+
+/// Whether the local files `inputs` read after a build are what the build read: none differs
+/// from what it had in `before` (read before the build), and none outside `generated` was
+/// written from [`RACY_WINDOW_NANOS`] before the build started to when it ended (`window`,
+/// `None` when unknown). A time after the end is a clock out of step (a file unpacked from
+/// another machine, a network file system), not a write during the build: such a file is
+/// compared by its contents alone, else it would never be recorded.
+fn settled(
+    inputs: &[Input],
+    before: &[Input],
+    generated: &Path,
+    window: Option<(u128, u128)>,
+) -> bool {
+    let Some((started, ended)) = window else {
+        return false;
+    };
+    let from = started.saturating_sub(RACY_WINDOW_NANOS);
+    inputs.iter().all(|i| {
+        let during = i.modified > from && i.modified <= ended && !i.path.starts_with(generated);
+        !during
+            && before
+                .iter()
+                .find(|b| b.path == i.path)
+                .is_none_or(|b| b.sha256 == i.sha256)
+    })
+}
+
 /// Writes the state of an artifact: its key and the local files it was built from, one per line
 /// (`file <sha256> <size> <time> <path>`).
 fn write_state(path: &Path, key: &str, inputs: &[Input]) {
@@ -973,6 +1036,159 @@ mod tests {
         std::fs::write(&file, "fn b() {}").expect("write");
         set_time(&file, old);
         assert!(up_to_date(&state, "k1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder for a build test: `lib.rs` with `contents` written an hour ago, and the dep-info
+    /// file listing it when `listed` (as a previous build would have left it).
+    fn build_dir(name: &str, contents: &str, listed: bool) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = test_dir(name);
+        let file = dir.join("lib.rs");
+        let deps = dir.join("target").join("app.d");
+        std::fs::create_dir_all(dir.join("target")).expect("make `target`");
+        std::fs::write(&file, contents).expect("write");
+        set_time(&file, now_secs() - 3600);
+        if listed {
+            write_deps(&deps, &file);
+        }
+        (dir, file, deps)
+    }
+
+    /// Writes the dep-info file `deps` listing `file`, as Cargo writes it after a build.
+    fn write_deps(deps: &Path, file: &Path) {
+        std::fs::write(deps, format!("/app: {}\n", file.display())).expect("write the dep-info");
+    }
+
+    // A build whose local files are untouched while it runs records the state.
+    #[test]
+    fn untouched_build_is_recorded() {
+        let (dir, file, deps) = build_dir("untouched", "fn a() {}", true);
+        let state = dir.join("puy.state");
+        build_recorded(&state, &deps, &dir.join("target"), &dir.join("gen"), || {
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(up_to_date(&state, "k1"));
+        assert!(file.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A local file rewritten while the build runs (after Cargo read it) is not recorded with
+    // its new contents, even when it keeps its old size and time (as `tar` or `rsync -a`
+    // leave it), so the next run builds again.
+    #[test]
+    fn rewrite_during_build_is_not_recorded() {
+        let (dir, file, deps) = build_dir("rewrite", "fn a() {}", true);
+        let state = dir.join("puy.state");
+        let old = std::fs::metadata(&file)
+            .expect("metadata")
+            .modified()
+            .expect("time");
+        build_recorded(&state, &deps, &dir.join("target"), &dir.join("gen"), || {
+            std::fs::write(&file, "fn b() {}").expect("write");
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .expect("open")
+                .set_modified(old)
+                .expect("set the time");
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(!up_to_date(&state, "k1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A local file the previous build did not list (the first build, or a new dependency)
+    // written while the build runs is not recorded either: its time is after the start.
+    #[test]
+    fn new_file_written_during_build_is_not_recorded() {
+        let (dir, file, deps) = build_dir("new-file", "fn a() {}", false);
+        let state = dir.join("puy.state");
+        build_recorded(&state, &deps, &dir.join("target"), &dir.join("gen"), || {
+            std::fs::write(&file, "fn b() {}").expect("write");
+            write_deps(&deps, &file);
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(!up_to_date(&state, "k1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A build that was not recorded because of a file written while it ran is recorded by the
+    // next build once nothing changes meanwhile (Cargo's build that does nothing).
+    #[test]
+    fn next_build_records_after_a_skipped_one() {
+        let (dir, file, deps) = build_dir("next-build", "fn a() {}", false);
+        let state = dir.join("puy.state");
+        let target = dir.join("target");
+        build_recorded(&state, &deps, &target, &dir.join("gen"), || {
+            std::fs::write(&file, "fn b() {}").expect("write");
+            write_deps(&deps, &file);
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(!up_to_date(&state, "k1"));
+        // The file as a save a while before the next run leaves it
+        set_time(&file, now_secs() - 3600);
+        build_recorded(&state, &deps, &target, &dir.join("gen"), || {
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(up_to_date(&state, "k1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A local file whose time is after the end of the build (a clock out of step) is not taken
+    // as written during it: the build is recorded when its contents stay the same, rather
+    // than never.
+    #[test]
+    fn future_time_is_compared_by_contents() {
+        let (dir, file, deps) = build_dir("future", "fn a() {}", true);
+        let state = dir.join("puy.state");
+        set_time(&file, now_secs() + 3600);
+        build_recorded(&state, &deps, &dir.join("target"), &dir.join("gen"), || {
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(up_to_date(&state, "k1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A file of the generated project, which puy writes just before the build, is compared by
+    // its contents alone, so a build after it changes is recorded at once.
+    #[test]
+    fn generated_files_skip_the_time_check() {
+        let (dir, _file, deps) = build_dir("generated", "fn a() {}", false);
+        let state = dir.join("puy.state");
+        let main = dir.join("gen").join("main.rs");
+        std::fs::create_dir_all(dir.join("gen")).expect("make `gen`");
+        std::fs::write(&main, "fn main() {}").expect("write");
+        write_deps(&deps, &main);
+        build_recorded(&state, &deps, &dir.join("target"), &dir.join("gen"), || {
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(up_to_date(&state, "k1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A failed build leaves no state that matches, though the previous one did.
+    #[test]
+    fn failed_build_drops_the_state() {
+        let (dir, _file, deps) = build_dir("failed", "fn a() {}", true);
+        let state = dir.join("puy.state");
+        let target = dir.join("target");
+        build_recorded(&state, &deps, &target, &dir.join("gen"), || {
+            Ok("k1".to_string())
+        })
+        .expect("build");
+        assert!(up_to_date(&state, "k1"));
+        let failed = build_recorded(&state, &deps, &target, &dir.join("gen"), || {
+            fail(error("no".to_string()))
+        });
+        assert!(failed.is_err());
+        assert!(!up_to_date(&state, "k1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

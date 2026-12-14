@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 
+use crate::diagnostics::codes;
 use crate::diagnostics::json::{JsonWriter, json_string, write_json_escaped};
 
 /// The logger of the runtime warnings (`docs/spec/tasks.md` 10).
@@ -220,6 +221,103 @@ impl LogTime {
     }
 }
 
+/// The runtime warnings turned off (`PUY_RUNTIME_WARNINGS`; `docs/spec/tasks.md` 10.0): all are
+/// on unless the setting turns them off by name (`tls-verification-disabled=off`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct RuntimeWarnings {
+    /// A bit for each warning off, by its place in `RUNTIME_WARNINGS`.
+    off: u32,
+}
+
+// Each runtime warning has a bit of `RuntimeWarnings::off`
+const _: () = assert!(codes::RUNTIME_WARNINGS.len() <= u32::BITS as usize);
+
+/// What the setting of the runtime warnings takes, for the messages of a value that cannot be
+/// read.
+pub const RUNTIME_WARNINGS_EXPECTED: &str =
+    "expected `name=on` and `name=off` items, separated by `,`";
+
+/// Why a setting of the runtime warnings cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeWarningsError {
+    /// An item is not `name=on` or `name=off` (`RUNTIME_WARNINGS_EXPECTED`).
+    Form,
+    /// The name of an item is not that of a runtime warning.
+    Unknown(String),
+}
+
+impl RuntimeWarnings {
+    /// The place of the warning named `name` in `RUNTIME_WARNINGS`.
+    fn index(name: &str) -> Option<usize> {
+        codes::RUNTIME_WARNINGS
+            .iter()
+            .position(|&c| codes::warning_name(c) == Some(name))
+    }
+
+    /// Reads the setting: `name=on` and `name=off` items separated by `,`, with the names of
+    /// the runtime warnings as written; spaces around an item and its parts are ignored, and a
+    /// name written again takes the later value. An empty setting turns nothing off.
+    pub fn parse(spec: &str) -> Result<RuntimeWarnings, RuntimeWarningsError> {
+        let mut warnings = RuntimeWarnings::default();
+        if spec.trim().is_empty() {
+            return Ok(warnings);
+        }
+        for item in spec.split(',') {
+            let (name, state) = item.split_once('=').ok_or(RuntimeWarningsError::Form)?;
+            let (name, state) = (name.trim(), state.trim());
+            let on = match state {
+                "on" => true,
+                "off" => false,
+                _ => return Err(RuntimeWarningsError::Form),
+            };
+            if name.is_empty() {
+                return Err(RuntimeWarningsError::Form);
+            }
+            let index = RuntimeWarnings::index(name)
+                .ok_or_else(|| RuntimeWarningsError::Unknown(name.to_string()))?;
+            if on {
+                warnings.off &= !(1 << index);
+            } else {
+                warnings.off |= 1 << index;
+            }
+        }
+        Ok(warnings)
+    }
+
+    /// Whether the runtime warning named `name` is given.
+    pub fn enabled(self, name: &str) -> bool {
+        RuntimeWarnings::index(name).is_none_or(|index| self.off & (1 << index) == 0)
+    }
+
+    /// Whether the runtime warning `code` is given, without looking its name up (a code that is
+    /// not a runtime warning is).
+    pub fn enabled_code(self, code: crate::diagnostics::Code) -> bool {
+        codes::RUNTIME_WARNINGS
+            .iter()
+            .position(|&c| c == code)
+            .is_none_or(|index| self.off & (1 << index) == 0)
+    }
+}
+
+/// The setting as the runtime uses it: the warnings off, in the order of their codes
+/// (`isolate-still-running=off,tls-verification-disabled=off`); empty when all are on.
+impl std::fmt::Display for RuntimeWarnings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut first = true;
+        for (index, &code) in codes::RUNTIME_WARNINGS.iter().enumerate() {
+            if self.off & (1 << index) != 0 {
+                if !first {
+                    f.write_str(",")?;
+                }
+                first = false;
+                let name = codes::warning_name(code).expect("a runtime warning has a name");
+                write!(f, "{name}=off")?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The settings of the log an isolate formats its records with (`IsolateConfig::log`). Where the
 /// records go is the host's (`HostSet::log`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -227,6 +325,8 @@ pub struct LogConfig {
     pub levels: LogLevels,
     pub format: LogFormat,
     pub time: LogTime,
+    /// The runtime warnings turned off (they are records of `puy.runtime` at `Warn`).
+    pub warnings: RuntimeWarnings,
 }
 
 /// The time of a record: the program's clock in UNIX nanoseconds, and the offset of local time
@@ -766,6 +866,63 @@ mod tests {
         .enumerate()
         {
             assert_eq!(LogLevels::parse(spec), None, "{idx}: {spec}");
+        }
+    }
+
+    // The setting of the runtime warnings turns them off by name, the later item winning; it is
+    // written back with the warnings off in the order of their codes (docs/spec/tasks.md 10.0).
+    #[test]
+    fn runtime_warnings_setting() {
+        for (idx, (spec, shown)) in [
+            ("", ""),
+            ("  ", ""),
+            ("long-host-operation=on", ""),
+            (
+                "tls-verification-disabled=off, isolate-still-running = off",
+                "isolate-still-running=off,tls-verification-disabled=off",
+            ),
+            ("log-handler-failed=off,log-handler-failed=on", ""),
+            (
+                "invalid-package-translation=on,invalid-package-translation=off",
+                "invalid-package-translation=off",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let w = RuntimeWarnings::parse(spec).unwrap_or_else(|e| panic!("{idx}: {e:?}"));
+            assert_eq!(w.to_string(), shown, "{idx}");
+        }
+        let w = RuntimeWarnings::parse("unretrieved-task-exception=off").expect("valid");
+        assert!(!w.enabled("unretrieved-task-exception"));
+        assert!(w.enabled("unretrieved-isolate-exception"));
+        assert!(!w.enabled_code(crate::diagnostics::Code::W(30)));
+        assert!(w.enabled_code(crate::diagnostics::Code::W(32)));
+    }
+
+    // Items that are not `name=on` / `name=off`, and names that are not those of runtime
+    // warnings as written (compile-time warnings, another case), cannot be read.
+    #[test]
+    fn runtime_warnings_setting_errors() {
+        for (idx, (spec, error)) in [
+            ("long-host-operation", RuntimeWarningsError::Form),
+            ("long-host-operation=OFF", RuntimeWarningsError::Form),
+            ("long-host-operation=error", RuntimeWarningsError::Form),
+            ("=off", RuntimeWarningsError::Form),
+            ("long-host-operation=off,", RuntimeWarningsError::Form),
+            (
+                "unused-variable=off",
+                RuntimeWarningsError::Unknown("unused-variable".into()),
+            ),
+            (
+                "Long-Host-Operation=off",
+                RuntimeWarningsError::Unknown("Long-Host-Operation".into()),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(RuntimeWarnings::parse(spec), Err(error), "{idx}");
         }
     }
 }

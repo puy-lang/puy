@@ -3,13 +3,17 @@
 
 use std::fmt::Write as _;
 
+use puy_ext::PasStr;
+
 use super::heap::{OutOfMemory, TextBuf};
 use crate::bytecode::MAX_STRING_LEN;
 use crate::numfmt;
 
 /// An element of the `array of const`, read from its register by its kind
-/// (`docs/spec/bytecode.md` 2.16).
-pub enum FmtArg {
+/// (`docs/spec/bytecode.md` 2.16). A string is borrowed from the heap, so that reading the
+/// arguments copies nothing.
+#[derive(Clone, Copy)]
+pub enum FmtArg<'a> {
     /// An integer and the bit width of its type (for `u` and `x` of a negative value).
     Int {
         value: i128,
@@ -17,7 +21,9 @@ pub enum FmtArg {
     },
     Char(u16),
     Bool,
-    Str(Vec<u16>),
+    Str(PasStr<'a>),
+    /// The bytes of a `UTF8String`, decoded (invalid sequences as U+FFFD) when it is laid out.
+    Utf8(&'a [u8]),
     Single(f32),
     Double(f64),
     Curr(i64),
@@ -57,27 +63,76 @@ const MAX_PRECISION: i64 = MAX_STRING_LEN as i64 - 400;
 /// The precision `g` rounds to at most (more than the significant digits of any `Double`).
 const G_MAX_DIGITS: i64 = 800;
 
-/// Formats `args` by `fmt`. `room` is the most code units the result can have (`Heap::str_room`):
-/// widths and precisions over it fail with `OutOfMemory` before the text is built.
-pub fn format(fmt: &[u16], args: &[FmtArg], room: usize) -> Result<Vec<u16>, FormatError> {
-    let mut out = TextBuf::default();
+/// The most code units a buffer of [`Scratch`] keeps between two calls: a larger one is let go
+/// of, so that one long result does not stay allocated.
+const SCRATCH_KEEP: usize = 4096;
+
+/// The buffers `Format` writes into, kept by the isolate between calls so that a short result
+/// allocates no buffer of its own (the result, then the text of one argument).
+#[derive(Debug, Default)]
+pub struct Scratch {
+    out: Vec<u16>,
+    arg: Vec<u16>,
+}
+
+impl Scratch {
+    /// Lets go of a buffer that grew past [`SCRATCH_KEEP`] (after the result was copied).
+    pub fn shrink(&mut self) {
+        for v in [&mut self.out, &mut self.arg] {
+            if v.capacity() > SCRATCH_KEEP {
+                *v = Vec::new();
+            }
+        }
+    }
+}
+
+/// Formats `args` by `fmt` (code units of either width), writing into the buffers of `scratch`;
+/// the result is the text, borrowed from `scratch` (call [`Scratch::shrink`] once it is copied).
+/// `room` is the most code units the result can have (`Heap::str_room`): widths and precisions
+/// over it fail with `OutOfMemory` before the text is built.
+pub fn format<'s, T: Copy + Into<u16>>(
+    fmt: &[T],
+    args: &[FmtArg<'_>],
+    room: usize,
+    scratch: &'s mut Scratch,
+) -> Result<&'s [u16], FormatError> {
+    let mut out = TextBuf::reuse(std::mem::take(&mut scratch.out));
+    let mut t = TextBuf::reuse(std::mem::take(&mut scratch.arg));
+    let r = format_to(fmt, args, room, &mut out, &mut t).and_then(|()| Ok(out.check()?));
+    scratch.out = out.into_units();
+    scratch.arg = t.into_units();
+    r.map(|()| &scratch.out[..])
+}
+
+/// The code unit at `i` of the format.
+fn unit_at<T: Copy + Into<u16>>(fmt: &[T], i: usize) -> Option<u16> {
+    fmt.get(i).map(|u| (*u).into())
+}
+
+/// The body of [`format`]: the text into `out`, each argument laid out in `t` first.
+fn format_to<T: Copy + Into<u16>>(
+    fmt: &[T],
+    args: &[FmtArg<'_>],
+    room: usize,
+    out: &mut TextBuf,
+    t: &mut TextBuf,
+) -> Result<(), FormatError> {
     let mut i = 0;
     let mut next = 0usize;
-    while i < fmt.len() {
-        let u = fmt[i];
+    while let Some(u) = unit_at(fmt, i) {
         i += 1;
         if u != u16::from(b'%') {
             out.push_units(&[u])?;
             continue;
         }
-        if fmt.get(i) == Some(&u16::from(b'%')) {
+        if unit_at(fmt, i) == Some(u16::from(b'%')) {
             out.push_units(&[u])?;
             i += 1;
             continue;
         }
         let mut spec = Spec::default();
         let mut tok = read_number(fmt, &mut i, args, &mut next)?;
-        if fmt.get(i) == Some(&u16::from(b':')) {
+        if unit_at(fmt, i) == Some(u16::from(b':')) {
             // An index (0-based) moves the position of the next argument
             let Some(Num::Digits(n)) = tok else {
                 return Err(FormatError::Invalid);
@@ -87,7 +142,7 @@ pub fn format(fmt: &[u16], args: &[FmtArg], room: usize) -> Result<Vec<u16>, For
             tok = None;
         }
         if tok.is_none() {
-            if fmt.get(i) == Some(&u16::from(b'-')) {
+            if unit_at(fmt, i) == Some(u16::from(b'-')) {
                 spec.left = true;
                 i += 1;
             }
@@ -101,19 +156,22 @@ pub fn format(fmt: &[u16], args: &[FmtArg], room: usize) -> Result<Vec<u16>, For
             }
             spec.width = w.unsigned_abs().min(u64::MAX as u128) as u64;
         }
-        if fmt.get(i) == Some(&u16::from(b'.')) {
+        if unit_at(fmt, i) == Some(u16::from(b'.')) {
             i += 1;
             let p = read_number(fmt, &mut i, args, &mut next)?.map_or(0, Num::value);
             // A negative precision from `*` counts as none
             spec.precision = (p >= 0).then(|| p.min(i64::MAX as i128) as i64);
         }
-        let Some(&kind) = fmt.get(i) else {
+        let Some(kind) = unit_at(fmt, i) else {
             return Err(FormatError::Invalid);
         };
         i += 1;
         let arg = args.get(next).ok_or(FormatError::Invalid)?;
         next += 1;
-        let text = layout(kind, arg, spec.precision, room)?;
+        t.clear();
+        layout(t, kind, arg, spec.precision, room)?;
+        t.check()?;
+        let text = t.units_mut();
         if spec.width > room as u64 {
             return Err(FormatError::OutOfMemory);
         }
@@ -124,12 +182,12 @@ pub fn format(fmt: &[u16], args: &[FmtArg], room: usize) -> Result<Vec<u16>, For
         if !spec.left {
             out.fill(u16::from(b' '), pad)?;
         }
-        out.push_units(&text)?;
+        out.push_units(text)?;
         if spec.left {
             out.fill(u16::from(b' '), pad)?;
         }
     }
-    Ok(out.finish()?)
+    Ok(())
 }
 
 #[derive(Default)]
@@ -156,13 +214,13 @@ impl Num {
 }
 
 /// Reads decimal digits or `*` (which takes the next argument, an integer).
-fn read_number(
-    fmt: &[u16],
+fn read_number<T: Copy + Into<u16>>(
+    fmt: &[T],
     i: &mut usize,
-    args: &[FmtArg],
+    args: &[FmtArg<'_>],
     next: &mut usize,
 ) -> Result<Option<Num>, FormatError> {
-    if fmt.get(*i) == Some(&u16::from(b'*')) {
+    if unit_at(fmt, *i) == Some(u16::from(b'*')) {
         *i += 1;
         let Some(FmtArg::Int { value, .. }) = args.get(*next) else {
             return Err(FormatError::Invalid);
@@ -173,23 +231,21 @@ fn read_number(
     }
     let start = *i;
     let mut n: u64 = 0;
-    while let Some(d) = fmt
-        .get(*i)
-        .and_then(|u| char::from_u32(u32::from(*u))?.to_digit(10))
-    {
+    while let Some(d) = unit_at(fmt, *i).and_then(|u| char::from_u32(u32::from(u))?.to_digit(10)) {
         n = n.saturating_mul(10).saturating_add(u64::from(d));
         *i += 1;
     }
     Ok((*i > start).then_some(Num::Digits(n)))
 }
 
-/// The text of one argument by the kind letter (case-insensitive).
+/// The text of one argument by the kind letter (case-insensitive), into the empty `t`.
 fn layout(
+    t: &mut TextBuf,
     kind: u16,
-    arg: &FmtArg,
+    arg: &FmtArg<'_>,
     precision: Option<i64>,
     room: usize,
-) -> Result<Vec<u16>, FormatError> {
+) -> Result<(), FormatError> {
     let kind = char::from_u32(u32::from(kind))
         .ok_or(FormatError::Invalid)?
         .to_ascii_lowercase();
@@ -208,27 +264,35 @@ fn layout(
     } else {
         0
     };
-    let room_needed = if least > 0 {
-        least.saturating_add(numfmt::DIGITS_EXTRA)
-    } else {
-        0
-    };
-    let mut t = TextBuf::with_room(room_needed)?;
+    if least > 0 {
+        t.reserve(least.saturating_add(numfmt::DIGITS_EXTRA))?;
+    }
+    let mut buf = [0u8; DIGITS_MAX];
     match (kind, arg) {
         ('d', FmtArg::Int { value, .. }) => {
-            min_digits(&mut t, *value, &value.unsigned_abs().to_string(), precision)?;
+            let d = radix_digits(value.unsigned_abs(), 10, &mut buf);
+            min_digits(t, *value, d, precision)?;
         }
         ('u', FmtArg::Int { value, bits }) => {
-            min_digits(&mut t, 0, &unsigned(*value, *bits).to_string(), precision)?;
+            let d = radix_digits(unsigned(*value, *bits), 10, &mut buf);
+            min_digits(t, 0, d, precision)?;
         }
         ('x', FmtArg::Int { value, bits }) => {
-            let digits = format!("{:X}", unsigned(*value, *bits));
-            min_digits(&mut t, 0, &digits, precision)?;
+            let d = radix_digits(unsigned(*value, *bits), 16, &mut buf);
+            min_digits(t, 0, d, precision)?;
         }
-        ('s', FmtArg::Str(s)) => t.push_units(truncated(s, precision))?,
+        ('s', FmtArg::Str(PasStr::Ascii(a))) => t.push_ascii(truncated(a, precision))?,
+        ('s', FmtArg::Str(PasStr::Utf16(u))) => t.push_units(truncated(u, precision))?,
+        ('s', FmtArg::Utf8(b)) => {
+            let text = String::from_utf8_lossy(b);
+            let n = text.encode_utf16().count();
+            let keep = truncated_len(n, precision);
+            t.reserve(keep)?;
+            t.units_mut().extend(text.encode_utf16().take(keep));
+        }
         ('s', FmtArg::Char(c)) => t.push_units(truncated(&[*c], precision))?,
         ('f' | 'n', FmtArg::Curr(c)) => {
-            numfmt::curr_fixed(&mut t, *c, precision.unwrap_or(FIXED_DEFAULT))?;
+            numfmt::curr_fixed(t, *c, precision.unwrap_or(FIXED_DEFAULT))?;
             if kind == 'n' {
                 grouped(t.units_mut())?;
             }
@@ -242,14 +306,14 @@ fn layout(
             };
             match kind {
                 'f' | 'n' => {
-                    numfmt::f64_fixed(&mut t, v, precision.unwrap_or(FIXED_DEFAULT))?;
+                    numfmt::f64_fixed(t, v, precision.unwrap_or(FIXED_DEFAULT))?;
                     if kind == 'n' && v.is_finite() {
                         grouped(t.units_mut())?;
                     }
                 }
                 'e' => {
                     check_precision(precision, room)?;
-                    exponential(&mut t, v, precision, matches!(arg, FmtArg::Single(_)))?;
+                    exponential(t, v, precision, matches!(arg, FmtArg::Single(_)))?;
                 }
                 _ => write!(
                     t,
@@ -260,7 +324,23 @@ fn layout(
         }
         _ => return Err(FormatError::Invalid),
     }
-    Ok(t.finish()?)
+    Ok(())
+}
+
+/// The most digits of an integer of `Format` (a `u128` in base 10 has 39).
+const DIGITS_MAX: usize = 40;
+
+/// The digits of `v` in base `radix` (10, or 16 in uppercase), written at the end of `buf`.
+fn radix_digits(mut v: u128, radix: u128, buf: &mut [u8; DIGITS_MAX]) -> &[u8] {
+    let mut at = DIGITS_MAX;
+    loop {
+        at -= 1;
+        buf[at] = b"0123456789ABCDEF"[(v % radix) as usize];
+        v /= radix;
+        if v == 0 {
+            return &buf[at..];
+        }
+    }
 }
 
 /// `EOutOfMemory` for a precision that adds more digits than a string can hold or than `room`
@@ -286,7 +366,7 @@ fn unsigned(value: i128, bits: u32) -> u128 {
 fn min_digits(
     t: &mut TextBuf,
     value: i128,
-    digits: &str,
+    digits: &[u8],
     precision: Option<i64>,
 ) -> Result<(), FormatError> {
     if value < 0 {
@@ -294,16 +374,21 @@ fn min_digits(
     }
     let p = precision.unwrap_or(0).max(0) as usize;
     numfmt::write_zeros(t, p.saturating_sub(digits.len()))?;
-    t.write_str(digits)?;
+    t.push_ascii(digits)?;
     Ok(())
 }
 
-/// A string cut to at most `precision` code units.
-fn truncated(s: &[u16], precision: Option<i64>) -> &[u16] {
+/// The number of code units of a string of `len` units cut to at most `precision`.
+fn truncated_len(len: usize, precision: Option<i64>) -> usize {
     match precision {
-        Some(p) if (p.max(0) as usize) < s.len() => &s[..p.max(0) as usize],
-        _ => s,
+        Some(p) => len.min(p.max(0) as usize),
+        None => len,
     }
+}
+
+/// A string cut to at most `precision` code units.
+fn truncated<T>(s: &[T], precision: Option<i64>) -> &[T] {
+    &s[..truncated_len(s.len(), precision)]
 }
 
 /// `n`: puts `,` between the groups of three digits of the integer part of the fixed text

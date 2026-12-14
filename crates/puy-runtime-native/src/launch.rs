@@ -395,6 +395,7 @@ fn execute_module(
 ) -> u8 {
     let config = IsolateConfig {
         shutdown_grace: settings.shutdown_grace,
+        long_host_operation: settings.long_host_operation,
         stdout_buffering: settings.stdout_buffering,
         hash_seed: hash_seed_of(settings.random_seed),
         random_seed: settings.random_seed,

@@ -359,3 +359,47 @@ pub(in crate::net) fn check(result: libc::c_int) -> io::Result<libc::c_int> {
         Ok(result)
     }
 }
+
+/// Whether `number` is an open listening stream socket (`docs/spec/stdlib/Puy.Net.Sockets/README.md`
+/// 5.7). Only queries the descriptor.
+pub(in crate::net) fn is_listening_stream(number: u64) -> bool {
+    let Ok(fd) = RawFd::try_from(number) else {
+        return false;
+    };
+    // A closed or foreign descriptor fails these queries; neither takes or changes it.
+    get_option(fd, libc::SOL_SOCKET, libc::SO_TYPE).is_ok_and(|kind| kind == libc::SOCK_STREAM)
+        // macOS cannot report SO_ACCEPTCONN (ENOPROTOOPT): the other checks decide there.
+        && match get_option(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN) {
+            Ok(on) => on != 0,
+            Err(err) => err.kind() == io::ErrorKind::Unsupported,
+        }
+        && local_family(fd)
+            .is_some_and(|family| family == libc::AF_INET || family == libc::AF_INET6)
+}
+
+/// The address family a socket is bound in (`getsockname`); `None` when the query fails.
+fn local_family(fd: RawFd) -> Option<libc::c_int> {
+    // SAFETY: all-zero bytes are a valid sockaddr_storage.
+    let mut address: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let mut length = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+    // SAFETY: `address` has room for any socket address, and `length` says so.
+    check(unsafe { libc::getsockname(fd, (&raw mut address).cast(), &raw mut length) }).ok()?;
+    Some(libc::c_int::from(address.ss_family))
+}
+
+/// Takes the listener a parent passed as `number`, so that this process's children do not
+/// inherit it, nonblocking.
+///
+/// # Safety
+///
+/// `number` must be an open descriptor that nothing else in the process owns.
+pub(in crate::net) unsafe fn own_passed_listener(number: u64) -> io::Result<TcpListener> {
+    let fd = RawFd::try_from(number).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: the caller hands the descriptor over.
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: the descriptor is open and owned by `socket`.
+    check(unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    let listener = TcpListener::from(socket);
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}

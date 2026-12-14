@@ -1,0 +1,8 @@
+# Without files, `puy i18n extract` compiles the programs of `bin/` and the units of `src/` of the
+# package (not the test units, nor the programs elsewhere)
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[translations]

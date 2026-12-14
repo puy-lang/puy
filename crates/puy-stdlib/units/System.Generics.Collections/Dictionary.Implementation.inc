@@ -155,8 +155,8 @@ begin
     Result := FComparer.GetHashCode(Key);
 end;
 
-// Append, RemoveAt and SqueezeHoles write this out in place (HashFind, HashLookup and HashRelink
-// take the bucket of a hash the same way).
+// AppendSlow and SqueezeHoles write this out in place (HashFind, HashLookup, HashAppend,
+// HashRemove and HashRelink take the bucket of a hash the same way).
 function TDictionary<K, V>.BucketOf(Hash: Int64): Integer;
 begin
   Result := Integer(Hash and FMask);
@@ -222,6 +222,9 @@ begin
     if FByKey then
       Exit(HashLookup(Key, FBuckets, FHashes, FNext, FKeyItems));
   FindCompared(Key, Result);
+  // Checks Self again after the comparer ran, so that a lookup inlined after this one needs no
+  // check of its own (design/inlining.md 7.1): the comparer could have freed the dictionary.
+  ClassType;
 end;
 
 // Find of the keys compared here: HashFind gives each entry with the same hash, whose key is
@@ -264,6 +267,24 @@ begin
 end;
 
 procedure TDictionary<K, V>.Append(const Key: K; const Value: V; Hash: Int64);
+begin
+  if not HashAppend(
+    Key,
+    Value,
+    Hash,
+    FBuckets,
+    FHashes,
+    FNext,
+    FKeyItems,
+    FValueItems,
+    FUsed,
+    FCount,
+    FVersion
+  ) then
+    AppendSlow(Key, Value, Hash);
+end;
+
+procedure TDictionary<K, V>.AppendSlow(const Key: K; const Value: V; Hash: Int64);
 var
   U: Integer;
   B: Int64;
@@ -281,8 +302,7 @@ begin
   FNext[U] := FBuckets[B];
   FBuckets[B] := U;
   // None of these can overflow (FCount <= FUsed < FCapacity, and the version wraps from MaxInt to
-  // 0 by the mask), so they are left unchecked: the checks would make Append too large to be
-  // inlined (design/inlining.md 3.5). The state of {$Q} is restored afterwards.
+  // 0 by the mask), so they are left unchecked. The state of {$Q} is restored afterwards.
   {$IFOPT Q+} {$DEFINE APPEND_Q_ON}
     {$Q-}
   {$ENDIF}
@@ -309,9 +329,7 @@ end;
 
 procedure TDictionary<K, V>.RemoveAt(Index: Integer; Tell: Boolean);
 var
-  B: Int64;
-  Holes, I, Next: Integer;
-  Squeeze: Boolean;
+  Holes: Integer;
 begin
   if Tell then
     if (FKeyNotify <> NOTIFY_SKIP) or (FValueNotify <> NOTIFY_SKIP) then
@@ -319,37 +337,40 @@ begin
       RemoveTelling(Index);
       Exit;
     end;
-  // Whether the removal squeezes the holes out is known beforehand (more than MAX_IDLE_HOLES
-  // holes, and more holes than entries, once this one is removed); the keys are checked before
-  // anything changes, so that a changed key leaves the dictionary as it was (3.2, 7.5). The
-  // entry being removed was found, so it goes even if its own key changed.
-  Holes := FUsed - FCount;
-  Squeeze := (Holes >= MAX_IDLE_HOLES) and (Holes + 2 > FCount);
-  if Squeeze then
-    CheckAll(Index);
-  B := FHashes[Index] and FMask;
-  Next := FNext[Index];
-  I := FBuckets[B];
-  if I = Index then
-    FBuckets[B] := Next
-  else
-  begin
-    while FNext[I] <> Index do
-      I := FNext[I];
-    FNext[I] := Next;
-  end;
-  FNext[Index] := HOLE;
-  Dec(FCount);
-  // NextVersion, written out
-  if FVersion = MaxInt then
-    FVersion := 0
-  else
-    FVersion := FVersion + 1;
-  // Let go of the key and the value only once the table is whole again
-  FKeyItems[Index] := Default(K);
-  FValueItems[Index] := Default(V);
-  if Squeeze then
+  // The keys are checked before anything changes when the removal is to squeeze the holes out,
+  // so that a changed key leaves the dictionary as it was (3.2, 7.5); the keys CheckAll never
+  // checks are not looked at. The entry being removed was found, so it goes even if its own key
+  // changed.
+  if not IsPlainKey(Default(K)) then
+    CheckBeforeSqueeze(Index)
+  else if not FByKey then
+    CheckBeforeSqueeze(Index);
+  // HashRemove takes the entry out of its chain, makes it a hole and lets go of its key and
+  // value once the table is whole again. The holes are squeezed out when they are more than
+  // MAX_IDLE_HOLES and more than the entries (the test of CheckBeforeSqueeze, after the removal).
+  Holes := HashRemove(
+    Index,
+    FBuckets,
+    FHashes,
+    FNext,
+    FKeyItems,
+    FValueItems,
+    FUsed,
+    FCount,
+    FVersion
+  );
+  if (Holes > MAX_IDLE_HOLES) and (Holes > FCount) then
     SqueezeHoles;
+end;
+
+procedure TDictionary<K, V>.CheckBeforeSqueeze(Index: Integer);
+var
+  Holes: Integer;
+begin
+  // The holes once this entry is removed are one more, and the entries one fewer
+  Holes := FUsed - FCount;
+  if (Holes >= MAX_IDLE_HOLES) and (Holes + 2 > FCount) then
+    CheckAll(Index);
 end;
 
 procedure TDictionary<K, V>.RemoveTelling(Index: Integer);

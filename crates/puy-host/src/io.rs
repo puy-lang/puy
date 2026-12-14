@@ -153,6 +153,13 @@ pub trait Net {
         Err(HostError::unsupported("TCP is not available on this host"))
     }
 
+    /// Takes the listening TCP sockets the parent process passed (`TTcpListener.PassedListeners`), in
+    /// the order it passed them. Only the first call in the process gets them; later calls,
+    /// and a host that cannot take them, get none.
+    fn take_passed_tcp_listeners(&mut self) -> Result<Vec<Box<dyn TcpListener>>, HostError> {
+        Ok(Vec::new())
+    }
+
     /// Binds a UDP socket to `at`. The unspecified IPv6 address (`[::]`) also exchanges IPv4
     /// datagrams where the OS allows it, and falls back to `0.0.0.0` where the OS has no IPv6.
     /// Port 0 lets the OS choose. The options start with the OS defaults.
@@ -662,7 +669,17 @@ pub struct SpawnSpec {
     pub new_process_group: bool,
     pub kill_on_parent_exit: bool,
     pub user: Option<SpawnUser>,
+    /// Listening TCP sockets passed to the child (`TCommand.PassListener`), in order: the
+    /// parent's own duplicates, which the parent keeps listening on. The host gives the child
+    /// inheritable duplicates and names them in [`PASSED_LISTENERS_VAR`], which it sets
+    /// (or removes, without listeners) in the child's environment.
+    pub listeners: Vec<Arc<OwnedOsHandle>>,
 }
+
+/// The environment variable that names the listening sockets a parent passed to its child
+/// (`TCommand.PassListener`): their handle numbers (Unix file descriptors, Windows sockets) in
+/// decimal, separated by commas. Internal to the runtime: a host sets it only for its own child.
+pub const PASSED_LISTENERS_VAR: &str = "PUY_PASSED_LISTENERS";
 
 /// What [`Child::kill`] sends.
 #[derive(Clone, Copy, Debug)]

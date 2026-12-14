@@ -2328,4 +2328,81 @@ end.",
             "{d}"
         );
     }
+
+    #[test]
+    // Two lookups of one dictionary inlined one after the other (M5-376): the key is computed
+    // where `HashLookupInt` reads it (no `Move`; the call of `FindCompared` in the other branch
+    // takes it from the same register), and the second lookup checks the instance no more
+    // (`IndexOfKey` checks it again after that call).
+    fn inlined_lookups_move_no_key_and_check_once() {
+        let d = dump(
+            "program Hello;
+uses System.Generics.Collections;
+procedure Run(D: TDictionary<Integer, Integer>; K: Integer);
+var
+  N: Integer;
+begin
+  N := 0;
+  if D.ContainsKey(K * 2) then
+    N := 1;
+  if D.ContainsKey(K * 3) then
+    N := N + 2;
+  WriteLn(N);
+end;
+begin
+  Run(nil, 0);
+end.",
+        );
+        // The function `Run`, from its heading to the next function
+        let start = d.find(" Hello.Run ").expect("the function `Run`");
+        let start = d[..start].rfind(".func").expect("the heading of `Run`");
+        let run = &d[start..];
+        let end = run[1..].find(".func").map_or(run.len(), |e| e + 1);
+        // Its instructions only: the `.line` and `.inline` lines name lines of the standard
+        // library, which move whenever it is edited
+        let insts: Vec<&str> = run[..end]
+            .lines()
+            .filter(|l| l.starts_with("  0"))
+            .collect();
+        assert_eq!(
+            insts.join("\n"),
+            "  0000  LoadZero     r2
+  0001  MulIntI      r13, r1, 2
+  0002  NarrowOvf    r13, r13, 4
+  0003  ClassType    r16, r0
+  0004  LoadZero     r11
+  0005  ObjGet       r12, r0, 11
+  0006  JmpIfFalse   r12, -> 000a
+  0007  Move         r12, r0
+  0008  HashLookupInt r11, r12, 0
+  0009  Jmp          -> 000e
+  000a  Move         r12, r0
+  000b  MakeRef      r14, r11
+  000c  CallMethod   r12, f6
+  000d  ClassType    r12, r0
+  000e  JmpIfLtIntI  r11, 0, -> 0010
+  000f  LoadInt      r2, 1
+  0010  MulIntI      r13, r1, 3
+  0011  NarrowOvf    r13, r13, 4
+  0012  LoadZero     r11
+  0013  ObjGet       r12, r0, 11
+  0014  JmpIfFalse   r12, -> 0018
+  0015  Move         r12, r0
+  0016  HashLookupInt r11, r12, 0
+  0017  Jmp          -> 001c
+  0018  Move         r12, r0
+  0019  MakeRef      r14, r11
+  001a  CallMethod   r12, f6
+  001b  ClassType    r12, r0
+  001c  JmpIfLtIntI  r11, 0, -> 001f
+  001d  AddIntI      r2, r2, 2
+  001e  NarrowOvf    r2, r2, 4
+  001f  IntToStr     r3, r2
+  0020  LoadConst    r4, k0
+  0021  ConcatStr    r3, r3, r4
+  0022  CallHost     r3, h0
+  0023  RetVoid",
+            "{d}"
+        );
+    }
 }

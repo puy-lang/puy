@@ -23,6 +23,22 @@ begin
   Result := TTcpListener.Create(Handle);
 end;
 
+// The listeners the parent process passed (TCommand.PassListener), once
+// (docs/spec/stdlib/Puy.Net.Sockets/README.md 5.7).
+class function TTcpListener.PassedListeners: TArray<TTcpListener>;
+begin
+  var Passed: TPassedListeners;
+  try
+    Passed := TakePassedTcpListeners;
+  except
+    on E: EInOutError do
+      raise SocketError(E);
+  end;
+  SetLength(Result, Passed.Count);
+  for var I := 0 to High(Result) do
+    Result[I] := TTcpListener.Create(Passed.Take(I));
+end;
+
 procedure TTcpListener.CheckOpen;
 begin
   if FHandle = nil then

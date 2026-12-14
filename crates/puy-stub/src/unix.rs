@@ -41,7 +41,7 @@ fn run(path: &Path) -> Failure {
         .arg0(argv0)
         .args(args)
         .exec();
-    Failure::Start(format!(
+    cache::cannot_run(format!(
         "cannot run `{}`: {}",
         path.display(),
         puy_host::HostError::from_io(&e).fixed_text()
@@ -64,17 +64,32 @@ fn linux(attached: Attached, exe: &str) -> Failure {
     // across `exec`.
     if unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } == -1 {
         let e = std::io::Error::last_os_error();
-        return Failure::Start(format!(
+        return Failure::start(format!(
             "cannot pass the program to the runtime: {}",
             puy_host::HostError::from_io(&e).fixed_text()
         ));
     }
     set_payload_from(Some(fd), exe);
-    // Only an error comes back; then the cache
-    let _ = run_in_memory(&runtime);
-    match cache::dir().and_then(|dir| cache::runtime(&dir, &attached, || Ok(runtime))) {
+    // Only an error comes back; then the cache, and when that fails too, the reason the memory
+    // could not be used goes first among the notes
+    let in_memory = run_in_memory(&runtime);
+    let failure = match cache::dir().and_then(|dir| cache::runtime(&dir, &attached, || Ok(runtime)))
+    {
         Ok(path) => run(&path),
         Err(f) => f,
+    };
+    match failure {
+        Failure::Start(why, mut notes) => {
+            notes.insert(
+                0,
+                format!(
+                    "the runtime cannot run from memory here ({}), so it is unpacked into a folder",
+                    puy_host::HostError::from_io(&in_memory).fixed_text()
+                ),
+            );
+            Failure::Start(why, notes)
+        }
+        f => f,
     }
 }
 

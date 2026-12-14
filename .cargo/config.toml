@@ -26,8 +26,21 @@ rustflags = ["-C", "link-arg=-zstack-size=16777216"]
 # which hid the effect of changes to the VM in the benchmarks (docs/notes/benchmark-m4c.md,
 # M4-66). The text grows by about 7.5%; a 32-byte boundary for the blocks grew it by 15% and the
 # peak resident set size of `uses System.Generics.Collections` past 10MB.
+# Cargo joins the rustflags of every table that matches the target.
 [target.'cfg(not(target_family = "wasm"))']
-rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=4"]
+rustflags = ["-C", "llvm-args=-align-all-functions=6"]
+
+# Not on Windows on Arm: there LLVM cannot write the SEH unwind information of a function with an
+# alignment inside it ("Failed to evaluate function length in SEH unwind info"), so every
+# optimized build failed (M5-360). Debug builds put no alignment inside functions, which is why
+# the tests passed. The functions are still aligned there.
+# The same table starts the top block of every loop at a 64-byte boundary: in `run_loop` that is
+# the block right before the head of the dispatch (fetch the instruction, jump through the
+# table), which then always lies within one 64-byte line, whatever code comes before it. Where it
+# crossed a line, the benchmarks that hardly allocate were 12-30% slower with the same
+# instructions (docs/notes/benchmark-m5g/M5-392.md). The text grows by about 1.3%.
+[target.'cfg(not(any(target_family = "wasm", all(target_os = "windows", target_arch = "aarch64"))))']
+rustflags = ["-C", "llvm-args=-align-all-nofallthru-blocks=4", "-C", "llvm-args=-align-loops=64"]
 
 # The compile-time options of the bundled SQLite (docs/design/data.md 6.1): every default of
 # `libsqlite3-sys` but loading extensions, so that a statically linked binary has no way to load a

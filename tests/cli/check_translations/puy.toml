@@ -1,0 +1,9 @@
+# `puy check` gives W0045 for the errors and warnings that `puy i18n check` finds in the
+# translations of `[translations]`, without a template
+[package]
+name = "@demo/app"
+version = "0.1.0"
+edition = "2027"
+
+[translations]
+dir = "locales"

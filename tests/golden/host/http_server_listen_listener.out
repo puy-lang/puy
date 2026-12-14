@@ -1,0 +1,6 @@
+EArgumentNilException: THttpServer.Listen: the listener is nil
+EInOutError: the listener is closed
+same end point: TRUE
+EInvalidOperation: THttpServer.Listen: the server is running
+200 hello /there
+after Run: the listener is closed

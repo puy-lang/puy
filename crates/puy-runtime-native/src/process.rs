@@ -233,6 +233,8 @@ pub fn become_subreaper() -> Result<(), HostError> {
 }
 
 pub(crate) fn spawn(reactor: Rc<Reactor>, spec: SpawnSpec) -> HostFuture<Box<dyn Child>> {
+    // Before the first child: the listeners a parent passed to this process are not for it.
+    crate::net::passed::claim();
     Box::pin(async move {
         let (finish, done) = crate::pool::completion(crate::pool::Ends::Surely);
         watcher()?.submit(Box::new(move |children, watcher| {
@@ -415,6 +417,7 @@ mod tests {
             new_process_group: false,
             kill_on_parent_exit: false,
             user: None,
+            listeners: Vec::new(),
         }
     }
 

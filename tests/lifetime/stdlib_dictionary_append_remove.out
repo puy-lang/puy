@@ -1,0 +1,40 @@
+chains
+  round 0: 200 found, count 200
+  round 1: 100 found, count 100
+  order: 2 5 8 11 14 17 20 23 26 29 32 
+  last two: again new
+  EListError: duplicate key in `TDictionary<Integer,string>`
+  count 102
+counted
+removing entry 1
+  destroyed vb
+removed
+  destroyed b
+removing entry 0
+  destroyed va
+removed
+  destroyed a
+freeing
+  destroyed c
+  destroyed vc
+  destroyed b2
+  destroyed vb2
+layouts
+removing key1
+  destroyed value1
+  destroyed key1
+removing wide 1
+  destroyed wide1
+removing byte 7
+  destroyed first7
+  destroyed second7
+  flat: count 1, s2 value2
+  wide: count 1, wide2 2
+  bytes: count 1, second8
+freeing
+  destroyed key2
+  destroyed value2
+  destroyed wide2
+  destroyed first8
+  destroyed second8
+done

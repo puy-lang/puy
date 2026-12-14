@@ -1350,6 +1350,20 @@ pub enum Builtin {
     /// `KeyHash(Key)` (an [`ExprKind::Key`], whose argument is the key) and the four fields (each
     /// an [`ExprKind::ObjField`] of `Self`).
     HashLookup,
+    /// `HashAppend(Key, Value, Hash, Buckets, Hashes, Next, Keys, Values, Used, Count, Version)`
+    /// (`docs/spec/bytecode.md` 2.23; the units of the standard library only): adds the entry of
+    /// `Key` and `Value` with the hash `Hash` to the table of `Self`, whose arrays and counts are
+    /// the eight consecutive fields `Buckets` to `Version` of `Self` (`I106`), and whether it did:
+    /// `False` with nothing changed when every entry is in use. When the key or the value is of a
+    /// type whose element the intrinsic does not write (a flat record or static array, `Byte`),
+    /// the constant `False` (the intrinsic is not used). The arguments are the key, the value, the
+    /// hash and the eight fields (each an [`ExprKind::ObjField`] of `Self`).
+    HashAppend,
+    /// `HashRemove(Index, Buckets, Hashes, Next, Keys, Values, Used, Count, Version)`
+    /// (`docs/spec/bytecode.md` 2.23; the units of the standard library only): removes the entry
+    /// `Index` from the table of `Self`, whose fields are those of [`Builtin::HashAppend`]
+    /// (`I107`), and the number of holes left. The arguments are the index and the eight fields.
+    HashRemove,
     /// `IsPlainKey(X)` (`docs/spec/bytecode.md` 2.23; the units of the standard library only):
     /// whether the key equality of the type of `X` is `EqInt` or `EqStr`, a constant once the
     /// type is known (`X` is not evaluated).
@@ -1358,6 +1372,11 @@ pub enum Builtin {
     /// whether the default order of the type of `X` is a built-in comparison (`ArraySortRange`
     /// sorts it), a constant once the type is known (`X` is not evaluated).
     IsPlainOrder,
+    /// `HoldsReference(X)` (`docs/spec/bytecode.md` 2.22; the units of the standard library only):
+    /// whether a value of the type of `X` holds a reference (its slots are not all plain: a
+    /// managed type, a counted class, `TObject` (which may hold a counted instance) or an
+    /// interface), a constant once the type is known (`X` is not evaluated).
+    HoldsReference,
     /// `SingleToBits(X)`, `BitsToSingle(X)`, `DoubleToBits(X)`, `BitsToDouble(X)`
     /// (`docs/spec/bytecode.md` 2.22; the units of the standard library only): the bits of a
     /// `Single` as a `Cardinal`, of a `Double` as a `UInt64`, and back. A slot of either type holds
@@ -1787,6 +1806,22 @@ pub enum Builtin {
     /// real (a `Currency` is converted to `Double` first, as `FloatToStr`), `Boolean` (`'True'` /
     /// `'False'`), `Char` or enumeration value.
     ToString,
+}
+
+impl Builtin {
+    /// The built-ins that are a `Boolean` constant once the type of their argument is known
+    /// (`IsPlainKey`, `IsPlainOrder`, `IsFrozenKey`, `HoldsReference`; `docs/spec/bytecode.md`
+    /// 2.22, 2.23): the argument is not evaluated, and the code generator chooses the branch of an
+    /// `if` on one without an instruction.
+    pub fn is_fixed_by_type(self) -> bool {
+        matches!(
+            self,
+            Builtin::IsPlainKey
+                | Builtin::IsPlainOrder
+                | Builtin::IsFrozenKey
+                | Builtin::HoldsReference
+        )
+    }
 }
 
 /// Kind of conversion.

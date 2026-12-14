@@ -54,6 +54,13 @@ pub trait Os {
     /// the path has its symbolic links and `.` / `..` resolved; without it, it is the value the
     /// OS reports, which may or may not be resolved.
     fn executable_path(&mut self, resolve_links: bool) -> Result<String, HostError>;
+    /// The program and the arguments that start the running program again in another process
+    /// (the executable first; the caller appends the program's own arguments), or an empty list
+    /// where it cannot be started again (a program read from standard input, a test, a target
+    /// without processes).
+    fn self_command(&mut self) -> Result<Vec<String>, HostError> {
+        Ok(Vec::new())
+    }
     /// The working directory. It is one per process: a change is seen by every isolate.
     fn current_dir(&mut self) -> Result<String, HostError>;
     /// Changes the working directory.

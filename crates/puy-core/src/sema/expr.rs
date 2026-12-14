@@ -4660,12 +4660,14 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
-    /// `HashFind` / `HashLookup` / `IsPlainKey` (`docs/spec/bytecode.md` 2.23) and `BytesCopy` /
+    /// `HashFind` / `HashLookup` / `HashAppend` / `HashRemove` / `IsPlainKey`
+    /// (`docs/spec/bytecode.md` 2.23) and `BytesCopy` /
     /// `BytesFill` / `ConsoleRead` / `ConsoleWrite` / `ConsoleWriteError` (2.22; the units of the
     /// standard library only): the integers converted to
-    /// their parameter types, the arrays checked against theirs, and a key of any type (the keys of `HashLookup` are of its type,
-    /// and its arrays four consecutive fields of `Self`); lower expands the call by the type of
-    /// the key.
+    /// their parameter types, the arrays checked against theirs, and a key of any type (the keys of
+    /// `HashLookup` are of its type, and its arrays four consecutive fields of `Self`; the keys
+    /// and values of `HashAppend` are of their types, and its fields and those of `HashRemove`
+    /// eight consecutive fields of `Self`); lower expands the call by the types.
     /// `IsolateSpawn(Entry, Limit, Trace, Name)`, `IsolateGetResult(Body, X)`,
     /// `ChannelSend(R, Mode, Token, A)` and `ChannelTake(R, X)` (`docs/spec/bytecode.md` 2.26;
     /// `Puy.Isolates` only): the entry is read as a value of its procedural type, `A` is a value
@@ -4871,6 +4873,7 @@ impl<'a, 's> Sema<'a, 's> {
         // keys of the type of the key
         let log_arrays;
         let emit_arrays;
+        let append_arrays;
         let arrays: &[(usize, Option<Ty>)] = match f {
             Builtin::HashFind => &[
                 (1, Some(Ty::Integer)),
@@ -4882,6 +4885,25 @@ impl<'a, 's> Sema<'a, 's> {
                 (2, Some(Ty::Int64)),
                 (3, Some(Ty::Integer)),
                 (4, Some(lowered[0].ty)),
+            ],
+            // The keys of the type of the key, the values of the type of the value
+            Builtin::HashAppend => {
+                append_arrays = [
+                    (3, Some(Ty::Integer)),
+                    (4, Some(Ty::Int64)),
+                    (5, Some(Ty::Integer)),
+                    (6, Some(lowered[0].ty)),
+                    (7, Some(lowered[1].ty)),
+                ];
+                &append_arrays
+            }
+            // The keys and the values of any type
+            Builtin::HashRemove => &[
+                (1, Some(Ty::Integer)),
+                (2, Some(Ty::Int64)),
+                (3, Some(Ty::Integer)),
+                (4, None),
+                (5, None),
             ],
             // `BytesCopy` / `BytesFill`: dynamic arrays of `Byte` (`docs/spec/bytecode.md` 2.22)
             Builtin::BytesCopy => &[(0, Some(Ty::Byte)), (2, Some(Ty::Byte))],
@@ -4937,6 +4959,18 @@ impl<'a, 's> Sema<'a, 's> {
         if f == Builtin::HashLookup {
             return self.hash_lookup(args, lowered, span);
         }
+        // The eight fields of the table (`docs/spec/bytecode.md` 2.23), after the key, the value
+        // and the hash of `HashAppend` and after the index of `HashRemove`
+        let table = match f {
+            Builtin::HashAppend => Some(3),
+            Builtin::HashRemove => Some(1),
+            _ => None,
+        };
+        if let Some(from) = table
+            && !self.self_fields(&args[from..], &lowered[from..], "eight")
+        {
+            return err_expr(span);
+        }
         if matches!(f, Builtin::FrozenFind | Builtin::FrozenLookup) {
             // The table: a `TShared<…>`, passed as its field `FRoot` (`docs/spec/bytecode.md`
             // 2.26)
@@ -4975,15 +5009,14 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
-    /// `HashLookup(Key, Buckets, Hashes, Next, Keys)` once its arguments have their types
-    /// (`docs/spec/bytecode.md` 2.23): the arrays must be fields of `Self` named without `Self.`,
-    /// declared one after another in this order (E0702), which the instruction reads from the
-    /// slot of the first. The key is passed as `KeyHash(Key)`, which lower evaluates for a key
-    /// the instruction does not hash itself.
-    fn hash_lookup(&mut self, args: &[ast::Arg], mut lowered: Vec<Expr>, span: TextRange) -> Expr {
+    /// Whether the arguments `args` (lowered to `lowered`) are fields of `Self` named without
+    /// `Self.`, declared one after another in this order (`docs/spec/bytecode.md` 2.23: the fields
+    /// of a hash table `HashLookup`, `HashAppend` and `HashRemove` read from the slot of the
+    /// first); E0702 naming the count (`four`) at the first that is not.
+    fn self_fields(&mut self, args: &[ast::Arg], lowered: &[Expr], count: &str) -> bool {
         let this = self.self_var().map(|(v, _)| v);
         let mut first = None;
-        for (i, (a, e)) in args.iter().zip(&lowered).enumerate().skip(1) {
+        for (i, (a, e)) in args.iter().zip(lowered).enumerate() {
             let named = matches!(a.value(), Some(ast::Expr::NameRef(_)));
             let slot = match &e.kind {
                 ExprKind::ObjField { base, slot, .. }
@@ -4995,15 +5028,27 @@ impl<'a, 's> Sema<'a, 's> {
                 _ => None,
             };
             let first = *first.get_or_insert(slot);
-            let fits = matches!((first, slot), (Some(f), Some(s)) if s == f + i as u32 - 1);
+            let fits = matches!((first, slot), (Some(f), Some(s)) if s == f + i as u32);
             if !fits {
                 self.error(
                     Code::E(702),
-                    "type mismatch: expected four consecutive fields of `Self`".to_string(),
+                    format!("type mismatch: expected {count} consecutive fields of `Self`"),
                     e.span,
                 );
-                return err_expr(span);
+                return false;
             }
+        }
+        true
+    }
+
+    /// `HashLookup(Key, Buckets, Hashes, Next, Keys)` once its arguments have their types
+    /// (`docs/spec/bytecode.md` 2.23): the arrays must be fields of `Self` named without `Self.`,
+    /// declared one after another in this order (E0702), which the instruction reads from the
+    /// slot of the first. The key is passed as `KeyHash(Key)`, which lower evaluates for a key
+    /// the instruction does not hash itself.
+    fn hash_lookup(&mut self, args: &[ast::Arg], mut lowered: Vec<Expr>, span: TextRange) -> Expr {
+        if !self.self_fields(&args[1..], &lowered[1..], "four") {
+            return err_expr(span);
         }
         let key = lowered.remove(0);
         self.instances.key_used = true;
@@ -5061,12 +5106,15 @@ impl<'a, 's> Sema<'a, 's> {
             f,
             Builtin::HashFind
                 | Builtin::HashLookup
+                | Builtin::HashAppend
+                | Builtin::HashRemove
                 | Builtin::FrozenFind
                 | Builtin::FrozenLookup
                 | Builtin::IsFrozenKey
                 | Builtin::FullTypeName
                 | Builtin::IsPlainKey
                 | Builtin::IsPlainOrder
+                | Builtin::HoldsReference
                 | Builtin::BytesCopy
                 | Builtin::BytesFill
                 | Builtin::ConsoleRead

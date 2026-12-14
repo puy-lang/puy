@@ -15,6 +15,12 @@ use puy_core::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use crate::doc::Doc;
 use crate::rules::{Fmt, GapPart, Sep, comment_doc, first_token, parts, significant_tokens};
 
+/// The ASCII case-insensitive sort key for a unit name in a `uses` clause
+/// (`docs/spec/fmt.md` 8.1). Pass the dotted name alone, without an `as` or `in` clause.
+pub fn uses_sort_key(name: &str) -> String {
+    name.to_ascii_lowercase()
+}
+
 /// One item of a `uses` clause and the trivia that go with it, by index in the tokens of the file.
 struct Entry {
     node: SyntaxNode,
@@ -136,10 +142,10 @@ fn entries(f: &Fmt<'_>, rest: &[SyntaxElement]) -> Option<Vec<Entry>> {
         let inline_end = (last_i + 1..sep_i)
             .find(|&j| matches!(f.tok(j).kind(), NEWLINE | LINE_COMMENT | DOC_COMMENT))
             .unwrap_or(sep_i);
-        let key = significant_tokens(node)
-            .take_while(|t| !matches!(t.kind(), AS_KW | IN_KW))
-            .map(|t| t.text().to_ascii_lowercase())
-            .collect();
+        let mut name = String::new();
+        for token in significant_tokens(node).take_while(|t| !matches!(t.kind(), AS_KW | IN_KW)) {
+            name.push_str(token.text());
+        }
         entries.push(Entry {
             node: node.clone(),
             first,
@@ -149,7 +155,7 @@ fn entries(f: &Fmt<'_>, rest: &[SyntaxElement]) -> Option<Vec<Entry>> {
             sep_i,
             inline_end,
             trail_end: same_line_end(f, sep_i + 1),
-            key,
+            key: uses_sort_key(&name),
             kept: f.kept_off(first_i),
         });
     }

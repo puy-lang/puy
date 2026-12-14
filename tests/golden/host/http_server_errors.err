@@ -1,12 +1,12 @@
 ERROR puy.http: OnError failed method=GET target=/fail?x error="EInvalidOperation: OnError failed too" request_id=on-error
   at HttpServerErrors.<main>.<anon3> (http_server_errors.pas:119)
-  at Puy.Net.HttpServer.THttpServer.Report (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1226)
+  at Puy.Net.HttpServer.THttpServer.Report (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1239)
   at Puy.Net.HttpServer.TServerConnection.HandleRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1008)
   at Puy.Net.HttpServer.TServerConnection.ServeRequest.<anon1> (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:951)
   at Puy.Logging.TLog.WithFields (<stdlib>/Puy.Logging/TLogger.Implementation.inc:195)
   at Puy.Net.HttpServer.TServerConnection.ServeRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:947)
   at Puy.Net.HttpServer.TServerConnection.Serve (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1048)
-  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1241)
+  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1254)
   at HttpServerErrors.Serve (http_server_errors.pas:57)
   at HttpServerErrors.<main> (http_server_errors.pas:121)
 ERROR puy.http: handler failed method=POST target=/fail error="EConvertError: the handler failed" request_id=handler-error
@@ -17,6 +17,6 @@ ERROR puy.http: handler failed method=POST target=/fail error="EConvertError: th
   at Puy.Logging.TLog.WithFields (<stdlib>/Puy.Logging/TLogger.Implementation.inc:195)
   at Puy.Net.HttpServer.TServerConnection.ServeRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:947)
   at Puy.Net.HttpServer.TServerConnection.Serve (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1048)
-  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1241)
+  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1254)
   at HttpServerErrors.Serve (http_server_errors.pas:57)
   at HttpServerErrors.<main> (http_server_errors.pas:123)

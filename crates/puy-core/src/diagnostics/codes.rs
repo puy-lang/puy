@@ -302,6 +302,8 @@ pub const CODES: &[CodeInfo] = &[
     w(43, 5, "invalid-package-translation"),
     // Given by `puy build` (`docs/spec/build.md` 2.5)
     w(44, 5, "debug-runtime"),
+    // Given by `puy check` on the translations of `[translations]` (`docs/spec/packages.md` 10.4)
+    w(45, 5, "invalid-translation"),
     // 4.9 Fatal errors
     f(1, 1),
     f(2, 1),
@@ -315,6 +317,24 @@ pub const CODES: &[CodeInfo] = &[
 
 /// Warnings disabled by default (chapter 5).
 pub const WARNINGS_OFF_BY_DEFAULT: &[Code] = &[Code::W(17)];
+
+/// The runtime warnings (chapter 5): given by the VM while the program runs and switched by the
+/// runtime setting `runtime-warnings` (`docs/spec/tasks.md` 10.0), not by `{$WARN}` and
+/// `[warnings]`. In the order of their codes.
+pub const RUNTIME_WARNINGS: &[Code] = &[
+    Code::W(29),
+    Code::W(30),
+    Code::W(31),
+    Code::W(32),
+    Code::W(33),
+    Code::W(35),
+    Code::W(43),
+];
+
+/// Whether `code` is a runtime warning.
+pub fn is_runtime_warning(code: Code) -> bool {
+    RUNTIME_WARNINGS.contains(&code)
+}
 
 pub fn lookup(code: Code) -> Option<&'static CodeInfo> {
     CODES.iter().find(|c| c.code == code)

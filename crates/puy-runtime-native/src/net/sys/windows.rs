@@ -9,14 +9,16 @@ use std::ptr::{null, null_mut};
 use std::sync::Once;
 
 use puy_host::{SocketOption, SocketOptionValue};
+use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, GROUP_REQ, INVALID_SOCKET, IPPROTO_IP, IPPROTO_IPV6, IPPROTO_TCP,
-    IPPROTO_UDP, IPV6_MULTICAST_HOPS, IPV6_UNICAST_HOPS, IPV6_V6ONLY, MCAST_JOIN_GROUP,
-    MCAST_LEAVE_GROUP, SIO_UDP_CONNRESET, SO_KEEPALIVE, SO_RCVBUF, SO_SNDBUF, SOCK_DGRAM,
-    SOCK_STREAM, SOCKADDR_IN, SOCKADDR_IN6, SOCKADDR_STORAGE, SOCKET, SOCKET_ERROR, SOL_SOCKET,
-    TCP_KEEPIDLE, TCP_NODELAY, WINSOCK_SOCKET_TYPE, WSA_FLAG_NO_HANDLE_INHERIT,
-    WSA_FLAG_OVERLAPPED, WSADATA, WSAEAFNOSUPPORT, WSAEMSGSIZE, WSAENOPROTOOPT, WSAGetLastError,
-    WSAIoctl, WSASocketW, WSAStartup, accept, bind, getsockopt, listen, recvfrom, setsockopt,
+    ADDRESS_FAMILY, AF_INET, AF_INET6, GROUP_REQ, INVALID_SOCKET, IPPROTO_IP, IPPROTO_IPV6,
+    IPPROTO_TCP, IPPROTO_UDP, IPV6_MULTICAST_HOPS, IPV6_UNICAST_HOPS, IPV6_V6ONLY,
+    MCAST_JOIN_GROUP, MCAST_LEAVE_GROUP, SIO_UDP_CONNRESET, SO_ACCEPTCONN, SO_KEEPALIVE, SO_RCVBUF,
+    SO_SNDBUF, SO_TYPE, SOCK_DGRAM, SOCK_STREAM, SOCKADDR_IN, SOCKADDR_IN6, SOCKADDR_STORAGE,
+    SOCKET, SOCKET_ERROR, SOL_SOCKET, TCP_KEEPIDLE, TCP_NODELAY, WINSOCK_SOCKET_TYPE,
+    WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED, WSADATA, WSAEAFNOSUPPORT, WSAEMSGSIZE,
+    WSAENOPROTOOPT, WSAGetLastError, WSAIoctl, WSASocketW, WSAStartup, accept, bind, getsockname,
+    getsockopt, listen, recvfrom, setsockopt,
 };
 
 /// The OS error of creating an IPv6 socket on a system without IPv6.
@@ -334,20 +336,68 @@ fn new_socket(at: SocketAddr, kind: WINSOCK_SOCKET_TYPE) -> io::Result<OwnedSock
     socket_in_family(family, kind, protocol)
 }
 
-pub(in crate::net) fn socket_in_family(
-    family: u16,
-    kind: WINSOCK_SOCKET_TYPE,
-    protocol: i32,
-) -> io::Result<OwnedSocket> {
+/// Starts Winsock once for the process. The result is not checked: after a failure, the next
+/// socket call fails with WSANOTINITIALISED, an `io::Error`.
+fn startup() {
     static STARTUP: Once = Once::new();
     STARTUP.call_once(|| {
         // SAFETY: all-zero bytes are a valid WSADATA.
         let mut data: WSADATA = unsafe { std::mem::zeroed() };
         // SAFETY: `data` is a valid WSADATA for the call to fill. Winsock counts startups, and
-        // the runtime keeps this one for the life of the process. The result is not checked:
-        // after a failure, WSASocketW below fails with WSANOTINITIALISED, an `io::Error`.
+        // the runtime keeps this one for the life of the process.
         unsafe { WSAStartup(0x202, &mut data) };
     });
+}
+
+/// Whether `number` is an open listening stream socket (`docs/spec/stdlib/Puy.Net.Sockets/README.md`
+/// 5.7). Only queries the socket.
+pub(in crate::net) fn is_listening_stream(number: u64) -> bool {
+    startup();
+    let Ok(socket) = SOCKET::try_from(number) else {
+        return false;
+    };
+    // A closed handle or one that is not a socket fails these queries; neither changes it.
+    get_option(socket, SOL_SOCKET, SO_TYPE).is_ok_and(|kind| kind == SOCK_STREAM)
+        && get_option(socket, SOL_SOCKET, SO_ACCEPTCONN).is_ok_and(|on| on != 0)
+        && local_family(socket).is_some_and(|family| family == AF_INET || family == AF_INET6)
+}
+
+/// The address family a socket is bound in (`getsockname`); `None` when the query fails.
+fn local_family(socket: SOCKET) -> Option<ADDRESS_FAMILY> {
+    // SAFETY: all-zero bytes are a valid SOCKADDR_STORAGE.
+    let mut address: SOCKADDR_STORAGE = unsafe { std::mem::zeroed() };
+    let mut length = size_of::<SOCKADDR_STORAGE>() as i32;
+    // SAFETY: `address` has room for any socket address, and `length` says so.
+    check(unsafe { getsockname(socket, (&raw mut address).cast(), &raw mut length) }).ok()?;
+    Some(address.ss_family)
+}
+
+/// Takes the listener a parent passed as `number`, so that this process's children do not
+/// inherit it, nonblocking.
+///
+/// # Safety
+///
+/// `number` must be an open socket that nothing else in the process owns.
+pub(in crate::net) unsafe fn own_passed_listener(number: u64) -> io::Result<TcpListener> {
+    // SAFETY: the caller hands the socket over.
+    let socket = unsafe { OwnedSocket::from_raw_socket(number) };
+    // SAFETY: the socket is open and owned by `socket`; a socket is a handle.
+    if unsafe { SetHandleInformation(socket.as_raw_socket() as HANDLE, HANDLE_FLAG_INHERIT, 0) }
+        == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let listener = TcpListener::from(socket);
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+pub(in crate::net) fn socket_in_family(
+    family: u16,
+    kind: WINSOCK_SOCKET_TYPE,
+    protocol: i32,
+) -> io::Result<OwnedSocket> {
+    startup();
     // SAFETY: plain socket creation; the result is checked before taking ownership.
     let socket = unsafe {
         WSASocketW(

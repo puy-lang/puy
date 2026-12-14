@@ -37,11 +37,38 @@ pub fn dir() -> Result<PathBuf, Failure> {
         } else {
             "HOME"
         };
-        return Err(Failure::Start(format!(
+        return Err(no_folder(format!(
             "there is no folder to unpack the runtime into (`{name}` is not set)"
         )));
     };
     Ok(base.join("puy").join("unpacked"))
+}
+
+/// The failure to start for `why`, when there is no folder of the cache or it cannot be written:
+/// with the note that tells where to point it, or to build without compressing
+/// (`docs/spec/build.md` 7.3).
+fn no_folder(why: String) -> Failure {
+    Failure::Start(why, vec![remedy("a writable folder")])
+}
+
+/// The failure to start for `why`, when the runtime in the cache cannot be run (a folder mounted
+/// `noexec`, say): with the note that tells where to point the cache, or to build without
+/// compressing (`docs/spec/build.md` 7.3).
+pub fn cannot_run(why: String) -> Failure {
+    Failure::Start(why, vec![remedy("a folder where programs can run")])
+}
+
+/// The note that tells to point the folder of the cache at `folder`, or to build without
+/// compressing.
+fn remedy(folder: &str) -> String {
+    let var = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else if cfg!(target_os = "macos") {
+        "HOME"
+    } else {
+        "XDG_CACHE_HOME"
+    };
+    format!("set `{var}` to {folder}, or build the executable without `--compress`")
 }
 
 /// The unpacked runtime of `attached` in the cache folder `dir`: the file already there when its
@@ -64,7 +91,7 @@ pub fn runtime(
     }
     let runtime = unpack()?;
     let cannot = |what: &Path, e: std::io::Error| {
-        Failure::Start(format!(
+        no_folder(format!(
             "cannot write `{}`: {}",
             what.display(),
             puy_host::HostError::from_io(&e).fixed_text()

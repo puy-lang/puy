@@ -66,6 +66,10 @@ impl Os for StdOs {
         Ok(executable_path(resolve_links))
     }
 
+    fn self_command(&mut self) -> Result<Vec<String>, HostError> {
+        Ok(self_command())
+    }
+
     fn current_dir(&mut self) -> Result<String, HostError> {
         io(std::env::current_dir()).map(path_text)
     }
@@ -218,6 +222,44 @@ static OUTER_EXECUTABLE: std::sync::OnceLock<std::path::PathBuf> = std::sync::On
 /// unpacked this runtime. Only the first call counts.
 pub fn set_outer_executable(path: std::path::PathBuf) {
     let _ = OUTER_EXECUTABLE.set(path);
+}
+
+/// The arguments after the executable that start the running program again
+/// (`docs/spec/stdlib/Puy.Runtime/README.md` 7): set by the one who starts the program, unset
+/// where it cannot be started again.
+static SELF_ARGUMENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Makes `[executable] + args` the command `TRuntime.SelfCommand` reports: `args` are what
+/// follows the executable (`GetExecutablePath`) to start the running program again (`run`, the
+/// entry file and `--` for `puy run`; none for a built executable). Only the first call counts;
+/// without one, the command is empty.
+pub fn set_self_arguments(args: Vec<String>) {
+    let _ = SELF_ARGUMENTS.set(args);
+}
+
+/// `run`, `options`, the entry file `entry` made absolute from the working directory (left as
+/// written when that fails) and `--`: what follows `puy` or `puy-runtime` to run the program of
+/// `entry` again (`docs/spec/stdlib/Puy.Runtime/README.md` 7).
+pub fn run_self_arguments(options: &[String], entry: &str) -> Vec<String> {
+    let absolute = std::path::absolute(entry)
+        .map_or_else(|_| entry.to_string(), |p| p.to_string_lossy().into_owned());
+    std::iter::once("run".to_string())
+        .chain(options.iter().cloned())
+        .chain([absolute, "--".to_string()])
+        .collect()
+}
+
+/// The command that starts the running program again: the executable and the arguments
+/// [`set_self_arguments`] set, or empty without them or without an executable (WASI).
+fn self_command() -> Vec<String> {
+    let Some(args) = SELF_ARGUMENTS.get() else {
+        return Vec::new();
+    };
+    let exe = executable_path(false);
+    if exe.is_empty() {
+        return Vec::new();
+    }
+    std::iter::once(exe).chain(args.iter().cloned()).collect()
 }
 
 /// The running executable as `std::env::current_exe` reports it (the compressed executable for

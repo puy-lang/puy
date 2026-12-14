@@ -15,7 +15,7 @@ uses
   // The Rust parts: the handle of an open file (crates/puy-stdlib-ext; docs/design/stdlib.md
   // 3.1), a field of THandleStream
   System.Classes.Native,
-  // The lines of TStringList are a TList<TStringItem>, sorted with a TComparer
+  // TStringList sorts its lines with a TComparer
   System.Generics.Collections,
   System.Generics.Defaults,
   System.SysUtils;
@@ -27,6 +27,9 @@ uses
 {$I System.Classes/StringList.Interface.inc}
 
 implementation
+
+uses
+  System.Generics.Collections.Internal;
 
 {$I System.Classes/Streams.Implementation.inc}
 

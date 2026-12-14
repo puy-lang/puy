@@ -948,8 +948,8 @@ fn execute(
                 .as_deref()
                 .map(|v| puy_core::log::LogFormat::parse(v).expect("checked by parse_config"))
                 .unwrap_or_default(),
+            ..Default::default()
         },
-        warn_tls_verification_disabled: true,
         shutdown_grace: std::time::Duration::from_secs(3),
         parallel_tests: false,
         random_seed: Some(0),

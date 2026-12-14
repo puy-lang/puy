@@ -75,6 +75,14 @@ begin
   while not R.EndOfStream do
     Write(Length(R.ReadLine), ' ');
   WriteLn;
+  // The same breaks in text that turns wide (a non-ASCII character) after an ASCII buffer, with
+  // lines longer than the buffer and a CR as the last character
+  S := StringOfChar('a', 127) + #13#10'é' + StringOfChar('b', 200) + #10'日' +
+      StringOfChar('c', 130) + #13#10#13'd'#13;
+  R := TStreamReader.Create(Utf8(S), TEncoding.Default, False, 16);
+  while not R.EndOfStream do
+    Write(Length(R.ReadLine), ' ');
+  WriteLn;
   // A character of 3 and one of 4 bytes cut by the end of the buffer
   S := StringOfChar('a', 127) + '日' + StringOfChar('b', 125) + '😀z';
   R := TStreamReader.Create(Utf8(S), nil, False, 128);

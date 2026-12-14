@@ -316,6 +316,41 @@ pub mod native {
         })
     }
 
+    /// The listeners the parent process passed (`TTcpListener.PassedListeners`), until Pascal
+    /// takes each.
+    #[pascal_class(name = "TPassedListeners")]
+    pub struct PassedListeners {
+        listeners: Vec<Option<Box<dyn TcpListener>>>,
+    }
+
+    #[pascal_methods]
+    impl PassedListeners {
+        pub fn count(&self) -> i32 {
+            self.listeners.len() as i32
+        }
+
+        pub fn take(&mut self, index: i32) -> Option<TcpListenerHandle> {
+            let listener = self.listeners.get_mut(usize::try_from(index).ok()?)?.take()?;
+            Some(TcpListenerHandle { listener: Some(listener), closed: Rc::default() })
+        }
+    }
+
+    /// Takes the listeners the parent process passed, once; none without the host's `Net`.
+    #[pascal_function]
+    pub fn take_passed_tcp_listeners(ctx: &mut CallCtx<'_>) -> Result<PassedListeners, PasError> {
+        let listeners = match ctx.host().net() {
+            Ok(net) => net.take_passed_tcp_listeners().map_err(|err| {
+                let message = format!(
+                    "cannot take the listeners passed by the parent process: {}",
+                    if err.os_code.is_some() { err.fixed_text() } else { &err.message }
+                );
+                PasError::host(&err, message)
+            })?,
+            Err(_) => Vec::new(),
+        };
+        Ok(PassedListeners { listeners: listeners.into_iter().map(Some).collect() })
+    }
+
     /// Binds a UDP socket to the address and port.
     #[pascal_function]
     pub fn udp_bind(ctx: &mut CallCtx<'_>, address: &[u8], port: i32) -> Result<UdpHandle, PasError> {

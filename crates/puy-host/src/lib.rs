@@ -31,11 +31,11 @@ pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenO
 pub use handle::{BorrowedOsHandle, OsHandlePin, OsHandleSource, OwnedOsHandle, RawOsHandle};
 pub use io::{
     ByteStream, Child, ClientVerification, DEFAULT_TCP_OPTIONS, ExitStatus, KillHow,
-    MAX_UNIX_SOCKET_PATH, NamedPipeListener, Net, PipeEnds, PipeNamespace, PollHandle, PollSets,
-    PollSource, Process, Readiness, ServerVerification, Signal, SignalWatch, SilentSignalWatch,
-    SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec, TcpListener, TcpStream,
-    TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings, TlsVerifyError,
-    UdpSocket, UnixListener, UnixStream, signal_watch_closed,
+    MAX_UNIX_SOCKET_PATH, NamedPipeListener, Net, PASSED_LISTENERS_VAR, PipeEnds, PipeNamespace,
+    PollHandle, PollSets, PollSource, Process, Readiness, ServerVerification, Signal, SignalWatch,
+    SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec,
+    TcpListener, TcpStream, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings,
+    TlsVerifyError, UdpSocket, UnixListener, UnixStream, signal_watch_closed,
 };
 pub use macos_payload::{MACOS_PAYLOAD_RESERVED, link_macos_payload_section};
 pub use os::{Os, OsVersion, UserInfo};
@@ -415,20 +415,56 @@ pub mod alloc {
     /// allocator or delegates to it from a wrapper that handles allocation failures.
     pub struct CountingAlloc;
 
-    // SAFETY: delegates to System; the accounting only records successful allocations.
+    // SAFETY: delegates to System; the accounting only records successful allocations and
+    // resizings.
     unsafe impl GlobalAlloc for CountingAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             let ptr = unsafe { System.alloc(layout) };
             if !ptr.is_null() {
-                let now = ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
-                PEAK.fetch_max(now, Ordering::Relaxed);
+                count_alloc(layout.size());
             }
             ptr
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            ALLOCATED.fetch_sub(layout.size(), Ordering::Relaxed);
+            count_free(layout.size());
             unsafe { System.dealloc(ptr, layout) }
+        }
+
+        /// The system's own resizing, which grows a block in place when it can instead of
+        /// copying it (the default of `GlobalAlloc` always allocates anew and copies). The
+        /// usage moves by the difference of the sizes, only when the system resized; a refusal
+        /// leaves the block and the usage as they were.
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            let p = unsafe { System.realloc(ptr, layout, new_size) };
+            if !p.is_null() {
+                count_resize(layout.size(), new_size);
+            }
+            p
+        }
+    }
+
+    /// Records a successful allocation of `size` bytes in the process-wide usage. The one rule
+    /// of the accounting, shared by [`CountingAlloc`] and a runtime's wrapper that serves some
+    /// blocks without it (the cache of small blocks of the musl builds): the usage is the sum of
+    /// the sizes asked for, whatever the system rounded them to or kept aside.
+    pub fn count_alloc(size: usize) {
+        let now = ALLOCATED.fetch_add(size, Ordering::Relaxed) + size;
+        PEAK.fetch_max(now, Ordering::Relaxed);
+    }
+
+    /// Records the release of a block of `size` bytes counted by [`count_alloc`].
+    pub fn count_free(size: usize) {
+        ALLOCATED.fetch_sub(size, Ordering::Relaxed);
+    }
+
+    /// Records a successful resizing of a counted block from `old` to `new` bytes: the usage
+    /// moves by the difference.
+    pub fn count_resize(old: usize, new: usize) {
+        if new >= old {
+            count_alloc(new - old);
+        } else {
+            count_free(old - new);
         }
     }
 

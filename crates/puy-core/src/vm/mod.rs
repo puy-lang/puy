@@ -241,12 +241,11 @@ pub struct IsolateConfig {
     /// of a long operation (W0029; `docs/spec/tasks.md` 5.5). Zero: never.
     pub long_host_operation: std::time::Duration,
     /// The settings of the log the isolate writes its records with: the runtime warnings
-    /// (`docs/spec/tasks.md` chapter 10), at the level `Warn` of the logger `puy.runtime`. Where
+    /// (`docs/spec/tasks.md` chapter 10), at the level `Warn` of the logger `puy.runtime`, each
+    /// unless `LogConfig::warnings` turns it off. Where
     /// they go is the host's (`HostSet::log`). The isolates the program starts take their
     /// parent's.
     pub log: crate::log::LogConfig,
-    /// Emit W0033 when a TLS stream disables certificate verification.
-    pub warn_tls_verification_disabled: bool,
     /// How long, on the host's monotonic clock, the tasks canceled when the program ends have to
     /// finish before it ends without its finishing stage (`docs/spec/tasks.md` 8.3). Zero: they
     /// are not waited for; `Duration::MAX`: no limit.
@@ -279,7 +278,6 @@ impl Default for IsolateConfig {
             extensions: crate::ext::ExtensionSet::new(),
             long_host_operation: std::time::Duration::from_secs(10),
             log: crate::log::LogConfig::default(),
-            warn_tls_verification_disabled: true,
             shutdown_grace: std::time::Duration::from_secs(3),
             parallel_tests: false,
             random_seed: None,
@@ -586,6 +584,8 @@ pub struct Isolate {
     /// The type information number of each fully qualified name in ASCII lowercase, made on the
     /// first `RttiFindType` (`docs/spec/bytecode.md` 2.24).
     rtti_names: Option<std::collections::HashMap<String, u32>>,
+    /// The buffers `Format` writes into, kept between calls (`format::Scratch`).
+    fmt_scratch: format::Scratch,
     /// The type information number of each class of the type section that has one, made by the
     /// first `ValueOfObject` (`docs/spec/rtti.md` 7.1).
     rtti_classes: Option<std::collections::HashMap<u32, i64>>,
@@ -854,7 +854,6 @@ impl Isolate {
         sched.long_host_operation = config.long_host_operation;
         sched.grace = config.shutdown_grace;
         sched.log = config.log.clone();
-        sched.warn_tls_verification_disabled = config.warn_tls_verification_disabled;
         sched.select_rng = hash::mix64(seed ^ SELECT_SEED_SALT);
         sched.inline = host.inline.clone();
         sched.update_inline();
@@ -900,6 +899,7 @@ impl Isolate {
             halted: false,
             entry_override: None,
             rtti_names: None,
+            fmt_scratch: format::Scratch::default(),
             rtti_classes: None,
             rtti_owners: None,
             link,
@@ -4740,25 +4740,19 @@ impl Isolate {
     /// pairs (`docs/spec/bytecode.md` 2.16; the values are borrowed) into `rA`: the one body of
     /// `Format` (248) and `FormatValues` (`I121`; `docs/spec/rtti.md` 4.2).
     fn format_into(&mut self, ra: usize, fmt: Slot, pairs: FormatArgs<'_>) -> Result<(), RefError> {
-        let fmt = self
-            .heap
-            .get(fmt)?
-            .units()
-            .map_err(|OutOfMemory| RefError::Rt(oom()))?;
         let count = match pairs {
             FormatArgs::Regs { count, .. } => count,
             FormatArgs::Pairs(p) => p.len(),
         };
-        let mut args = Vec::with_capacity(count);
-        for i in 0..count {
+        let heap = &self.heap;
+        let regs = &self.task.regs;
+        // The arguments borrow the strings in place; a few go on the stack, more in a buffer
+        let arg = |i: usize| -> Result<format::FmtArg<'_>, RefError> {
             let (kind, v) = match pairs {
-                FormatArgs::Regs { first, .. } => (
-                    self.task.regs[first + 2 * i],
-                    self.task.regs[first + 2 * i + 1],
-                ),
+                FormatArgs::Regs { first, .. } => (regs[first + 2 * i], regs[first + 2 * i + 1]),
                 FormatArgs::Pairs(p) => p[i],
             };
-            args.push(match kind {
+            Ok(match kind {
                 0..=bytecode::FORMAT_KIND_INT_LAST => {
                     let (_, lo, _) = width_type(kind as u32);
                     let value = if lo == 0 { v as u64 as i128 } else { v as i128 };
@@ -4772,19 +4766,8 @@ impl Isolate {
                 }
                 bytecode::FORMAT_KIND_CHAR => format::FmtArg::Char(v as u16),
                 bytecode::FORMAT_KIND_BOOLEAN => format::FmtArg::Bool,
-                bytecode::FORMAT_KIND_STRING => format::FmtArg::Str(
-                    self.heap
-                        .get(v)?
-                        .units()
-                        .map_err(|OutOfMemory| RefError::Rt(oom()))?,
-                ),
-                bytecode::FORMAT_KIND_UTF8 => {
-                    let b = self.heap.get_u8(v)?;
-                    let p = PStr::from_text(&String::from_utf8_lossy(b))
-                        .and_then(|p| p.units())
-                        .map_err(|OutOfMemory| RefError::Rt(oom()))?;
-                    format::FmtArg::Str(p)
-                }
+                bytecode::FORMAT_KIND_STRING => format::FmtArg::Str(heap.get(v)?.ext_view()),
+                bytecode::FORMAT_KIND_UTF8 => format::FmtArg::Utf8(heap.get_u8(v)?),
                 bytecode::FORMAT_KIND_SINGLE => format::FmtArg::Single(slot_f32(v)),
                 bytecode::FORMAT_KIND_DOUBLE => format::FmtArg::Double(slot_f64(v)),
                 bytecode::FORMAT_KIND_CURRENCY => format::FmtArg::Curr(v),
@@ -4793,19 +4776,44 @@ impl Isolate {
                         "unknown `Format` argument kind {k}"
                     )));
                 }
-            });
-        }
-        match format::format(&fmt, &args, self.heap.str_room()) {
-            Ok(units) => {
-                let s = PStr::from_units(&units).map_err(|OutOfMemory| RefError::Rt(oom()))?;
-                let x = self.alloc_string(s).map_err(RefError::Rt)?;
-                Ok(self.put(ra, x)?)
+            })
+        };
+        const INLINE: usize = 8;
+        let mut inline = [format::FmtArg::Bool; INLINE];
+        let mut spill = Vec::new();
+        let args: &[format::FmtArg<'_>] = if count <= INLINE {
+            for (i, a) in inline[..count].iter_mut().enumerate() {
+                *a = arg(i)?;
             }
-            Err(format::FormatError::OutOfMemory) => Err(RefError::Rt(oom())),
-            Err(format::FormatError::Invalid) => Err(RefError::Rt(tvalue::format_error(
-                String::from_utf16_lossy(&fmt),
-            ))),
-        }
+            &inline[..count]
+        } else {
+            heap::try_reserve(&mut spill, count).map_err(|OutOfMemory| RefError::Rt(oom()))?;
+            for i in 0..count {
+                spill.push(arg(i)?);
+            }
+            &spill
+        };
+        let room = heap.str_room();
+        let fmt_str = heap.get(fmt)?;
+        let r = match fmt_str.ext_view() {
+            puy_ext::PasStr::Ascii(f) => format::format(f, args, room, &mut self.fmt_scratch),
+            puy_ext::PasStr::Utf16(f) => format::format(f, args, room, &mut self.fmt_scratch),
+        };
+        // The text is copied out of the buffers before they may be let go of
+        let r = r.map(PStr::from_units);
+        self.fmt_scratch.shrink();
+        let s = match r {
+            Ok(s) => s.map_err(|OutOfMemory| RefError::Rt(oom()))?,
+            Err(format::FormatError::OutOfMemory) => return Err(RefError::Rt(oom())),
+            Err(format::FormatError::Invalid) => {
+                let text = fmt_str.units().map_err(|OutOfMemory| RefError::Rt(oom()))?;
+                return Err(RefError::Rt(tvalue::format_error(
+                    String::from_utf16_lossy(&text),
+                )));
+            }
+        };
+        let x = self.alloc_string(s).map_err(RefError::Rt)?;
+        Ok(self.put(ra, x)?)
     }
 
     /// The declared name of the class `ty` as a new string (`ClassRefName`).
@@ -6088,13 +6096,16 @@ impl Isolate {
     fn trim(&mut self, ra: usize, rb: usize, left: bool, right: bool, next: usize) -> Step {
         let regs = &mut self.task.regs;
         let s = get_str!(self.heap, regs[rb]);
-        let units = try_oom!(s.units());
-        let (start, end) = text::trimmed(&units, left, right);
-        if start == 0 && end == units.len() {
+        // Read in place: only the part kept is copied
+        let (start, end) = match s.ext_view() {
+            puy_ext::PasStr::Ascii(a) => text::trimmed(a, left, right),
+            puy_ext::PasStr::Utf16(u) => text::trimmed(u, left, right),
+        };
+        if start == 0 && end == s.len() {
             let same = regs[rb];
             try_ref!(self.put_shared(ra, same));
         } else {
-            match self.alloc_string(try_oom!(PStr::from_units(&units[start..end]))) {
+            match self.alloc_string(try_oom!(s.slice(start, end))) {
                 Ok(x) => try_ref!(self.put(ra, x)),
                 Err(e) => return Step::Error(e),
             }
@@ -6918,6 +6929,48 @@ end."#,
         assert!(status.leaks.is_empty(), "{status:?}");
     }
 
+    // A table is kept while any choice resolving to its catalogs holds it, whatever its tag, and
+    // released once the last task holding it finished: here the tasks' `fr-CA` shares the
+    // default `fr` table, and the `de` table of the finished tasks goes at the next selection.
+    #[test]
+    fn tables_follow_the_choices_that_hold_them() {
+        let (out, status) = run_between(
+            "unit U; interface implementation end.",
+            r#"program T;
+uses U, Puy.Tasks, Puy.Translations;
+resourcestring SHello = 'Hello';
+const
+  Prefix = 'msgctxt "T.SHello"'#10'msgid "Hello"'#10;
+  Tags: array[0..3] of string = ('fr-CA', 'de', 'fr-CA', 'de');
+begin
+  TTranslations.LoadText('fr', Prefix + 'msgstr "Bonjour"'#10);
+  TTranslations.LoadText('de', Prefix + 'msgstr "Hallo"'#10);
+  TTranslations.DefaultLanguage := 'fr';
+  WriteLn(SHello);
+  var Tasks: TArray<IFuture<string>>;
+  SetLength(Tasks, 4);
+  for var I := 0 to 3 do
+  begin
+    var Tag := Tags[I];
+    Tasks[I] := TTask.Future<string>(
+      function: string
+      begin
+        var S := '';
+        TTranslations.WithLanguage(Tag, procedure begin S := SHello; end);
+        Result := S;
+      end);
+  end;
+  for var Task in Tasks do
+    WriteLn(Task.Value);
+  TTranslations.WithLanguage('en', procedure begin WriteLn(SHello); end);
+end."#,
+            |iso| assert_eq!(iso.res_strs.table_count(), 1),
+        );
+        assert_eq!(out, "Bonjour\nBonjour\nHallo\nBonjour\nHallo\nHello\n");
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert!(status.leaks.is_empty(), "{status:?}");
+    }
+
     // `zero_slots` writes each length with stores of fixed positions: every slot of every length
     // across the boundaries of those forms (3, 4, 8, 9) ends up zero, as a frame's registers must
     #[test]
@@ -7133,6 +7186,7 @@ interface
 procedure MoveRange<T>(var A: TArray<T>; FromIndex, ToIndex, Count: Integer);
 procedure SortRange<T>(var A: TArray<T>; Index, Count: Integer);
 function PlainOrder<T>(const X: T): Boolean;
+function RefHolder<T>(const X: T): Boolean;
 procedure FreeValue<T>(const X: T);
 function IsCounted<T>(const X: T): Boolean;
 function Same<T>(const X, Y: T): Boolean;
@@ -7201,6 +7255,10 @@ end;
 function PlainOrder<T>(const X: T): Boolean;
 begin
   Result := IsPlainOrder(X);
+end;
+function RefHolder<T>(const X: T): Boolean;
+begin
+  Result := HoldsReference(X);
 end;
 procedure FreeValue<T>(const X: T);
 begin
@@ -7896,6 +7954,32 @@ end.
         assert_eq!(out_std(&src), "TRUE TRUE FALSE FALSE FALSE\n");
     }
 
+    // `HoldsReference` is `True` for a type whose value holds a reference (a string, a dynamic
+    // array, a record, a counted class, `TObject`, which may hold a counted instance, an
+    // interface, a reference to a routine) and `False` for a plain one (an integer, a `Double`, a class that is not
+    // counted); `TList<T>.Clear` copies the items of only the former (bytecode.md 2.22).
+    #[test]
+    fn holds_reference_is_fixed_by_type() {
+        let src = format!(
+            "program T;
+uses TestStd;
+{ORDER_TYPES}type
+  TPlainObj = class
+  end;
+begin
+  WriteLn(RefHolder<Integer>(0), ' ', RefHolder<Double>(0), ' ', RefHolder<TPlainObj>(nil), ' ',
+    RefHolder<string>(''), ' ', RefHolder<TArray<Integer>>(nil), ' ',
+    RefHolder<TPlainRec>(Default(TPlainRec)), ' ', RefHolder<TRefObject>(nil), ' ',
+    RefHolder<TObject>(nil), ' ', RefHolder<IInterface>(nil), ' ', RefHolder<TProc>(nil));
+end.
+"
+        );
+        assert_eq!(
+            out_std(&src),
+            "FALSE FALSE FALSE TRUE TRUE TRUE TRUE TRUE TRUE TRUE\n"
+        );
+    }
+
     // `ArraySortRange` of a type whose default order is not a built-in comparison (here a record
     // with its own `LessThan`) raises `EInvalidOperation` (bytecode.md 2.22).
     #[test]
@@ -8176,6 +8260,75 @@ end.
             "type mismatch: expected four consecutive fields of `Self`".to_string(),
         );
         // `Qualified`, `Swapped` and `Locals`; `Fine` passes
+        assert_eq!(errors, vec![one; 3]);
+    }
+
+    // The fields of `HashAppend` and `HashRemove` are eight fields of `Self` named without
+    // `Self.`, declared one after another in the order of the parameters: a field out of that
+    // order and a field missing between two are E0702 naming eight (bytecode.md 2.23).
+    #[test]
+    fn hash_append_and_remove_want_eight_consecutive_fields() {
+        const BAD_STD: puy_stdlib::Unit = puy_stdlib::Unit {
+            name: "BadStd",
+            files: &[puy_stdlib::File {
+                path: "BadStd.pas",
+                text: "unit BadStd;
+interface
+type
+  TBad = class
+  private
+    FBuckets: TArray<Integer>;
+    FHashes: TArray<Int64>;
+    FNext: TArray<Integer>;
+    FKeys: TArray<Integer>;
+    FValues: TArray<string>;
+    FUsed, FCount, FGap, FVersion: Integer;
+  public
+    function Swapped(Key: Integer): Boolean;
+    function Gap(Key: Integer): Boolean;
+    function RemoveGap(I: Integer): Integer;
+  end;
+implementation
+function TBad.Swapped(Key: Integer): Boolean;
+begin
+  Result := HashAppend(Key, '', 0, FBuckets, FHashes, FNext, FKeys, FValues, FCount, FUsed, FGap);
+end;
+function TBad.Gap(Key: Integer): Boolean;
+begin
+  Result := HashAppend(Key, '', 0, FBuckets, FHashes, FNext, FKeys, FValues, FUsed, FCount,
+    FVersion);
+end;
+function TBad.RemoveGap(I: Integer): Integer;
+begin
+  Result := HashRemove(I, FBuckets, FHashes, FNext, FKeys, FValues, FUsed, FCount, FVersion);
+end;
+end.
+",
+            }],
+            pieces: &[],
+            parts: &[],
+        };
+        let mut provider = MemorySourceProvider::new();
+        let out = crate::driver::compile_with_stdlib(
+            "t.pas",
+            // The bodies of a standard library type's methods are analyzed when used (units.md 6.1)
+            b"program T;\nuses BadStd;\nvar B: TBad;\nbegin\n  B := TBad.Create;\n  \
+              B.Swapped(1); B.Gap(1); B.RemoveGap(0);\nend.\n"
+                .to_vec(),
+            &mut provider,
+            &crate::driver::test_options(),
+            &[BAD_STD],
+        );
+        let errors: Vec<(Option<String>, String)> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| (d.code.map(|c| c.to_string()), d.message.clone()))
+            .collect();
+        let one = (
+            Some("E0702".to_string()),
+            "type mismatch: expected eight consecutive fields of `Self`".to_string(),
+        );
         assert_eq!(errors, vec![one; 3]);
     }
 
@@ -11940,7 +12093,7 @@ end.";
     #[test]
     // A table the standard library does not make stops the isolate (`Fatal`): buckets whose
     // length is not a power of 2, a chain that goes round, an entry out of the arrays, and a key
-    // that is not a string looked for as a string.
+    // that is not a string looked for as a string (in a table with or without buckets).
     fn hash_table_instructions_refuse_bad_tables() {
         use crate::bytecode::encode;
         let find = [
@@ -11967,17 +12120,163 @@ end.";
         ];
         // The buckets, the hashes, the next entries, the code and a part of the message
         type Case<'a> = (&'a [i32], &'a [i32], &'a [i32], &'a [u32], &'a str);
-        let cases: [Case; 6] = [
+        let cases: [Case; 7] = [
             (&[0, 0, 0], &[9], &[-1], &find, "not a power of 2"),
             (&[0], &[1, 1], &[1, 0], &find, "goes round"),
             (&[5], &[9], &[-1], &find, "out of range"),
-            // The key 9 is no heap block
+            // The key 9 is no heap block, even when there are no buckets
             (&[0], &[9], &[-1], &lookup_str, "heap reference 9"),
+            (&[], &[9], &[-1], &lookup_str, "heap reference 9"),
             (&[0, 0, 0], &[9, 9], &[0, 0], &relink, "not a power of 2"),
             (&[], &[9, 9], &[0, 0], &relink, "no bucket"),
         ];
         for (i, (buckets, hashes, next, code, what)) in cases.into_iter().enumerate() {
             match hash_table_run(buckets, hashes, next, code) {
+                RunOutcome::Fatal(e) => assert!(e.message.contains(what), "{i}: {}", e.message),
+                other => panic!("{i}: {other:?}"),
+            }
+        }
+    }
+
+    /// Runs `code` after making `r19` an instance (type 64) whose slots 1 to 8 are the fields of a
+    /// hash table as `HashAppend` / `HashRemove` read them: the buckets, the hashes, the next
+    /// entries, the keys and the values (dynamic arrays of integers of type 65, also in `r10` to
+    /// `r14`), then the entries in use, the count and the version 0 (slot 0 is an integer, 0).
+    /// `r0` to `r2` are scratch registers, `r20` to `r29` free for `code`.
+    fn hash_fields_run(arrays: [&[i32]; 5], used: i32, count: i32, code: &[u32]) -> RunOutcome {
+        use crate::bytecode::{
+            SLOT_PLAIN, SLOT_REF, TOBJECT_TYPE, TOBJECT_VMT, TYPE_CLASS, TYPE_DYNARRAY, TypeEntry,
+            encode,
+        };
+        let mut all = vec![word_bx(op::NEW, 19, 64)];
+        for (k, values) in arrays.iter().enumerate() {
+            let r = 10 + k as u32;
+            // `int_array` makes a dynamic array of type 64: of type 65 here
+            all.extend(int_array(values).into_iter().map(|w| {
+                if w == word_bx(op::NEW_ARR, 0, 64) {
+                    word_bx(op::NEW_ARR, 0, 65)
+                } else {
+                    w
+                }
+            }));
+            all.push(encode(op::MOVE_REF, r, 0, 0));
+            all.push(encode(op::OBJ_SET_REF, 19, 1 + k as u32, r));
+        }
+        for (slot, v) in [(6, used), (7, count)] {
+            all.push(word_bx(op::LOAD_INT, 1, v));
+            all.push(encode(op::OBJ_SET, 19, slot, 1));
+        }
+        all.extend_from_slice(code);
+        let mut refs = vec![SLOT_PLAIN];
+        refs.extend([SLOT_REF; 5]);
+        refs.extend([SLOT_PLAIN; 3]);
+        let types = vec![
+            TypeEntry {
+                kind: TYPE_CLASS,
+                slots: 9,
+                refs,
+                name: "Test.TTable".into(),
+                parent: Some(TOBJECT_TYPE),
+                vmt: TOBJECT_VMT.to_vec(),
+                ..TypeEntry::default()
+            },
+            TypeEntry {
+                kind: TYPE_DYNARRAY,
+                refs: vec![SLOT_PLAIN],
+                width: 1,
+                name: "array of Int64".into(),
+                ..TypeEntry::default()
+            },
+        ];
+        let mut iso = funcs_isolate(
+            types,
+            Vec::new(),
+            vec![TestFunc {
+                params: 0,
+                regs: 30,
+                managed: &[0, 10, 11, 12, 13, 14],
+                code: all,
+            }],
+        );
+        iso.run(10_000)
+    }
+
+    /// The code of `HashAppend` (the key 7, the value 8, the hash 0) or, with `remove`, of
+    /// `HashRemove` of the entry 0, on the table of [`hash_fields_run`], ending with its value
+    /// as the exit code.
+    fn hash_fields_code(remove: bool) -> Vec<u32> {
+        use crate::bytecode::encode;
+        let mut code = vec![encode(op::MOVE, 20, 19, 0)];
+        if remove {
+            code.extend([
+                word_bx(op::LOAD_INT, 21, 0),
+                word_bx(op::LOAD_INT, 22, 1),
+                encode(op::INTRINSIC, 25, 20, u32::from(op::intr::HASH_REMOVE)),
+            ]);
+        } else {
+            code.extend([
+                word_bx(op::LOAD_INT, 21, 7),
+                word_bx(op::LOAD_INT, 22, 8),
+                word_bx(op::LOAD_INT, 23, 0),
+                word_bx(op::LOAD_INT, 24, 1),
+                encode(op::INTRINSIC, 25, 20, u32::from(op::intr::HASH_APPEND)),
+            ]);
+        }
+        code.push(encode(op::HALT, 25, 0, 0));
+        code
+    }
+
+    /// A table for [`hash_fields_run`]: the buckets, the hashes, the next entries, the keys (also
+    /// the values), the entries in use, the count, and whether the code removes.
+    type HashFieldsCase<'a> = (&'a [i32], &'a [i32], &'a [i32], &'a [i32], i32, i32, bool);
+
+    #[test]
+    // `HashAppend` adds an entry when one is free (1) and changes nothing when every entry is in
+    // use (0); `HashRemove` gives the holes left once the entry is removed.
+    fn hash_append_and_remove_give_room_and_holes() {
+        let cases: [(HashFieldsCase, u8); 3] = [
+            ((&[-1, -1], &[0, 0], &[0, 0], &[0, 0], 0, 0, false), 1),
+            ((&[0, -1], &[0, 0], &[-1, 0], &[0, 0], 2, 1, false), 0),
+            // The chain of bucket 0 is 1, 0: the entry 0 is taken out after the entry 1
+            ((&[1, -1], &[0, 0], &[-1, 0], &[0, 0], 2, 2, true), 1),
+        ];
+        for (i, ((b, h, n, k, used, count, remove), exit)) in cases.into_iter().enumerate() {
+            match hash_fields_run([b, h, n, k, k], used, count, &hash_fields_code(remove)) {
+                RunOutcome::Finished(st) => assert_eq!(st.kind, ExitKind::Code(exit), "{i}"),
+                other => panic!("{i}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    // A table the standard library does not make stops the isolate (`Fatal`) in `HashAppend` /
+    // `HashRemove`: arrays of different lengths, more entries in use than the capacity, an entry
+    // that is a hole, one missing from the chain of its bucket, a chain that goes round.
+    fn hash_append_and_remove_reject_malformed_tables() {
+        let cases: [(HashFieldsCase, &str); 5] = [
+            (
+                (&[-1, -1], &[0, 0], &[0, 0], &[0], 0, 0, false),
+                "different lengths",
+            ),
+            (
+                (&[-1, -1], &[0, 0], &[0, 0], &[0, 0], 3, 0, false),
+                "3 entries in use",
+            ),
+            (
+                (&[1, -1], &[0, 0], &[-2, -1], &[0, 0], 2, 1, true),
+                "not in use",
+            ),
+            (
+                (&[-1, -1], &[0, 0], &[-1, -1], &[0, 0], 2, 2, true),
+                "not in the chain",
+            ),
+            (
+                (&[1, -1], &[0, 0], &[-1, 1], &[0, 0], 2, 2, true),
+                "goes round",
+            ),
+        ];
+        for (i, ((b, h, n, k, used, count, remove), what)) in cases.into_iter().enumerate() {
+            match hash_fields_run([b, h, n, k, k], used, count, &hash_fields_code(remove)) {
                 RunOutcome::Fatal(e) => assert!(e.message.contains(what), "{i}: {}", e.message),
                 other => panic!("{i}: {other:?}"),
             }

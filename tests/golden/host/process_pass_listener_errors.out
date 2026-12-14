@@ -1,0 +1,4 @@
+passed: 0
+EArgumentException: TCommand.PassListener: the listener is nil
+ENotSupportedException ekUnsupported: the TCP listener has no OS handle on this host
+EInOutError: the listener is closed

@@ -2,7 +2,6 @@ use super::huffman::fixed_code;
 use super::{DISTANCE_BASES, DISTANCE_EXTRA, LENGTH_BASES, LENGTH_EXTRA, MAX_MATCH, MIN_MATCH};
 
 const HASH_BUCKETS: usize = 8192;
-const NO_POSITION: usize = usize::MAX;
 
 #[derive(Default)]
 struct BitWriter {
@@ -54,76 +53,103 @@ fn code_index(bases: &[u16], value: usize) -> usize {
     bases.partition_point(|&base| usize::from(base) <= value) - 1
 }
 
-struct Matches<'a> {
-    bytes: &'a [u8],
-    head: Vec<usize>,
-    previous: Vec<usize>,
+/// The hash chains over the bytes the compressor holds (the window of history followed by the block
+/// being encoded), kept from one block to the next.
+///
+/// `links` holds the head of each hash bucket, then one slot for each byte. A link names the slot
+/// of a byte (`HASH_BUCKETS` + its index), so that the walk down a chain reads the next link at the
+/// index it has just read, one load per candidate. A link below `HASH_BUCKETS` is none. Sliding the
+/// window moves the slots and the links down with the bytes, and a link to a byte that left falls
+/// below `HASH_BUCKETS` (saturating, so that it cannot wrap round however long the stream runs).
+struct Matches {
+    links: Vec<u32>,
     window: usize,
     candidates: usize,
 }
 
-impl<'a> Matches<'a> {
-    fn new(bytes: &'a [u8], window: usize, candidates: usize) -> Self {
-        Self {
-            bytes,
-            head: vec![NO_POSITION; HASH_BUCKETS],
-            previous: vec![NO_POSITION; bytes.len()],
-            window,
-            candidates,
+impl Matches {
+    fn new(window: usize, candidates: usize) -> Self {
+        Self { links: vec![0; HASH_BUCKETS], window, candidates }
+    }
+
+    /// Makes room for the block at the end of `bytes`, which starts at `start`. Every position is
+    /// inserted as the block reaches it, but the last two of a block wait for the bytes the next
+    /// block brings: they are inserted here, before any position after them.
+    fn admit(&mut self, bytes: &[u8], start: usize) {
+        self.links.resize(HASH_BUCKETS + bytes.len(), 0);
+        for index in start.saturating_sub(MIN_MATCH - 1)..start {
+            self.insert(bytes, index);
         }
     }
 
-    fn hash(&self, position: usize) -> Option<usize> {
-        let triple = self.bytes.get(position..position + MIN_MATCH)?;
-        let value = (usize::from(triple[0]) * 251 + usize::from(triple[1])) * 251
-            + usize::from(triple[2]);
-        Some(value & (HASH_BUCKETS - 1))
-    }
-
-    fn insert(&mut self, position: usize) {
-        if let Some(bucket) = self.hash(position) {
-            self.previous[position] = self.head[bucket];
-            self.head[bucket] = position;
+    /// Adds `index` to its chain, unless its three bytes are not all in `bytes` yet.
+    fn insert(&mut self, bytes: &[u8], index: usize) {
+        if let Some(bucket) = hash(bytes, index) {
+            let slot = HASH_BUCKETS + index;
+            self.links[slot] = self.links[bucket];
+            self.links[bucket] = slot as u32;
         }
     }
 
-    fn longest(&self, position: usize) -> (usize, usize) {
-        let Some(bucket) = self.hash(position) else {
+    /// The longest earlier match within the window, as (length, distance).
+    fn longest(&self, bytes: &[u8], index: usize) -> (usize, usize) {
+        let Some(bucket) = hash(bytes, index) else {
             return (0, 0);
         };
-        let mut candidate = self.head[bucket];
-        let first = position.saturating_sub(self.window);
-        let limit = MAX_MATCH.min(self.bytes.len() - position);
+        let mut link = self.links[bucket];
+        // The slot of the first byte within the window.
+        let first = (HASH_BUCKETS + index.saturating_sub(self.window)) as u32;
+        let limit = MAX_MATCH.min(bytes.len() - index);
         let mut longest = MIN_MATCH - 1;
         let mut distance = 0;
         for _ in 0..self.candidates {
-            if candidate == NO_POSITION || candidate < first {
+            if link < first {
                 break;
             }
+            let candidate = link as usize - HASH_BUCKETS;
             // A candidate that disagrees at this byte cannot improve the best length.
-            if self.bytes[candidate + longest] == self.bytes[position + longest] {
-                let length = self.bytes[candidate..candidate + limit]
+            if bytes[candidate + longest] == bytes[index + longest] {
+                let length = bytes[candidate..candidate + limit]
                     .iter()
-                    .zip(&self.bytes[position..position + limit])
+                    .zip(&bytes[index..index + limit])
                     .take_while(|(left, right)| left == right)
                     .count();
                 if length > longest {
                     longest = length;
-                    distance = position - candidate;
+                    distance = index - candidate;
                     if length == limit {
                         break;
                     }
                 }
             }
-            candidate = self.previous[candidate];
+            link = self.links[link as usize];
         }
         (longest, distance)
     }
+
+    /// Follows the bytes when the first `dropped` of them leave.
+    fn slide(&mut self, dropped: usize) {
+        self.links.drain(HASH_BUCKETS..HASH_BUCKETS + dropped);
+        let dropped = dropped as u32;
+        for link in &mut self.links {
+            *link = link.saturating_sub(dropped);
+        }
+    }
+}
+
+fn hash(bytes: &[u8], index: usize) -> Option<usize> {
+    let triple = bytes.get(index..index + MIN_MATCH)?;
+    let value =
+        (usize::from(triple[0]) * 251 + usize::from(triple[1])) * 251 + usize::from(triple[2]);
+    Some(value & (HASH_BUCKETS - 1))
 }
 
 pub(crate) struct Deflater {
     writer: BitWriter,
-    previous: Vec<u8>,
+    /// The window of history followed by the block being encoded.
+    bytes: Vec<u8>,
+    /// Built by the first coded block (stored blocks need no chains).
+    matches: Option<Matches>,
     window: usize,
     candidates: usize,
     lazy: bool,
@@ -134,7 +160,8 @@ impl Deflater {
         let candidates = [0, 4, 32, 128][usize::from(level)];
         Self {
             writer: BitWriter::default(),
-            previous: Vec::new(),
+            bytes: Vec::new(),
+            matches: None,
             window,
             candidates,
             lazy: level >= 2,
@@ -162,36 +189,41 @@ impl Deflater {
     }
 
     fn coded(&mut self, input: &[u8]) {
-        let mut position = self.previous.len();
-        self.previous.extend_from_slice(input);
-        let mut matches = Matches::new(&self.previous, self.window, self.candidates);
-        for history in 0..position {
-            matches.insert(history);
-        }
-        while position < self.previous.len() {
-            let (length, distance) = matches.longest(position);
-            matches.insert(position);
+        let mut position = self.bytes.len();
+        self.bytes.extend_from_slice(input);
+        let bytes = &self.bytes;
+        // A local while encoding, so that the writes to the chains need not reload its fields.
+        let mut matches =
+            self.matches.take().unwrap_or_else(|| Matches::new(self.window, self.candidates));
+        matches.admit(bytes, position);
+        while position < bytes.len() {
+            let (length, distance) = matches.longest(bytes, position);
+            matches.insert(bytes, position);
             if length >= MIN_MATCH
-                && (!self.lazy || matches.longest(position + 1).0 <= length)
+                && (!self.lazy || matches.longest(bytes, position + 1).0 <= length)
             {
                 self.writer.length_distance(length, distance);
                 for next in position + 1..position + length {
-                    matches.insert(next);
+                    matches.insert(bytes, next);
                 }
                 position += length;
             } else {
-                self.writer.literal(u16::from(self.previous[position]));
+                self.writer.literal(u16::from(bytes[position]));
                 position += 1;
             }
         }
-        if self.previous.len() > self.window {
-            self.previous.drain(..self.previous.len() - self.window);
+        if self.bytes.len() > self.window {
+            let dropped = self.bytes.len() - self.window;
+            self.bytes.drain(..dropped);
+            matches.slide(dropped);
         }
+        self.matches = Some(matches);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Inflater, crc32};
     use super::*;
 
     #[test]
@@ -208,8 +240,36 @@ mod tests {
         let mut bytes = vec![0; 32768 + 258];
         bytes[..258].fill(65);
         bytes[32768..].fill(65);
-        let mut matches = Matches::new(&bytes, 32768, 128);
-        matches.insert(0);
-        assert_eq!(matches.longest(32768), (258, 32768));
+        let mut matches = Matches::new(32768, 128);
+        matches.admit(&bytes, 0);
+        matches.insert(&bytes, 0);
+        assert_eq!(matches.longest(&bytes, 32768), (258, 32768));
+    }
+
+    #[test]
+    fn chains_kept_across_blocks_give_the_same_stream() {
+        // Blocks of 0 to 300 bytes with a window of 256 slide the chains, and blocks shorter than
+        // three bytes leave positions waiting for later blocks. The expected streams are what the
+        // compressor gave when it built the chains again for every block (M5-382), and they must
+        // inflate back to the input.
+        let sizes = [1, 2, 0, 5, 130, 300, 1, 200];
+        let data: Vec<u8> = (0..sizes.iter().sum::<usize>())
+            .map(|i| b"abcdefghij"[(i * i / 7 + i / 50) % 10])
+            .collect();
+        for (level, expected) in [(1, (253, 0x90b0_90a4)), (2, (252, 0x5ebc_56cd)), (3, (252, 0x5ebc_56cd))]
+        {
+            let mut deflater = Deflater::new(256, level);
+            let mut stream = Vec::new();
+            let mut at = 0;
+            for (index, size) in sizes.iter().enumerate() {
+                stream.extend(deflater.block(&data[at..at + size], index + 1 == sizes.len()));
+                at += size;
+            }
+            assert_eq!((stream.len(), crc32(0, &stream)), expected, "{level}");
+            let mut inflater = Inflater::new(256);
+            let output = inflater.pull(&stream, data.len() + 1).expect("the stream inflates");
+            assert!(inflater.is_done(), "{level}");
+            assert_eq!(output.bytes, data, "{level}");
+        }
     }
 }

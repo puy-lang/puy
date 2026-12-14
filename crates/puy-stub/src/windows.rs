@@ -41,7 +41,7 @@ pub fn start(attached: Attached, exe: &str) -> Failure {
     unsafe { std::env::set_var(bundle::PAYLOAD_FROM, bundle::payload_from(None, exe)) };
     match run(&path) {
         Ok(code) => std::process::exit(code as i32),
-        Err(e) => Failure::Start(format!(
+        Err(e) => cache::cannot_run(format!(
             "cannot run `{}`: {}",
             path.display(),
             puy_host::HostError::from_io(&e).fixed_text()
