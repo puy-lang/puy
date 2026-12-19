@@ -1,0 +1,68 @@
+exact length limit: TRUE claims unchanged=FALSE
+one past length limit: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token is too long audience=api
+two fields: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token does not have three fields audience=api
+four fields: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token does not have three fields audience=api
+padding: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+plus: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+slash: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+whitespace: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+remainder 1: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+noncanonical remainder 2: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+noncanonical remainder 3: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: a field is not canonical Base64URL audience=api
+malformed JSON: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header is not a valid JSON object audience=api
+array header: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header is not a valid JSON object audience=api
+duplicate header key: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header is not a valid JSON object audience=api
+BOM in header: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header is not a valid JSON object audience=api
+unpaired surrogate in header: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header is not a valid JSON object audience=api
+missing alg: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm is missing or is not a string audience=api
+numeric alg: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm is missing or is not a string audience=api
+critical extension: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header has a critical extension audience=api
+numeric kid: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header key id is not a string audience=api
+none: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm does not match the key audience=api
+RSA with HMAC key: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm does not match the key audience=api
+ML-DSA-44: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm does not match the key audience=api
+unknown kid: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: no key matches the header key id audience=api
+wrong alg case: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm does not match the key audience=api
+ES384 with ES256 key: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the header algorithm does not match the key audience=api
+missing kid with two keys: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: no key matches the header key id audience=api
+one changed signature byte: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the signature does not match audience=api
+wrong signing key: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the signature does not match audience=api
+empty signature: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the signature does not match audience=api
+truncated signature: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the signature does not match audience=api
+array payload: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the payload is not a valid JSON object audience=api
+BOM in payload: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the payload is not a valid JSON object audience=api
+duplicate payload key: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the payload is not a valid JSON object audience=api
+unpaired surrogate in payload: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the payload is not a valid JSON object audience=api
+invalid UTF-8 payload: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the payload is not a valid JSON object audience=api
+missing exp: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the expiry is missing audience=api
+string exp: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the expiry is not a usable number audience=api
+exact expiry: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token expired audience=api
+exact fractional expiry: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token expired audience=api
+double overflow: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the expiry is not a usable number audience=api
+integer overflow: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the expiry is not a usable number audience=api
+future nbf: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token is not yet valid audience=api
+future iat: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the token was issued in the future audience=api
+null nbf: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the not-before time is not a usable number audience=api
+string iat: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the issue time is not a usable number audience=api
+missing iss: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the issuer does not match audience=api
+wrong iss: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the issuer does not match audience=api
+missing aud: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the audience does not match audience=api
+wrong aud: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the audience does not match audience=api
+aud with numeric element: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the audience does not match audience=api
+aud empty array: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the audience does not match audience=api
+missing sub: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the identity claim is missing, empty or is not a string audience=api
+empty sub: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the identity claim is missing, empty or is not a string audience=api
+numeric sub: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the identity claim is missing, empty or is not a string audience=api
+callback refusal: FALSE claims unchanged=TRUE puy.auth 1: jwt refused: the application rejected the claims audience=api
+EArgumentException: TJwtVerifier.Create: the issuer is empty
+EArgumentException: TJwtVerifier.Create: the audience is empty
+EArgumentException: TJwtVerifier.Create: the identity claim is empty
+EArgumentOutOfRangeException: TJwtVerifyOptions.ClockSkew: -1 is less than 0
+EArgumentOutOfRangeException: TJwtVerifyOptions.MaxTokenLength: 0 is less than 1
+EArgumentException: TJwtVerifier.AddKey: the key id is empty
+EArgumentException: TJwtVerifier.AddKey: the key 'k1' is already added
+EArgumentNilException: TJwtVerifier.AddKey: the key is nil
+EArgumentException: TJwtVerifier.AddKey: the key 'k1' is already added
+EArgumentException: TJwtVerifier.AddKey: the HMAC key is shorter than 32 bytes
+EArgumentException: TJwtVerifier.AddKey: the HMAC key is shorter than 48 bytes
+EArgumentException: TJwtVerifier.AddKey: the HMAC key is shorter than 64 bytes

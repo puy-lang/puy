@@ -70,6 +70,16 @@ enum Pending {
 }
 
 /// What a name written with type arguments in a type position names.
+/// What [`Sema::lookup_simple_type`] finds for an unqualified type name.
+pub(super) enum SimpleType {
+    Type(Ty),
+    /// A name that is not a type
+    NotType,
+    /// A name that could not be resolved, already reported
+    Error,
+    NotFound,
+}
+
 enum GenericRef {
     /// A generic type of the program or of `System` (or `Ty::Error` once reported).
     Type(Ty),
@@ -1570,7 +1580,12 @@ impl<'a, 's> Sema<'a, 's> {
                     continue;
                 }
                 ast::ClassMember::Resolution(r) => {
-                    resolutions.push(r);
+                    // An interface with type arguments sees the class's type parameters here
+                    // (`docs/spec/objects.md` 7.1)
+                    let generic = r
+                        .generic_intf()
+                        .map(|g| self.resolve_type(Some(ast::TypeSpec::Generic(g))));
+                    resolutions.push((r, generic));
                     continue;
                 }
                 ast::ClassMember::Var(v) if v.is_class() => {
@@ -2387,6 +2402,32 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     /// A type name, which may name a helper (`resolve_type_ref` reports that as E0753).
+    /// An unqualified type name before the types of `System`: a declared type first (it may hide
+    /// a type of `System`; `docs/spec/types.md` 1.1), then a type of a unit in `uses`
+    /// (`docs/spec/units.md` 3.1). A declared type is recorded as used at `range`, where a
+    /// name found in several units is reported (E2502).
+    pub(super) fn lookup_simple_type(
+        &mut self,
+        lower: &str,
+        text: &str,
+        range: TextRange,
+    ) -> SimpleType {
+        match self.lookup_type_symbol(lower) {
+            Some(Some(ty)) => {
+                self.type_symbol_use(lower, range);
+                return SimpleType::Type(ty);
+            }
+            Some(None) => return SimpleType::NotType,
+            None => {}
+        }
+        match self.lookup_in_units(lower, text, range) {
+            super::UnitLookup::Found(super::Resolved::Type(ty)) => SimpleType::Type(ty),
+            super::UnitLookup::Found(_) => SimpleType::NotType,
+            super::UnitLookup::Error => SimpleType::Error,
+            super::UnitLookup::NotFound => SimpleType::NotFound,
+        }
+    }
+
     pub(super) fn resolve_type_name(&mut self, t: &ast::TypeRef) -> Ty {
         if t.string_token().is_some() {
             return Ty::String;
@@ -2395,28 +2436,15 @@ impl<'a, 's> Sema<'a, 's> {
         let text = q.text();
         let lower = text.to_ascii_lowercase();
         let range = q.syntax().text_range();
-        // A declared type comes first (it may hide a type of `System`; `docs/spec/types.md` 1.1)
         if !lower.contains('.') {
-            match self.lookup_type_symbol(&lower) {
-                Some(Some(ty)) => {
-                    self.type_symbol_use(&lower, range);
-                    return ty;
-                }
-                Some(None) => {
+            match self.lookup_simple_type(&lower, &text, range) {
+                SimpleType::Type(ty) => return ty,
+                SimpleType::NotType => {
                     self.error(Code::E(708), format!("`{text}` is not a type"), range);
                     return Ty::Error;
                 }
-                None => {}
-            }
-            // A type of a unit in `uses` (`docs/spec/units.md` 3.1)
-            match self.lookup_in_units(&lower, &text, range) {
-                super::UnitLookup::Found(super::Resolved::Type(ty)) => return ty,
-                super::UnitLookup::Found(_) => {
-                    self.error(Code::E(708), format!("`{text}` is not a type"), range);
-                    return Ty::Error;
-                }
-                super::UnitLookup::Error => return Ty::Error,
-                super::UnitLookup::NotFound => {}
+                SimpleType::Error => return Ty::Error,
+                SimpleType::NotFound => {}
             }
         } else {
             // A name qualified with a package unit (`docs/spec/units.md` 3.2)

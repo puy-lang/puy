@@ -17,19 +17,11 @@ pub(in crate::net) fn bind_listener(
     backlog: u32,
     dual_stack: bool,
 ) -> io::Result<TcpListener> {
-    let socket = new_socket(at, libc::SOCK_STREAM)?;
-    let fd = socket.as_raw_fd();
     // Lets a restarted server bind while connections of the old one are in TIME_WAIT.
-    set_option(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    let socket = bind_socket(at, libc::SOCK_STREAM, dual_stack, true)?;
     // Accepted sockets inherit it: a write to a closed peer fails instead of raising SIGPIPE.
     #[cfg(target_vendor = "apple")]
-    set_option(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
-    if dual_stack {
-        set_option(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
-    }
-    let (address, length) = socket_address(at);
-    // SAFETY: `address` is a valid socket address of `length` bytes for the socket's family.
-    check(unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), length) })?;
+    set_option(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
     let backlog = libc::c_int::try_from(backlog).unwrap_or(libc::c_int::MAX);
     // SAFETY: the descriptor is an open, bound socket.
     check(unsafe { libc::listen(socket.as_raw_fd(), backlog) })?;
@@ -40,16 +32,95 @@ pub(in crate::net) fn bind_listener(
 
 /// Binds a nonblocking datagram socket; a `dual_stack` IPv6 socket exchanges IPv4 too.
 pub(in crate::net) fn bind_datagram(at: SocketAddr, dual_stack: bool) -> io::Result<UdpSocket> {
-    let socket = new_socket(at, libc::SOCK_DGRAM)?;
+    let socket = UdpSocket::from(bind_socket(at, libc::SOCK_DGRAM, dual_stack, false)?);
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
+/// A new socket of `kind` bound to `at`; a `dual_stack` IPv6 socket takes IPv4 too.
+fn bind_socket(
+    at: SocketAddr,
+    kind: libc::c_int,
+    dual_stack: bool,
+    reuse_address: bool,
+) -> io::Result<OwnedFd> {
+    #[cfg(target_vendor = "apple")]
+    if dual_stack && at.port() == 0 {
+        let socket = bind_free_port(at, kind)?;
+        // Set only once bound, as it would let the bind pass over a port an IPv4 socket holds.
+        if reuse_address {
+            set_option(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+        }
+        return Ok(socket);
+    }
+    bind_once(at, kind, dual_stack, reuse_address)
+}
+
+fn bind_once(
+    at: SocketAddr,
+    kind: libc::c_int,
+    dual_stack: bool,
+    reuse_address: bool,
+) -> io::Result<OwnedFd> {
+    let socket = new_socket(at, kind)?;
+    let fd = socket.as_raw_fd();
+    if reuse_address {
+        set_option(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    }
     if dual_stack {
-        set_option(socket.as_raw_fd(), libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
+        set_option(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
     }
     let (address, length) = socket_address(at);
     // SAFETY: `address` is a valid socket address of `length` bytes for the socket's family.
-    check(unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), length) })?;
-    let socket = UdpSocket::from(socket);
-    socket.set_nonblocking(true)?;
+    check(unsafe { libc::bind(fd, (&raw const address).cast(), length) })?;
     Ok(socket)
+}
+
+/// The attempts to find a port that both families have free.
+#[cfg(target_vendor = "apple")]
+const FREE_PORT_ATTEMPTS: usize = 64;
+
+/// Binds a dual-stack socket to a port no socket of either family holds. macOS may give a
+/// dual-stack socket bound to port 0 a port that an IPv4-only socket holds (on `127.0.0.1`,
+/// say), and the IPv4 peers of the port then reach that socket. So an IPv4 socket takes a free
+/// port first, and the dual-stack socket binds to it without `SO_REUSEADDR`, which fails if a
+/// socket of either family holds the port by then; another port is tried.
+#[cfg(target_vendor = "apple")]
+fn bind_free_port(at: SocketAddr, kind: libc::c_int) -> io::Result<OwnedFd> {
+    let any_ipv4 = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), 0);
+    let mut in_use = None;
+    for _ in 0..FREE_PORT_ATTEMPTS {
+        let probe = match bind_once(any_ipv4, kind, false, false) {
+            Ok(probe) => probe,
+            // Without IPv4 the OS has only the one family to choose from.
+            Err(err) if err.raw_os_error() == Some(libc::EAFNOSUPPORT) => {
+                return bind_once(at, kind, true, false);
+            }
+            Err(err) => return Err(err),
+        };
+        let mut port_at = at;
+        port_at.set_port(local_port(probe.as_raw_fd())?);
+        drop(probe);
+        match bind_once(port_at, kind, true, false) {
+            Err(err) if err.kind() == io::ErrorKind::AddrInUse => in_use = Some(err),
+            result => return result,
+        }
+    }
+    Err(in_use.expect("the attempts are more than none and each found the port in use"))
+}
+
+/// The port a bound socket has.
+#[cfg(target_vendor = "apple")]
+fn local_port(fd: RawFd) -> io::Result<u16> {
+    let address = local_address(fd)?;
+    let port = match libc::c_int::from(address.ss_family) {
+        // SAFETY: the OS wrote a sockaddr_in for an IPv4 socket.
+        libc::AF_INET => unsafe { (*(&raw const address).cast::<libc::sockaddr_in>()).sin_port },
+        // SAFETY: the OS wrote a sockaddr_in6 for an IPv6 socket.
+        libc::AF_INET6 => unsafe { (*(&raw const address).cast::<libc::sockaddr_in6>()).sin6_port },
+        _ => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    };
+    Ok(u16::from_be(port))
 }
 
 /// The hop limit of an IPv6 socket's unicast or multicast datagrams.
@@ -379,12 +450,18 @@ pub(in crate::net) fn is_listening_stream(number: u64) -> bool {
 
 /// The address family a socket is bound in (`getsockname`); `None` when the query fails.
 fn local_family(fd: RawFd) -> Option<libc::c_int> {
+    let address = local_address(fd).ok()?;
+    Some(libc::c_int::from(address.ss_family))
+}
+
+/// The address a socket is bound to (`getsockname`).
+fn local_address(fd: RawFd) -> io::Result<libc::sockaddr_storage> {
     // SAFETY: all-zero bytes are a valid sockaddr_storage.
     let mut address: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
     let mut length = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
     // SAFETY: `address` has room for any socket address, and `length` says so.
-    check(unsafe { libc::getsockname(fd, (&raw mut address).cast(), &raw mut length) }).ok()?;
-    Some(libc::c_int::from(address.ss_family))
+    check(unsafe { libc::getsockname(fd, (&raw mut address).cast(), &raw mut length) })?;
+    Ok(address)
 }
 
 /// Takes the listener a parent passed as `number`, so that this process's children do not

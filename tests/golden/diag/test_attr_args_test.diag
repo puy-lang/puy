@@ -13,13 +13,13 @@ error[E0786]: a `[TearDown]` method cannot have parameters
  22 |     procedure C(X: Integer);
     |               ^
 
-error[E0787]: `[TearDown]` is written in class `TNoTests`, which has no tests
+error[E0787]: `[TearDown]` is written in class `TNoTests`, which has no tests or benchmarks
    --> test_attr_args_test.pas:28:6
     |
  28 |     [TearDown]
     |      ^^^^^^^^
     |
-    = note: `[Setup]` and `[TearDown]` run around each test of their class
+    = note: `[Setup]` and `[TearDown]` run around each test or benchmark of their class
 
 error[E0788]: test class `TNeedsArgs` cannot be created with `Create` and no arguments
    --> test_attr_args_test.pas:32:3

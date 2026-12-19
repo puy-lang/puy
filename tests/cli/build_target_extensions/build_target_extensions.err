@@ -1,0 +1,2 @@
+error[E2515]: cannot build for `windows-x64`: the custom runtime of `[extensions]` is built only for the target of this computer
+  = note: build on a computer of that target, or without `--target`, or for `web`

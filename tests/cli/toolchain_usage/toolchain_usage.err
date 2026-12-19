@@ -1,0 +1,2 @@
+error: `toolchain` needs `install` or `list`
+Try `puy toolchain --help` for more information.

@@ -1,0 +1,43 @@
+-- in the subprotocol (the default)
+  server: /chat [puy.ticket.<ticket>, puy.ticket]
+  answer: Sec-WebSocket-Protocol: puy.ticket
+  client: hello [alice] subprotocol [], client subprotocol [], answered [puy.ticket]
+-- in the subprotocol, with the application's subprotocols
+  server: /chat?app=1 [chat.v1, chat.v3, puy.ticket.<ticket>, puy.ticket]
+  answer: Sec-WebSocket-Protocol: chat.v1
+  client: hello [bob] subprotocol [chat.v1], client subprotocol [chat.v1], answered [chat.v1]
+-- in the query
+  server: /chat?room=1&ticket=<ticket> []
+  client: hello [carol] subprotocol [], client subprotocol [], answered []
+-- a ticket for another audience
+  server: /chat [puy.ticket.<ticket>, puy.ticket]
+  client: EWebSocketHandshakeError 401: the server answered the handshake with 401 Unauthorized
+-- no ticket
+  server: /chat []
+  client: EWebSocketHandshakeError 401: the server answered the handshake with 401 Unauthorized
+-- a ticket of another form, without Authorize
+  server: /open [puy.ticket.fixed-Ticket_1.2, puy.ticket]
+  answer: Sec-WebSocket-Protocol: puy.ticket
+  client: hello [] subprotocol [], client subprotocol [], answered [puy.ticket]
+  server: /open?a=1&ticket=fixed-Ticket_1.2 []
+  client: hello [] subprotocol [], client subprotocol [], answered []
+-- two tickets: 400, with or without Authorize, after the Origin
+  server: /chat [puy.ticket.a, puy.ticket.b, puy.ticket]
+  raw: 400 the request offers more than one ticket in Sec-WebSocket-Protocol
+  server: /open [puy.ticket.a, puy.ticket.b]
+  raw: 400 the request offers more than one ticket in Sec-WebSocket-Protocol
+  server: /chat [puy.ticket.a, puy.ticket.b, puy.ticket]
+  raw: 403 the origin `https://evil.test` is not allowed
+-- the mark alone is chosen, the ticket alone is not
+  server: /open [puy.ticket]
+  answer: Sec-WebSocket-Protocol: puy.ticket
+  raw: 101 
+  server: /open [puy.ticket.a]
+  raw: 101 
+-- TWebSocketListener over TCP
+  client subprotocol [], answered [puy.ticket]
+  raw: 400 the request offers more than one ticket in Sec-WebSocket-Protocol
+  listener: [erin] subprotocol [] 400 refused the WebSocket handshake with 400: the request offers more than one ticket in Sec-WebSocket-Protocol
+-- the names of the ticket are reserved on the server
+  EArgumentException: TWebSocketAcceptOptions.Subprotocols: `puy.ticket` is reserved for the ticket
+  EArgumentException: TWebSocketAcceptOptions.Subprotocols: `puy.ticket.x` is reserved for the ticket

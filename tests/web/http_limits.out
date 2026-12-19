@@ -1,0 +1,16 @@
+/big: ENetHTTPClientException: the HTTP message body is larger than 10 bytes
+/big-chunked: ENetHTTPClientException: the HTTP message body is larger than 10 bytes
+/text: 200
+head: 200
+connection timeout: ETimeoutError
+task timeout: ETimeoutError
+aborted: 2
+1
+response timeout: ETimeoutError
+after the timeout: EStreamError: the stream is closed
+1
+read given up: ETimeoutError
+after giving up: EStreamError: the stream is closed
+1
+broken: ENetHTTPClientException TRUE
+refused: ENetHTTPClientException TRUE TRUE

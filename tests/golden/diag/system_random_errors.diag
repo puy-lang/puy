@@ -1,0 +1,40 @@
+error[E0702]: type mismatch: expected an integer type, found `Double` (argument 1, parameter `MaxValue`)
+   --> system_random_errors.pas:13:18
+    |
+ 13 |   WriteLn(Random(1.5));
+    |                  ^^^
+
+error[E0705]: wrong number of arguments: expected 0 to 1, found 2
+   --> system_random_errors.pas:14:11
+    |
+ 14 |   WriteLn(Random(1, 2));
+    |           ^^^^^^^^^^^^
+
+error[E0705]: wrong number of arguments: expected 0, found 1
+   --> system_random_errors.pas:15:3
+    |
+ 15 |   Randomize(1);
+    |   ^^^^^^^^^^^^
+
+error[E0706]: argument 1 must be a variable (parameter `X` is `var`)
+   --> system_random_errors.pas:16:8
+    |
+  7 | procedure Bump(var X: Int64);
+    |                    - declared here
+...
+ 16 |   Bump(RandSeed);
+    |        ^^^^^^^^
+
+error[E0707]: cannot assign to `RandSeed`
+   --> system_random_errors.pas:17:7
+    |
+ 17 |   for RandSeed := 1 to 2 do
+    |       ^^^^^^^^ not a variable
+
+error[E0702]: type mismatch: expected `Int64`, found `Char`
+   --> system_random_errors.pas:19:15
+    |
+ 19 |   RandSeed := 'a';
+    |               ^^^
+
+error: aborting due to 6 errors

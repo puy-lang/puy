@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<!--
+  The Playground of Puy (docs/spec/playground.md 6): compiles and runs Object Pascal in the
+  browser, edits the files of a project (the tree beside the source: 6.6), marks the lines of the
+  diagnostics beside the source and goes to them from the output (6.8), and exports and imports
+  the project as a zip (8). The programs run in a Worker
+  (worker.js); app.js drives the page. Serve the folder that assemble.mjs writes from any static
+  file server.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Puy Playground</title>
+<link rel="icon" type="image/svg+xml" href="puy-symbol.svg">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --panel: #f6f7f9; --text: #1f2328; --muted: #656d76; --border: #d8dee4;
+    --accent: #2f6feb; --accent-text: #ffffff; --accent-hover: #2458c5;
+    --button: #ffffff; --button-hover: #eef1f4; --error: #cf222e; --warning: #9a6700; --ok: #1a7f37;
+    --hl-keyword: #cf222e; --hl-string: #0a3069; --hl-comment: #6e7781; --hl-number: #0550ae;
+    --hl-directive: #8250df; --selection: rgba(47, 111, 235, 0.25);
+    --hl-match: rgba(26, 127, 55, 0.18); --hl-match-border: rgba(26, 127, 55, 0.6);
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --panel: #161b22; --text: #e6edf3; --muted: #8d96a0; --border: #30363d;
+      --accent: #2f81f7; --accent-hover: #4b92f8; --button: #21262d; --button-hover: #30363d;
+      --error: #ff7b72; --warning: #d29922; --ok: #3fb950;
+      --hl-keyword: #ff7b72; --hl-string: #a5d6ff; --hl-comment: #8b949e; --hl-number: #79c0ff;
+      --hl-directive: #d2a8ff; --selection: rgba(56, 139, 253, 0.35);
+      --hl-match: rgba(63, 185, 80, 0.22); --hl-match-border: rgba(63, 185, 80, 0.7);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.875rem; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: relative;
+  }
+  .brand { display: flex; align-items: center; gap: 0.5rem; margin-right: 0.5rem; }
+  .logo { display: block; width: 24px; height: 24px; }
+  .brand h1 { font-size: 1rem; font-weight: 650; margin: 0; letter-spacing: 0.01em; }
+  #version { font-size: 0.75rem; color: var(--muted); }
+  .group { display: flex; align-items: center; gap: 0.375rem; }
+  .spacer { flex: 1; }
+  label { display: flex; align-items: center; gap: 0.375rem; color: var(--muted); font-size: 0.8125rem; }
+  button, select {
+    font: inherit; font-size: 0.8125rem; color: var(--text); background: var(--button);
+    border: 1px solid var(--border); border-radius: 6px; padding: 0.3125rem 0.75rem; min-height: 2rem;
+  }
+  select { padding-right: 0.5rem; max-width: 14rem; }
+  button { cursor: pointer; font-weight: 550; }
+  button:hover:not(:disabled), select:hover { background: var(--button-hover); }
+  #download { font-size: 0.8125rem; color: var(--accent); }
+  #output a { color: var(--accent); }
+  button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* The field is as large as its text: the box around it shows the focus */
+  .editor:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #source:focus-visible { outline: none; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  /* The two panes side by side, the splitter between them; app.js sets their shares in --source-fr and --output-fr (6.7) */
+  main {
+    --source-fr: 1fr; --output-fr: 1fr;
+    flex: 1; display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, var(--source-fr)) auto minmax(0, var(--output-fr));
+  }
+  /* The Build in the row; on narrow screens at the top of the menu, under the example (6.7) */
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+  #menu #bar { flex-direction: column; align-items: stretch; gap: 0.5rem; }
+  /* What is used less: a menu under its button at the right of the row (6.7) */
+  #menu-toggle { white-space: nowrap; }
+  #menu {
+    display: none; position: absolute; z-index: 10; right: 0.875rem; top: calc(100% + 0.25rem);
+    flex-direction: column; align-items: stretch; gap: 0.5rem; min-width: 14rem; padding: 0.625rem;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  }
+  #menu.open { display: flex; }
+  #menu .group { display: flex; flex-wrap: wrap; }
+  #menu label { justify-content: space-between; }
+  #download { align-self: flex-start; }
+  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  #splitter { width: 5px; cursor: col-resize; background: var(--border); touch-action: none; }
+  #splitter:hover, #splitter:focus-visible, #splitter.dragging { background: var(--accent); outline: none; }
+  /* The output folded: only its title stays, as a strip along the right side (written downwards) */
+  main.folded { grid-template-columns: minmax(0, 1fr) auto auto; }
+  main.folded #splitter { width: 1px; cursor: default; pointer-events: none; }
+  main.folded #output { display: none; }
+  main.folded #output-pane .pane-title {
+    flex: 1; writing-mode: vertical-rl; justify-content: flex-start; padding: 0.5rem 0.25rem;
+    border-bottom: none; gap: 0.75rem; overflow: hidden;
+  }
+  main.folded #status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .source-info { display: flex; align-items: center; gap: 0.75rem; }
+  #cursor { font-family: var(--mono); white-space: nowrap; }
+  /* The button that folds the output looks like a tab: it is pressed to open the pane */
+  button.tab { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--text); font-weight: 650; }
+  .chevron::before { content: "\25B8"; display: inline-block; transition: transform 0.1s; }
+  #output-toggle[aria-expanded="true"] .chevron::before { transform: rotate(90deg); }
+  main.folded #output-toggle { padding: 0.5rem 0.0625rem; }
+  .pane-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    padding: 0.25rem 0.875rem; font-size: 0.75rem; color: var(--muted);
+    background: var(--panel); border-bottom: 1px solid var(--border); min-height: 1.75rem;
+  }
+  #status { font-size: 0.75rem; }
+  .files { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+  button.small { font-size: 0.75rem; min-height: 1.5rem; padding: 0.0625rem 0.5rem; }
+  #file-name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The tree of the project's files beside the field (6.6) */
+  .source-body { flex: 1; display: flex; min-height: 0; }
+  #tree {
+    flex: none; width: 14rem; display: flex; flex-direction: column; gap: 0.375rem;
+    padding: 0.5rem; overflow: auto; background: var(--panel); border-right: 1px solid var(--border);
+  }
+  #tree[hidden] { display: none; }
+  .source-body .editor { min-width: 0; }
+  .tree-buttons { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  #file-tree, #file-tree ul { list-style: none; margin: 0; padding: 0; }
+  #file-tree ul { padding-left: 0.875rem; }
+  #file-tree { flex: 1; font-family: var(--mono); font-size: 0.75rem; }
+  .folder-name { display: block; padding: 0.1875rem 0.375rem; color: var(--muted); }
+  .tree-file {
+    display: flex; width: 100%; align-items: center; gap: 0.375rem; text-align: left;
+    font-family: inherit; font-size: inherit; font-weight: 400; border-color: transparent;
+    background: transparent; min-height: 1.625rem; padding: 0.125rem 0.375rem;
+  }
+  .tree-file > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-file[aria-current="true"] { background: var(--selection); }
+  .entry-mark { color: var(--accent); font-size: 0.625rem; font-family: system-ui, sans-serif; font-weight: 650; }
+  #status.ok { color: var(--ok); }
+  #status.error { color: var(--error); }
+  body[data-state="running"] #status, body[data-state="stopping"] #status, body[data-state="loading"] #status { color: var(--accent); }
+  #source, #highlight, #marks, #gutter, #output {
+    margin: 0; padding: 0.75rem 0.875rem; font-family: var(--mono); font-size: 13px;
+    line-height: 1.5; min-height: 0;
+  }
+  #output { flex: 1; overflow: auto; }
+  /* The preview of the program's server, in the place of the output (6.10) */
+  #preview { flex: 1; min-height: 0; width: 100%; border: none; background: #fff; }
+  #preview[hidden], main.folded #preview, #output-pane:not(.previewing) #preview { display: none; }
+  #output-pane.previewing #output { display: none; }
+  .tabs { display: flex; align-items: center; gap: 0.375rem; flex-wrap: wrap; min-width: 0; }
+  #ports { display: contents; }
+  a.button {
+    display: inline-flex; align-items: center; text-decoration: none; color: var(--text); font-weight: 550;
+    background: var(--button); border: 1px solid var(--border); border-radius: 6px;
+    font-size: 0.75rem; min-height: 1.5rem; padding: 0.0625rem 0.5rem;
+  }
+  a.button:hover { background: var(--button-hover); }
+  a.button[hidden], button.tab[hidden] { display: none; }
+  /* The tab shown, when there is the preview's beside the output's */
+  #output-pane:has(#preview-tab:not([hidden])) button.tab[aria-current="true"] { border-color: var(--accent); background: var(--selection); }
+  /* The field is transparent over the colored text (#highlight) and the underlines of the
+     diagnostics (#marks). None of them scrolls: they lie in one cell of a grid as large as the
+     text, the line numbers (#gutter) in the cell beside it, and the box around them scrolls all at
+     once. The line numbers stay at the left when the box scrolls sideways (6.8) */
+  .editor { flex: 1; overflow: auto; min-height: 0; background: var(--bg); }
+  .editor-text {
+    display: grid; grid-template-columns: auto 1fr; width: max-content; min-width: 100%; min-height: 100%;
+  }
+  #gutter {
+    grid-area: 1 / 1; position: sticky; left: 0; z-index: 1; padding-left: 0; padding-right: 0;
+    color: var(--muted); background: var(--panel); border-right: 1px solid var(--border);
+    text-align: right; user-select: none; white-space: pre;
+  }
+  .gutter-line { position: relative; padding: 0 0.5rem 0 1.25rem; }
+  /* The mark of a line with a diagnostic: a dot of the color of its severity */
+  .gutter-line[data-severity]::before {
+    content: ""; position: absolute; left: 0.375rem; top: 50%; width: 0.5rem; height: 0.5rem;
+    border-radius: 50%; transform: translateY(-50%);
+  }
+  .gutter-line[data-severity="error"]::before { background: var(--error); }
+  .gutter-line[data-severity="warning"]::before { background: var(--warning); }
+  .gutter-line[data-severity="note"]::before { background: var(--muted); }
+  #source, #highlight, #marks {
+    grid-area: 1 / 2; border: none; tab-size: 2; overflow: hidden;
+    white-space: pre; overflow-wrap: normal; letter-spacing: normal; word-spacing: normal;
+    font-weight: 400; text-indent: 0;
+  }
+  #highlight { pointer-events: none; color: var(--text); }
+  #highlight code, #marks code { display: block; font: inherit; }
+  /* The underlines of the diagnostics: the text is the field's, transparent */
+  #marks { pointer-events: none; color: transparent; }
+  .mark { text-decoration: underline wavy; text-decoration-skip-ink: none; text-underline-offset: 0.2em; }
+  .mark-error { text-decoration-color: var(--error); }
+  .mark-warning { text-decoration-color: var(--warning); }
+  .mark-note { text-decoration-color: var(--muted); }
+  #source {
+    width: 100%; height: 100%; resize: none; appearance: none; -webkit-appearance: none; border-radius: 0;
+    background: transparent; color: transparent; caret-color: var(--text);
+    -webkit-text-fill-color: transparent;
+  }
+  #source::placeholder { color: var(--muted); -webkit-text-fill-color: var(--muted); }
+  #source::selection { background: var(--selection); color: transparent; -webkit-text-fill-color: transparent; }
+  .hl-keyword { color: var(--hl-keyword); }
+  .hl-string { color: var(--hl-string); }
+  .hl-comment { color: var(--hl-comment); }
+  .hl-number { color: var(--hl-number); }
+  .hl-directive { color: var(--hl-directive); }
+  /* The pair at the caret (6.9): a box that changes no width, so the field's text stays over it */
+  .hl-match { background: var(--hl-match); box-shadow: inset 0 0 0 1px var(--hl-match-border); border-radius: 2px; }
+  #output { white-space: pre-wrap; word-break: break-word; background: var(--bg); }
+  #output .stderr, #output .error { color: var(--error); }
+  #output .warning { color: var(--warning); }
+  #output .note { color: var(--muted); }
+  #output .status { color: var(--muted); font-style: italic; }
+  /* A diagnostic that goes to its position in the source when clicked (6.8) */
+  #output .diagnostic[data-file] { cursor: pointer; }
+  #output .diagnostic[data-file]:hover { text-decoration: underline; }
+  #output .diagnostic[data-file]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (max-width: 800px) {
+    /* One row: the logo, run, stop and the menu, which holds the rest (6.7) */
+    header { padding: 0.5rem 0.625rem; flex-wrap: nowrap; }
+    .brand { margin-right: 0; }
+    .brand h1, #version { display: none; }
+    #menu-toggle { margin-left: auto; }
+    #menu { right: 0.625rem; }
+    .spacer { display: none; }
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, var(--source-fr)) auto minmax(0, var(--output-fr)); }
+    /* Taller with a grip, for a finger */
+    #splitter { width: auto; height: 12px; cursor: row-resize; display: flex; align-items: center; justify-content: center; }
+    #splitter::after { content: ""; width: 2.5rem; height: 4px; border-radius: 2px; background: var(--muted); }
+    main.folded #splitter::after { display: none; }
+    main.folded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
+    main.folded #splitter { width: auto; height: 1px; }
+    main.folded #output-pane .pane-title { writing-mode: horizontal-tb; flex: none; padding: 0.25rem 0.875rem; justify-content: space-between; }
+    main.folded #output-toggle { padding: 0.0625rem 0.5rem; }
+    #source, #highlight, #marks, #gutter, #output { font-size: 12px; }
+    select { max-width: 9.5rem; }
+    .hint { display: none; }
+    #tree { width: 50%; max-width: 16rem; }
+  }
+  /* The smallest phones: the buttons of the one row stay on the screen */
+  @media (max-width: 360px) {
+    header { gap: 0.375rem; padding: 0.5rem 0.375rem; }
+    header button { padding: 0.3125rem 0.5rem; }
+  }
+</style>
+</head>
+<body data-state="loading">
+<header>
+  <div class="brand"><img class="logo" src="puy-symbol.svg" alt="" width="24" height="24"><h1>Puy Playground</h1><span id="version"></span></div>
+  <div class="group">
+    <button id="run" class="primary" title="Run (Ctrl+Enter)" disabled>&#9654; Run</button>
+    <button id="stop" disabled>&#9632; Stop</button>
+  </div>
+  <!-- In the row on wide screens; app.js moves it to the top of the menu on narrow ones (6.7) -->
+  <div id="bar">
+    <!-- Build (10.1): the target and the button; the page of file:// offers web only -->
+    <div class="group">
+      <label>Target <select id="target" title="The target of Build"></select></label>
+      <button id="build" title="Build the program to run without the Playground" disabled>Build</button>
+    </div>
+  </div>
+  <span class="spacer"></span>
+  <!-- At the right of the row, before the menu, on wide screens; app.js moves it to the top of
+       the menu on narrow ones (6.7). The examples are in groups (6.2) -->
+  <label id="example-choice">Example <select id="example"></select></label>
+  <button id="menu-toggle" aria-controls="menu" aria-expanded="false" title="More">&#8943; Menu</button>
+  <!-- What is used less, opened by the button above (6.7) -->
+  <div id="menu">
+    <div class="group">
+      <button id="export" title="Save the project as a zip" disabled>Export</button>
+      <button id="import" title="Open a project from a zip" disabled>Import</button>
+      <input id="import-file" type="file" accept=".zip,application/zip" hidden>
+    </div>
+    <a id="download" href="#" title="The Playground as a zip, to open without the site" hidden>Download</a>
+    <label>Memory <select id="memory"></select></label>
+    <button id="clear-runtimes" title="Delete the runtimes fetched for Build" hidden>Clear runtimes</button>
+  </div>
+</header>
+<main class="folded">
+  <section class="pane">
+    <div class="pane-title">
+      <span class="files"><button id="files-toggle" class="small" aria-controls="tree" aria-expanded="true" title="Show or hide the files">Files</button><span id="file-name"></span></span>
+      <span class="source-info"><span class="hint">Ctrl+Enter to run</span><button id="format" class="small" title="Format the source shown" disabled>Format</button><span id="cursor" title="Line and column of the caret"></span></span>
+    </div>
+    <div class="source-body">
+      <nav id="tree" aria-label="Files">
+        <div class="tree-buttons">
+          <button id="add-unit" class="small" title="Add a unit under src/">+ Unit</button>
+          <button id="add-data" class="small" title="Add a data file under data/">+ Data</button>
+          <button id="add-web" class="small" title="Add a file of the page under web/">+ Web</button>
+          <button id="upload" class="small" title="Add files from your device under web/">Upload</button>
+          <input id="upload-file" type="file" multiple hidden>
+        </div>
+        <ul id="file-tree"></ul>
+        <div class="tree-buttons">
+          <button id="rename" class="small" title="Rename the file shown">Rename</button>
+          <button id="delete" class="small" title="Delete the file shown">Delete</button>
+          <button id="make-entry" class="small" title="Make the program shown the one that runs">Make entry</button>
+        </div>
+      </nav>
+      <div class="editor">
+        <div class="editor-text">
+          <div id="gutter" aria-hidden="true"></div>
+          <pre id="highlight" aria-hidden="true"><code></code></pre>
+          <pre id="marks" aria-hidden="true"><code></code></pre>
+          <textarea id="source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Source"></textarea>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div id="splitter" role="separator" tabindex="0" aria-label="Resize the source and the output" aria-controls="output-pane" aria-valuemin="15" aria-valuemax="85"></div>
+  <section class="pane" id="output-pane">
+    <div class="pane-title">
+      <span class="tabs"><button id="output-toggle" class="small tab" aria-controls="output" aria-expanded="false" aria-current="true" title="Show or hide the output"><span class="chevron" aria-hidden="true"></span>Output</button><button id="preview-tab" class="small tab" aria-controls="preview" title="Show the preview" hidden>Preview</button><button id="open-page" class="small" title="Compile the program and open the page of web/ in the preview" hidden>Open page</button><span id="ports"></span><a id="preview-new-tab" class="button small" target="_blank" rel="noopener" title="Open the preview in a tab of its own" hidden>Open in new tab</a></span>
+      <span id="status" role="status"></span>
+    </div>
+    <pre id="output" aria-live="polite" aria-label="Output"></pre>
+    <iframe id="preview" title="Preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" hidden></iframe>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

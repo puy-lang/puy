@@ -1,0 +1,14 @@
+state: 1, subprotocol: puy.echo
+response headers: 0
+text: TRUE héllo, 世界
+binary: FALSE 4 254
+large: 200007
+given up: ETimeoutError
+next: kept
+closed: 3 1000
+after close: the WebSocket is closed
+subprotocol: ""
+server closed: the peer closed the WebSocket with code 4001 (4001 bye from server)
+state: 3, code: 4001, reason: bye from server
+for-in ended after 0 messages with 4001
+transport: 123

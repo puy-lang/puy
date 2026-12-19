@@ -247,6 +247,97 @@ pub fn render_leaks(leaks: &[(String, u64)]) -> String {
     out
 }
 
+/// One report of the end of a run, which the runtime writes to standard error.
+#[derive(Debug, Clone, Copy)]
+pub enum EndReport<'a> {
+    /// An uncaught exception (of `<main>`, `<init>` or `<fini>`; `docs/spec/diagnostics.md` 8).
+    Exception(&'a ExceptionReport),
+    /// An exception that left a `finally` block while `Halt` was unwinding
+    /// (`docs/spec/exceptions.md` 7.1).
+    HaltException(&'a ExceptionReport),
+    /// The tasks that did not finish within the grace period (`docs/spec/tasks.md` 8.3).
+    Unfinished(&'a ShutdownReport),
+    /// The heap blocks left at the end (`docs/spec/diagnostics.md` 8.1).
+    Leaks(&'a [(String, u64)]),
+    /// The failure to flush the standard output at the end (`docs/spec/semantics.md` 7.2).
+    StdoutError(&'a puy_host::HostError),
+}
+
+impl EndReport<'_> {
+    /// The text form (with its trailing newline).
+    pub fn render(&self) -> String {
+        match self {
+            EndReport::Exception(r) => r.render(),
+            EndReport::HaltException(r) => r.render_halt(),
+            EndReport::Unfinished(r) => r.render(),
+            EndReport::Leaks(leaks) => render_leaks(leaks),
+            EndReport::StdoutError(e) => format!(
+                "{}\n",
+                crate::diagnostics::render::render_diagnostic(
+                    &stdout_error_diagnostic(e),
+                    &crate::source::SourceMap::new()
+                )
+            ),
+        }
+    }
+
+    /// The JSON form (`--format json`; one line, without the trailing newline).
+    pub fn to_json(&self) -> String {
+        match self {
+            EndReport::Exception(r) => r.to_json(),
+            EndReport::HaltException(r) => r.to_halt_json(),
+            EndReport::Unfinished(r) => r.to_json(),
+            EndReport::Leaks(leaks) => leaks_json(leaks),
+            EndReport::StdoutError(e) => crate::diagnostics::json::diagnostics_json(
+                &[stdout_error_diagnostic(e)],
+                &crate::source::SourceMap::new(),
+            ),
+        }
+    }
+}
+
+/// The reports of the end of a run, in the order the runtime writes them (`docs/spec/units.md`
+/// 5.4): the program's uncaught exception, the exceptions dropped during `Halt`, the tasks left
+/// unfinished, those of `<fini>`, the leak report, then the flush failure. `program` is the
+/// first `Finished` (how the program ended), `last` the one after the finishing stage. Shared by
+/// every runtime, so that they write the same reports in the same order.
+pub fn end_reports<'a>(
+    program: &'a super::ExitStatus,
+    last: &'a super::ExitStatus,
+) -> Vec<EndReport<'a>> {
+    let mut out = Vec::new();
+    if let super::ExitKind::UncaughtException(report) = &program.kind {
+        out.push(EndReport::Exception(report));
+    }
+    out.extend(program.halt_exceptions.iter().map(EndReport::HaltException));
+    if let Some(report) = &program.unfinished {
+        out.push(EndReport::Unfinished(report));
+    }
+    out.extend(last.fini_exceptions.iter().map(EndReport::Exception));
+    out.extend(last.halt_exceptions.iter().map(EndReport::HaltException));
+    if !last.leaks.is_empty() {
+        out.push(EndReport::Leaks(&last.leaks));
+    }
+    if let Some(e) = program.stdout_error.as_ref().or(last.stdout_error.as_ref()) {
+        out.push(EndReport::StdoutError(e));
+    }
+    out
+}
+
+/// The diagnostic of a failure to flush the standard output at the end.
+fn stdout_error_diagnostic(e: &puy_host::HostError) -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic {
+        code: None,
+        severity: crate::diagnostics::Severity::Error,
+        message: format!("failed to write to stdout: {}", e.message),
+        primary: None,
+        secondary: Vec::new(),
+        notes: Vec::new(),
+        fixes: Vec::new(),
+        stage: crate::diagnostics::Stage::Driver,
+    }
+}
+
 /// The leak report JSON (`puy.leaks/1`; one line, no trailing newline).
 pub fn leaks_json(leaks: &[(String, u64)]) -> String {
     let mut w = JsonWriter::new();

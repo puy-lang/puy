@@ -55,21 +55,23 @@ pub use puy_ext_macros::{
     pascal_function, pascal_methods, pascal_module, pascal_record,
 };
 pub use puy_host::{
-    Absent, BorrowedOsHandle, ByteStream, CancelMode, Capability, Child, ClientVerification, Clock,
-    ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind, HostFuture, HostSet,
-    IoBackend, KillHow, LocalZone, MAX_UNIX_SOCKET_PATH, MemoryStats, NamedPipeListener,
-    OpenOptions, OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace, PollHandle, PollSets,
-    PollSource, Readiness, SeekFrom, ServerVerification, Signal, SignalWatch, SilentSignalWatch,
-    SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec, TcpListener, TcpStream,
-    TestRunner, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings,
-    TlsVerifyError, UdpSocket, UnixListener, UnixStream,
+    Absent, BenchTimer, BorrowedOsHandle, ByteStream, CancelMode, Capability, Child,
+    ClientVerification, Clock, ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind,
+    HostFuture, HostSet, IoBackend, KillHow, LocalZone, MAX_UNIX_SOCKET_PATH, MemoryStats,
+    NamedPipeListener, OpenOptions, OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace,
+    PollHandle, PollSets, PollSource, Readiness, SeekFrom, ServerVerification, Signal, SignalWatch,
+    SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec,
+    TcpListener, TcpStream, TestRunner, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace,
+    TlsTrustSettings, TlsVerifyError, UdpSocket, UnixListener, UnixStream,
 };
 pub use puy_host::{
     IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo,
     RuntimeSection, RuntimeSetting, RuntimeSettings, SHUTDOWN_GRACE_SETTING, SettingSource,
     TlsSection, byte_count, grace_millis,
 };
-pub use puy_host::{ResourceInfo, Resources, check_resource_name, hex};
+pub use puy_host::{ResourceGzip, ResourceInfo, Resources, check_resource_name, hex};
+// The host's own WebSocket client (the browser's; `docs/design/wasm.md` 4.7)
+pub use puy_host::{WebSocketClient, WebSocketConnection, WebSocketEvent};
 
 mod env;
 pub use env::{EnvTable, check_env_var, is_env_name, same_env_name};
@@ -290,6 +292,58 @@ impl ExtensionSet {
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
+
+    /// Adds the extensions of the application's extension crates after those already in the set
+    /// (`docs/spec/build.md` 6.3), in the order of `crates` and of each crate's list. Returns the
+    /// crate of each unit added. A crate that registers no extensions, or a unit already in the
+    /// set (the standard library's or another crate's, compared ignoring ASCII case), is the
+    /// message of the error; the set is then left as it was.
+    pub fn add_crates(
+        &mut self,
+        crates: &[NativeCrate],
+    ) -> Result<Vec<(&'static str, &'static str)>, String> {
+        let mut set = self.clone();
+        let mut owners: Vec<(&'static str, &'static str)> = Vec::new();
+        for c in crates {
+            if c.extensions.is_empty() {
+                return Err(format!(
+                    "the extension crate `{}` registers no extensions",
+                    c.name
+                ));
+            }
+            for ext in &c.extensions {
+                if set.find(ext.unit).is_some() {
+                    let other = match owners
+                        .iter()
+                        .find(|(unit, _)| unit.eq_ignore_ascii_case(ext.unit))
+                    {
+                        Some((_, owner)) if *owner == c.name => {
+                            format!("the extension crate `{owner}` registers it twice")
+                        }
+                        Some((_, owner)) => {
+                            format!("the extension crate `{owner}` registers it too")
+                        }
+                        None => "the standard library has a unit of that name".to_string(),
+                    };
+                    return Err(format!(
+                        "the extension crate `{}` registers the unit `{}`, and {other}",
+                        c.name, ext.unit
+                    ));
+                }
+                set.add(ext);
+                owners.push((ext.unit, c.name));
+            }
+        }
+        *self = set;
+        Ok(owners)
+    }
+}
+
+/// An extension crate of the application, as a custom `puy` or runtime registers it
+/// (`docs/spec/build.md` 6.3): its name in `[extensions]` and what its `extensions()` returns.
+pub struct NativeCrate {
+    pub name: &'static str,
+    pub extensions: Vec<&'static Extension>,
 }
 
 impl fmt::Debug for ExtensionSet {
@@ -2219,6 +2273,93 @@ mod tests {
             PasString::from_utf16_slice(&[0xD800]).into_parts(),
             Err(vec![0xD800])
         );
+    }
+
+    /// An extension of the unit `unit` without routines, for the sets of the tests.
+    macro_rules! unit {
+        ($unit:literal) => {{
+            static EXT: Extension = Extension {
+                unit: $unit,
+                source: "",
+                fingerprint: 0,
+                functions: &[],
+                classes: &[],
+                capabilities: &[],
+            };
+            &EXT
+        }};
+    }
+
+    // The units of the application's crates come after those of the set, in the order of the
+    // crates, each with its crate (`docs/spec/build.md` 6.3).
+    #[test]
+    fn add_crates_appends_in_order() {
+        let mut set = ExtensionSet::new().with(unit!("Std.A"));
+        let owners = set
+            .add_crates(&[
+                NativeCrate {
+                    name: "one",
+                    extensions: vec![unit!("App.B"), unit!("App.C")],
+                },
+                NativeCrate {
+                    name: "two",
+                    extensions: vec![unit!("App.D")],
+                },
+            ])
+            .expect("no unit twice");
+        let units: Vec<&str> = set.iter().map(|e| e.unit).collect();
+        assert_eq!(units, ["Std.A", "App.B", "App.C", "App.D"]);
+        assert_eq!(
+            owners,
+            [("App.B", "one"), ("App.C", "one"), ("App.D", "two")]
+        );
+    }
+
+    // A crate without extensions and a unit registered twice (ignoring ASCII case) are refused
+    // with the text of `docs/spec/build.md` 6.3, and the set stays as it was.
+    #[test]
+    fn add_crates_refuses_empty_crates_and_units_twice() {
+        let cases: [(Vec<NativeCrate>, &str); 4] = [
+            (
+                vec![NativeCrate {
+                    name: "none",
+                    extensions: vec![],
+                }],
+                "the extension crate `none` registers no extensions",
+            ),
+            (
+                vec![NativeCrate {
+                    name: "std",
+                    extensions: vec![unit!("STD.a")],
+                }],
+                "the extension crate `std` registers the unit `STD.a`, and the standard library has a unit of that name",
+            ),
+            (
+                vec![NativeCrate {
+                    name: "twice",
+                    extensions: vec![unit!("App.X"), unit!("app.x")],
+                }],
+                "the extension crate `twice` registers the unit `app.x`, and the extension crate `twice` registers it twice",
+            ),
+            (
+                vec![
+                    NativeCrate {
+                        name: "one",
+                        extensions: vec![unit!("App.Y")],
+                    },
+                    NativeCrate {
+                        name: "two",
+                        extensions: vec![unit!("App.Y")],
+                    },
+                ],
+                "the extension crate `two` registers the unit `App.Y`, and the extension crate `one` registers it too",
+            ),
+        ];
+        for (idx, (crates, message)) in cases.iter().enumerate() {
+            let mut set = ExtensionSet::new().with(unit!("Std.A"));
+            assert_eq!(set.add_crates(crates), Err(message.to_string()), "{idx}");
+            assert_eq!(set.iter().count(), 1, "{idx}");
+        }
     }
 
     // The fingerprint is FNV-1a 64: the empty text is the offset basis, and one byte changes it.

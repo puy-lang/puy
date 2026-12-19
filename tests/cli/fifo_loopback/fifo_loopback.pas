@@ -38,8 +38,18 @@ begin
 end;
 
 begin
-  var Temp := TPath.Combine(TPath.GetTempPath, 'puy-fifo-' + IntToStr(GetProcessId));
-  Assert(CreateDir(Temp));
+  Randomize;
+  var Temp := '';
+  var Created := False;
+  for var Attempt := 1 to 10 do
+  begin
+    Temp := TPath.Combine(TPath.GetTempPath, 'puy-fifo-' + IntToStr(GetProcessId) + '-' +
+      IntToStr(Random(1000000000)));
+    Created := CreateDir(Temp);
+    if Created then
+      Break;
+  end;
+  Assert(Created);
   var Path := TPath.Combine(Temp, 'fifo');
   var Plain := TPath.Combine(Temp, 'plain');
   try

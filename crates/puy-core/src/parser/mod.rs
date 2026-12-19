@@ -2666,13 +2666,36 @@ impl<'a> Parser<'a> {
         false
     }
 
-    /// `MethodResolution = ("procedure" | "function") IDENT "." IDENT "=" IDENT ";"`
-    /// (`docs/spec/objects.md` 7.1).
+    /// `MethodResolution = ("procedure" | "function") IDENT [TypeArgs] "." IDENT "=" IDENT ";"`
+    /// (`docs/spec/objects.md` 7.1). Without type arguments the interface and its method are a
+    /// `QUALIFIED_NAME`; with them (`IFoo<Integer>.Run`) the interface is a `GENERIC_TYPE_REF`
+    /// followed by `.` and the method's name.
     fn parse_method_resolution(&mut self) {
         self.start_node(METHOD_RESOLUTION);
         self.bump(); // procedure / function
-        self.parse_qualified_name();
-        self.bump(); // =
+        if self.nth(1) == LT {
+            let cp = self.checkpoint();
+            self.parse_qualified_name_in(None);
+            self.start_node_at(cp, GENERIC_TYPE_REF);
+            self.bump(); // <
+            self.parse_type_ref(&[GT, COMMA]);
+            while self.at(COMMA) {
+                self.bump();
+                self.parse_type_ref(&[GT, COMMA]);
+            }
+            self.expect_closing_gt(&[DOT, EQ, SEMICOLON]);
+            self.finish_node();
+            self.expect(DOT, &[IDENT, EQ, SEMICOLON, END_KW], &[]);
+            if self.at(IDENT) {
+                self.bump();
+            } else {
+                self.supply_diag(Code::E(405), "expected an identifier".into(), None);
+            }
+            self.expect(EQ, &[IDENT, SEMICOLON, END_KW], &[]);
+        } else {
+            self.parse_qualified_name();
+            self.bump(); // =
+        }
         if self.at(IDENT) {
             self.bump();
         } else {
@@ -2684,14 +2707,21 @@ impl<'a> Parser<'a> {
         self.finish_node();
     }
 
-    /// Whether the current `procedure` / `function` starts a method resolution clause
-    /// (`procedure IFoo.Run = DoRun;`): a qualified name of two parts followed by `=`.
+    /// Whether the current `procedure` / `function` starts a method resolution clause: a
+    /// qualified name of two parts followed by `=` (`procedure IFoo.Run = DoRun;`), or a name
+    /// with type arguments whose matching `>` is followed by `.` (`procedure IFoo<T>.Run = DoRun;`;
+    /// a generic method's heading `function Foo<T>(…)` has `(`, `:` or `;` there).
     fn at_method_resolution(&self) -> bool {
-        matches!(self.current(), PROCEDURE_KW | FUNCTION_KW)
-            && self.nth(1) == IDENT
-            && self.nth(2) == DOT
-            && self.nth(3) == IDENT
-            && self.nth(4) == EQ
+        if !matches!(self.current(), PROCEDURE_KW | FUNCTION_KW) || self.nth(1) != IDENT {
+            return false;
+        }
+        match self.nth(2) {
+            DOT => self.nth(3) == IDENT && self.nth(4) == EQ,
+            LT => self
+                .scan_type_args(self.index_of_nth(2))
+                .is_some_and(|after| self.tokens[after].kind == DOT),
+            _ => false,
+        }
     }
 
     /// The hint directive at the `n`-th token, if it is one: `deprecated` / `experimental` /

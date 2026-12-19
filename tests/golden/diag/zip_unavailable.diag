@@ -1,0 +1,17 @@
+error[E3022]: `System.Zip.TZipFile.RegisterCompressionHandler` is not supported in Puy
+  --> zip_unavailable.pas:8:12
+   |
+ 8 |   TZipFile.RegisterCompressionHandler(TZipCompression.zcBZIP2, nil, nil);
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: use `Add` with `zcStored` or `zcDeflate` instead
+
+error[E3022]: `System.Zip.TZipFile.RegisterCompressionHandler` is not supported in Puy
+   --> zip_unavailable.pas:10:7
+    |
+ 10 |   Zip.RegisterCompressionHandler(TZipCompression.zcLZMA, nil, nil);
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: use `Add` with `zcStored` or `zcDeflate` instead
+
+error: aborting due to 2 errors

@@ -101,12 +101,18 @@ type
     function Contains(const Name: string): Boolean;
     function Value(const Name: string): string;
     function Values(const Name: string): TArray<string>;
+    // The comma-separated elements of all the values of Name, trimmed, the empty ones dropped.
+    function ListItems(const Name: string): TArray<string>;
     function Count: Integer;
     property Names[Index: Integer]: string read GetName;
     property Items[Index: Integer]: string read GetItem;
     function GetEnumerator: THttpHeadersEnumerator;
   end;
 
+// Whether S is an RFC 9110 token (the form of a method and a header name).
+function IsHttpToken(const S: string): Boolean;
+
+type
   THttpRequestHead = class(TRefObject)
   private
     FMethod: string;

@@ -28,6 +28,11 @@ begin
   Result := True;
 end;
 
+function IsHttpToken(const S: string): Boolean;
+begin
+  Result := IsToken(S);
+end;
+
 function IsTarget(const S: string): Boolean;
 begin
   if S = '' then
@@ -370,6 +375,21 @@ begin
     Exit('');
   end;
   Result := FFields[Index].Value;
+end;
+
+function THttpHeaders.ListItems(const Name: string): TArray<string>;
+begin
+  Result := nil;
+  for var Line in Values(Name) do
+  begin
+    var Start := 1;
+    while Start <= Length(Line) do
+    begin
+      var Item := NextListItem(Line, Start);
+      if Item <> '' then
+        Result := Result + [Item];
+    end;
+  end;
 end;
 
 function THttpHeaders.Values(const Name: string): TArray<string>;

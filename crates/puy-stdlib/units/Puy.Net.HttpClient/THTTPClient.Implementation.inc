@@ -7,10 +7,12 @@ const
   MaxInformationalResponses = 5;
   // The answer of a proxy that wants a user name and password (THttpStatus has no constant).
   ProxyAuthenticationRequired = 407;
+  // MaxRedirects of a new client.
+  DefaultMaxRedirects = 10;
 
 type
-  // One connection to a server or a proxy (a TTcpClient, or a TTlsStream over one), with the
-  // reader and writer that keep its buffered bytes.
+  // One connection to a server or a proxy, with the reader and writer that keep its buffered
+  // bytes.
   TClientConnection = class(TRefObject)
   public
     Key: string;
@@ -196,8 +198,9 @@ begin
   begin
     if Current - FIdle[I].IdleSince > MaxIdleMilliseconds then
     begin
-      FIdle[I].Close;
+      var Expired := FIdle[I];
       FIdle.Delete(I);
+      Expired.Close;
     end
     else
       Inc(I);
@@ -208,6 +211,8 @@ end;
 function TClientPool.Take(const Key: string): TClientConnection;
 begin
   CloseExpired;
+  if FClosed then
+    Exit(nil);
   for var I := FIdle.Count - 1 downto 0 do
     if FIdle[I].Key = Key then
     begin
@@ -221,12 +226,12 @@ end;
 
 procedure TClientPool.Put(const Connection: TClientConnection);
 begin
+  CloseExpired;
   if FClosed then
   begin
     Connection.Close;
     Exit;
   end;
-  CloseExpired;
   var Count := 0;
   for var Idle in FIdle do
     if Idle.Key = Connection.Key then
@@ -243,9 +248,10 @@ end;
 procedure TClientPool.CloseAll;
 begin
   FClosed := True;
-  for var Idle in FIdle do
-    Idle.Close;
+  var Connections := FIdle.ToArray;
   FIdle.Clear;
+  for var Idle in Connections do
+    Idle.Close;
 end;
 
 { TClientBody }
@@ -506,52 +512,17 @@ begin
     Result := 80;
 end;
 
-// The host as a URL writes it: an IPv6 address in brackets.
-function HostText(const Host: string): string;
-begin
-  Result := Host;
-  if Pos(':', Result) > 0 then
-    Result := '[' + Result + ']';
-end;
-
 // host:port, the target of CONNECT and the name of a proxy in messages.
 function Authority(const URI: TURI): string;
 begin
-  Result := HostText(URI.Host) + ':' + IntToStr(URI.Port);
+  Result := HttpHostText(URI.Host) + ':' + IntToStr(URI.Port);
 end;
 
 function HostHeader(const URI: TURI): string;
 begin
-  Result := HostText(URI.Host);
+  Result := HttpHostText(URI.Host);
   if URI.Port <> DefaultPort(URI.Scheme) then
     Result := Result + ':' + IntToStr(URI.Port);
-end;
-
-function Base64(const Bytes: TBytes): string;
-const
-  Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-begin
-  Result := '';
-  var I := 0;
-  while I < Length(Bytes) do
-  begin
-    var Count := Min(3, Length(Bytes) - I);
-    var Group := Bytes[I] shl 16;
-    if Count > 1 then
-      Group := Group or (Bytes[I + 1] shl 8);
-    if Count > 2 then
-      Group := Group or Bytes[I + 2];
-    Result := Result + Alphabet[(Group shr 18) and 63 + 1] + Alphabet[(Group shr 12) and 63 + 1];
-    if Count > 1 then
-      Result := Result + Alphabet[(Group shr 6) and 63 + 1]
-    else
-      Result := Result + '=';
-    if Count > 2 then
-      Result := Result + Alphabet[Group and 63 + 1]
-    else
-      Result := Result + '=';
-    Inc(I, 3);
-  end;
 end;
 
 function HasCredentials(const URI: TURI): Boolean;
@@ -559,16 +530,21 @@ begin
   Result := (URI.UserName <> '') or (URI.Password <> '');
 end;
 
-// The value of Authorization or Proxy-Authorization for the user name and password of URI.
-function BasicCredentials(const URI: TURI): string;
+// The target of a request in origin form: the path ('/' when empty) and the query.
+function OriginTarget(const URI: TURI): string;
 begin
-  Result := 'Basic ' +
-      Base64(
-        TEncoding.UTF8.GetBytes(
-          TURI.URLDecode(URI.UserName) + ':' +
-              TURI.URLDecode(URI.Password)
-        )
-      );
+  Result := URI.Path;
+  if Result = '' then
+    Result := '/';
+  if URI.Query <> '' then
+    Result := Result + '?' + URI.Query;
+end;
+
+// Whether the response to Method with Status has no body (HEAD, 1xx, 204, 304).
+function ResponseHasNoBody(const Method: string; Status: Integer): Boolean;
+begin
+  Result := (Method = 'HEAD') or (Status < 200) or (Status = THttpStatus.NoContent) or
+      (Status = THttpStatus.NotModified);
 end;
 
 { TProxySettings }
@@ -595,7 +571,7 @@ begin
       UserInfo := UserInfo + ':' + TURI.URLEncode(Password);
     UserInfo := UserInfo + '@';
   end;
-  HttpProxy := 'http://' + UserInfo + HostText(Host) + ':' + IntToStr(Port);
+  HttpProxy := 'http://' + UserInfo + HttpHostText(Host) + ':' + IntToStr(Port);
   HttpsProxy := HttpProxy;
   NoProxy := '';
   BypassLoopback := False;
@@ -748,6 +724,56 @@ begin
   Result := False;
 end;
 
+// The proxy URL for a connection to URI, or '' (TProxySettings.ProxyFor).
+function ProxyForURI(const Settings: TProxySettings; URI: TURI): string;
+begin
+  if (URI.Scheme = 'http') or (URI.Scheme = 'ws') then
+  begin
+    Result := Settings.HttpProxy;
+    if URI.Port = -1 then
+      URI.Port := 80;
+  end
+  else if (URI.Scheme = 'https') or (URI.Scheme = 'wss') then
+  begin
+    Result := Settings.HttpsProxy;
+    if URI.Port = -1 then
+      URI.Port := 443;
+  end
+  else
+    Exit('');
+  if (Trim(Result) = '') or BypassesProxy(Settings, URI) then
+    Result := '';
+end;
+
+function TProxySettings.ProxyFor(const URL: string): string;
+begin
+  Result := ProxyForURI(Self, TURI.Create(URL));
+end;
+
+// Raises for a proxy that refused Action (407 included); CredentialsSent tells whether a user
+// name and password went with the request.
+procedure RaiseProxyFailure(
+  const Proxy: TURI;
+  CredentialsSent: Boolean;
+  const Head: THttpResponseHead;
+  const Action: string
+);
+begin
+  var Status := IntToStr(Head.StatusCode);
+  if Head.ReasonPhrase <> '' then
+    Status := Status + ' ' + Head.ReasonPhrase;
+  var Name := 'the proxy `' + Authority(Proxy) + '`';
+  if Head.StatusCode = ProxyAuthenticationRequired then
+  begin
+    if CredentialsSent then
+      raise ENetHTTPClientException.Create(
+        Name + ' did not accept the user name and password: ' + Status
+      );
+    raise ENetHTTPClientException.Create(Name + ' requires a user name and password: ' + Status);
+  end;
+  raise ENetHTTPClientException.Create(Name + ' refused ' + Action + ': ' + Status);
+end;
+
 // Puts the headers of From over Into: every name in From replaces the headers of that name.
 // Host is the client's own.
 procedure MergeHeaders(const Into, From: THttpHeaders);
@@ -769,7 +795,7 @@ begin
   FSendTimeout := 60000;
   FResponseTimeout := 60000;
   FHandleRedirects := True;
-  FMaxRedirects := 10;
+  FMaxRedirects := DefaultMaxRedirects;
   FCustomHeaders := THttpHeaders.Create;
   FUserAgent := 'Puy/' + TRuntime.Version;
   FLimits := THttpLimits.ClientDefault;
@@ -824,6 +850,15 @@ begin
   Inc(FConnectionVersion);
 end;
 
+procedure THTTPClient.SetDialer(const Value: IStreamDialer);
+begin
+  var PreviousPool := TClientPool(FPool);
+  FPool := TClientPool.Create;
+  FDialer := Value;
+  // Responses still being read return their connections to the closed pool.
+  PreviousPool.CloseAll;
+end;
+
 procedure THTTPClient.SetCookieManager(const Value: TCookieManager);
 begin
   if Value = nil then
@@ -846,12 +881,39 @@ begin
     FCustomHeaders.SetValue(Name, Value);
 end;
 
+// Adds the headers of the client and of the caller (spec 3, after Host and User-Agent): Accept,
+// Content-Type for a request with a body, then UserHeaders (CustomHeaders with the caller's
+// headers merged in).
+procedure AddRequestHeaders(
+  const Headers: THttpHeaders;
+  const Client: THTTPClient;
+  HasBody: Boolean;
+  const UserHeaders: THttpHeaders
+);
+begin
+  if Client.FAccept <> '' then
+    Headers.Add('Accept', Client.FAccept);
+  if HasBody and (Client.FContentType <> '') then
+    Headers.Add('Content-Type', Client.FContentType);
+  MergeHeaders(Headers, UserHeaders);
+  if not HasBody then
+    Headers.Remove('Content-Type');
+end;
+
+// The user name and password of URI as Authorization; a header of the caller wins over them.
+procedure AddCredentials(const Headers: THttpHeaders; const URI: TURI);
+begin
+  if HasCredentials(URI) and not Headers.Contains('Authorization') then
+    Headers.Add('Authorization', HttpBasicCredentials(URI));
+end;
+
 type
   // One request as the client sends it, followed through its redirects.
   TClientExchange = class(TRefObject)
   private
     FClient: THTTPClient;
     FPool: TClientPool;
+    FDialer: IStreamDialer;
     FMethod: string;
     FURI: TURI;
     FOrigin: string;
@@ -861,6 +923,7 @@ type
     FCrossOrigin: Boolean;
     // The proxy of the current target, when it has one (FProxied).
     FProxied: Boolean;
+    FProxyText: string;
     FProxy: TURI;
     function RequestHead: THttpRequestHead;
     function BodyLength: Int64;
@@ -869,8 +932,7 @@ type
     procedure ChooseProxy;
     function CallerProxyCredentials: string;
     procedure ProxyFailure(const Head: THttpResponseHead; const Action: string);
-    procedure Tunnel(const Client: TTcpClient);
-    function Open: TIOStream;
+    function Open(Timeout: Integer): TIOStream;
     function Connect: TClientConnection;
     function TrySend(const Connection: TClientConnection; out Head: THttpResponseHead): Boolean;
   public
@@ -899,7 +961,6 @@ constructor TClientExchange.Create(
 begin
   inherited Create;
   FClient := Client;
-  FPool := TClientPool(Client.FPool);
   FMethod := Method;
   FURI := URI;
   FOrigin := OriginOf(URI);
@@ -918,11 +979,7 @@ function TClientExchange.RequestHead: THttpRequestHead;
 begin
   Result := THttpRequestHead.Create;
   Result.Method := FMethod;
-  Result.Target := FURI.Path;
-  if Result.Target = '' then
-    Result.Target := '/';
-  if FURI.Query <> '' then
-    Result.Target := Result.Target + '?' + FURI.Query;
+  Result.Target := OriginTarget(FURI);
   // Through a proxy an http:// request names its whole URL (without the user name and password).
   var ToProxy := FProxied and (FURI.Scheme = 'http');
   if ToProxy then
@@ -931,13 +988,7 @@ begin
   Headers.Add('Host', HostHeader(FURI));
   if FClient.FUserAgent <> '' then
     Headers.Add('User-Agent', FClient.FUserAgent);
-  if FClient.FAccept <> '' then
-    Headers.Add('Accept', FClient.FAccept);
-  if (FSource <> nil) and (FClient.FContentType <> '') then
-    Headers.Add('Content-Type', FClient.FContentType);
-  MergeHeaders(Headers, FUserHeaders);
-  if FSource = nil then
-    Headers.Remove('Content-Type');
+  AddRequestHeaders(Headers, FClient, FSource <> nil, FUserHeaders);
   if FCrossOrigin then
   begin
     Headers.Remove('Authorization');
@@ -957,15 +1008,13 @@ begin
       Headers.SetValue('Cookie', Value + Stored);
     end;
   end;
-  // A header of the caller wins over the user name and password of a URL.
-  if HasCredentials(FURI) and not Headers.Contains('Authorization') then
-    Headers.Add('Authorization', BasicCredentials(FURI));
+  AddCredentials(Headers, FURI);
   // Proxy-Authorization is for a proxy only: a request that goes directly or through a tunnel
   // does not carry it to the server (a tunnel sends the caller's on CONNECT).
   if not ToProxy then
     Headers.Remove('Proxy-Authorization')
   else if HasCredentials(FProxy) and not Headers.Contains('Proxy-Authorization') then
-    Headers.Add('Proxy-Authorization', BasicCredentials(FProxy));
+    Headers.Add('Proxy-Authorization', HttpBasicCredentials(FProxy));
 end;
 
 function TClientExchange.BodyLength: Int64;
@@ -992,13 +1041,15 @@ end;
 // Decides the proxy of the current target (http.md 4.6).
 procedure TClientExchange.ChooseProxy;
 begin
-  var Settings := FClient.FProxySettings;
-  var Text := Settings.HttpProxy;
-  if FURI.Scheme = 'https' then
-    Text := Settings.HttpsProxy;
-  FProxied := (Trim(Text) <> '') and not BypassesProxy(Settings, FURI);
+  if FDialer <> nil then
+  begin
+    FProxied := False;
+    Exit;
+  end;
+  FProxyText := ProxyForURI(FClient.FProxySettings, FURI);
+  FProxied := FProxyText <> '';
   if FProxied then
-    FProxy := ParseProxy(Text);
+    FProxy := ParseProxy(FProxyText);
 end;
 
 // The pool keeps connections apart by where they lead: an http:// proxy carries requests to any
@@ -1024,58 +1075,46 @@ end;
 // Raises for a proxy that refused Action (407 included).
 procedure TClientExchange.ProxyFailure(const Head: THttpResponseHead; const Action: string);
 begin
-  var Status := IntToStr(Head.StatusCode);
-  if Head.ReasonPhrase <> '' then
-    Status := Status + ' ' + Head.ReasonPhrase;
-  var Name := 'the proxy `' + Authority(FProxy) + '`';
-  if Head.StatusCode = ProxyAuthenticationRequired then
+  RaiseProxyFailure(
+    FProxy,
+    HasCredentials(FProxy) or (CallerProxyCredentials <> ''),
+    Head,
+    Action
+  );
+end;
+
+// Opens the transport and completes the TLS handshake for https://.
+function TClientExchange.Open(Timeout: Integer): TIOStream;
+begin
+  var Client: TIOStream;
+  if FDialer <> nil then
   begin
-    if HasCredentials(FProxy) or (CallerProxyCredentials <> '') then
-      raise ENetHTTPClientException.Create(
-        Name + ' did not accept the user name and password: ' + Status
-      );
-    raise ENetHTTPClientException.Create(Name + ' requires a user name and password: ' + Status);
-  end;
-  raise ENetHTTPClientException.Create(Name + ' refused ' + Action + ': ' + Status);
-end;
-
-// Asks the proxy on Client for a tunnel to the target with CONNECT.
-procedure TClientExchange.Tunnel(const Client: TTcpClient);
-begin
-  var Head := THttpRequestHead.Create;
-  Head.Method := 'CONNECT';
-  Head.Target := Authority(FURI);
-  Head.Headers.Add('Host', Head.Target);
-  if FClient.FUserAgent <> '' then
-    Head.Headers.Add('User-Agent', FClient.FUserAgent);
-  // The caller's Proxy-Authorization wins over the proxy URL's user name and password, as for
-  // a request sent to the proxy; like Authorization, it is not sent after a redirect to another
-  // origin.
-  var Given := CallerProxyCredentials;
-  if Given <> '' then
-    Head.Headers.Add('Proxy-Authorization', Given)
-  else if HasCredentials(FProxy) then
-    Head.Headers.Add('Proxy-Authorization', BasicCredentials(FProxy));
-  THttpWriter.Create(Client).WriteRequestHead(Head, 0).Close;
-  var Answer := THttpReader.Create(Client, FClient.FLimits).ReadResponseHead;
-  if Answer = nil then
-    raise EHttpProtocolError.Create('the proxy closed the connection before answering CONNECT');
-  if (Answer.StatusCode < 200) or (Answer.StatusCode > 299) then
-    ProxyFailure(Answer, 'CONNECT to `' + Head.Target + '`');
-end;
-
-// Connects to the target or its proxy, through the tunnel and the TLS handshake for https://.
-function TClientExchange.Open: TIOStream;
-begin
-  var Peer := FURI;
-  if FProxied then
-    Peer := FProxy;
-  var Client := TTcpClient.Connect(Peer.Host, Peer.Port);
+    Client := FDialer.Dial(Timeout);
+    if Client = nil then
+      raise EInvalidOperation.Create('THTTPClient.Dialer: Dial returned nil');
+  end
+  else if FProxied and (FURI.Scheme = 'https') then
+  begin
+    // The tunnel carries the client's User-Agent and the caller's Proxy-Authorization (which
+    // wins over the proxy URL's user name and password, and like Authorization is not sent after
+    // a redirect to another origin).
+    var Headers := THttpHeaders.Create;
+    if FClient.FUserAgent <> '' then
+      Headers.Add('User-Agent', FClient.FUserAgent);
+    var Given := CallerProxyCredentials;
+    if Given <> '' then
+      Headers.Add('Proxy-Authorization', Given);
+    var Dialer := THttpProxyDialer.Create(FProxyText, FURI.Host, FURI.Port, Headers);
+    Dialer.Limits := FClient.FLimits;
+    Client := Dialer.Dial;
+  end
+  else if FProxied then
+    Client := TTcpClient.Connect(FProxy.Host, FProxy.Port)
+  else
+    Client := TTcpClient.Connect(FURI.Host, FURI.Port);
   try
     if FURI.Scheme = 'http' then
       Exit(Client);
-    if FProxied then
-      Tunnel(Client);
     var Options := FClient.FTlsOptions;
     if Options.ServerName = '' then
       Options.ServerName := FURI.Host;
@@ -1089,20 +1128,29 @@ begin
   end;
 end;
 
-// ConnectionTimeout covers the whole of Open: the name, the connection, CONNECT and TLS.
+// ConnectionTimeout covers the whole of Open, including a custom Dial and the TLS handshake.
 function TClientExchange.Connect: TClientConnection;
 begin
   var Client: TIOStream;
-  if FClient.FConnectionTimeout = -1 then
-    Client := Open
+  var Timeout := FClient.FConnectionTimeout;
+  if Timeout = -1 then
+    Client := Open(-1)
   else
+  begin
+    var Started: Int64 := 0;
+    if FDialer <> nil then
+      Started := FPool.Now;
     Client := TTask.WithTimeout<TIOStream>(
-      Cardinal(FClient.FConnectionTimeout),
+      Cardinal(Timeout),
       function: TIOStream
       begin
-        Result := Open;
+        var Remaining := Timeout;
+        if FDialer <> nil then
+          Remaining := Integer(Max(Int64(0), Timeout - (FPool.Now - Started)));
+        Result := Open(Remaining);
       end
     );
+  end;
   Result := TClientConnection.Create(ConnectionKey, Client, FClient.FLimits);
   Result.Version := FClient.FConnectionVersion;
 end;
@@ -1171,6 +1219,9 @@ end;
 
 function TClientExchange.RoundTrip(out Body: TClientBody): THttpResponseHead;
 begin
+  // Use the dialer and its pool together, even if the client changes them while this request waits.
+  FDialer := FClient.FDialer;
+  FPool := TClientPool(FClient.FPool);
   ChooseProxy;
   var Connection := FPool.Take(ConnectionKey);
   // A connection kept from before the limits or the TLS options changed uses the old ones.
@@ -1208,9 +1259,7 @@ begin
         raise;
       end;
     end;
-    var NoBody := (FMethod = 'HEAD') or (Result.StatusCode < 200) or
-        (Result.StatusCode = THttpStatus.NoContent) or
-        (Result.StatusCode = THttpStatus.NotModified);
+    var NoBody := ResponseHasNoBody(FMethod, Result.StatusCode);
     var Delimited := Result.Headers.Contains('Content-Length') or
         Result.Headers.Contains('Transfer-Encoding');
     var Reusable := Result.KeepAlive and (NoBody or Delimited) and
@@ -1269,6 +1318,15 @@ begin
   Result := True;
 end;
 
+// Sends over the host's sender where it has one (TSenderExchange.Implementation.inc).
+function SendOverSender(
+  const Client: THTTPClient;
+  const Method, URL: string;
+  const Source, ResponseContent: TStream;
+  const Headers: THttpHeaders;
+  Streaming: Boolean
+): IHTTPResponse; forward;
+
 function THTTPClient.Send(
   const Method, URL: string;
   const Source, ResponseContent: TStream;
@@ -1276,6 +1334,8 @@ function THTTPClient.Send(
   Streaming: Boolean
 ): IHTTPResponse;
 begin
+  if HasSender(URL) then
+    Exit(SendOverSender(Self, Method, URL, Source, ResponseContent, Headers, Streaming));
   var Exchange := TClientExchange.Create(Self, Method, ParseTarget(URL), Source, Headers);
   var Redirects := 0;
   var Body: TClientBody;

@@ -1,0 +1,15 @@
+headers: ENotSupportedException: TWebSocket.Connect: the browser cannot send TWebSocketClientOptions.Headers
+empty headers: connected
+origin: ENotSupportedException: TWebSocket.Connect: the browser cannot send TWebSocketClientOptions.Origin (it sends the page's)
+tls: ENotSupportedException: TWebSocket.Connect: the browser cannot use TWebSocketClientOptions.Tls (it makes TLS itself)
+proxy: ENotSupportedException: TWebSocket.Connect: the browser cannot use TWebSocketClientOptions.Proxy (it uses its own)
+user name: ENotSupportedException: TWebSocket.Connect: the browser cannot send the user name and password of the URL
+tuning: connected
+ping: TWebSocket.Ping: the browser cannot send a ping
+close: TWebSocket.Close: the browser cannot send the code 1001 (only 1000 and 3000-4999)
+close: TWebSocket.Close: the browser cannot send the code 1003 (only 1000 and 3000-4999)
+close: TWebSocket.Close: the browser cannot send the code 1011 (only 1000 and 3000-4999)
+closed with 3000
+too big: EWebSocketError: the message of 3000 bytes is larger than 1000 bytes (1009)
+state: 3, code: 1006
+no server: the WebSocket connection to `ws://127.0.0.1:1/` failed (the browser does not tell why) (0)

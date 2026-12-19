@@ -6,6 +6,8 @@ CreateIfMissing: TRUE
 TransactionMode: 1
 FetchRows: 256
 FetchBytes: 65536
+Storage: 0
+InMemoryLimit: 67108864
 TSqliteDriver.Create: 1
 foreign_keys: 1
 journal_mode: 'memory'
@@ -23,6 +25,7 @@ no error: insert into c values (9)
 file::memory: 1
 file:x?mode=memory&cache=private: 1
 app.db: 0
+app.db in memory: 1
 uri: 42
 EArgumentOutOfRangeException: TSqliteDriver.Create: the busy timeout must not be negative
 EArgumentOutOfRangeException: TSqliteDriver.Create: FetchRows must be 0 to 65536, not -1
@@ -30,4 +33,10 @@ EArgumentOutOfRangeException: TSqliteDriver.Create: FetchRows must be 0 to 65536
 EArgumentOutOfRangeException: TSqliteDriver.Create: FetchBytes must be 0 or 1024 to 67108864, not -1
 EArgumentOutOfRangeException: TSqliteDriver.Create: FetchBytes must be 0 or 1024 to 67108864, not 1023
 EArgumentOutOfRangeException: TSqliteDriver.Create: FetchBytes must be 0 or 1024 to 67108864, not 67108865
+EArgumentOutOfRangeException: TSqliteDriver.Create: InMemoryLimit must be 0 or 65536 to 1073741824, not -1
+EArgumentOutOfRangeException: TSqliteDriver.Create: InMemoryLimit must be 0 or 65536 to 1073741824, not 65535
+EArgumentOutOfRangeException: TSqliteDriver.Create: InMemoryLimit must be 0 or 65536 to 1073741824, not 1073741825
+InMemoryLimit 0: 0
+InMemoryLimit 65536: 65536
+InMemoryLimit 1073741824: 1073741824
 by name: 1

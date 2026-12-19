@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!--
+  The page of call_from_js.pas. After `puy build --target web call_from_js.pas`, copy this file
+  over call_from_js/index.html and call_from_js.mjs next to it, then serve the folder (for
+  example with chat_server.pas --root). It starts the program, then lets call_from_js.mjs call
+  its functions.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>call_from_js</title>
+<style>
+  body { margin: 1rem; font-family: system-ui, sans-serif; }
+  pre { margin: 0 0 1rem; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h2>What JavaScript got</h2>
+<pre id="calls"></pre>
+<h2>What the program wrote</h2>
+<pre id="output"></pre>
+<script type="module">
+  import { start } from "./puy.js";
+  import { useProgram } from "./call_from_js.mjs";
+
+  const line = (id) => (text) => {
+    document.getElementById(id).append(text.endsWith("\n") ? text : `${text}\n`);
+  };
+  const run = start({
+    wasm: new URL("call_from_js.wasm", import.meta.url),
+    payload: new URL("call_from_js.puyc", import.meta.url),
+    onStdout: line("output"),
+    onStderr: line("output"),
+  });
+  try {
+    await useProgram(run, line("calls"));
+  } catch (e) {
+    line("calls")(`${e}`);
+  }
+</script>
+</body>
+</html>

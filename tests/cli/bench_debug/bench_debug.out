@@ -1,0 +1,10 @@
+running 1 benchmark (debug build)
+FAIL  Asserts_test.BenchAsserts
+
+---- Asserts_test.BenchAsserts ----
+error: uncaught exception EAssertionFailed: assertion failed: I < 0
+    I = 1
+  at Asserts_test.BenchAsserts (src/Asserts_test.pas:18)
+  at Asserts_test.<bench:BenchAsserts> (src/Asserts_test.pas:11)
+
+bench result: FAILED. 0 measured; 1 failed; 0 errors; 0 skipped; 0 filtered out

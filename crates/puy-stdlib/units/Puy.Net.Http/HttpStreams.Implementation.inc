@@ -473,6 +473,17 @@ begin
   );
 end;
 
+// Hands over the bytes read ahead of the last head, for a connection that leaves HTTP (a 101
+// response, a CONNECT tunnel): returns them and empties the buffer.
+function THttpReader.TakeBuffered: TBytes;
+begin
+  if FBodyPending then
+    raise EInvalidOperation.Create(PendingBody);
+  Result := Copy(FBuffer, FStart, FStop - FStart);
+  FStart := 0;
+  FStop := 0;
+end;
+
 function THttpReader.DiscardBody(const Body: TStream): Boolean;
 begin
   if Body is THttpReadBody then

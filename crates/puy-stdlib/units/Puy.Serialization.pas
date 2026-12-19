@@ -16,7 +16,7 @@ uses
   System.SysUtils;
 
 type
-  TSerialFormat = (sfJson, sfToml, sfCsv, sfEnv, sfXml, sfData, sfCommandLine, sfOther);
+  TSerialFormat = (sfJson, sfToml, sfCsv, sfEnv, sfXml, sfData, sfCommandLine, sfCbor, sfOther);
   TSerialShape = (ssNested, ssArray, ssMap, ssNull, ssJsonValue);
   TSerialShapes = set of TSerialShape;
   TSerialNaming = (snAsDeclared, snCamelCase, snSnakeCase, snKebabCase, snUpperSnakeCase);
@@ -55,7 +55,8 @@ type
 implementation
 
 uses
-  System.DateUtils;
+  System.DateUtils,
+  System.Math;
 
 class function TSerialOptions.Default: TSerialOptions;
 begin

@@ -1,0 +1,10 @@
+in the subprotocol:
+  hello u-browser, subprotocol ""
+  echo: ping
+in the query:
+  hello u-browser, subprotocol ""
+  echo: ping
+used again:
+  refused: 0 1006 TRUE
+without a ticket:
+  refused: 0 1006 TRUE

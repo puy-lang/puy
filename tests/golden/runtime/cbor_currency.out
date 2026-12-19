@@ -1,0 +1,29 @@
+2 02 TRUE
+-3 22 TRUE
+1.5 C482200F TRUE
+0.0001 C4822301 TRUE
+-2.25 C4822138E0 TRUE
+922337203685477.5807 C482231B7FFFFFFFFFFFFFFF TRUE
+-922337203685477.5808 C482233B7FFFFFFFFFFFFFFF TRUE
+1.5
+300
+0.1
+1.5
+-1.25
+0.0001
+0
+100000000000000
+fifth decimal place: sekOutOfRange (root): [-5, 12345] cannot be represented as `Currency`
+integer range: sekOutOfRange (root): 922337203685478 is out of range for `Currency`
+decimal range: sekOutOfRange (root): [-4, 9223372036854775808] cannot be represented as `Currency`
+huge exponent: sekOutOfRange (root): [18446744073709551615, 1] cannot be represented as `Currency`
+huge negative exponent: sekOutOfRange (root): [-18446744073709551616, 1] cannot be represented as `Currency`
+double precision: sekOutOfRange (root): 0.12345 cannot be represented as `Currency`
+NaN: sekOutOfRange (root): NAN is out of range for `Currency`
+text: sekTypeMismatch (root): expected a number but found a string
+bignum: sekInvalidValue /1: unsupported CBOR tag 2
+wrong length: sekInvalidValue (root): CBOR decimal fraction must contain an array of two integers
+wrong element type: sekInvalidValue (root): CBOR decimal fraction must contain an array of two integers
+double field: sekInvalidValue /Value: unsupported CBOR tag 4
+skipped tag 4: TRUE
+RTTI: TRUE

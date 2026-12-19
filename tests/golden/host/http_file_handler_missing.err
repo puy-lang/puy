@@ -1,0 +1,13 @@
+ERROR puy.http: handler failed method=GET target=/fail error="Exception: the hook failed" request_id=be6a36374160d49b
+  at HttpFileHandlerMissing.Hook (http_file_handler_missing.pas:93)
+  at Puy.Net.HttpServer.TFileHandlerState.AnswerMissing (<stdlib>/Puy.Net.HttpServer/THttpFileHandler.Implementation.inc:795)
+  at Puy.Net.HttpServer.TFileHandlerState.Handle (<stdlib>/Puy.Net.HttpServer/THttpFileHandler.Implementation.inc:605)
+  at Puy.Net.HttpServer.THttpFileHandler.CreateOn.<anon1> (<stdlib>/Puy.Net.HttpServer/THttpFileHandler.Implementation.inc:934)
+  at Puy.Net.HttpServer.TServerPeer.HandleRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1490)
+  at Puy.Net.HttpServer.TServerConnection.ServeRequest.<anon1> (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1460)
+  at Puy.Logging.TLog.WithFields (<stdlib>/Puy.Logging/TLogger.Implementation.inc:195)
+  at Puy.Net.HttpServer.TServerConnection.ServeRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1456)
+  at Puy.Net.HttpServer.TServerConnection.Serve (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1809)
+  at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:2210)
+  at HttpFileHandlerMissing.Show (http_file_handler_missing.pas:67)
+  at HttpFileHandlerMissing.<main> (http_file_handler_missing.pas:158)

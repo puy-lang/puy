@@ -1,0 +1,76 @@
+reserved bit 1: EWebSocketError 1002 the frame has reserved bits set (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+reserved bit 3: EWebSocketError 1002 the frame has reserved bits set (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+opcode 3: EWebSocketError 1002 the frame has the unknown opcode 3 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+opcode 11: EWebSocketError 1002 the frame has the unknown opcode 11 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+unmasked to the server: EWebSocketError 1002 the client sent an unmasked frame (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+masked to the client: EWebSocketError 1002 the server sent a masked frame (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=TRUE code=1002 reason=''
+fragmented ping: EWebSocketError 1002 a control frame is fragmented (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+long ping: EWebSocketError 1002 a control frame is longer than 125 bytes (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+continuation first: EWebSocketError 1002 a continuation frame has no message to continue (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+new message inside one: EWebSocketError 1002 a data frame started a message before the last one ended (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+length bit 63: EWebSocketError 1002 the frame length has its most significant bit set (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+invalid UTF-8: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+surrogate in UTF-8: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+truncated UTF-8 at the end: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+invalid UTF-8 in the first fragment: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+invalid UTF-8 in a middle fragment: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+start above U+10FFFF in a fragment: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+start of a surrogate in a fragment: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+character cut over three fragments: message len=4, closed 1000
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+truncated UTF-8 in one frame: EWebSocketError 1007 the text message is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+binary is not checked: message len=2, closed 1000
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+1-byte close: EWebSocketError 1002 the close frame has a 1-byte payload (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 999: EWebSocketError 1002 the close frame has the invalid code 999 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 1004: EWebSocketError 1002 the close frame has the invalid code 1004 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 1005: EWebSocketError 1002 the close frame has the invalid code 1005 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 1006: EWebSocketError 1002 the close frame has the invalid code 1006 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 1015: EWebSocketError 1002 the close frame has the invalid code 1015 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 2999: EWebSocketError 1002 the close frame has the invalid code 2999 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 5000: EWebSocketError 1002 the close frame has the invalid code 5000 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1002 reason=''
+close code 1014: closed 1014
+  wrote op=8 fin=TRUE masked=FALSE code=1014 reason=''
+close code 4999: closed 4999
+  wrote op=8 fin=TRUE masked=FALSE code=4999 reason=''
+close reason not UTF-8: EWebSocketError 1007 the reason of the close frame is not valid UTF-8 (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1007 reason=''
+200 bytes: message len=200, closed 1000
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+201 bytes: EWebSocketError 1009 the message is larger than 200 bytes (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1009 reason=''
+201 bytes in fragments: EWebSocketError 1009 the message is larger than 200 bytes (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1009 reason=''
+huge length: EWebSocketError 1009 the message is larger than 200 bytes (CloseCode 1006, state 3)
+  wrote op=8 fin=TRUE masked=FALSE code=1009 reason=''
+end in the header: EWebSocketError 1006 the connection closed without a closing handshake (CloseCode 1006, state 3)
+end in the payload: EWebSocketError 1006 the connection closed without a closing handshake (CloseCode 1006, state 3)
+end in a message: EWebSocketError 1006 the connection closed without a closing handshake (CloseCode 1006, state 3)
+end before the close frame: message len=1, EWebSocketError 1006 the connection closed without a closing handshake (CloseCode 1006, state 3)

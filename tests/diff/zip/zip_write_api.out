@@ -1,0 +1,58 @@
+mode: 3, UTF8Support: TRUE
+while writing: 4 1
+names: a.txt dir/b.txt empty.txt empty0.txt, infos: 4, empty deflated: 2
+Read while writing: EZipException
+BZIP2: EZipException
+UTF8Support after an entry: EZipException
+comments: archive comment, first, count: 4
+closed: 0
+Add when closed: EZipException
+Comment when closed: EZipException
+entries: 4, comment: archive comment
+a.txt: made=20 required=20 flag=2048 method=0 crc=907060870 sizes=5/5 name=5 extra=0 comment=5 attributes=0/0
+  [hello]
+dir/b.txt: made=20 required=20 flag=2048 method=8 crc=3584439925 size=43 name=9 extra=0 comment=0 attributes=0/0
+  [deflated text, deflated text, deflated text]
+empty.txt: made=20 required=20 flag=2048 method=8 crc=0 size=0 name=9 extra=0 comment=0 attributes=0/0
+  []
+empty0.txt: made=20 required=20 flag=2048 method=0 crc=0 sizes=0/0 name=10 extra=0 comment=0 attributes=0/0
+  []
+Add for reading: EZipException
+Comment for reading: EZipException
+FileComment for reading: EZipException
+UTF8Support for reading: EZipException
+read-write: 2 4
+read: [hello] [more data, more data, more data], IndexOf: 0 6
+entries: 6, comment: changed
+a.txt: made=20 required=20 flag=2048 method=0 crc=907060870 sizes=5/5 name=5 extra=0 comment=5 attributes=0/0
+  [hello]
+dir/b.txt: made=20 required=20 flag=2048 method=8 crc=3584439925 size=43 name=9 extra=0 comment=6 attributes=0/0
+  [deflated text, deflated text, deflated text]
+empty.txt: made=20 required=20 flag=2048 method=8 crc=0 size=0 name=9 extra=0 comment=0 attributes=0/0
+  []
+empty0.txt: made=20 required=20 flag=2048 method=0 crc=0 sizes=0/0 name=10 extra=0 comment=0 attributes=0/0
+  []
+dir/more.txt: made=20 required=20 flag=2048 method=8 crc=3304533325 size=31 name=12 extra=0 comment=0 attributes=0/0
+  [more data, more data, more data]
+a.txt: made=20 required=20 flag=2048 method=0 crc=2476825596 sizes=5/5 name=5 extra=0 comment=0 attributes=0/0
+  [again]
+source position: 10
+entries: 2, comment: 
+part.txt: made=20 required=20 flag=2048 method=0 crc=4212568949 sizes=6/6 name=8 extra=0 comment=0 attributes=0/0
+  [456789]
+rest.txt: made=20 required=20 flag=2048 method=8 crc=0 size=0 name=8 extra=0 comment=0 attributes=0/0
+  []
+entries: 2, comment: 
+ascii.txt: made=20 required=20 flag=2048 method=0 crc=2363233923 sizes=1/1 name=9 extra=0 comment=0 attributes=0/0
+  [x]
+日本.txt: made=20 required=20 flag=2048 method=0 crc=4225443349 sizes=1/1 name=10 extra=0 comment=0 attributes=0/0
+  [y]
+UTF8Support: FALSE
+entries: 1, comment: 
+plain.txt: made=20 required=20 flag=0 method=0 crc=1657960367 sizes=1/1 name=9 extra=0 comment=0 attributes=0/0
+  [z]
+missing file: EFOpenError
+time: 52CF5291 52CF5291, count: 2
+file: 3 one.txt named.txt app.txt [appended]
+read-write a missing file: EFOpenError
+valid: TRUE

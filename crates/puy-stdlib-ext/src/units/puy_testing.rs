@@ -6,6 +6,9 @@
 //!   `ENotSupportedException`.
 //! - The position written in the snapshot is the call of `AssertSnapshot`: the frame of the
 //!   routine that called it (`CallCtx::frames`).
+//! - `TBenchmark` takes its `N` from the runner of `puy bench` and hands it the starts and stops
+//!   of its timer, with the isolate's heap (`docs/spec/test.md` 15). Outside `puy bench` there is
+//!   no benchmark: `ENotSupportedException`.
 //! - `TTestClock.SetLocalZone` puts a [`native::ZonedClock`] in front of the isolate's clock, so
 //!   that the offsets of the local time come from the bundled zone and the time from the clock
 //!   it wraps. A second call replaces the zone of that clock (`Clock::as_any_mut`).
@@ -13,7 +16,7 @@
 #[puy_ext::pascal_module(unit = "Puy.Testing.Native")]
 pub mod native {
     use puy_ext::prelude::*;
-    use puy_ext::{HostError, HostErrorKind};
+    use puy_ext::{BenchTimer, HostError, HostErrorKind};
 
     /// Compares `actual` with the snapshot of the running test, named `name` if `named`. Gives
     /// the message of the failure, or an empty string when the snapshot matches (or was
@@ -44,6 +47,53 @@ pub mod native {
             .snapshot(named.then_some(name), actual, file, line)
             .map_err(|e| PasError::host(&e, e.message.clone()))?;
         Ok(failure.unwrap_or_default())
+    }
+
+    /// `TBenchmark.N`: the number of times the running benchmark runs the code it measures.
+    #[pascal_function]
+    pub fn bench_iterations(ctx: &mut CallCtx<'_>) -> Result<i64, PasError> {
+        match ctx
+            .host()
+            .test
+            .as_deref_mut()
+            .and_then(|r| r.bench_iterations())
+        {
+            Some(n) => Ok(n),
+            None => {
+                let e = HostError::new(HostErrorKind::Unsupported, "no benchmark runner");
+                Err(PasError::host(
+                    &e,
+                    "TBenchmark is available only in a benchmark that `puy bench` runs",
+                ))
+            }
+        }
+    }
+
+    /// Starts (`Op` 0), stops (1) or resets (2) the timer of the running benchmark. A start of a
+    /// stopped timer and a reset start the peak of the heap again, from which the runner takes
+    /// the most the measured code held; a start of a running timer does nothing.
+    #[pascal_function]
+    pub fn bench_timer(ctx: &mut CallCtx<'_>, op: i64) {
+        let op = match op {
+            0 => BenchTimer::Start,
+            1 => BenchTimer::Stop,
+            _ => BenchTimer::Reset,
+        };
+        let running = ctx
+            .host()
+            .test
+            .as_deref_mut()
+            .is_some_and(|r| r.bench_timer_running());
+        if op == BenchTimer::Start && running {
+            return;
+        }
+        if op != BenchTimer::Stop {
+            ctx.reset_isolate_peak();
+        }
+        let memory = ctx.isolate_memory();
+        if let Some(runner) = ctx.host().test.as_deref_mut() {
+            runner.bench_timer(op, memory.used, memory.peak);
+        }
     }
 
     /// Makes the isolate's current time zone the zone `name` of the bundled data

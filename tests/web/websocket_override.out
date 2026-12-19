@@ -1,0 +1,5 @@
+subprotocol: puy.fake
+text: TRUE ws://fake.test/echo?x=1: héllo
+binary: FALSE 4 255
+closed: 1000 done
+not a socket: EArgumentException: TWebSocket.Connect: network.webSocket did not give a WebSocket

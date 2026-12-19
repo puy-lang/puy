@@ -1,0 +1,16 @@
+default dialer is nil: TRUE
+first dial #1: 1234
+/one
+/reused
+first dial #2: 1234
+/other-origin
+idle closed: TRUE; active closed: FALSE
+/active
+finished stream closed: TRUE
+second dial #1: -1
+/after-change
+closed on same assignment: TRUE
+second dial #2: -1
+/after-same
+closed on reset: TRUE; dialer is nil: TRUE
+/direct

@@ -1,0 +1,13 @@
+Price = 549755813887.9999
+549755813887.9999 TRUE
+Price = -549755813887.9999
+-549755813887.9999 TRUE
+Price = 900000000000000.0
+900000000000000 TRUE
+Price = 1.5
+1.5 TRUE
+Price = 2.0
+2 TRUE
+/Price: 1000000000000.0003 cannot be represented exactly as a TOML float
+/Price: 922337203685477.5807 cannot be represented exactly as a TOML float
+/Price: -922337203685477.5808 cannot be represented exactly as a TOML float

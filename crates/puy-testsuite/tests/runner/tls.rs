@@ -15,7 +15,11 @@ use rcgen::{
 use rustls::pki_types::{PrivatePkcs8KeyDer, UnixTime};
 use rustls::{ServerConfig, ServerConnection, StreamOwned, crypto::ring, version};
 
-const TIMEOUT: Duration = Duration::from_secs(5);
+// How long a test server waits on its peer (accepting, each blocking read and write) before it
+// gives up and closes. A case's VM can stall for seconds on a loaded machine without its own
+// deadlines noticing (a call that completes at once is not a wait), so a short limit lets the
+// server close first and the case then fails on a write (M6-25). Only a broken case waits this long.
+const TIMEOUT: Duration = Duration::from_secs(60);
 const MONTH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 struct Authority {

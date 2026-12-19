@@ -1,0 +1,13 @@
+-- TTransport with ws://
+listener: ws://127.0.0.1:49152/jobs
+dialer: ws://127.0.0.1:49152/jobs
+TWebSocketStream
+reply: small 10 364560
+reply: large 3145728 43464
+expected large checksum: 43464
+-- TWebSocket as the connection of a TRemoteChannel
+reply: small 10 364560
+reply: large 3145728 43464
+server end: 3 1000
+expected large checksum: 43464
+client end: 3 1000

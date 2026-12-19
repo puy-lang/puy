@@ -1,0 +1,2 @@
+error: `--target` is only available with `toolchain install`
+Try `puy toolchain list --help` for more information.

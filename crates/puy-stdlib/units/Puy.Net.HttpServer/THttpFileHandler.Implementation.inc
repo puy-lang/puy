@@ -38,6 +38,10 @@ type
   // What a Range field asks for (RFC 9110 14.2).
   TFileRangeKind = (frWhole, frSingle, frUnsatisfiable);
 
+  // What LocateUnderRoot finds: the path resolves under the root, cannot be resolved, or
+  // resolves to a place the handler refuses (outside the root, a name it does not serve).
+  TFileLocation = (flFound, flMissing, flRefused);
+
   // The state the handler THttpFileHandler.Create returns keeps.
   TFileHandlerState = class(TRefObject)
   private
@@ -56,6 +60,18 @@ type
       const FS: IFileSystem;
       const Directory: string;
       const Parts: TArray<string>
+    ): THttpServerResponse;
+    function ServeIndexOf(
+      const Request: THttpServerRequest;
+      const FS: IFileSystem;
+      const Root, Directory: string
+    ): THttpServerResponse;
+    function AnswerMissing(
+      const Request: THttpServerRequest;
+      const FS: IFileSystem;
+      const Root: string;
+      const Parts: TArray<string>;
+      const Kind: THttpFileMissingKind
     ): THttpServerResponse;
   public
     constructor Create(
@@ -267,26 +283,27 @@ begin
   Result := True;
 end;
 
-// Resolves Path, checks that it stays under Root and reads what it names (following links);
-// False if it is missing, cannot be resolved, leads outside Root or to a name not served.
+// Resolves Path, checks that it stays under Root and reads what it names (following links):
+// flMissing if it cannot be resolved or read, flRefused if it leads outside Root or to a name
+// not served.
 function LocateUnderRoot(
   const FS: IFileSystem;
   const Root, Path: string;
   out Real: string;
   out Info: TFileSystemInfo
-): Boolean;
+): TFileLocation;
 begin
   Real := '';
   Info := Default(TFileSystemInfo);
   try
     Real := FS.Canonicalize(Path);
     if not IsWithinRoot(Real, Root) or not PartsBelowRootServable(Real, Root) then
-      Exit(False);
+      Exit(TFileLocation.flRefused);
     Info := FS.GetInfo(Real, True);
-    Result := True;
+    Result := TFileLocation.flFound;
   except
     on EInOutError do
-      Result := False;
+      Result := TFileLocation.flMissing;
   end;
 end;
 
@@ -399,141 +416,55 @@ begin
   Result := 'application/octet-stream';
 end;
 
-{ Dates (RFC 9110 5.6.7) }
-
-function DigitsAt(const S: string; Start, Count: Integer; out Value: Integer): Boolean;
-begin
-  Value := 0;
-  if (Start < 1) or (Start + Count - 1 > Length(S)) then
-    Exit(False);
-  for var I := Start to Start + Count - 1 do
-  begin
-    if (S[I] < '0') or (S[I] > '9') then
-      Exit(False);
-    Value := Value * 10 + Ord(S[I]) - Ord('0');
-  end;
-  Result := True;
-end;
-
-function MonthAt(const S: string; Start: Integer; out Month: Integer): Boolean;
-begin
-  for var M := 1 to 12 do
-    if Copy(S, Start, 3) = HttpMonthName(M) then
-    begin
-      Month := M;
-      Exit(True);
-    end;
-  Month := 0;
-  Result := False;
-end;
-
-function IsDayName(const S: string): Boolean;
-begin
-  for var D := 1 to 7 do
-    if S = HttpDayName(D) then
-      Exit(True);
-  Result := False;
-end;
-
-// HH:MM:SS at Start, as seconds of the day.
-function TimeAt(const S: string; Start: Integer; out Seconds: Integer): Boolean;
-begin
-  var H: Integer;
-  var M: Integer;
-  var Sec: Integer;
-  Seconds := 0;
-  if not (DigitsAt(S, Start, 2, H) and (Copy(S, Start + 2, 1) = ':') and
-      DigitsAt(S, Start + 3, 2, M) and (Copy(S, Start + 5, 1) = ':') and
-      DigitsAt(S, Start + 6, 2, Sec)) then
-    Exit(False);
-  if (H > 23) or (M > 59) or (Sec > 60) then
-    Exit(False);
-  Seconds := H * 3600 + M * 60 + Sec;
-  Result := True;
-end;
-
-function UnixSecondsOf(Year, Month, Day, Seconds: Integer; out Value: Int64): Boolean;
-begin
-  var Date: TDateTime;
-  Value := 0;
-  if (Year < 1) or not TryEncodeDate(Year, Month, Day, Date) then
-    Exit(False);
-  Value := TInstant.FromDateTime(Date).ToUnixSeconds + Seconds;
-  Result := True;
-end;
-
-// An HTTP-date in any of its three forms (IMF-fixdate, the obsolete RFC 850 form and the
-// asctime form) as seconds since the UNIX epoch.
-function TryParseHttpDate(const Text: string; out Value: Int64): Boolean;
-const
-  FiftyYears: Int64 = 1577836800; // 50 * 365.25 days in seconds
-  LongDays: array[0..6] of string = (
-    'Sunday',
-    'Monday',
-    'Tuesday',
-    'Wednesday',
-    'Thursday',
-    'Friday',
-    'Saturday'
-  );
-begin
-  var S := Trim(Text);
-  var Year: Integer;
-  var Month: Integer;
-  var Day: Integer;
-  var Seconds: Integer;
-  Value := 0;
-  // Sun, 06 Nov 1994 08:49:37 GMT
-  if (Length(S) = 29) and IsDayName(Copy(S, 1, 3)) and (Copy(S, 4, 2) = ', ') and
-      DigitsAt(S, 6, 2, Day) and (S[8] = ' ') and MonthAt(S, 9, Month) and (S[12] = ' ') and
-      DigitsAt(S, 13, 4, Year) and (S[17] = ' ') and TimeAt(S, 18, Seconds) and
-      (Copy(S, 26, 4) = ' GMT') then
-    Exit(UnixSecondsOf(Year, Month, Day, Seconds, Value));
-  // Sun Nov  6 08:49:37 1994
-  if (Length(S) = 24) and IsDayName(Copy(S, 1, 3)) and (S[4] = ' ') and MonthAt(S, 5, Month) and
-      (S[8] = ' ') and (S[11] = ' ') and TimeAt(S, 12, Seconds) and (S[20] = ' ') and
-      DigitsAt(S, 21, 4, Year) then
-  begin
-    if S[9] = ' ' then
-    begin
-      if not DigitsAt(S, 10, 1, Day) then
-        Exit(False);
-    end
-    else if not DigitsAt(S, 9, 2, Day) then
-      Exit(False);
-    Exit(UnixSecondsOf(Year, Month, Day, Seconds, Value));
-  end;
-  // Sunday, 06-Nov-94 08:49:37 GMT
-  var Comma := Pos(', ', S);
-  if Comma = 0 then
-    Exit(False);
-  var Known := False;
-  for var Name in LongDays do
-    if Copy(S, 1, Comma - 1) = Name then
-      Known := True;
-  var R := Copy(S, Comma + 2, Length(S));
-  if not (Known and (Length(R) = 22) and DigitsAt(R, 1, 2, Day) and (R[3] = '-') and
-      MonthAt(R, 4, Month) and (R[7] = '-') and DigitsAt(R, 8, 2, Year) and (R[10] = ' ') and
-      TimeAt(R, 11, Seconds) and (Copy(R, 19, 4) = ' GMT')) then
-    Exit(False);
-  // A two-digit year is the latest that is not more than 50 years in the future (RFC 9110
-  // 5.6.7); without a clock, 70..99 are 19xx.
-  if TCapabilities.Clock then
-  begin
-    var Limit := TInstant.Now.ToUnixSeconds + FiftyYears;
-    Inc(Year, 1900);
-    var Later: Int64;
-    while UnixSecondsOf(Year + 100, Month, Day, Seconds, Later) and (Later <= Limit) do
-      Inc(Year, 100);
-  end
-  else if Year >= 70 then
-    Inc(Year, 1900)
-  else
-    Inc(Year, 2000);
-  Result := UnixSecondsOf(Year, Month, Day, Seconds, Value);
-end;
-
 { Conditional and range requests }
+
+// Whether the weight of a list item of Accept-Encoding (`gzip;q=0.5`) is above 0: no `q`, or
+// one whose value is not 0 (`0`, `0.`, `0.0` up to three zeros).
+function CodingWeighted(const Params: string): Boolean;
+begin
+  for var Param in SplitString(Params, ';') do
+  begin
+    var Eq := Pos('=', Param);
+    if (Eq = 0) or not SameText(Trim(Copy(Param, 1, Eq - 1)), 'q') then
+      Continue;
+    var Q := Trim(Copy(Param, Eq + 1, Length(Param)));
+    if (Q = '') or (Q[1] <> '0') then
+      Exit(True);
+    for var I := 2 to Length(Q) do
+      if (Q[I] <> '.') and (Q[I] <> '0') then
+        Exit(True);
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+// Whether a request accepts gzip (RFC 9110 12.5.3): Accept-Encoding lists `gzip`, or else `*`,
+// with a weight above 0.
+function AcceptsGzip(const Headers: THttpHeaders): Boolean;
+begin
+  var Star := False;
+  var StarWeighted := False;
+  for var Line in Headers.Values('Accept-Encoding') do
+    for var Item in SplitString(Line, ',') do
+    begin
+      var Coding := Trim(Item);
+      var Params := '';
+      var Semi := Pos(';', Coding);
+      if Semi > 0 then
+      begin
+        Params := Copy(Coding, Semi + 1, Length(Coding));
+        Coding := Trim(Copy(Coding, 1, Semi - 1));
+      end;
+      if SameText(Coding, 'gzip') then
+        Exit(CodingWeighted(Params));
+      if Coding = '*' then
+      begin
+        Star := True;
+        StarWeighted := CodingWeighted(Params);
+      end;
+    end;
+  Result := Star and StarWeighted;
+end;
 
 // Whether If-None-Match lists the entity tag (weak comparison, RFC 9110 8.8.3.2) or `*`.
 function NoneMatchHits(const Values: TArray<string>; const ETag: string): Boolean;
@@ -669,8 +600,12 @@ begin
   end;
   var Real: string;
   var Info: TFileSystemInfo;
-  if not LocateUnderRoot(FS, Root, JoinUnder(Root, Parts), Real, Info) then
-    Exit(NotFound);
+  case LocateUnderRoot(FS, Root, JoinUnder(Root, Parts), Real, Info) of
+    TFileLocation.flMissing:
+      Exit(AnswerMissing(Request, FS, Root, Parts, THttpFileMissingKind.mkNotFound));
+    TFileLocation.flRefused:
+      Exit(NotFound);
+  end;
   var Slash := EndsStr('/', Request.Path);
   if Info.Kind = TFileKind.fkDirectory then
   begin
@@ -683,15 +618,13 @@ begin
       );
     if FOptions.IndexFile <> '' then
     begin
-      var Index: string;
-      var IndexInfo: TFileSystemInfo;
-      if LocateUnderRoot(FS, Root, JoinUnder(Real, [FOptions.IndexFile]), Index, IndexInfo) and
-          (IndexInfo.Kind = TFileKind.fkFile) then
-        Exit(ServeFile(Request, FS, Index, IndexInfo));
+      Result := ServeIndexOf(Request, FS, Root, Real);
+      if Result <> nil then
+        Exit;
     end;
     if FOptions.Listing then
       Exit(ServeListing(FS, Real, Parts));
-    Exit(NotFound);
+    Exit(AnswerMissing(Request, FS, Root, Parts, THttpFileMissingKind.mkNoIndex));
   end;
   if (Info.Kind <> TFileKind.fkFile) or Slash then
     Exit(NotFound);
@@ -706,9 +639,31 @@ function TFileHandlerState.ServeFile(
 ): THttpServerResponse;
 begin
   var Stream: TStream;
+  var Headers := Request.Headers;
+  // A file of Puy.Resources embedded in the program has its SHA-256 and no time: a strong
+  // entity tag (docs/spec/stdlib/Puy.Net.HttpServer/THttpFileHandler.md). One kept only as
+  // gzip goes as its gzip bytes to a request that accepts gzip, decompressed to the others.
+  var Digest := '';
+  var Gzip := False;
+  var Vary := False;
   try
     if FFileSystem = nil then
       Stream := TFile.OpenRead(Path)
+    else if (FFileSystem as TObject) is TResourceFileSystem then
+    begin
+      var Resources := TResourceFileSystem(FFileSystem as TObject);
+      var Entry := Resources.Entry(Path);
+      Digest := Entry.Digest;
+      Vary := Entry.Encoding = TResourceEncoding.reGzip;
+      Gzip := Vary and AcceptsGzip(Headers);
+      if Gzip then
+      begin
+        Digest := Entry.StoredDigest;
+        Stream := TFileHandleStream.Create(Resources.OpenStored(Path));
+      end
+      else
+        Stream := TFileHandleStream.Create(Resources.OpenFile(Path, TFileOpenMode.omRead));
+    end
     else
       Stream := TFileHandleStream.Create(FS.OpenFile(Path, TFileOpenMode.omRead));
   except
@@ -719,12 +674,6 @@ begin
         raise;
   end;
   var Size := Stream.Size;
-  var Headers := Request.Headers;
-  // A file of Puy.Resources embedded in the program has its SHA-256 and no time: a strong
-  // entity tag (docs/spec/stdlib/Puy.Net.HttpServer/THttpFileHandler.md)
-  var Digest := '';
-  if (FFileSystem <> nil) and ((FFileSystem as TObject) is TResourceFileSystem) then
-    Digest := TResourceFileSystem(FFileSystem as TObject).Digest(Path);
   var ETag := '';
   var Modified: Int64 := 0;
   if Digest <> '' then
@@ -783,24 +732,78 @@ begin
         TFileRangeKind.frUnsatisfiable:
         begin
           Stream.Close;
-          Exit(
-            THttpServerResponse.Text(
-              'Range Not Satisfiable',
-              THttpStatus.RangeNotSatisfiable
-            ).WithHeader('Content-Range', 'bytes */' + IntToStr(Size))
-          );
+          Result := THttpServerResponse.Text(
+            'Range Not Satisfiable',
+            THttpStatus.RangeNotSatisfiable
+          ).WithHeader('Content-Range', 'bytes */' + IntToStr(Size));
+          if Vary then
+            Result.Headers.SetValue('Vary', 'Accept-Encoding');
+          Exit;
         end;
       end;
     end;
     if Result = nil then
       Result := THttpServerResponse.Stream(Stream, ContentType);
+    if Gzip then
+      Result.Headers.SetValue('Content-Encoding', 'gzip');
   end;
+  if Vary then
+    Result.Headers.SetValue('Vary', 'Accept-Encoding');
   if Info.HasModified then
     Result.Headers.SetValue('Last-Modified', HttpDateOf(TInstant.FromUnixNanos(Info.Modified)));
   if ETag <> '' then
     Result.Headers.SetValue('ETag', ETag);
   Result.Headers.SetValue('Accept-Ranges', 'bytes');
   AddCommonHeaders(Result);
+end;
+
+// The index file of the real directory Directory when it is a file under Root the handler
+// serves; nil otherwise.
+function TFileHandlerState.ServeIndexOf(
+  const Request: THttpServerRequest;
+  const FS: IFileSystem;
+  const Root, Directory: string
+): THttpServerResponse;
+begin
+  Result := nil;
+  var Index: string;
+  var Info: TFileSystemInfo;
+  if (LocateUnderRoot(FS, Root, JoinUnder(Directory, [FOptions.IndexFile]), Index, Info) =
+      TFileLocation.flFound) and (Info.Kind = TFileKind.fkFile) then
+    Result := ServeFile(Request, FS, Index, Info);
+end;
+
+// The answer to a path that cannot be resolved (mkNotFound) or to a directory with nothing to
+// serve (mkNoIndex): OnMissing, then the index of the root for a missing path whose last part
+// has no `.` when ServeIndexForMissing is on, then 404.
+function TFileHandlerState.AnswerMissing(
+  const Request: THttpServerRequest;
+  const FS: IFileSystem;
+  const Root: string;
+  const Parts: TArray<string>;
+  const Kind: THttpFileMissingKind
+): THttpServerResponse;
+begin
+  if Assigned(FOptions.OnMissing) then
+  begin
+    var Missing := Default(THttpFileMissing);
+    Missing.Request := Request;
+    Missing.FileSystem := FS;
+    Missing.Root := Root;
+    Missing.Path := string.Join('/', Parts);
+    Missing.Kind := Kind;
+    Result := FOptions.OnMissing(Missing);
+    if Result <> nil then
+      Exit;
+  end;
+  if FOptions.ServeIndexForMissing and (Kind = THttpFileMissingKind.mkNotFound) and
+      (Length(Parts) > 0) and (Pos('.', Parts[High(Parts)]) = 0) then
+  begin
+    Result := ServeIndexOf(Request, FS, Root, Root);
+    if Result <> nil then
+      Exit;
+  end;
+  Result := NotFound;
 end;
 
 function TFileHandlerState.ServeListing(
@@ -869,6 +872,8 @@ begin
   Result.Listing := False;
   Result.IndexFile := 'index.html';
   Result.CacheControl := '';
+  Result.ServeIndexForMissing := False;
+  Result.OnMissing := nil;
 end;
 
 { THttpFileHandler }
@@ -914,6 +919,10 @@ begin
     raise EArgumentException.Create(
       'THttpFileHandlerOptions.IndexFile is not a name the handler serves: ' +
           Options.IndexFile
+    );
+  if Options.ServeIndexForMissing and (Options.IndexFile = '') then
+    raise EArgumentException.Create(
+      'THttpFileHandlerOptions.ServeIndexForMissing needs an IndexFile'
     );
   if Options.CacheControl <> '' then
     // The same checks as a field of a response

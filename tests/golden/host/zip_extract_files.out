@@ -1,0 +1,31 @@
+zmWrite: EZipException: the zip file is open for writing
+made: made/deeper/ made/deeper/one.txt=one
+dirs: (missing)
+dirs2: dirs2/d/ dirs2/d/e/
+index 2: EZipException: entry index 2 is out of range (2 entries)
+current: one
+Path is a file: EInOutError: cannot create directory 'afile/a/b': not a directory
+reading 11 name bytes
+stream after ExtractAll: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
+stream after a directory: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
+broken: EZipException: CRC-32 mismatch in the entry "a/b/one.txt"
+broken: broken/a/ broken/a/b/ broken/a/b/one.txt=
+rw: rw/a/ rw/d/ rw/new.txt=new rw/a/b/ rw/a/b/one.txt=one rw/d/e/
+nothing: FALSE
+self: sub/x.txt
+self again: sub/x.txt method 0
+C.txt method 8 size 11 time 5C221882
+a-b.txt method 8 size 13 time 5C221882
+a/x.txt method 8 size 13 time 5C221882
+b.txt method 8 size 11 time 5C221882
+empty/inner/ method 0 size 0 time 50220000
+full/f.txt method 8 size 16 time 5C221882
+order2: order2/C.txt=order/C.txt order2/a/ order2/a-b.txt=order/a-b.txt order2/b.txt=order/b.txt order2/empty/ order2/full/ order2/a/x.txt=order/a/x.txt order2/empty/inner/ order2/full/f.txt=order/full/f.txt
+missing directory: EDirectoryNotFoundException: cannot list directory 'nodir': directory not found
+none.zip: FALSE
+only 1: inner/
+only 2: inner/
+CON: EZipException: cannot extract the entry "CON": the name contains a device name of Windows
+BZIP2 no files: EZipException: unsupported compression method 12
+x.zip: FALSE
+BZIP2: EZipException: unsupported compression method 12

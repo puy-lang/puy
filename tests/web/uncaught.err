@@ -1,0 +1,3 @@
+error: uncaught exception EInvalidOperation: something went wrong
+  at Uncaught.Fail (uncaught.pas:10)
+  at Uncaught.<main> (uncaught.pas:15)

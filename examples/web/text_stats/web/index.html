@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!--
+  The page of text_stats (main.pas): a text to type and what the program found in it. app.js
+  starts the program and calls its function analyze. Every URL is relative, so the page works
+  under any folder (the Playground's preview, dist/web/main/ served over HTTP).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text statistics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Text statistics</h1>
+<label for="text">Type or paste a text</label>
+<textarea id="text" rows="8">The quick brown fox jumps over the lazy dog.
+The dog sleeps, and the fox runs away.</textarea>
+<table id="counts">
+  <tr><th>Characters</th><td id="characters">…</td></tr>
+  <tr><th>Words</th><td id="words">…</td></tr>
+  <tr><th>Lines</th><td id="lines">…</td></tr>
+</table>
+<h2>Words used most</h2>
+<ol id="top"></ol>
+<p id="status">Starting the program…</p>
+<script type="module" src="app.js"></script>
+</body>
+</html>

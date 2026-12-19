@@ -1,0 +1,17 @@
+OnError /ws: ENotSupportedException: THttpServerResponse.Upgrade: a request of the receiver of the host cannot be upgraded
+GET: 200 [content-type=text/plain; charset=utf-8, content-length=87, x-answer=é] "GET /echo?q=1 query=q=1 remote=127.0.0.1:0 tls=False host=localhost:8080 x-test=a body="
+POST: 200 [content-type=text/plain; charset=utf-8, content-length=91, x-answer=é] "POST /echo query= remote=127.0.0.1:0 tls=False host=localhost:8080 x-test= body=part1,part2"
+HEAD: 200 [content-type=text/plain; charset=utf-8, content-length=80, x-answer=é] ""
+empty: 204 [] ""
+pieces: 200 ["one","two","three"]
+events: 200 [content-type=text/event-stream] "event: tick\nid: 1\ndata: tick 1\n\nevent: tick\nid: 2\ndata: tick 2\n\n"
+missing: 404 [content-type=text/plain; charset=utf-8, content-length=9] "not found"
+upgrade: 501 [content-type=text/plain; charset=utf-8, content-length=15] "Not Implemented"
+other port: 503 [content-type=text/plain; charset=utf-8] "No server listens on port 8081: run the program first.\n"
+bad port: RangeError
+bad url: TypeError
+slow: 200 "data: first\n\n"
+stop: 200 [content-type=text/plain; charset=utf-8, content-length=8] "stopping"
+slow after the shutdown: ended ""
+after the shutdown: 503 [content-type=text/plain; charset=utf-8] "No server listens on port 8080: run the program first.\n"
+servers stopped

@@ -3,7 +3,7 @@ WARN  puy.runtime: isolate 1 (`stuck`) was still running when the program ended 
   at IsolatesGrace.<main> (isolates_grace.pas:27)
 error: 1 task and 1 isolate did not finish within the 3 s grace period
   task 1 waiting in Host `TIsolate.Run`
-    at Puy.Isolates.TIsolateTask.Execute (<stdlib>/Puy.Isolates.pas:806)
+    at Puy.Isolates.TIsolateTask.Execute (<stdlib>/Puy.Isolates.pas:848)
   isolate 1 (`stuck`) started at IsolatesGrace.<main> (isolates_grace.pas:27)
     task 0 waiting in Sleep
       at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:397)

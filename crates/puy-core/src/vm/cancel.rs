@@ -323,6 +323,25 @@ impl Isolate {
         Ok(id)
     }
 
+    /// `TaskStat(2)` (`I172`): the nanoseconds from now to the first deadline of the running
+    /// task's chain (0 once it passed), or -1 if the chain has none (`TTask.TryGetTimeRemaining`;
+    /// `docs/spec/tasks.md` 5.1). Marks of a cancellation are not looked at.
+    pub(super) fn scope_remaining(&mut self) -> Result<i64, RtError> {
+        let mut first: Option<u64> = None;
+        let mut s = Some(&self.task.cold.scope);
+        while let Some(sc) = s {
+            if let Some(d) = sc.deadline {
+                first = Some(first.map_or(d, |m| m.min(d)));
+            }
+            s = sc.parent.as_ref();
+        }
+        let Some(at) = first else {
+            return Ok(-1);
+        };
+        let now = self.clock.mono(&mut self.host)? as u64;
+        Ok(i64::try_from(at.saturating_sub(now)).unwrap_or(i64::MAX))
+    }
+
     /// The running task's innermost scope changed (or another task runs): a scope with a
     /// deadline keeps the host from doing its calls at once, so that the deadline can stop the
     /// wait even with no other task (`docs/spec/tasks.md` 3).

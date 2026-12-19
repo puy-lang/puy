@@ -2,7 +2,7 @@
 //! declarations and the resolution of a call among the overloads of a name.
 
 use super::expr::{PlaceResult, PlaceUse, err_expr};
-use super::hir::{Expr, RoutineId};
+use super::hir::{Expr, ExprKind, RoutineId};
 use super::infer::Excluded;
 use super::types::{ProcFamily, ProcParam, Ty, TypeDef, TypeKind};
 use super::{GSym, LSym, ParamInfo, Sema, const_init_value};
@@ -24,6 +24,10 @@ enum ArgKind {
     Typed(Ty, bool),
     /// `nil` or a routine name: the type comes from the parameter (stage 0 when it fits).
     Contextual(&'static str),
+    /// A routine name without parentheses whose call returns a procedural value: the type of
+    /// the result (which is what resolution compares), and the routine called, whose type as a
+    /// value E0735 writes (as E0702 does).
+    CodeName(Ty, bool, RoutineId),
     /// `[…]`: the constructor and its elements are checked against the parameter type.
     Constructor,
     /// An anonymous method written as the argument: it fits an anonymous method type with its
@@ -659,6 +663,7 @@ impl<'a, 's> Sema<'a, 's> {
                 .map(|k| match k {
                     ArgKind::Typed(t, _) => format!("`{}`", self.tn(*t)),
                     ArgKind::Contextual(s) => format!("`{s}`"),
+                    ArgKind::CodeName(_, _, r) => format!("`{}`", self.routine_value_text(*r)),
                     ArgKind::Constructor => "`[…]`".to_string(),
                     ArgKind::Anon(_, Some(_)) => "`function(…)`".to_string(),
                     ArgKind::Anon(_, None) => "`procedure(…)`".to_string(),
@@ -704,13 +709,21 @@ impl<'a, 's> Sema<'a, 's> {
             // (a procedural value; `docs/spec/objects.md` 9.2)
             e if self.is_code_name(&e) => {
                 let n = self.sink.len();
-                let (ty, is_const, failed) = self.dry_run(|s| {
+                let (ty, is_const, called, failed) = self.dry_run(|s| {
                     let x = s.lower_expr(&e);
                     let failed = s.sink.iter().skip(n).any(|d| d.is_error());
-                    (x.ty, x.value.is_some(), failed)
+                    let called = match x.kind {
+                        ExprKind::Call { routine, .. } => Some(routine),
+                        _ => None,
+                    };
+                    (x.ty, x.value.is_some(), called, failed)
                 });
                 if failed || ty.is_error() {
                     ArgKind::Contextual("a routine")
+                } else if let Some(r) = called.filter(|_| ty.is_procedural()) {
+                    // A procedural parameter takes the routine itself, not the result of calling
+                    // it: the note writes the type the routine has as a value
+                    ArgKind::CodeName(ty, is_const, r)
                 } else {
                     ArgKind::Typed(ty, is_const)
                 }
@@ -879,7 +892,7 @@ impl<'a, 's> Sema<'a, 's> {
                     });
                     if fits {
                         out.push(match k {
-                            ArgKind::Typed(t, is_const) => {
+                            ArgKind::Typed(t, is_const) | ArgKind::CodeName(t, is_const, _) => {
                                 self.conversion_stage(*t, *is_const, p.ty)
                             }
                             ArgKind::ProcValue(t, _) if p.ty.is_procedural() => {

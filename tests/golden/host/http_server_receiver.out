@@ -1,0 +1,110 @@
+-- POST /echo?a=1&b=%20
+  OnResponse POST /echo 200 195
+status 200
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 195
+  body [POST /echo?a=1&b=%20 path=/echo query=a=1&b=%20 version=1\nContent-Type: text/plain\nX-Twice: 1\nX-Twice: 2\nHost: example.test:8080\nremote=127.0.0.1:0 local=127.0.0.1:8080 tls=False\nbody=hello] finished
+-- GET /echo
+  OnResponse GET /echo 200 113
+status 200
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 113
+  body [GET /echo path=/echo query= version=1\nHost: other.test\nremote=127.0.0.1:0 local=127.0.0.1:8080 tls=False\nbody=] finished
+-- GET http://example.test/echo?x
+  OnResponse GET /echo 200 142
+status 200
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 142
+  body [GET http://example.test/echo?x path=/echo query=x version=1\nHost: example.test:8080\nremote=127.0.0.1:0 local=127.0.0.1:8080 tls=False\nbody=] finished
+-- GET /writer
+  OnResponse GET /writer 200 11
+status 200
+  Content-Type: text/plain
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  body [one][two][three] finished
+-- GET /stream
+  OnResponse GET /stream 200 8
+status 200
+  Content-Type: application/octet-stream
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 8
+  body [streamed] finished
+-- HEAD /stream
+  OnResponse HEAD /stream 200 0
+status 200
+  Content-Type: application/octet-stream
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 8
+  body  finished
+-- GET /empty
+  OnResponse GET /empty 204 0
+status 204
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  body  finished
+-- GET /redirect
+  OnResponse GET /redirect 302 0
+status 302
+  Location: /echo
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 0
+  body  finished
+-- GET /headers
+  OnResponse GET /headers 200 1
+status 200
+  Content-Type: text/plain; charset=utf-8
+  X-Kept: yes
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 1
+  body [h] finished
+-- PUT /echo
+  OnResponse PUT /echo 200 165
+status 200
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 165
+  body [PUT /echo path=/echo query= version=1\nExpect: 100-continue\nContent-Length: 4\nHost: example.test:8080\nremote=127.0.0.1:0 local=127.0.0.1:8080 tls=False\nbody=data] finished
+-- GET /upgrade
+  OnError /upgrade ENotSupportedException: THttpServerResponse.Upgrade: a request of the receiver of the host cannot be upgraded
+  OnResponse GET /upgrade 501 15
+status 501
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 15
+  body [Not Implemented] finished
+-- GET /fail
+  OnError /fail EInvalidOperation: the handler failed
+  OnResponse GET /fail 500 21
+status 500
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 21
+  body [Internal Server Error] finished
+-- HEAD /echo
+status 417
+  Content-Type: text/plain; charset=utf-8
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 44
+  body  finished
+-- GET /short
+  OnError /short EStreamError: the HTTP body ended after 3 of its 10 bytes
+  OnResponse GET /short 200 3
+status 200
+  Content-Type: text/plain
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Content-Length: 10
+  body [abc] cut
+-- POST /echo
+status -1
+  body  unanswered
+-- GET /slow (the client leaves)
+status 200
+  piece first
+  OnResponse GET /slow 200 5
+  piece [] cut
+-- after Run
+status 503
+  Content-Type: text/plain
+  body [No server listens on port 8080] finished

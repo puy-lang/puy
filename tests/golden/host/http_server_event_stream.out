@@ -1,0 +1,150 @@
+default heartbeat: 15000
+-- HTTP/1.1 through THTTPClient
+  200 text/event-stream, no-cache, chunked, close, X-Extra: yes
+  message [first] id= retry=-1
+  update [line 1|line 2] id=7 retry=3000
+  message [last] id=8 retry=-1
+OnResponse: /events 200 102
+  end of the stream
+-- HTTP/1.0: the body ends with the connection
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  X-Extra: yes
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: close
+  | data: first
+  |
+  | event: update
+  | id: 7
+  | retry: 3000
+  | data: line 1
+  | data: line 2
+  |
+  | : a comment
+  | id: 8
+  | data: last
+  |
+OnResponse: /events 200 102
+  closed
+-- a pipelined request is dropped
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  X-Extra: yes
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: close
+  Transfer-Encoding: chunked
+OnResponse: /events 200 102
+  streams: 1, closed
+-- the client disconnects
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: close
+  data: tick 1
+  data: tick 2
+  canceled, the last event failed: ESocketError
+-- keep-alive comments
+OnResponse: /ticks 200 28
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: close
+  | :
+  | :
+  | data: after 2500 ms
+  |
+  | data: after 2900 ms
+  |
+OnResponse: /quiet 200 46
+  closed
+-- no comments with 0
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:34:59 GMT
+  Connection: close
+  | data: after 2500 ms
+  |
+  | data: after 2900 ms
+  |
+OnResponse: /quiet 200 42
+  closed
+-- a failure of the procedure
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:35:01 GMT
+  Connection: close
+  | data: before the failure
+  |
+OnError: /fail: EInvalidOperation: the event procedure failed
+OnResponse: /fail 200 26
+  closed
+-- HEAD
+OnResponse: /head 200 0
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:35:01 GMT
+  Connection: close
+  closed
+-- the request body
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:35:01 GMT
+  Connection: close
+  | event: error
+  | data: the HTTP request body cannot be read once the event stream has started; read it in the handler
+  |
+  | event: body
+  | data: hello
+  |
+OnResponse: /body 200 140
+  closed
+-- arguments
+  EArgumentNilException: THttpServerResponse.EventStream: the procedure is nil
+  EArgumentOutOfRangeException: the HTTP status code 101 is not in 200..599
+  EArgumentOutOfRangeException: THttpServerOptions.EventStreamHeartbeat must be 0 or more
+-- shutdown cancels the stream
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:35:01 GMT
+  Connection: close
+  Transfer-Encoding: chunked
+  e
+  Shutdown returned
+  | data: tick 1
+  |
+  |
+  | 1a
+  | event: goodbye
+  | data: bye
+  |
+  |
+OnResponse: /ticks 200 40
+  | 0
+  |
+  closed
+  canceled, the last event went out
+  stopped
+-- a stream that starts while the server stops
+  HTTP/1.0 200 OK
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:35:01 GMT
+  Connection: close
+  | data: tick 1
+  |
+  | event: goodbye
+  | data: bye
+  |
+OnResponse: /late 200 40
+  closed
+  canceled, the last event went out
+  stopped

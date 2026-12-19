@@ -3,8 +3,9 @@ unit Puy.Testing;
 // The helpers of the tests that `puy test` runs (docs/spec/stdlib/Puy.Testing/README.md): Skip
 // to skip a test while it runs, AssertRaises to check the exception a call raises, AssertNear
 // to compare real numbers within a tolerance, AssertSnapshot to compare a value with a stored
-// snapshot, TTestClock to move the isolate's clock, and TMemoryFileSystem to replace its file
-// system. Assert is in System. A test unit names this unit in its uses (§5.9).
+// snapshot, TTestClock to move the isolate's clock, TMemoryFileSystem to replace its file
+// system, and TBenchmark, which `puy bench` passes to a benchmark. Assert is in System. A test
+// unit names this unit in its uses (§5.9).
 //
 // Split as System.Math: Name.Interface.inc holds the declarations and Name.Implementation.inc
 // the bodies of one group, read only when a program names one of them. Asserts is AssertRaises
@@ -29,6 +30,7 @@ procedure Skip(const Reason: string);
 {$I Puy.Testing/Snapshot.Interface.inc}
 {$I Puy.Testing/TTestClock.Interface.inc}
 {$I Puy.Testing/TMemoryFileSystem.Interface.inc}
+{$I Puy.Testing/TBenchmark.Interface.inc}
 
 implementation
 
@@ -45,5 +47,6 @@ end;
 {$I Puy.Testing/Snapshot.Implementation.inc}
 {$I Puy.Testing/TTestClock.Implementation.inc}
 {$I Puy.Testing/TMemoryFileSystem.Implementation.inc}
+{$I Puy.Testing/TBenchmark.Implementation.inc}
 
 end.

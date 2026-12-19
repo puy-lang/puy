@@ -1,8 +1,32 @@
 type
+  // Why THttpFileHandlerOptions.OnMissing is called: the path cannot be resolved, or it names a
+  // directory without an index file to serve and the listing is off.
+  THttpFileMissingKind = (mkNotFound, mkNoIndex);
+
+  // What THttpFileHandlerOptions.OnMissing is given.
+  THttpFileMissing = record
+    Request: THttpServerRequest;
+    // The file system the handler reads
+    FileSystem: IFileSystem;
+    // The real path of the root (IFileSystem.Canonicalize)
+    Root: string;
+    // The parts of the request's path joined by `/`, from the root ('users/42'; '' for the root)
+    Path: string;
+    Kind: THttpFileMissingKind;
+  end;
+
+  // Answers a request THttpFileHandler finds nothing for; nil goes on to the handler's own
+  // answer (the index of ServeIndexForMissing, or 404).
+  THttpFileMissingHandler = reference to function(
+    const Missing: THttpFileMissing
+  ): THttpServerResponse;
+
   THttpFileHandlerOptions = record
     Listing: Boolean;
     IndexFile: string;
     CacheControl: string;
+    ServeIndexForMissing: Boolean;
+    OnMissing: THttpFileMissingHandler;
     class function Default: THttpFileHandlerOptions; static;
   end;
 

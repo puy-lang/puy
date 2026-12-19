@@ -8,7 +8,7 @@ use crate::syntax::ast::ParamMode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TypeId(pub u32);
 
-/// Types. Aliases (`LongInt`, `NativeInt`, `type X = Y`) resolve to the same type.
+/// Types. Aliases (`LongInt`, `Int32`, `NativeInt`, `type X = Y`) resolve to the same type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ty {
     ShortInt,
@@ -337,13 +337,19 @@ impl Ty {
 /// spelling is the one the formatter writes (`docs/spec/fmt.md` chapter 4).
 pub const TYPE_NAMES: &[(&str, Ty)] = &[
     ("ShortInt", Ty::ShortInt),
+    ("Int8", Ty::ShortInt),
     ("Byte", Ty::Byte),
+    ("UInt8", Ty::Byte),
     ("SmallInt", Ty::SmallInt),
+    ("Int16", Ty::SmallInt),
     ("Word", Ty::Word),
+    ("UInt16", Ty::Word),
     ("Integer", Ty::Integer),
     ("LongInt", Ty::Integer),
+    ("Int32", Ty::Integer),
     ("Cardinal", Ty::Cardinal),
     ("LongWord", Ty::Cardinal),
+    ("UInt32", Ty::Cardinal),
     ("UCS4Char", Ty::Cardinal),
     ("Int64", Ty::Int64),
     ("NativeInt", Ty::Int64),

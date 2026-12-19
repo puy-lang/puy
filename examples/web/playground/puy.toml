@@ -1,0 +1,16 @@
+[package]
+name = "playground-server"
+edition = "2027"
+# The Playground's site, copied here from what crates/puy-playground/js/assemble.mjs writes
+# (docs/guide/embedded-site.md 7): it travels inside the built executable
+resources = ["site"]
+# Kept only as gzip in the executable: the module of the Playground shrinks to about a third. The
+# runtimes of the site (`site/runtime/`) are compressed with Zstandard already: `puy build` keeps
+# them as they are, as gzip does not make them smaller
+resources-gzip = [
+  "site/**/*.html",
+  "site/**/*.js",
+  "site/**/*.wasm",
+  "site/**/*.svg",
+  "site/**/*.pas",
+]

@@ -1,0 +1,7 @@
+EArgumentException: TBrowser.Expose: the name is empty
+EArgumentNilException: TBrowser.Expose: the function is nil
+ENotSupportedException: TBrowser.Run: the host takes no calls from JavaScript
+TRUE aGn/ 3
+{"data":"aGn/"}
+{"data":"aGn/"} TJSONString
+""

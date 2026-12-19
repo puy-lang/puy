@@ -68,7 +68,13 @@ impl Archive {
     /// Reads a `.tar.gz`. Fails with an English reason for what is not an archive of regular
     /// files inside the package (absolute paths, `..`, links, devices) and past the limits.
     pub fn read(bytes: &[u8]) -> Result<Archive, String> {
-        let tar = puy_stdlib_ext::gzip::decompress(bytes, MAX_BYTES + MAX_FILES * 2 * BLOCK)?;
+        Archive::read_limited(bytes, MAX_BYTES)
+    }
+
+    /// Reads a `.tar.gz` as [`Archive::read`] does, with `max_bytes` for the files in the place
+    /// of [`MAX_BYTES`] (the archives of the runtimes; `docs/spec/build.md` 8.6).
+    pub fn read_limited(bytes: &[u8], max_bytes: usize) -> Result<Archive, String> {
+        let tar = puy_stdlib_ext::gzip::decompress(bytes, max_bytes + MAX_FILES * 2 * BLOCK)?;
         let mut files = BTreeMap::new();
         let mut total = 0usize;
         let mut at = 0;
@@ -106,8 +112,8 @@ impl Archive {
                         return Err(format!("`{path}` is not a path inside the package"));
                     }
                     total += size;
-                    if total > MAX_BYTES {
-                        return Err(format!("its files hold more than {MAX_BYTES} bytes"));
+                    if total > max_bytes {
+                        return Err(format!("its files hold more than {max_bytes} bytes"));
                     }
                     if files.len() == MAX_FILES {
                         return Err(format!("it holds more than {MAX_FILES} files"));

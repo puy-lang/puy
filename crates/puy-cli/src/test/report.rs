@@ -70,13 +70,7 @@ pub(super) fn print_json(
     }
     w.end_array().end_field();
     if let Some(info) = &summary.interrupted {
-        w.field_object("interrupted")
-            .field_string("signal", info.signal.name())
-            .field_array("running");
-        for (_, name) in &info.running {
-            w.string(name);
-        }
-        w.end_array().end_field().end_object().end_field();
+        info.write_json(&mut w);
     }
     if let Some(diagnostics) = diagnostics {
         w.key("diagnostics").raw(diagnostics).end_field();

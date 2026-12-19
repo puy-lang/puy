@@ -1,0 +1,1 @@
+check bin/app.pas

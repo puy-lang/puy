@@ -28,6 +28,11 @@ type
       AllowLeadingZeros: Boolean;
       out V: Currency
     ): Boolean; static;
+    // The Currency value of D when converting it gives back D. InRange is False for values
+    // outside the range of Currency and for nonfinite values; True with False as the result
+    // for numbers that cannot be represented with four decimal places. False sets V to zero.
+    class function TryFloatToCurrency(D: Double; out V: Currency; out InRange: Boolean): Boolean;
+        static;
     // Whether V equals Default(T) as KeyEquals compares them.
     class function IsDefault<T>(const V: T): Boolean; static;
     // The type an ordinal type is made from, followed to its end: a subrange's base type, a

@@ -1,0 +1,45 @@
+empty: EMessageStreamError: the stream ended before the greeting of the message stream
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+short greeting: EMessageStreamError: the stream ended in the greeting of the message stream
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+short and not a message stream: EMessageStreamError: the peer is not a Puy message stream
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+not a message stream: EMessageStreamError: the peer is not a Puy message stream
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+lower case magic: EMessageStreamError: the peer is not a Puy message stream
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+version 2: EMessageStreamError: the peer speaks version 2 of the Puy message stream, not 1
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+version 256: EMessageStreamError: the peer speaks version 256 of the Puy message stream, not 1
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+reserved bytes are not checked: end
+greeting only: EMessageStreamError: the stream ended without the end of messages
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+after a message: message (1) EMessageStreamError: the stream ended without the end of messages
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+unknown kind: EMessageStreamError: unknown frame kind 2 in the message stream
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+short length: EMessageStreamError: the stream ended in the length of a message
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+short body: EMessageStreamError: the stream ended in the middle of a message
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+at the limit: message (4) end
+over the limit: EMessageStreamError: the peer sent a message of 5 bytes, more than MaxMessageSize (4)
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+a huge length: EMessageStreamError: the peer sent a message of 4294967295 bytes, more than MaxMessageSize (16777216)
+  again: the message stream is broken: an earlier receive failed
+  send after the failure: ok
+bytes after the end: end

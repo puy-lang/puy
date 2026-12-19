@@ -1,0 +1,48 @@
+-- Create
+ftp: EArgumentException: TRpcHttpClient.Create: 'ftp://x' is not an HTTP URL
+no scheme: EArgumentException: TRpcHttpClient.Create: 'example.com/rpc' is not an HTTP URL
+no host: EArgumentException: TRpcHttpClient.Create: 'http:/rpc' is not an HTTP URL
+nil Http: EArgumentNilException: TRpcHttpClient.Create: the HTTP client is nil
+both: EArgumentException: TRpcHttpClient.Create: 'ftp://x' is not an HTTP URL
+Url HTTPS://example.com/rpc, ClientId [], OnMissed FALSE, OnPollError FALSE
+-- Call and Notify
+2 + 3 = 5
+  server: log noted
+notified
+error envelope: ERemoteError [Exception] class [EInvalidOperation] trace FALSE: it went wrong
+unknown method: ERemoteError [MethodNotFound] class [] trace FALSE: no method 'missing' is registered
+bad name: EArgumentException: TRpcHttpClient.Call: 'a b' is not a method name
+bad name of Notify: EArgumentException: TRpcHttpClient.Notify: '' is not a method name
+Notify of an unknown name: no exception
+deadline: ETimeoutError: the time limit of 100 ms was exceeded
+  server: slow ended with ETimeoutError
+-- Headers
+  server: Content-Type [application/cbor] Puy-Rpc-Client [] X-Token [abc]
+1 + 1 = 2
+  server: Content-Type [application/cbor] Puy-Rpc-Client [] X-Token [abc]
+  server: log headed
+the headers are kept: text/plain forged
+-- failures at the HTTP level
+Call 401: ERemoteError [Unauthorized] class [] trace FALSE: the server answered with HTTP 401
+Notify 401: ERemoteError [Unauthorized] class [] trace FALSE: the server answered with HTTP 401
+Call 403: ERemoteError [Unauthorized] class [] trace FALSE: the server answered with HTTP 403
+Notify 403: ERemoteError [Unauthorized] class [] trace FALSE: the server answered with HTTP 403
+Call 404: ERemoteError [Disconnected] class [] trace FALSE: the server answered with HTTP 404
+Notify 404: ERemoteError [Disconnected] class [] trace FALSE: the server answered with HTTP 404
+Call 500: ERemoteError [Disconnected] class [] trace FALSE: the server answered with HTTP 500
+Notify 500: ERemoteError [Disconnected] class [] trace FALSE: the server answered with HTTP 500
+Call 503: ERemoteError [Disconnected] class [] trace FALSE: the server answered with HTTP 503
+Notify 503: ERemoteError [Disconnected] class [] trace FALSE: the server answered with HTTP 503
+Call 200 not an envelope: ERemoteError [Disconnected] class [] trace FALSE: the server sent a response that is not of TRpcEndpoint: (root): unexpected end of CBOR data (byte 1)
+Notify 200 not an envelope: no exception
+Call 200 a notification: ERemoteError [Disconnected] class [] trace FALSE: the server sent a response that is not of TRpcEndpoint: the envelope of kind 2 is neither a response nor an error
+Call 204: ERemoteError [Disconnected] class [] trace FALSE: the server sent a response that is not of TRpcEndpoint: the answer to a request has no body (HTTP 204)
+Notify 204: no exception
+no connection: not ERemoteError
+-- Close
+Call: EInvalidOperation: TRpcHttpClient.Call: the client is closed
+Notify: EInvalidOperation: TRpcHttpClient.Notify: the client is closed
+Poll: EInvalidOperation: TRpcHttpClient.Poll: the client is closed
+Call with a bad name: EArgumentException: TRpcHttpClient.Call: 'a b' is not a method name
+the shared client: 404
+server stopped

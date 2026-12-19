@@ -1,0 +1,2 @@
+GET /socket?x=1 Host=unix.test:8080
+hello

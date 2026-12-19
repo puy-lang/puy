@@ -275,6 +275,18 @@ fn without_test_suffix(stem: &str) -> Option<&str> {
     suffix.eq_ignore_ascii_case(SUFFIX).then(|| &stem[..at])
 }
 
+/// The program name of a script at `path` (`docs/spec/semantics.md` 1.1): the file name without
+/// its extension, when that is an identifier (`None` otherwise; the name is then `Script`). The
+/// file name follows the last `/`, `\\` or `:` (a drive of Windows, `C:hello.pas`) on every OS.
+pub fn script_name_of(path: &str) -> Option<String> {
+    let name = &path[path.rfind(['/', '\\', ':']).map_or(0, |i| i + 1)..];
+    let stem = match name.rfind('.') {
+        Some(i) if i > 0 => &name[..i],
+        _ => name,
+    };
+    is_identifier(stem).then(|| stem.to_string())
+}
+
 fn is_identifier(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
@@ -2798,6 +2810,29 @@ pub(crate) fn test_options() -> CompileOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A script's program name is its file name without the extension, when that is an
+    // identifier; a name that is not (a keyword, a hyphen, a leading dot) gives none.
+    #[test]
+    fn script_name_from_the_file_name() {
+        for (idx, (path, name)) in [
+            ("hello.pas", Some("hello")),
+            ("dir/sub/Main.pas", Some("Main")),
+            ("dir\\win.pas", Some("win")),
+            ("C:hello.pas", Some("hello")),
+            ("noext", Some("noext")),
+            ("a.b.pas", None),
+            ("my-app.pas", None),
+            ("begin.pas", None),
+            (".pas", None),
+            ("dir/", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(script_name_of(path).as_deref(), name, "{idx}");
+        }
+    }
 
     /// A unit of the standard library `S` kept in its own file and three included files, as
     /// `puy-stdlib` makes it, with `a` as the first included file (`TA`) and `TB.Create` in the

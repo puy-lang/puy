@@ -412,6 +412,45 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
+    /// The family a routine or method has as a procedural value: a routine and a static method
+    /// are plain (`docs/spec/objects.md` 9.2), any other method is `of object` (9.3).
+    pub(super) fn value_family(self_kind: Option<SelfKind>) -> ProcFamily {
+        match self_kind {
+            None | Some(SelfKind::Static) => ProcFamily::Plain,
+            Some(_) => ProcFamily::Method,
+        }
+    }
+
+    /// The text of the procedural type a routine or method would have as a value
+    /// (`function(Integer): TH`, `procedure of object`), as E0702 writes it.
+    pub(super) fn value_type_text(
+        &self,
+        family: ProcFamily,
+        params: &[(Ty, ParamMode)],
+        ret: Option<Ty>,
+    ) -> String {
+        let list: Vec<(Option<&str>, Ty, ParamMode)> =
+            params.iter().map(|(t, m)| (None, *t, *m)).collect();
+        self.types
+            .signature_text(family, &list, ret, super::types::NameForm::Marked)
+    }
+
+    /// `value_type_text` of a routine or a method by its id.
+    pub(super) fn routine_value_text(&self, id: RoutineId) -> String {
+        if let Some((_, m)) = self.method_of_routine(id) {
+            return self.value_type_text(Self::value_family(Some(m.self_kind)), &m.params, m.ret);
+        }
+        let (params, ret) = self.routine_signature(id);
+        self.value_type_text(Self::value_family(None), &params, ret)
+    }
+
+    /// The parameter types and modes, and the return type, of a routine.
+    fn routine_signature(&self, id: RoutineId) -> (Vec<(Ty, ParamMode)>, Option<Ty>) {
+        let r = &self.routines[id.0 as usize];
+        let params = r.params.iter().map(|p| (p.ty, p.mode)).collect();
+        (params, r.ret)
+    }
+
     /// E0702 for a routine or method whose parameters or family do not fit the expected
     /// procedural type: the routine's type is written as the procedural type it would have.
     pub(super) fn value_mismatch(
@@ -422,11 +461,7 @@ impl<'a, 's> Sema<'a, 's> {
         ret: Option<Ty>,
         span: TextRange,
     ) {
-        let list: Vec<(Option<&str>, Ty, ParamMode)> =
-            params.iter().map(|(t, m)| (None, *t, *m)).collect();
-        let found = self
-            .types
-            .signature_text(family, &list, ret, super::types::NameForm::Marked);
+        let found = self.value_type_text(family, params, ret);
         let msg = format!(
             "type mismatch: expected `{}`, found `{found}`",
             self.tn(expected)
@@ -456,11 +491,6 @@ impl<'a, 's> Sema<'a, 's> {
             );
             return err_expr(span);
         }
-        let sig = |s: &Self, c: RoutineId| {
-            let r = &s.routines[c.0 as usize];
-            let params: Vec<(Ty, ParamMode)> = r.params.iter().map(|p| (p.ty, p.mode)).collect();
-            (params, r.ret)
-        };
         let (set, given) = match self.explicit_set(id, range) {
             Some(set) => (set, true),
             None => (self.routine_overloads(id), false),
@@ -468,7 +498,7 @@ impl<'a, 's> Sema<'a, 's> {
         // A generic routine is a value only with its type arguments written
         // (`docs/spec/generics.md` 5.1)
         let picked = set.iter().copied().find(|c| {
-            let (p, r) = sig(self, *c);
+            let (p, r) = self.routine_signature(*c);
             (given || self.routines[c.0 as usize].type_params.is_empty())
                 && self.types.has_signature(expected, &p, r)
         });
@@ -476,7 +506,8 @@ impl<'a, 's> Sema<'a, 's> {
             return err_expr(span);
         }
         let Some(c) = picked.filter(|_| family != ProcFamily::Method) else {
-            let (p, r) = sig(self, id);
+            // A routine, or a static method made a routine value (both plain)
+            let (p, r) = self.routine_signature(id);
             self.value_mismatch(expected, ProcFamily::Plain, &p, r, span);
             return err_expr(span);
         };
@@ -603,24 +634,22 @@ impl<'a, 's> Sema<'a, 's> {
         });
         let Some((id, m)) = picked.cloned() else {
             let (_, m) = &methods[0];
-            let f = if m.self_kind == SelfKind::Static {
-                ProcFamily::Plain
-            } else {
-                ProcFamily::Method
-            };
+            let f = Self::value_family(Some(m.self_kind));
             let (p, r) = (m.params.clone(), m.ret);
             self.value_mismatch(expected, f, &p, r, span);
             return err_expr(span);
         };
         if m.self_kind == SelfKind::Static {
             if family == ProcFamily::Method {
-                self.value_mismatch(expected, ProcFamily::Plain, &m.params, m.ret, span);
+                let f = Self::value_family(Some(m.self_kind));
+                self.value_mismatch(expected, f, &m.params, m.ret, span);
                 return err_expr(span);
             }
             return self.plain_value(id, expected, family, span);
         }
         if family == ProcFamily::Plain {
-            self.value_mismatch(expected, ProcFamily::Method, &m.params, m.ret, span);
+            let f = Self::value_family(Some(m.self_kind));
+            self.value_mismatch(expected, f, &m.params, m.ret, span);
             return err_expr(span);
         }
         if m.self_kind == SelfKind::Instance && Self::no_instance(&recv) {

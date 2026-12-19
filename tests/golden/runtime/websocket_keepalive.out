@@ -1,0 +1,78 @@
+-- the server pings while nothing comes; the client answers each
+[20000] server sends ping
+[20000] client sends pong
+[40000] server sends ping
+[40000] client sends pong
+[50000] client sends text
+[50000] server received hello
+[50000] server sends close
+[50000] client sends close
+[50000] server: Closed, CloseCode 1000
+[50000] client: Closed, CloseCode 1000
+-- the client does not receive: no pong for the server
+[20000] server sends ping
+[40000] EWebSocketError: no pong within 20000 ms (code 1006)
+[40000] server: Closed, CloseCode 1006
+[40000] client: Open, CloseCode 0
+-- the client pings with its own times; the server does not receive
+[1000] client sends ping
+[1500] EWebSocketError: no pong within 500 ms (code 1006)
+[1500] client: Closed, CloseCode 1006
+[1500] server: Open, CloseCode 0
+-- a message within PongTimeout counts as an answer
+[20000] server sends ping
+[30000] client sends text
+[30000] server received late
+[50000] server sends ping
+[55000] client sends text
+[55000] server received later
+-- PingInterval 0 sends no ping
+[100000] server received quiet
+-- a shorter time limit of the caller wins and leaves the WebSocket open
+[5000] ETimeoutError: the time limit of 5000 ms was exceeded
+[5000] server: Open, CloseCode 0
+[6000] server received after
+-- Close gives up at CloseTimeout when the peer does not answer
+[0] server sends close
+[5000] server: Closed, CloseCode 1006
+[5000] client: Open, CloseCode 0
+-- a task that receives gives up at CloseTimeout after Close of another task
+[1000] server sends close
+[1000] Close returned
+[6000] EWebSocketClosed: the peer did not answer the close frame within 5000 ms (code 1006)
+[6000] server: Closed, CloseCode 1006
+[6000] client: Open, CloseCode 0
+-- a Close while the receiving task waits for a pong: CloseTimeout, not PongTimeout
+[20000] server sends ping
+[39000] server sends close
+[44000] EWebSocketClosed: the peer did not answer the close frame within 5000 ms (code 1006)
+[44000] server: Closed, CloseCode 1006
+-- the same on a stream it does not own: the read that waits ends it
+[1000] server sends close
+[8000] client sends text
+[8000] EWebSocketClosed: the peer did not answer the close frame within 5000 ms (code 1006)
+[8000] server: Closed, CloseCode 1006
+-- the same with an answer: both ends close at once
+[1000] server sends close
+[1000] client sends close
+[1000] server: Closed, CloseCode 1000
+[1000] client: Closed, CloseCode 1000
+[11000] done
+-- a client waits for the server to end the connection until CloseTimeout
+[0] server sends close
+[0] client sends close
+[0] server: Closed, CloseCode 1000
+[5000] EWebSocketClosed: the peer closed the WebSocket with code 1000 (code 1000)
+[5000] client: Closed, CloseCode 1000
+-- a frame not written within WriteTimeout ends the connection
+[0] client sends text
+[0] client sends text
+[1000] ETimeoutError: the time limit of 1000 ms was exceeded
+[1000] client: Closed, CloseCode 1006
+-- the options are checked
+Default: PingInterval 20000, PongTimeout 20000, CloseTimeout 5000, WriteTimeout -1
+EArgumentOutOfRangeException: TWebSocketOptions.PingInterval must be 0 or more
+EArgumentOutOfRangeException: TWebSocketOptions.PongTimeout must be -1 or more
+EArgumentOutOfRangeException: TWebSocketOptions.CloseTimeout must be -1 or more
+EArgumentOutOfRangeException: TWebSocketOptions.WriteTimeout must be -1 or more
+accepted

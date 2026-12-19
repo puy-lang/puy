@@ -1,0 +1,41 @@
+-- the first rpc.poll gives an ID
+first: 200 client 1 missed=FALSE more=FALSE []
+the ID has 32 digits
+without the header: 200 [alice] none ERemoteError the client is gone
+with the header: 200 [alice] client 1
+an unknown client: 200 [alice] none ERemoteError the client is gone
+another identity: 200 [bob] none ERemoteError the client is gone
+-- the events, at most MaxBatchEvents at a time
+again: 200 [alice] client 1
+take: 200 client 1 missed=FALSE more=TRUE [1 kind 2 pong with the header 1, 2 kind 2 pong with the header 2]
+take again: 200 client 1 missed=FALSE more=TRUE [1 kind 2 pong with the header 1, 2 kind 2 pong with the header 2]
+after 2: 200 client 1 missed=FALSE more=FALSE [3 kind 2 pong again 1, 4 kind 2 pong again 2]
+after 99: 200 client 1 missed=FALSE more=FALSE []
+empty: 200 client 1 missed=FALSE more=FALSE []
+-- an unknown ID is given anew, with missed
+unknown: 200 client 2 missed=TRUE more=FALSE []
+alice's ID as bob: 200 client 3 missed=TRUE more=FALSE []
+bob's own: 200 client 3 missed=FALSE more=FALSE []
+-- Peer and Peers
+peers of alice: client 1 [alice] client 2 [alice]
+  notify news: queued
+  notify news: queued
+the first: 200 client 1 missed=FALSE more=FALSE [5 kind 2 news to the first]
+Peer(alice, A): client 1 [alice]
+  notify news: queued
+  notify a b: EArgumentException TRpcPeer.Notify: 'a b' is not a method name
+the first: 200 client 1 missed=FALSE more=FALSE [5 kind 2 news to the first, 6 kind 2 news made again]
+Peer(bob, A): none [bob]
+  notify news: ERemoteError Disconnected the client is gone
+  notify news: ERemoteError Disconnected the client is gone
+peers of nobody:0
+  notify news: ERemoteError Disconnected the client is gone
+-- refused input
+as a notification: 204 kind 0
+not a map: 200 [BadRequest] the request of 'rpc.poll' cannot be read: (root): expected an object but found a number
+a text after: 200 [BadRequest] the request of 'rpc.poll' cannot be read: /after: expected an integer but found a string
+a negative after: 200 [BadRequest] the request of 'rpc.poll' cannot be read: /after: -1 is out of range for `UInt64`
+with wait: 200 kind 3
+-- the bytes of an answer (Http.md 5.4)
+200 kind 3 id 0
+BF 66 63 6C 69 65 6E 74 78 20 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 31 66 65 76 65 6E 74 73 82 BF 64 6B 69 6E 64 02 66 6D 65 74 68 6F 64 6A 63 6C 6F 63 6B 2E 74 69 63 6B 64 62 6F 64 79 41 01 63 73 65 71 01 FF BF 64 6B 69 6E 64 02 66 6D 65 74 68 6F 64 6A 63 6C 6F 63 6B 2E 74 69 63 6B 64 62 6F 64 79 41 02 63 73 65 71 02 FF FF

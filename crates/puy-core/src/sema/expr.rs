@@ -4603,6 +4603,67 @@ impl<'a, 's> Sema<'a, 's> {
         self.int_calc_type(lhs, rhs, op_range)
     }
 
+    /// `Random` / `Random(N)` of `System` (requirements §8.9): a `Double` without an argument; with
+    /// one, an integer of the type of `N`, `Integer` when it fits there and else `Int64`.
+    fn random_call(&mut self, args: &[ast::Arg], span: TextRange) -> Expr {
+        let builtin = |args: Vec<Expr>, ty: Ty| Expr {
+            kind: ExprKind::Builtin {
+                func: Builtin::Random,
+                args,
+            },
+            ty,
+            value: None,
+            span,
+        };
+        let [arg] = args else {
+            if args.is_empty() {
+                return builtin(Vec::new(), Ty::Double);
+            }
+            for a in args {
+                if let Some(v) = a.value() {
+                    self.lower_expr(&v);
+                }
+            }
+            self.error(
+                Code::E(705),
+                format!(
+                    "wrong number of arguments: expected 0 to 1, found {}",
+                    args.len()
+                ),
+                span,
+            );
+            return err_expr(span);
+        };
+        let Some(v) = arg.value() else {
+            return err_expr(span);
+        };
+        let x = self.lower_expr(&v);
+        if x.ty.is_error() {
+            return err_expr(span);
+        }
+        let x = self.rooted(x);
+        if !x.ty.is_integer() {
+            let r = x.span;
+            self.error(
+                Code::E(702),
+                format!(
+                    "type mismatch: expected an integer type, found `{}` (argument 1, parameter `MaxValue`)",
+                    self.tn(x.ty)
+                ),
+                r,
+            );
+            return err_expr(span);
+        }
+        let ty = if x.ty.fits_in_integer() {
+            Ty::Integer
+        } else {
+            Ty::Int64
+        };
+        let checks = self.checks_at(span.start());
+        let x = self.coerce(x, Ty::Int64, checks.range, None);
+        builtin(vec![x], ty)
+    }
+
     /// `IsOverridden(M)` (`docs/spec/collections.md` 12.1, `docs/spec/bytecode.md` 2.22): `M` is
     /// the name of a virtual instance method of the class whose method is being analyzed. Only
     /// the units of the standard library see the name.
@@ -5086,6 +5147,9 @@ impl<'a, 's> Sema<'a, 's> {
         self.check_no_width(args);
         if f == Builtin::IsOverridden {
             return self.is_overridden(args, span);
+        }
+        if f == Builtin::Random {
+            return self.random_call(args, span);
         }
         if matches!(
             f,

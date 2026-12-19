@@ -1,0 +1,31 @@
+error[E2513]: invalid pattern `src/**` in `package.resources-gzip`: the files under `src/` are the sources of the units
+  --> puy.toml:5:19
+   |
+ 5 | resources-gzip = ["src/**", "../x", 3, "**/*.js"]
+   |                   ^^^^^^^^
+
+error[E2513]: invalid pattern `../x` in `package.resources-gzip`: a part of the path is empty, `.` or `..`
+  --> puy.toml:5:29
+   |
+ 5 | resources-gzip = ["src/**", "../x", 3, "**/*.js"]
+   |                             ^^^^^^
+
+error[E2513]: expected a string for element 3 of `package.resources-gzip`, found an integer
+  --> puy.toml:5:37
+   |
+ 5 | resources-gzip = ["src/**", "../x", 3, "**/*.js"]
+   |                                     ^
+
+error[E2513]: expected an array of strings for `executable.resources-gzip`, found a string
+  --> puy.toml:8:18
+   |
+ 8 | resources-gzip = "site"
+   |                  ^^^^^^
+
+error[E2513]: invalid pattern `dist` in `executable.app.resources-gzip`: the files under `dist/` are the built programs
+   --> puy.toml:11:19
+    |
+ 11 | resources-gzip = ["dist"]
+    |                   ^^^^^^
+
+error: aborting due to 5 errors

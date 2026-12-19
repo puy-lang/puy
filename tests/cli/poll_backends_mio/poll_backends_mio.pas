@@ -57,7 +57,9 @@ begin
       Sleep(50);
       Client.WriteText('more');
     end);
-  Show('more data', Poll.Wait);
+  // A limit: should the task fail (its Sleep raises when the standard output it flushes is a
+  // broken pipe), the program still ends instead of waiting for it forever.
+  Show('more data', Poll.Wait(10000));
   More.Wait;
   WriteLn('read: ', Server.Read(Buffer, 0, Length(Buffer)));
   Poll.Remove(Server);
@@ -76,7 +78,9 @@ begin
       Sleep(50);
       Reader.Close;
     end);
-  Show('closed while waiting', Poll.Wait);
+  // A limit: should the task fail (its Sleep raises when the standard output it flushes is a
+  // broken pipe), the program still ends instead of waiting for it forever.
+  Show('closed while waiting', Poll.Wait(10000));
   Closer.Wait;
   WriteLn('count: ', Poll.Count);
 end.

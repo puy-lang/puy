@@ -1,0 +1,13 @@
+4: [keep-alive] [Upgrade] [close] [x]
+2: [a] [b]
+0:
+0:
+EArgumentException: `bad name` is not a valid HTTP header name
+[chat] TRUE
+[v1.chat] TRUE
+[a!#$%&'*+-.^_`|~9] TRUE
+[] FALSE
+[a b] FALSE
+[a,b] FALSE
+[a/b] FALSE
+[é] FALSE

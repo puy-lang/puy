@@ -1,0 +1,39 @@
+MaxMessageSize=1048576 HandshakeTimeout=10000 Headers=TRUE Subprotocols=0 Origin=[] MaxHeaderBytes=65536 BypassLoopback=TRUE ServerName=[] Ticket=[] TicketPlacement=0
+http scheme: EArgumentException: TWebSocket.Connect: the URL scheme `http` is not supported; the URL must be ws:// or wss://
+no host: EArgumentException: TWebSocket.Connect: the URL `ws:/path` has no host
+fragment: EArgumentException: TWebSocket.Connect: the URL `ws://a.test/#top` has a fragment
+empty fragment: EArgumentException: TWebSocket.Connect: the URL `ws://a.test/#` has a fragment
+not a URL: EArgumentException: `a.test/chat` is not an absolute URI
+timeout: EArgumentOutOfRangeException: TWebSocketClientOptions.HandshakeTimeout must be -1 or more
+message size: EArgumentOutOfRangeException: TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+limits: EArgumentOutOfRangeException: THttpLimits.MaxStartLine must be 1 or more
+header host: EArgumentException: TWebSocketClientOptions.Headers: the header `host` is written by the handshake
+header Upgrade: EArgumentException: TWebSocketClientOptions.Headers: the header `Upgrade` is written by the handshake
+header CONNECTION: EArgumentException: TWebSocketClientOptions.Headers: the header `CONNECTION` is written by the handshake
+header Origin: EArgumentException: TWebSocketClientOptions.Headers: set the header `Origin` with TWebSocketClientOptions.Origin
+header Sec-WebSocket-Key: EArgumentException: TWebSocketClientOptions.Headers: the header `Sec-WebSocket-Key` is written by the handshake
+header sec-websocket-protocol: EArgumentException: TWebSocketClientOptions.Headers: the header `sec-websocket-protocol` is written by the handshake
+header Sec-WebSocket-Anything: EArgumentException: TWebSocketClientOptions.Headers: the header `Sec-WebSocket-Anything` is written by the handshake
+subprotocols chat|a b: EArgumentException: TWebSocketClientOptions.Subprotocols: `a b` is not a valid subprotocol name
+subprotocols : EArgumentException: TWebSocketClientOptions.Subprotocols: `` is not a valid subprotocol name
+subprotocols a/b: EArgumentException: TWebSocketClientOptions.Subprotocols: `a/b` is not a valid subprotocol name
+subprotocols chat|v2|chat: EArgumentException: TWebSocketClientOptions.Subprotocols: `chat` is offered twice
+subprotocols chat|puy.ticket: EArgumentException: TWebSocketClientOptions.Subprotocols: `puy.ticket` is reserved for the ticket
+subprotocols puy.ticket.abc: EArgumentException: TWebSocketClientOptions.Subprotocols: `puy.ticket.abc` is reserved for the ticket
+subprotocols Puy.Ticket: accepted
+ticket a b: EArgumentException: TWebSocketClientOptions.Ticket: the ticket must be letters, digits, '-', '_' and '.' only
+ticket a=b: EArgumentException: TWebSocketClientOptions.Ticket: the ticket must be letters, digits, '-', '_' and '.' only
+ticket a,b: EArgumentException: TWebSocketClientOptions.Ticket: the ticket must be letters, digits, '-', '_' and '.' only
+ticket é: EArgumentException: TWebSocketClientOptions.Ticket: the ticket must be letters, digits, '-', '_' and '.' only
+ticket a+b: EArgumentException: TWebSocketClientOptions.Ticket: the ticket must be letters, digits, '-', '_' and '.' only
+query ws://a.test/?ticket=x: EArgumentException: TWebSocketClientOptions.Ticket: the URL already has the query parameter `ticket`
+subprotocol ws://a.test/?ticket=x: accepted
+query ws://a.test/?a=1&ticket: EArgumentException: TWebSocketClientOptions.Ticket: the URL already has the query parameter `ticket`
+subprotocol ws://a.test/?a=1&ticket: accepted
+query ws://a.test/?%74icket=x: EArgumentException: TWebSocketClientOptions.Ticket: the URL already has the query parameter `ticket`
+subprotocol ws://a.test/?%74icket=x: accepted
+query ws://a.test/?tickets=x: accepted
+subprotocol ws://a.test/?tickets=x: accepted
+query ws://a.test/?x=ticket: accepted
+subprotocol ws://a.test/?x=ticket: accepted
+both: EArgumentException: TWebSocket.Connect: the URL scheme `http` is not supported; the URL must be ws:// or wss://

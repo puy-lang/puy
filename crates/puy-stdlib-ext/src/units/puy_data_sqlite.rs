@@ -95,6 +95,14 @@ pub mod native {
         }
     }
 
+    /// Whether the host has threads to run work on (`HostSet::offload`), which a database file
+    /// of the program's file system needs to go through `puy-fs`; without them (the browser) it
+    /// is read whole and written back (`docs/spec/stdlib/Puy.Data.Sqlite/README.md` 1.2).
+    #[pascal_function]
+    pub fn host_has_threads(ctx: &mut CallCtx<'_>) -> bool {
+        ctx.host().offload.is_some()
+    }
+
     /// One connection to a database and its statements, by the numbers `Prepare` gives them.
     #[pascal_class(name = "TSqliteNativeConnection")]
     pub struct Connection {
@@ -119,7 +127,9 @@ pub mod native {
 
         /// Opens the database. `journal_mode` empty keeps the database's; `fetch_rows` and
         /// `fetch_bytes` bound a batch of rows. `fs`: the files go through the Pascal side
-        /// (`puy-fs`).
+        /// (`puy-fs`). `in_memory`: the database is `image` (the bytes of the file the Pascal
+        /// side read; empty for a new one) in memory, which grows to `limit` bytes at most and
+        /// is taken out after each commit (`ssInMemory`; `TakeImage`).
         #[pascal_function(cancel = "drop")]
         #[allow(clippy::too_many_arguments)]
         pub fn open(
@@ -134,6 +144,9 @@ pub mod native {
             fetch_rows: i32,
             fetch_bytes: i32,
             fs: bool,
+            in_memory: bool,
+            image: &[u8],
+            limit: i32,
         ) -> impl Future<Output = Result<NativeResult, PasError>> + 'static {
             #[cfg(feature = "sqlite")]
             return self.inner.open(ctx, path, OpenOptions {
@@ -146,7 +159,8 @@ pub mod native {
                 journal_mode: (!journal_mode.is_empty()).then(|| journal_mode.to_owned()),
                 fetch_rows: usize::try_from(fetch_rows).unwrap_or(1),
                 fetch_bytes: usize::try_from(fetch_bytes).unwrap_or(1),
-            }, fs);
+                in_memory: None,
+            }, fs, in_memory.then(|| (image.to_vec(), i64::from(limit))));
             #[cfg(not(feature = "sqlite"))]
             std::future::ready(unavailable())
         }
@@ -398,6 +412,24 @@ pub mod native {
                 self.inner.abandon();
                 Ok(())
             };
+            #[cfg(not(feature = "sqlite"))]
+            unavailable()
+        }
+
+        /// Whether a commit has left the database to write back (`ssInMemory`).
+        #[pascal_function]
+        pub fn has_image(&self) -> Result<bool, PasError> {
+            #[cfg(feature = "sqlite")]
+            return Ok(self.inner.has_image());
+            #[cfg(not(feature = "sqlite"))]
+            unavailable()
+        }
+
+        /// The database to write back that the last commit left (`ssInMemory`), and forgets it.
+        #[pascal_function]
+        pub fn take_image(&mut self) -> Result<Vec<u8>, PasError> {
+            #[cfg(feature = "sqlite")]
+            return Ok(self.inner.take_image());
             #[cfg(not(feature = "sqlite"))]
             unavailable()
         }

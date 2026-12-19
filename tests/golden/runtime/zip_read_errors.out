@@ -1,0 +1,70 @@
+archives:
+empty: EZipException: invalid zip file: no end of central directory record (mode 0)
+not a zip: EZipException: invalid zip file: no end of central directory record (mode 0)
+truncated: EZipException: invalid zip file: no end of central directory record (mode 0)
+cut at the start: EZipException: invalid zip file: bad central directory (mode 0)
+data before the archive: EZipException: invalid zip file: bad central directory (mode 0)
+position at the end: good.txt good content
+data after the archive: EZipException: invalid zip file: no end of central directory record (mode 0)
+second disk: EZipException: multi-disk zip files are not supported (mode 0)
+entry counts differ: EZipException: multi-disk zip files are not supported (mode 0)
+central header signature: EZipException: invalid zip file: bad central directory (mode 0)
+central directory size: EZipException: invalid zip file: bad central directory (mode 0)
+local header offset: EZipException: invalid zip file: the entry data is outside the archive (mode 0)
+Zip64 record signature: EZipException: invalid zip file: bad Zip64 end of central directory record (mode 0)
+Zip64 disks: EZipException: multi-disk zip files are not supported (mode 0)
+Zip64 size: EZipException: invalid zip file: a Zip64 value is out of range (mode 0)
+entries:
+local name: EZipException: invalid zip file: the local header does not match the central directory
+local name (stream): EZipException
+local signature: EZipException: invalid zip file: bad local header
+local signature (stream): EZipException
+local method: EZipException: invalid zip file: the local header does not match the central directory
+local method (stream): EZipException
+encrypted: EZipException: encrypted entries are not supported
+encrypted (stream): EZipException
+strong encryption: EZipException: encrypted entries are not supported
+strong encryption (stream): EZipException
+BZIP2: EZipException: unsupported compression method 12
+BZIP2 (stream): EZipException
+CRC-32: EZipException: CRC-32 mismatch in the entry "good.txt"
+CRC-32 (stream): EZipException
+good.txt read 1: CRC-32 mismatch in the entry "good.txt"
+good.txt read 2: CRC-32 mismatch in the entry "good.txt"
+stored.txt read 1: CRC-32 mismatch in the entry "stored.txt"
+stored.txt read 2: CRC-32 mismatch in the entry "stored.txt"
+more data than the size: EZipException: the size of the entry "good.txt" does not match the central directory
+more data than the size (stream): EZipException
+less data than the size: EZipException: the size of the entry "good.txt" does not match the central directory
+less data than the size (stream): EZipException
+stored sizes differ: EZipException: invalid zip file: the sizes of a stored entry differ
+stored sizes differ (stream): EZipException
+broken DEFLATE data: EZipException: invalid compressed data in the entry "good.txt": invalid DEFLATE block type
+broken DEFLATE data (stream): EZipException
+DEFLATE data cut short: EZipException: invalid compressed data in the entry "good.txt": unexpected end of compressed data
+DEFLATE data cut short (stream): EZipException
+descriptor missing: EZipException: invalid zip file: the data descriptor is outside the archive
+descriptor missing (stream): EZipException
+limits:
+bomb: 6708 bytes for 1048576
+defaults: 67108864 10000
+the archive exceeds the size limit of 1048575 bytes (mode 0)
+at the limit: 1
+bomb with a small size: the size of the entry "zeros" does not match the central directory
+two entries: 2 0
+the archive exceeds the limit of 2 entries (mode 0)
+EArgumentOutOfRangeException: MaxTotalSize must be positive
+EArgumentOutOfRangeException: MaxFileCount must be positive
+limits kept: 100 2
+modes:
+0: invalid zip mode
+EArgumentNilException: the zip file stream is nil
+FileCount: the zip file is not open
+FileNames: the zip file is not open
+Comment: the zip file is not open
+IndexOf: the zip file is not open
+FileInfos: the zip file is not open
+FileComment: the zip file is not open
+FileInfo[1]: entry index 1 is out of range (1 entries)
+Read(1): entry index 1 is out of range (1 entries)
+Read: no entry named "nothing" in the zip file

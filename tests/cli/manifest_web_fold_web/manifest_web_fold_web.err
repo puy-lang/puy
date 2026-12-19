@@ -1,0 +1,7 @@
+error[E2513]: invalid folder `a/../web` in `web.output`: it cannot be in `web/`, whose files are copied to the output
+  --> puy.toml:8:10
+   |
+ 8 | output = "a/../web"
+   |          ^^^^^^^^^^
+
+error: aborting due to 1 error

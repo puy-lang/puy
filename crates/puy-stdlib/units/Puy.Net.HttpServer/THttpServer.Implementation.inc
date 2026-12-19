@@ -6,11 +6,14 @@ const
 type
   TConnectionPhase = (Idle, Head, Body);
 
-  // A connection an acceptor passes to Run, with the TLS settings of its listener.
+  // A connection an acceptor passes to Run, with the TLS settings of its listener; or a request
+  // of the receiver of a listener (README.md 3.3), with the listener's address.
   TAcceptedClient = record
     Client: TTcpClient;
     IsTls: Boolean;
     Tls: TTlsServerOptions;
+    Received: TReceivedRequest;
+    Local: TIPEndPoint;
   end;
 
   // The connection as the server reads and writes it: every read and write runs under the
@@ -55,8 +58,65 @@ type
     property WriteFailed: Boolean read FWriteFailed;
   end;
 
+  // The body of a request of a receiver as the server reads it: each read within ReadTimeout,
+  // and no more than MaxBodySize, as on a connection.
+  TReceivedBody = class(TStream)
+  private
+    FReceived: TReceivedRequest;
+    FOptions: THttpServerOptions;
+    FCount: Int64;
+    FReadFailure: Exception;
+    FTimedOut: Boolean;
+  protected
+    function GetCanSeek: Boolean; override;
+  public
+    constructor Create(const Received: TReceivedRequest; const Options: THttpServerOptions);
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    procedure Close; override;
+  end;
+
+  // Where the writer of a response to a request of a receiver writes: it drops the text of the
+  // head (the receiver takes the head as parts), and each write of the body is a piece, within
+  // WriteTimeout.
+  TReceivedPieces = class(TStream)
+  private
+    FReceived: TReceivedRequest;
+    FOptions: THttpServerOptions;
+    // Whether the text of the head is still being dropped, and how many bytes of its blank last
+    // line (CR LF CR LF) were seen
+    FHeadPending: Boolean;
+    FHeadEnd: Integer;
+    FWriteFailed: Boolean;
+  protected
+    function GetCanSeek: Boolean; override;
+  public
+    constructor Create(const Received: TReceivedRequest; const Options: THttpServerOptions);
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
+  // The body of a response to a request of a receiver: the body of the writer, which checks it
+  // against its Content-Length as on a connection; closing it ends the response.
+  TReceivedResponseBody = class(TStream)
+  private
+    FReceived: TReceivedRequest;
+    FFramed: TStream;
+  protected
+    function GetCanSeek: Boolean; override;
+  public
+    constructor Create(const Received: TReceivedRequest; const Framed: TStream);
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    procedure Close; override;
+  end;
+
   // The request body as the handler sees it: sends 100 Continue before the first read when the
-  // client asked for it, and keeps the exception of a failed read.
+  // client asked for it, and keeps the exception of a failed read. Reads the connection, or the
+  // body of a request of a receiver (Connection nil).
   TServerRequestBody = class(TStream)
   private
     FInner: TStream;
@@ -64,6 +124,8 @@ type
     FContinuePending: Boolean;
     FFailure: Exception;
     FFailureStatus: Integer;
+    // An event stream reads the connection from its start (THttpServerResponse.EventStream)
+    FDetached: Boolean;
   protected
     function GetCanSeek: Boolean; override;
   public
@@ -94,21 +156,61 @@ type
     property Count: Int64 read FCount;
   end;
 
-  // One connection served from its first request to its close.
-  TServerConnection = class(TRefObject)
+  // The stream of an upgraded connection: the bytes read ahead of the head first, then the
+  // connection itself, with no timeouts of the server (the protocol above has its own).
+  TUpgradedStream = class(TStream)
+  private
+    FInner: TStream;
+    FAhead: TBytes;
+    FAheadStart: Integer;
+  protected
+    function GetCanSeek: Boolean; override;
+  public
+    constructor Create(const Inner: TStream; const Ahead: TBytes);
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    procedure Close; override;
+  end;
+
+  // The body of an event stream (THttpServerResponse.EventStream): one write at a time, so that
+  // a keep-alive comment does not cut into an event; knows when it was last written to, and
+  // refuses writes after the stream ended or a write failed halfway.
+  TEventStreamBody = class(TStream)
+  private
+    FInner: TStream;
+    FLock: TMutex;
+    FClock: TStopwatch;
+    FLastWrite: Int64;
+    FEnded: Boolean;
+    FBroken: Boolean;
+  protected
+    function GetCanSeek: Boolean; override;
+  public
+    constructor Create(const Inner: TStream; Timed: Boolean);
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    function QuietMilliseconds: Int64;
+    procedure Finish;
+  end;
+
+  // What the server answers requests on: a connection (TServerConnection), or a request of a
+  // receiver (TServerExchange). Both answer a request alike; they differ in where the bytes go.
+  TServerPeer = class(TRefObject)
   private
     FServer: THttpServer;
-    FStream: TServerStream;
-    FReader: THttpReader;
-    FWriter: THttpWriter;
-    FRemote: TIPEndPoint;
-    FLocal: TIPEndPoint;
     FTask: ITask;
-    FIsTls: Boolean;
     FIndex: Integer;
     FClosing: Boolean;
-    FDiscarding: Boolean;
     FBody: TServerResponseBody;
+    // The connection after a 101 answer, and the task that tells it of a shutdown
+    FUpgraded: THttpUpgradedConnection;
+    FShutdownTask: ITask;
+    // The tasks of an event stream being sent, and whether the server ended it (the client
+    // left or the server shuts down)
+    FEvents: TTaskGroup;
+    FEventsEnded: Boolean;
     function OpenBody(
       const Head: THttpResponseHead;
       BodyLength: Int64;
@@ -116,9 +218,7 @@ type
     ): TStream;
     procedure Notify(const Request: THttpServerRequest; Status: Integer; const Clock: TStopwatch);
     procedure Reject(Version: THttpVersion; Status: Integer; const Text: string);
-    procedure ReadLocalEndPoint(const Client: TTcpClient);
-    function Handshake: Boolean;
-    function ServeRequest: Boolean;
+    function CheckRequest(const Head: THttpRequestHead; out Path, Query: string): Boolean;
     function HandleRequest(
       const Request: THttpServerRequest;
       const Body: TServerRequestBody
@@ -129,6 +229,72 @@ type
       KeepOpen: Boolean;
       out HeadWritten: Boolean
     ): Boolean;
+    function SendEvents(
+      const Request: THttpServerRequest;
+      const Response: THttpServerResponse;
+      const Body: TStream
+    ): Boolean;
+    procedure EndEvents;
+    procedure NotifyShutdown;
+  protected
+    // Writes the head of a response and returns the stream of its body.
+    function OpenHead(
+      const Head: THttpResponseHead;
+      BodyLength: Int64;
+      const Method: string
+    ): TStream; virtual; abstract;
+    // Keeps the writes from here to ReleaseHead, which sends them at once (the head of a
+    // response whose body is in memory goes out with the body).
+    procedure HoldHead; virtual;
+    procedure ReleaseHead; virtual;
+    // Whether a write to the client failed (such a failure is not reported).
+    function WriteFailed: Boolean; virtual; abstract;
+    // Returns when the client went away, while an event stream is sent.
+    procedure WaitForPeerGone; virtual; abstract;
+    // Whether a shutdown closes it at once: it has not begun a request.
+    function Idle: Boolean; virtual; abstract;
+    // The method a refusal answers: HEAD sends no body. A connection closes after a refusal and
+    // sends the text either way ('').
+    function RejectMethod: string; virtual;
+    procedure Upgrade(
+      const Request: THttpServerRequest;
+      const Response: THttpServerResponse;
+      const Clock: TStopwatch
+    ); virtual; abstract;
+  public
+    constructor Create(const Server: THttpServer);
+  end;
+
+  // One connection served from its first request to its close.
+  TServerConnection = class(TServerPeer)
+  private
+    FStream: TServerStream;
+    FReader: THttpReader;
+    FWriter: THttpWriter;
+    FRemote: TIPEndPoint;
+    FLocal: TIPEndPoint;
+    FIsTls: Boolean;
+    FDiscarding: Boolean;
+    procedure ReadLocalEndPoint(const Client: TTcpClient);
+    function Handshake: Boolean;
+    function ServeRequest: Boolean;
+    function UpgradeRefusal(const Request: THttpServerRequest): string;
+  protected
+    function OpenHead(
+      const Head: THttpResponseHead;
+      BodyLength: Int64;
+      const Method: string
+    ): TStream; override;
+    procedure HoldHead; override;
+    procedure ReleaseHead; override;
+    function WriteFailed: Boolean; override;
+    procedure WaitForPeerGone; override;
+    function Idle: Boolean; override;
+    procedure Upgrade(
+      const Request: THttpServerRequest;
+      const Response: THttpServerResponse;
+      const Clock: TStopwatch
+    ); override;
   public
     constructor Create(
       const Server: THttpServer;
@@ -139,19 +305,52 @@ type
     procedure Serve;
   end;
 
+  // One request of the receiver of a listener (README.md 3.3), served to its answer.
+  TServerExchange = class(TServerPeer)
+  private
+    FReceived: TReceivedRequest;
+    FPieces: TReceivedPieces;
+    FLocal: TIPEndPoint;
+    // The method of the request, once its head was read
+    FMethod: string;
+  protected
+    function OpenHead(
+      const Head: THttpResponseHead;
+      BodyLength: Int64;
+      const Method: string
+    ): TStream; override;
+    function WriteFailed: Boolean; override;
+    procedure WaitForPeerGone; override;
+    function Idle: Boolean; override;
+    function RejectMethod: string; override;
+    procedure Upgrade(
+      const Request: THttpServerRequest;
+      const Response: THttpServerResponse;
+      const Clock: TStopwatch
+    ); override;
+  public
+    constructor Create(
+      const Server: THttpServer;
+      const Received: TReceivedRequest;
+      const Local: TIPEndPoint
+    );
+    procedure Serve;
+  end;
+
   // The tasks and shutdown state of one call to Run.
   TServerRun = class(TRefObject)
   private
     FSlots: TSemaphore;
     FAcceptors: TArray<ITask>;
     FIncoming: TChannel<TAcceptedClient>;
-    FConnections: TList<TServerConnection>;
+    FConnections: TList<TServerPeer>;
     FWake: TChannel<Boolean>;
+    FGroup: TTaskGroup;
     FStopping: Boolean;
     FForced: Boolean;
     FTimeout: Integer;
     FClock: TStopwatch;
-    procedure ConnectionEnded(const Connection: TServerConnection);
+    procedure ConnectionEnded(const Connection: TServerPeer);
     procedure ReleaseClient(const Client: TTcpClient);
     function StartConnection(
       const Server: THttpServer;
@@ -164,8 +363,19 @@ type
       IsTls: Boolean;
       const Tls: TTlsServerOptions
     );
+    function StartExchange(
+      const Server: THttpServer;
+      const Group: TTaskGroup;
+      const Accepted: TAcceptedClient
+    ): Boolean;
+    procedure StartReceiver(
+      const Group: TTaskGroup;
+      const Queue: TReceiverQueue;
+      const Local: TIPEndPoint
+    );
     procedure AcceptConnections(const Server: THttpServer; const Group: TTaskGroup);
     procedure CancelConnections;
+    procedure StartNotify(const Connection: TServerPeer);
     procedure WatchSignals(const Server: THttpServer; const Watcher: TSignalWatcher);
     procedure WaitForShutdown;
   public
@@ -189,55 +399,12 @@ begin
   Result := False;
 end;
 
-function TwoDigits(N: Integer): string;
+// Whether a request head announces body bytes: chunked, or a Content-Length other than 0 (the
+// reader validated the value, so 00 is 0).
+function HasRequestBody(const Headers: THttpHeaders): Boolean;
 begin
-  Result := IntToStr(N);
-  if N < 10 then
-    Result := '0' + Result;
-end;
-
-// The names of HTTP-dates (RFC 9110 5.6.7): Day 1 is Sunday, Month 1 is January.
-function HttpDayName(Day: Integer): string;
-const
-  Names: array[1..7] of string = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat');
-begin
-  Result := Names[Day];
-end;
-
-function HttpMonthName(Month: Integer): string;
-const
-  Names: array[1..12] of string = (
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec'
-  );
-begin
-  Result := Names[Month];
-end;
-
-// An instant as an IMF-fixdate (RFC 9110 5.6.7): Sun, 06 Nov 1994 08:49:37 GMT. The fraction
-// of the second is dropped.
-function HttpDateOf(const Instant: TInstant): string;
-begin
-  var Whole := TInstant.FromUnixSeconds(Instant.ToUnixSeconds);
-  var Moment := Whole.ToDateTime;
-  var Year: Word;
-  var Month: Word;
-  var Day: Word;
-  DecodeDate(Moment, Year, Month, Day);
-  var Seconds := Integer(((Whole.ToUnixSeconds mod 86400) + 86400) mod 86400);
-  Result := HttpDayName(DayOfWeek(Moment)) + ', ' + TwoDigits(Day) + ' ' +
-      HttpMonthName(Month) + ' ' + IntToStr(Year) + ' ' + TwoDigits(Seconds div 3600) + ':' +
-      TwoDigits(Seconds div 60 mod 60) + ':' + TwoDigits(Seconds mod 60) + ' GMT';
+  Result := Headers.Contains('Transfer-Encoding') or
+      (Headers.Contains('Content-Length') and (StrToInt64(Headers.Value('Content-Length')) <> 0));
 end;
 
 procedure CheckTimeout(const Field: string; Value: Integer);
@@ -246,6 +413,33 @@ begin
     raise EArgumentOutOfRangeException.Create(
       'THttpServerOptions.' + Field + ' must be -1 or more'
     );
+end;
+
+// Runs Read within Limit milliseconds (-1: no limit). TimedOut tells the server's own timeout
+// from the caller's deadline, which raises its own exception.
+function ReadWithin(Limit: Integer; const Read: TFunc<Integer>; var TimedOut: Boolean): Integer;
+begin
+  if Limit < 0 then
+    Exit(Read());
+  try
+    Result := TTask.WithTimeout<Integer>(Limit, Read);
+  except
+    on ETimeoutError do
+    begin
+      TTask.CheckCanceled;
+      TimedOut := True;
+      raise;
+    end;
+  end;
+end;
+
+// Runs Write within Limit milliseconds (-1: no limit).
+procedure WriteWithin(Limit: Integer; const Write: TProc);
+begin
+  if Limit < 0 then
+    Write()
+  else
+    TTask.WithTimeout(Limit, Write);
 end;
 
 { THttpServerOptions }
@@ -267,6 +461,7 @@ begin
   Result.MaxConnections := 10000;
   Result.HandleSignals := True;
   Result.ShutdownTimeout := 10000;
+  Result.EventStreamHeartbeat := 15000;
 end;
 
 { TServerStream }
@@ -337,25 +532,14 @@ end;
 
 function TServerStream.InnerRead(Count, Limit: Integer): Integer;
 begin
-  if Limit < 0 then
-    Exit(FInner.Read(FScratch, 0, Count));
-  try
-    Result := TTask.WithTimeout<Integer>(
-      Limit,
-      function: Integer
-      begin
-        Result := FInner.Read(FScratch, 0, Count);
-      end
-    );
-  except
-    on ETimeoutError do
+  Result := ReadWithin(
+    Limit,
+    function: Integer
     begin
-      // A deadline of the caller raises its own exception here; what is left is ours.
-      TTask.CheckCanceled;
-      FTimedOut := True;
-      raise;
-    end;
-  end;
+      Result := FInner.Read(FScratch, 0, Count);
+    end,
+    FTimedOut
+  );
 end;
 
 // Keep read-ahead at request boundaries in this stream, where shutdown can see it. A
@@ -458,20 +642,194 @@ begin
   if FWriteFailed then
     raise EStreamError.Create('the connection is broken: an earlier write failed');
   try
-    if FOptions.WriteTimeout < 0 then
-      FInner.WriteBuffer(Buffer, Offset, Count)
-    else
-      TTask.WithTimeout(
-        FOptions.WriteTimeout,
-        procedure
-        begin
-          FInner.WriteBuffer(Buffer, Offset, Count);
-        end
-      );
+    WriteWithin(
+      FOptions.WriteTimeout,
+      procedure
+      begin
+        FInner.WriteBuffer(Buffer, Offset, Count);
+      end
+    );
   except
     FWriteFailed := True;
     raise;
   end;
+end;
+
+{ TReceivedBody }
+
+constructor TReceivedBody.Create(
+  const Received: TReceivedRequest;
+  const Options: THttpServerOptions
+);
+begin
+  inherited Create;
+  FReceived := Received;
+  FOptions := Options;
+end;
+
+function TReceivedBody.GetCanSeek: Boolean;
+begin
+  Result := False;
+end;
+
+function TReceivedBody.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('the stream cannot seek');
+end;
+
+function TReceivedBody.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  raise EStreamError.Create('the HTTP body is read-only');
+end;
+
+// The handler's Close leaves the rest unread: the request has no connection to keep.
+procedure TReceivedBody.Close;
+begin
+end;
+
+function TReceivedBody.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  CheckBufferRange(Buffer, Offset, Count);
+  if Count = 0 then
+    Exit(0);
+  if FReadFailure <> nil then
+    raise EStreamError.Create('the HTTP request body is broken: an earlier read failed');
+  FTimedOut := False;
+  var Piece: TBytes := nil;
+  try
+    ReadWithin(
+      FOptions.ReadTimeout,
+      function: Integer
+      begin
+        Piece := FReceived.Read(Count);
+        Result := Length(Piece);
+      end,
+      FTimedOut
+    );
+  except
+    on E: Exception do
+    begin
+      FReadFailure := E;
+      raise;
+    end;
+  end;
+  var Limit := FOptions.Limits.MaxBodySize;
+  if (Limit >= 0) and (Length(Piece) > Limit - FCount) then
+  begin
+    // The text of the reader of a connection (Puy.Net.Http README.md, the limits); later reads
+    // fail as after a failed read of a connection's body
+    FReadFailure := EHttpProtocolError.Create(
+      'the HTTP message body is larger than ' + IntToStr(Limit) + ' bytes',
+      THttpStatus.ContentTooLarge
+    );
+    raise FReadFailure;
+  end;
+  Inc(FCount, Length(Piece));
+  Result := Length(Piece);
+  BytesCopy(Buffer, Offset, Piece, 0, Result);
+end;
+
+{ TReceivedPieces }
+
+constructor TReceivedPieces.Create(
+  const Received: TReceivedRequest;
+  const Options: THttpServerOptions
+);
+begin
+  inherited Create;
+  FReceived := Received;
+  FOptions := Options;
+  FHeadPending := True;
+end;
+
+function TReceivedPieces.GetCanSeek: Boolean;
+begin
+  Result := False;
+end;
+
+function TReceivedPieces.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  raise EStreamError.Create('the stream is write-only');
+end;
+
+function TReceivedPieces.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('the stream cannot seek');
+end;
+
+function TReceivedPieces.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  CheckBufferRange(Buffer, Offset, Count);
+  Result := Count;
+  // The writer writes the text of the head first, in as many writes as it likes: it ends at the
+  // first CR LF CR LF (no line of a head holds a line break)
+  while FHeadPending and (Count > 0) do
+  begin
+    var B := Buffer[Offset];
+    if ((FHeadEnd mod 2 = 0) and (B = 13)) or ((FHeadEnd mod 2 = 1) and (B = 10)) then
+      Inc(FHeadEnd)
+    else if B = 13 then
+      FHeadEnd := 1
+    else
+      FHeadEnd := 0;
+    FHeadPending := FHeadEnd < 4;
+    Inc(Offset);
+    Dec(Count);
+  end;
+  if Count = 0 then
+    Exit;
+  if FWriteFailed then
+    raise EStreamError.Create('the response is broken: an earlier write failed');
+  var Piece := Copy(Buffer, Offset, Count);
+  try
+    WriteWithin(
+      FOptions.WriteTimeout,
+      procedure
+      begin
+        FReceived.Write(Piece);
+      end
+    );
+  except
+    FWriteFailed := True;
+    raise;
+  end;
+end;
+
+{ TReceivedResponseBody }
+
+constructor TReceivedResponseBody.Create(const Received: TReceivedRequest; const Framed: TStream);
+begin
+  inherited Create;
+  FReceived := Received;
+  FFramed := Framed;
+end;
+
+function TReceivedResponseBody.GetCanSeek: Boolean;
+begin
+  Result := False;
+end;
+
+function TReceivedResponseBody.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  raise EStreamError.Create('the stream is write-only');
+end;
+
+function TReceivedResponseBody.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('the stream cannot seek');
+end;
+
+function TReceivedResponseBody.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  Result := FFramed.Write(Buffer, Offset, Count);
+end;
+
+// A body shorter than its Content-Length fails here, as on a connection, and the response is
+// left cut short.
+procedure TReceivedResponseBody.Close;
+begin
+  FFramed.Close;
+  FReceived.Finish;
 end;
 
 { TServerRequestBody }
@@ -510,6 +868,11 @@ end;
 
 function TServerRequestBody.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
 begin
+  if FDetached then
+    raise EStreamError.Create(
+      'the HTTP request body cannot be read once the event stream has started; ' +
+          'read it in the handler'
+    );
   if FContinuePending and (Count > 0) then
   begin
     FContinuePending := False;
@@ -527,12 +890,24 @@ begin
     end;
     on E: Exception do
     begin
-      if FConnection.TimedOut then
+      var TimedOut := False;
+      var Broken := False;
+      if FConnection <> nil then
+      begin
+        TimedOut := FConnection.TimedOut;
+        Broken := FConnection.FReadFailure = E;
+      end
+      else if FInner is TReceivedBody then
+      begin
+        TimedOut := TReceivedBody(FInner).FTimedOut;
+        Broken := TReceivedBody(FInner).FReadFailure = E;
+      end;
+      if TimedOut then
       begin
         FFailure := E;
         FFailureStatus := THttpStatus.RequestTimeout;
       end
-      else if FConnection.FReadFailure = E then
+      else if Broken then
       begin
         FFailure := E;
         FFailureStatus := 0;
@@ -576,6 +951,144 @@ begin
   FInner.Close;
 end;
 
+{ TUpgradedStream }
+
+constructor TUpgradedStream.Create(const Inner: TStream; const Ahead: TBytes);
+begin
+  inherited Create;
+  FInner := Inner;
+  FAhead := Ahead;
+end;
+
+function TUpgradedStream.GetCanSeek: Boolean;
+begin
+  Result := False;
+end;
+
+function TUpgradedStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('the stream cannot seek');
+end;
+
+function TUpgradedStream.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  CheckBufferRange(Buffer, Offset, Count);
+  if FAheadStart < Length(FAhead) then
+  begin
+    Result := Min(Count, Length(FAhead) - FAheadStart);
+    BytesCopy(Buffer, Offset, FAhead, FAheadStart, Result);
+    Inc(FAheadStart, Result);
+    if FAheadStart = Length(FAhead) then
+    begin
+      FAhead := nil;
+      FAheadStart := 0;
+    end;
+    Exit;
+  end;
+  Result := FInner.Read(Buffer, Offset, Count);
+end;
+
+function TUpgradedStream.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  CheckBufferRange(Buffer, Offset, Count);
+  FInner.WriteBuffer(Buffer, Offset, Count);
+  Result := Count;
+end;
+
+// Closes the connection (a TLS stream sends close_notify): the protocol above may end it before
+// its procedure returns, as a WebSocket server does.
+procedure TUpgradedStream.Close;
+begin
+  FInner.Close;
+end;
+
+{ TEventStreamBody }
+
+constructor TEventStreamBody.Create(const Inner: TStream; Timed: Boolean);
+begin
+  inherited Create;
+  FInner := Inner;
+  FLock := TMutex.Create;
+  if Timed then
+    FClock := TStopwatch.StartNew;
+end;
+
+function TEventStreamBody.GetCanSeek: Boolean;
+begin
+  Result := False;
+end;
+
+function TEventStreamBody.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  raise EStreamError.Create('the stream is write-only');
+end;
+
+function TEventStreamBody.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('the stream cannot seek');
+end;
+
+function TEventStreamBody.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  CheckBufferRange(Buffer, Offset, Count);
+  if FEnded then
+    raise EInvalidOperation.Create('the event stream has ended');
+  FLock.Acquire;
+  try
+    // The stream may have ended while this write waited for its turn
+    if FEnded then
+      raise EInvalidOperation.Create('the event stream has ended');
+    if FBroken then
+      raise EStreamError.Create('the connection is broken: an earlier write failed');
+    try
+      FInner.WriteBuffer(Buffer, Offset, Count);
+    except
+      FBroken := True;
+      raise;
+    end;
+    if FClock.IsRunning then
+      FLastWrite := FClock.ElapsedMilliseconds;
+  finally
+    FLock.Release;
+  end;
+  Result := Count;
+end;
+
+// Milliseconds since the last write (or since the stream began).
+function TEventStreamBody.QuietMilliseconds: Int64;
+begin
+  Result := FClock.ElapsedMilliseconds - FLastWrite;
+end;
+
+// Refuses later writes, after waiting for the one going on.
+procedure TEventStreamBody.Finish;
+begin
+  FLock.Acquire;
+  FEnded := True;
+  FLock.Release;
+end;
+
+{ TServerPeer }
+
+constructor TServerPeer.Create(const Server: THttpServer);
+begin
+  inherited Create;
+  FServer := Server;
+end;
+
+procedure TServerPeer.HoldHead;
+begin
+end;
+
+procedure TServerPeer.ReleaseHead;
+begin
+end;
+
+function TServerPeer.RejectMethod: string;
+begin
+  Result := '';
+end;
+
 { TServerConnection }
 
 constructor TServerConnection.Create(
@@ -585,8 +1098,7 @@ constructor TServerConnection.Create(
   Managed: Boolean
 );
 begin
-  inherited Create;
-  FServer := Server;
+  inherited Create(Server);
   FStream := TServerStream.Create(Connection, Server.FOptions, Managed);
   FReader := THttpReader.Create(FStream, Server.FOptions.Limits);
   FWriter := THttpWriter.Create(FStream);
@@ -598,13 +1110,7 @@ end;
 
 procedure TServerConnection.ReadLocalEndPoint(const Client: TTcpClient);
 begin
-  try
-    FLocal := Client.LocalEndPoint;
-  except
-    // A connection reset at once may have no address left; it fails at its first read.
-    on ESocketError do
-      FLocal := Default(TIPEndPoint);
-  end;
+  FLocal := SocketEndPoint(Client, False);
 end;
 
 // Completes the TLS handshake of a TLS connection within ReadHeaderTimeout; the head of the
@@ -637,21 +1143,53 @@ begin
   end;
 end;
 
-// Writes the head of a response and returns its body, which counts the bytes for OnResponse.
-function TServerConnection.OpenBody(
+function TServerConnection.OpenHead(
   const Head: THttpResponseHead;
   BodyLength: Int64;
   const Method: string
 ): TStream;
 begin
-  FBody := TServerResponseBody.Create(FWriter.WriteResponseHead(Head, BodyLength, Method));
+  Result := FWriter.WriteResponseHead(Head, BodyLength, Method);
+end;
+
+procedure TServerConnection.HoldHead;
+begin
+  FStream.Hold;
+end;
+
+procedure TServerConnection.ReleaseHead;
+begin
+  FStream.Release;
+end;
+
+function TServerConnection.WriteFailed: Boolean;
+begin
+  Result := FStream.WriteFailed;
+end;
+
+// Nothing of the next request was read, or the body of the last one is being dropped.
+function TServerConnection.Idle: Boolean;
+begin
+  Result := not FStream.FHeadStarted or FDiscarding;
+end;
+
+{ TServerPeer }
+
+// Writes the head of a response and returns its body, which counts the bytes for OnResponse.
+function TServerPeer.OpenBody(
+  const Head: THttpResponseHead;
+  BodyLength: Int64;
+  const Method: string
+): TStream;
+begin
+  FBody := TServerResponseBody.Create(OpenHead(Head, BodyLength, Method));
   Result := FBody;
 end;
 
 // Tells OnResponse about the answer to Request, if its head was written. A failure of
 // OnResponse is reported like a failure of the handler (a cancellation is not); the
 // connection carries on.
-procedure TServerConnection.Notify(
+procedure TServerPeer.Notify(
   const Request: THttpServerRequest;
   Status: Integer;
   const Clock: TStopwatch
@@ -679,7 +1217,7 @@ end;
 
 // Answers a request the server refuses and leaves the connection to be closed. A failure to
 // write is not reported: the connection closes either way.
-procedure TServerConnection.Reject(Version: THttpVersion; Status: Integer; const Text: string);
+procedure TServerPeer.Reject(Version: THttpVersion; Status: Integer; const Text: string);
 begin
   var Head := THttpResponseHead.Create;
   Head.Version := Version;
@@ -690,8 +1228,10 @@ begin
     Head.Headers.SetValue('Date', FServer.Date);
   var Bytes := TEncoding.UTF8.GetBytes(Text);
   try
-    var Body := OpenBody(Head, Length(Bytes), '');
-    Body.WriteBuffer(Bytes, Length(Bytes));
+    var Method := RejectMethod;
+    var Body := OpenBody(Head, Length(Bytes), Method);
+    if Method <> 'HEAD' then
+      Body.WriteBuffer(Bytes, Length(Bytes));
     Body.Close;
   except
     on Exception do
@@ -700,7 +1240,7 @@ begin
 end;
 
 // Writes the response; returns whether the connection may carry another request.
-function TServerConnection.Answer(
+function TServerPeer.Answer(
   const Request: THttpServerRequest;
   const Response: THttpServerResponse;
   KeepOpen: Boolean;
@@ -729,6 +1269,12 @@ begin
         BodyLength := -1;
     THttpServerResponse.TBodyKind.Writer:
       BodyLength := -1;
+    THttpServerResponse.TBodyKind.EventStream:
+    begin
+      BodyLength := -1;
+      // The stream ends with the connection: the client's reconnection is a new request
+      KeepOpen := False;
+    end;
   end;
   // An HTTP/1.0 body of unknown length ends with the connection.
   if (BodyLength < 0) and (Version = THttpVersion.Http10) and (Method <> 'HEAD') then
@@ -756,10 +1302,11 @@ begin
   var Held := (Response.FKind = THttpServerResponse.TBodyKind.Bytes) and
       (Length(Response.FBytes) <= ServerBufferSize);
   if Held then
-    FStream.Hold;
+    HoldHead;
   try
     var Body := OpenBody(Head, BodyLength, Method);
     HeadWritten := True;
+    var Complete := True;
     // HEAD, 204 and 304 carry no body (RFC 9110 9.3.2, 15.3.5, 15.4.5).
     if (Method <> 'HEAD') and (Response.Status <> THttpStatus.NoContent) and
         (Response.Status <> THttpStatus.NotModified) then
@@ -779,13 +1326,16 @@ begin
         end;
         THttpServerResponse.TBodyKind.Writer:
           Response.FWriter(Body);
+        THttpServerResponse.TBodyKind.EventStream:
+          Complete := SendEvents(Request, Response, Body);
       end;
     Response.FStream := nil;
-    Body.Close;
+    if Complete then
+      Body.Close;
   finally
     if Held then
       try
-        FStream.Release;
+        ReleaseHead;
       except
         // The head went out with the body: a failure is a failed write of the head, which
         // OnResponse is not told about
@@ -796,52 +1346,40 @@ begin
   Result := KeepOpen;
 end;
 
-function TargetParts(const Head: THttpRequestHead; out Path, Query: string): Boolean;
+// The checks of a request head before the handler (README.md 4.3): answers a request the server
+// refuses and returns False. Path and Query are the parts of the target.
+function TServerPeer.CheckRequest(
+  const Head: THttpRequestHead;
+  out Path, Query: string
+): Boolean;
 begin
+  Result := False;
   Path := '';
   Query := '';
-  var Target := Head.Target;
-  var Raw: string;
-  if Target = '*' then
+  var Version := Head.Version;
+  if Head.Method = 'CONNECT' then
   begin
-    Path := '*';
-    Query := '';
-    Exit(Head.Method = 'OPTIONS');
+    Reject(Version, THttpStatus.NotImplemented, 'the method CONNECT is not supported');
+    Exit;
   end;
-  if (Target <> '') and (Target[1] = '/') then
+  if not TargetParts(Head, Path, Query) then
   begin
-    var Mark := Pos('?', Target);
-    if Mark = 0 then
-    begin
-      Raw := Target;
-      Query := '';
-    end
-    else
-    begin
-      Raw := Copy(Target, 1, Mark - 1);
-      Query := Copy(Target, Mark + 1, Length(Target));
-    end;
-  end
-  else if StartsText('http://', Target) or StartsText('https://', Target) then
+    Reject(Version, THttpStatus.BadRequest, TargetErrorText(Head.Target));
+    Exit;
+  end;
+  var Expect := Head.Headers.Values('Expect');
+  if Length(Expect) > 0 then
   begin
-    try
-      var URI := TURI.Create(Target);
-      Raw := URI.Path;
-      Query := URI.Query;
-    except
-      on EArgumentException do
-        Exit(False);
+    if (Length(Expect) > 1) or not SameText(Trim(Expect[0]), '100-continue') then
+    begin
+      Reject(
+        Version,
+        THttpStatus.ExpectationFailed,
+        'the expectation `' +
+            string.Join(', ', Expect) + '` is not supported'
+      );
+      Exit;
     end;
-    if Raw = '' then
-      Raw := '/';
-  end
-  else
-    Exit(False);
-  try
-    Path := TURI.URLDecode(Raw);
-  except
-    on EArgumentException do
-      Exit(False);
   end;
   Result := True;
 end;
@@ -885,43 +1423,14 @@ begin
     Exit;
   FStream.ExpectBody(Head);
   var Version := Head.Version;
-  if Head.Method = 'CONNECT' then
-  begin
-    Reject(Version, THttpStatus.NotImplemented, 'the method CONNECT is not supported');
-    Exit;
-  end;
   var Path: string;
   var Query: string;
-  if not TargetParts(Head, Path, Query) then
-  begin
-    Reject(
-      Version,
-      THttpStatus.BadRequest,
-      'the HTTP request target `' + Head.Target +
-          '` is not supported'
-    );
+  if not CheckRequest(Head, Path, Query) then
     Exit;
-  end;
-  var ExpectContinue := False;
-  var Expect := Head.Headers.Values('Expect');
-  if Length(Expect) > 0 then
-  begin
-    if (Length(Expect) > 1) or not SameText(Trim(Expect[0]), '100-continue') then
-    begin
-      Reject(
-        Version,
-        THttpStatus.ExpectationFailed,
-        'the expectation `' +
-            string.Join(', ', Expect) + '` is not supported'
-      );
-      Exit;
-    end;
-    // Only a body that has bytes to send waits for 100 Continue.
-    ExpectContinue := (Version = THttpVersion.Http11) and
-        (Head.Headers.Contains('Transfer-Encoding') or
-        (Head.Headers.Contains('Content-Length') and
-        (Head.Headers.Value('Content-Length') <> '0')));
-  end;
+  // Only a body that has bytes to send waits for 100 Continue (CheckRequest refused any other
+  // expectation).
+  var ExpectContinue := (Version = THttpVersion.Http11) and Head.Headers.Contains('Expect') and
+      HasRequestBody(Head.Headers);
   var RawBody: TStream;
   try
     RawBody := FReader.OpenRequestBody(Head);
@@ -967,7 +1476,7 @@ begin
 end;
 
 // Runs the handler, writes the response, and reports failures in the request's log scope.
-function TServerConnection.HandleRequest(
+function TServerPeer.HandleRequest(
   const Request: THttpServerRequest;
   const Body: TServerRequestBody
 ): Boolean;
@@ -1010,6 +1519,11 @@ begin
     Notify(Request, THttpStatus.InternalServerError, Clock);
     Exit;
   end;
+  if Response.FKind = THttpServerResponse.TBodyKind.Upgrade then
+  begin
+    Upgrade(Request, Response, Clock);
+    Exit;
+  end;
   // The body must be readable to the end for another request to follow; a client that waits
   // for 100 Continue sends nothing more.
   var KeepOpen := Request.FHead.KeepAlive and (Body.FFailure = nil) and not Body.FContinuePending;
@@ -1020,7 +1534,7 @@ begin
     on E: Exception do
     begin
       TTask.CheckCanceled;
-      if FStream.WriteFailed or (E is ECanceledError) or (E is EInterrupted) then
+      if WriteFailed or (E is ECanceledError) or (E is EInterrupted) then
       begin
         Notify(Request, Response.Status, Clock);
         Exit;
@@ -1040,12 +1554,450 @@ begin
   Result := KeepOpen;
 end;
 
+// Watches the connection while an event stream is sent: returns when the client closed it or
+// it failed. What arrives meanwhile (a request body, pipelined requests) is dropped.
+procedure WatchPeer(const Connection: TStream);
+begin
+  var Scratch: TBytes;
+  SetLength(Scratch, 4096);
+  try
+    while Connection.Read(Scratch, 0, Length(Scratch)) > 0 do
+    begin
+    end;
+  except
+    on E: Exception do
+      // A cancellation of the watch goes on (TTask.CheckCanceled does not raise again while
+      // that cancellation unwinds); any other failure ends the connection.
+      if (E is ECanceledError) or (E is EInterrupted) or (E is ETimeoutError) then
+        raise;
+  end;
+end;
+
+procedure TServerConnection.WaitForPeerGone;
+begin
+  WatchPeer(FStream.FInner);
+end;
+
+// Sends a comment when the stream was quiet for Interval milliseconds, until canceled.
+procedure KeepEventsAlive(
+  const Body: TEventStreamBody;
+  const Writer: TEventStreamWriter;
+  Interval: Integer
+);
+begin
+  while True do
+  begin
+    var Quiet := Body.QuietMilliseconds;
+    if Quiet >= Interval then
+    begin
+      try
+        Writer.Comment('');
+      except
+        // The stream ended while the comment waited for its turn
+        on EInvalidOperation do
+          if Body.FEnded then
+            Exit
+          else
+            raise;
+      end;
+    end
+    else
+      Sleep(Cardinal(Interval - Quiet));
+  end;
+end;
+
+// Runs the procedure of an event stream in a group with a task that watches the connection
+// and one that sends keep-alive comments; the client's disconnection and the server's shutdown
+// cancel the group. Returns whether the body may be ended normally (False when the client
+// left or a write stopped halfway).
+function TServerPeer.SendEvents(
+  const Request: THttpServerRequest;
+  const Response: THttpServerResponse;
+  const Body: TStream
+): Boolean;
+begin
+  (Request.Body as TServerRequestBody).FDetached := True;
+  var Interval := FServer.FOptions.EventStreamHeartbeat;
+  if not TCapabilities.Clock then
+    Interval := 0;
+  var Events := TEventStreamBody.Create(Body, Interval > 0);
+  var Writer := TEventStreamWriter.Create(Events);
+  var PeerGone := False;
+  FEventsEnded := False;
+  try
+    try
+      TTask.Group(
+        procedure(Group: TTaskGroup)
+        begin
+          FEvents := Group;
+          var Watch := Group.Future(
+            procedure
+            begin
+              WaitForPeerGone;
+              PeerGone := True;
+              EndEvents;
+            end
+          );
+          var Beat: ITask := nil;
+          if Interval > 0 then
+            Beat := Group.Future(
+              procedure
+              begin
+                KeepEventsAlive(Events, Writer, Interval);
+              end
+            );
+          // The server began to shut down while the handler ran
+          if FClosing then
+            EndEvents;
+          try
+            Response.FEvents(Writer);
+          finally
+            // A keep-alive comment being written goes out whole before the watch stops
+            Events.Finish;
+            Watch.Cancel;
+            if Beat <> nil then
+              Beat.Cancel;
+          end;
+        end
+      );
+    except
+      on ECanceledError do
+        // The server's own cancellation ends the stream. A cancellation of the connection's
+        // task as well raises again at its next wait (spec/tasks.md 5.3).
+        if not FEventsEnded then
+          raise;
+    end;
+  finally
+    // Also after a failure of Write: a shutdown then has no group left to cancel
+    FEvents := nil;
+  end;
+  Result := not PeerGone and not Events.FBroken;
+end;
+
+// Cancels the event stream being sent, once.
+procedure TServerPeer.EndEvents;
+begin
+  if (FEvents = nil) or FEventsEnded then
+    Exit;
+  FEventsEnded := True;
+  FEvents.Cancel;
+end;
+
+// Why the server cannot answer Request with a 101 (RFC 9110 7.8), or '' if it can.
+function TServerConnection.UpgradeRefusal(const Request: THttpServerRequest): string;
+begin
+  Result := '';
+  if Request.Version <> THttpVersion.Http11 then
+    Result := 'an HTTP/1.0 request cannot be upgraded'
+  else if Request.Method = 'HEAD' then
+    Result := 'a HEAD request cannot be upgraded'
+  else if HasRequestBody(Request.Headers) then
+    Result := 'a request with a body cannot be upgraded';
+end;
+
+// Answers with 101 and hands the connection to the procedure of the response; the connection
+// closes when it returns.
+procedure TServerConnection.Upgrade(
+  const Request: THttpServerRequest;
+  const Response: THttpServerResponse;
+  const Clock: TStopwatch
+);
+begin
+  var Version := Request.Version;
+  var Refusal := UpgradeRefusal(Request);
+  if Refusal <> '' then
+  begin
+    FServer.Report(
+      Request,
+      EInvalidOperation.Create('THttpServerResponse.Upgrade: ' + Refusal),
+      'handler failed'
+    );
+    Reject(Version, THttpStatus.InternalServerError, InternalErrorText);
+    Notify(Request, THttpStatus.InternalServerError, Clock);
+    Exit;
+  end;
+  if FClosing then
+    TTask.CheckCanceled;
+  var Head := THttpResponseHead.Create;
+  Head.Version := THttpVersion.Http11;
+  Head.StatusCode := THttpStatus.SwitchingProtocols;
+  // The server writes Connection and Upgrade itself, last
+  for var Header in Response.Headers do
+    if not SameText(Header.Name, 'Connection') and not SameText(Header.Name, 'Upgrade') then
+      Head.Headers.Add(Header.Name, Header.Value);
+  if not Head.Headers.Contains('Date') and TCapabilities.Clock then
+    Head.Headers.Add('Date', FServer.Date);
+  Head.Headers.Add('Connection', 'Upgrade');
+  Head.Headers.Add('Upgrade', Response.FProtocol);
+  try
+    OpenBody(Head, 0, Request.Method).Close;
+  except
+    on E: Exception do
+    begin
+      TTask.CheckCanceled;
+      if FStream.WriteFailed or (E is ECanceledError) or (E is EInterrupted) then
+        Exit;
+      // A header the writer refuses: nothing went out
+      FServer.Report(Request, E, 'handler failed');
+      Reject(Version, THttpStatus.InternalServerError, InternalErrorText);
+      Notify(Request, THttpStatus.InternalServerError, Clock);
+      Exit;
+    end;
+  end;
+  Notify(Request, THttpStatus.SwitchingProtocols, Clock);
+  // The bytes after the head: those the reader holds, then those the connection read ahead
+  var Ahead := FReader.TakeBuffered;
+  if FStream.FStop > FStream.FStart then
+  begin
+    Ahead := Ahead + Copy(FStream.FScratch, FStream.FStart, FStream.FStop - FStream.FStart);
+    FStream.FStart := FStream.FStop;
+  end;
+  FUpgraded := THttpUpgradedConnection.Create(
+    Request,
+    TUpgradedStream.Create(FStream.FInner, Ahead)
+  );
+  FUpgraded.FShutdownRequested := FClosing;
+  try
+    try
+      Response.FRun(FUpgraded);
+    finally
+      // OnShutdown often captures the connection: drop it so the two do not keep each other
+      FUpgraded.FOnShutdown := nil;
+    end;
+  except
+    on E: Exception do
+    begin
+      TTask.CheckCanceled;
+      if not ((E is ECanceledError) or (E is EInterrupted)) then
+        FServer.Report(Request, E, 'upgraded connection failed');
+    end;
+  end;
+end;
+
+// The second stage of a shutdown for an upgraded connection: calls its OnShutdown in the task
+// the server started for it. A failure is reported like one of the handler.
+procedure TServerPeer.NotifyShutdown;
+begin
+  FUpgraded.FShutdownRequested := True;
+  var Call := FUpgraded.TakeShutdown;
+  if not Assigned(Call) then
+    Exit;
+  var Request := FUpgraded.Request;
+  TLog.WithFields(
+    ['request_id', Request.Id],
+    procedure
+    begin
+      try
+        Call();
+      except
+        on E: Exception do
+        begin
+          TTask.CheckCanceled;
+          if not ((E is ECanceledError) or (E is EInterrupted)) then
+            FServer.Report(Request, E, 'OnShutdown failed');
+        end;
+      end;
+    end
+  );
+end;
+
 procedure TServerConnection.Serve;
 begin
   if not Handshake then
     Exit;
   repeat
   until not ServeRequest or FClosing;
+end;
+
+{ TServerExchange }
+
+constructor TServerExchange.Create(
+  const Server: THttpServer;
+  const Received: TReceivedRequest;
+  const Local: TIPEndPoint
+);
+begin
+  inherited Create(Server);
+  FReceived := Received;
+  FLocal := Local;
+end;
+
+// The response headers the receiver does not take: the lines of a connection, which
+// wasi:http forbids, and the length, which the server gives itself.
+function IsConnectionHeader(const Name: string): Boolean;
+begin
+  Result := SameText(Name, 'Connection') or SameText(Name, 'Keep-Alive') or
+      SameText(Name, 'Proxy-Connection') or SameText(Name, 'Transfer-Encoding') or
+      SameText(Name, 'TE') or SameText(Name, 'Upgrade') or SameText(Name, 'Content-Length');
+end;
+
+// The head goes to the receiver as parts, without the lines of a connection and with the length
+// of the body as Content-Length when it is known (README.md 3.3). The body goes through the
+// writer of a connection as HTTP/1.0, which checks a known length and leaves an unknown one as
+// it is.
+function TServerExchange.OpenHead(
+  const Head: THttpResponseHead;
+  BodyLength: Int64;
+  const Method: string
+): TStream;
+begin
+  var Names: TArray<string> := nil;
+  var Values: TArray<string> := nil;
+  for var Header in Head.Headers do
+    if not IsConnectionHeader(Header.Name) then
+    begin
+      Names := Names + [Header.Name];
+      Values := Values + [Header.Value];
+    end;
+  // 1xx and 204 have no Content-Length (RFC 9110 8.6), as the writer has it
+  if (BodyLength >= 0) and (Head.StatusCode >= 200) and
+      (Head.StatusCode <> THttpStatus.NoContent) then
+  begin
+    Names := Names + ['Content-Length'];
+    Values := Values + [IntToStr(BodyLength)];
+  end;
+  var Framing := THttpResponseHead.Create;
+  Framing.Version := THttpVersion.Http10;
+  Framing.StatusCode := Head.StatusCode;
+  FPieces := TReceivedPieces.Create(FReceived, FServer.FOptions);
+  var Framed := THttpWriter.Create(FPieces).WriteResponseHead(Framing, BodyLength, Method);
+  FReceived.Respond(Head.StatusCode, Names, Values);
+  Result := TReceivedResponseBody.Create(FReceived, Framed);
+end;
+
+function TServerExchange.RejectMethod: string;
+begin
+  Result := FMethod;
+end;
+
+function TServerExchange.WriteFailed: Boolean;
+begin
+  Result := (FPieces <> nil) and FPieces.FWriteFailed;
+end;
+
+procedure TServerExchange.WaitForPeerGone;
+begin
+  FReceived.WaitClosed;
+end;
+
+// A received request is served from the start: a shutdown lets it be answered.
+function TServerExchange.Idle: Boolean;
+begin
+  Result := False;
+end;
+
+// The receiver carries requests, not connections: there is nothing to hand over after a 101.
+procedure TServerExchange.Upgrade(
+  const Request: THttpServerRequest;
+  const Response: THttpServerResponse;
+  const Clock: TStopwatch
+);
+begin
+  FServer.Report(
+    Request,
+    ENotSupportedException.Create(
+      'THttpServerResponse.Upgrade: a request of the receiver of the host cannot be upgraded'
+    ),
+    'handler failed'
+  );
+  Reject(
+    Request.Version,
+    THttpStatus.NotImplemented,
+    THttpStatus.ReasonPhrase(THttpStatus.NotImplemented)
+  );
+  Notify(Request, THttpStatus.NotImplemented, Clock);
+end;
+
+// A part of a received head as a line of its text: a line break in it becomes NUL, which the
+// reader refuses as the control character it is (a header value), and cannot end the line.
+function HeadPart(const Part: string): string;
+begin
+  Result := Part.Replace(#13, #0).Replace(#10, #0);
+end;
+
+// The head of a received request, read from its text by the reader of a connection, so that the
+// limits and the refusals of a head are the same (README.md 3.3). A Host line comes from the
+// authority when the headers have none.
+function ReceivedHead(
+  const Received: TReceivedRequest;
+  const Limits: THttpLimits;
+  out Reader: THttpReader
+): THttpRequestHead;
+begin
+  var Names := Received.HeaderNames;
+  var Values := Received.HeaderValues;
+  var Text := HeadPart(Received.Method) + ' ' + HeadPart(Received.PathWithQuery) +
+      ' HTTP/1.1'#13#10;
+  var HasHost := False;
+  for var I := 0 to High(Names) do
+  begin
+    if SameText(Names[I], 'Host') then
+      HasHost := True;
+    // A colon in a name cannot move the rest of it into the value
+    Text := Text + HeadPart(Names[I]).Replace(':', #0) + ': ' + HeadPart(Values[I]) + #13#10;
+  end;
+  if not HasHost and (Received.Authority <> '') then
+    Text := Text + 'Host: ' + HeadPart(Received.Authority) + #13#10;
+  Reader := THttpReader.Create(
+    TBytesStream.Create(TEncoding.UTF8.GetBytes(Text + #13#10)),
+    Limits
+  );
+  Result := Reader.ReadRequestHead;
+end;
+
+procedure TServerExchange.Serve;
+begin
+  var Reader: THttpReader;
+  var Head: THttpRequestHead;
+  try
+    Head := ReceivedHead(FReceived, FServer.FOptions.Limits, Reader);
+    FMethod := Head.Method;
+  except
+    on E: EHttpProtocolError do
+    begin
+      Reject(THttpVersion.Http11, E.StatusCode, E.Message);
+      Exit;
+    end;
+  end;
+  var Path: string;
+  var Query: string;
+  // The receiver hands over the body as it comes: an Expect: 100-continue has nothing to wait
+  // for
+  if not CheckRequest(Head, Path, Query) then
+    Exit;
+  // The framing of the body after the checks of 4.3, as on a connection: a Content-Length above
+  // MaxBodySize is refused here
+  try
+    Reader.OpenRequestBody(Head);
+  except
+    on E: EHttpProtocolError do
+    begin
+      Reject(Head.Version, E.StatusCode, E.Message);
+      Exit;
+    end;
+  end;
+  var Body := TServerRequestBody.Create(
+    TReceivedBody.Create(FReceived, FServer.FOptions),
+    nil,
+    False
+  );
+  var Request := THttpServerRequest.Create(
+    Head,
+    Path,
+    Query,
+    Body,
+    TIPEndPoint.Create(TIPAddress.Loopback, 0),
+    FLocal,
+    False,
+    FServer.RequestId(Head.Headers)
+  );
+  TLog.WithFields(
+    ['request_id', Request.Id],
+    procedure
+    begin
+      HandleRequest(Request, Body);
+    end
+  );
 end;
 
 { THttpServer }
@@ -1077,6 +2029,10 @@ begin
       'THttpServerOptions.MaxConnections must be 1 or more'
     );
   CheckTimeout('ShutdownTimeout', Options.ShutdownTimeout);
+  if Options.EventStreamHeartbeat < 0 then
+    raise EArgumentOutOfRangeException.Create(
+      'THttpServerOptions.EventStreamHeartbeat must be 0 or more'
+    );
   FHandler := Handler;
   FOptions := Options;
   FRequestIds := TRandom.Create;
@@ -1264,7 +2220,7 @@ begin
   inherited Create;
   FSlots := TSemaphore.Create(Options.MaxConnections);
   FIncoming := TChannel<TAcceptedClient>.Create(0);
-  FConnections := TList<TServerConnection>.Create;
+  FConnections := TList<TServerPeer>.Create;
   FWake := TChannel<Boolean>.Create(1);
   FTimeout := Options.ShutdownTimeout;
 end;
@@ -1275,7 +2231,7 @@ begin
   inherited;
 end;
 
-procedure TServerRun.ConnectionEnded(const Connection: TServerConnection);
+procedure TServerRun.ConnectionEnded(const Connection: TServerPeer);
 begin
   // The order is immaterial; moving the last item keeps removal independent of the count.
   var Last := FConnections.Count - 1;
@@ -1287,6 +2243,11 @@ begin
   end;
   FConnections.Delete(Last);
   Connection.FTask := nil;
+  if Connection.FShutdownTask <> nil then
+  begin
+    Connection.FShutdownTask.Cancel;
+    Connection.FShutdownTask := nil;
+  end;
   FSlots.Release;
   if FStopping and (FConnections.Count = 0) then
     FWake.TrySend(True);
@@ -1359,6 +2320,97 @@ begin
   );
   Connection.FIndex := FConnections.Add(Connection);
   Result := True;
+end;
+
+// Starts the task of a request of a receiver.
+function TServerRun.StartExchange(
+  const Server: THttpServer;
+  const Group: TTaskGroup;
+  const Accepted: TAcceptedClient
+): Boolean;
+begin
+  var Exchange := TServerExchange.Create(Server, Accepted.Received, Accepted.Local);
+  Exchange.FTask := Group.Future(
+    procedure
+    begin
+      try
+        try
+          // A task canceled before its first turn still enters the cleanup blocks.
+          TTask.CheckCanceled;
+          Exchange.Serve;
+        finally
+          // An unanswered request is failed by the host; a body cut short stays cut
+          Exchange.FReceived.Abort;
+        end;
+      finally
+        ConnectionEnded(Exchange);
+      end;
+    end
+  );
+  Exchange.FIndex := FConnections.Add(Exchange);
+  Result := True;
+end;
+
+// Takes the requests of the receiver of a listener as an acceptor takes its connections; the
+// queue closes when the task ends (a shutdown cancels it, a failure of the receiver ends it), and
+// the host answers later requests. A request takes a slot of MaxConnections once it arrived: a
+// task that waits for one holds none.
+procedure TServerRun.StartReceiver(
+  const Group: TTaskGroup;
+  const Queue: TReceiverQueue;
+  const Local: TIPEndPoint
+);
+begin
+  var Task := Group.Future(
+    procedure
+    begin
+      try
+        while not FStopping do
+        begin
+          var Received: TReceivedRequest := nil;
+          var Held := False;
+          var Passed := False;
+          try
+            try
+              Received := Queue.NextRequest;
+            except
+              on E: EHttpReceiverError do
+              begin
+                TLog.Logger(HttpLoggerName).Warn(
+                  'receiver failed; it takes no more requests',
+                  ['error', E, 'port', Local.Port]
+                );
+                Exit;
+              end;
+            end;
+            if (Received = nil) or FStopping then
+              Exit;
+            FSlots.Acquire;
+            Held := True;
+            if FStopping then
+              Exit;
+            var Accepted := Default(TAcceptedClient);
+            Accepted.Received := Received;
+            Accepted.Local := Local;
+            FIncoming.Send(Accepted);
+            // The group body now owns the request and the slot.
+            Passed := True;
+          finally
+            if not Passed then
+            begin
+              if Received <> nil then
+                Received.Abort;
+              if Held then
+                FSlots.Release;
+            end;
+          end;
+        end;
+      finally
+        Queue.Close;
+      end;
+    end
+  );
+  FAcceptors := FAcceptors + [Task];
 end;
 
 procedure TServerRun.StartAcceptor(
@@ -1437,11 +2489,18 @@ begin
         if not FStopping then
         begin
           // Start from the group body so canceling an acceptor does not cancel its connections.
-          Started := StartConnection(Server, Group, Accepted);
+          if Accepted.Received <> nil then
+            Started := StartExchange(Server, Group, Accepted)
+          else
+            Started := StartConnection(Server, Group, Accepted);
         end;
       finally
         if not Started then
+        begin
+          if Accepted.Received <> nil then
+            Accepted.Received.Abort;
           ReleaseClient(Accepted.Client);
+        end;
       end;
     end;
 end;
@@ -1452,8 +2511,27 @@ begin
     Exit;
   FForced := True;
   for var Connection in FConnections do
+  begin
     Connection.FTask.Cancel;
+    if Connection.FShutdownTask <> nil then
+      Connection.FShutdownTask.Cancel;
+  end;
   FWake.TrySend(True);
+end;
+
+// Tells an upgraded connection of the shutdown in a task of its own: OnShutdown may wait (to
+// write a close frame), and Shutdown returns at once.
+procedure TServerRun.StartNotify(const Connection: TServerPeer);
+begin
+  // Run is ending: the group cancels the connection's task
+  if FGroup = nil then
+    Exit;
+  Connection.FShutdownTask := FGroup.Future(
+    procedure
+    begin
+      Connection.NotifyShutdown;
+    end
+  );
 end;
 
 procedure TServerRun.StartShutdown(const Server: THttpServer);
@@ -1469,7 +2547,11 @@ begin
   for var Connection in FConnections do
   begin
     Connection.FClosing := True;
-    if not Connection.FStream.FHeadStarted or Connection.FDiscarding then
+    if Connection.FUpgraded <> nil then
+      StartNotify(Connection)
+    else if Connection.FEvents <> nil then
+      Connection.EndEvents
+    else if Connection.Idle then
       Connection.FTask.Cancel;
   end;
   if FTimeout = 0 then
@@ -1509,6 +2591,7 @@ procedure TServerRun.Run(
 );
 begin
   var Signals: ITask := nil;
+  FGroup := Group;
   try
     if Watcher <> nil then
       Signals := Group.Future(
@@ -1524,12 +2607,31 @@ begin
         Server.FListenerTls[I],
         Server.FListenerTlsOptions[I]
       );
+    // The receivers of the plain listeners, one for each port (127.0.0.1 and ::1 may both
+    // listen on it): a request of a receiver has no TLS
+    var Ports: TArray<Word> := nil;
+    for var I := 0 to High(Server.FListeners) do
+      if not Server.FListenerTls[I] then
+      begin
+        var Local := Server.FListeners[I].LocalEndPoint;
+        var Opened := False;
+        for var Port in Ports do
+          if Port = Local.Port then
+            Opened := True;
+        if Opened then
+          Continue;
+        Ports := Ports + [Local.Port];
+        var Queue := Puy.Net.HttpServer.Native.OpenReceiver(Local.Port);
+        if Queue <> nil then
+          StartReceiver(Group, Queue, Local);
+      end;
     AcceptConnections(Server, Group);
     WaitForShutdown;
   finally
     if Signals <> nil then
       Signals.Cancel;
     FAcceptors := nil;
+    FGroup := nil;
   end;
 end;
 

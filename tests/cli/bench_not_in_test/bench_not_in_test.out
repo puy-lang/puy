@@ -1,0 +1,13 @@
+running 1 test (seed 1)
+ERROR Mixed_test.MakesOne (Nms)
+
+---- Mixed_test.MakesOne ----
+error: uncaught exception ENotSupportedException: TBenchmark is available only in a benchmark that `puy bench` runs
+  at Puy.Testing.TBenchmark.Create (<stdlib>/Puy.Testing/TBenchmark.Implementation.inc:9)
+  at Mixed_test.MakesOne (src/Mixed_test.pas:20)
+  at Mixed_test.<test:MakesOne> (src/Mixed_test.pas:11)
+
+test result: FAILED. 0 ok; 0 failed; 1 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Mixed_test.MakesOne' --exact

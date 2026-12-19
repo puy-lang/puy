@@ -1,0 +1,2 @@
+error[E2515]: cannot fetch the runtime for `web-standalone` from `no-toolchain-mirror`: the releases of puy have no runtime for `web-standalone`
+  = note: `PUY_TOOLCHAIN_MIRROR` names where the runtimes are fetched from (a URL or a directory)

@@ -1,0 +1,44 @@
+  handler: sleep 10, no deadline
+no deadline: slept 10
+  handler: sleep 10, 500 ms left
+within 500: slept 10
+  handler: sleep 1000, 100 ms left
+timed out: ETimeoutError: the time limit of 100 ms was exceeded
+  handler: stopped by ETimeoutError
+  handler: sleep 1000, no deadline
+canceled: ECanceledError: the task was canceled
+  handler: stopped by ECanceledError
+  client closed
+  server closed
+first pair done
+  busy 1 starts, 1 running
+  busy 2 starts, 2 running
+busy 1 -> 1
+busy 2 -> 2
+  busy 3 starts, 1 running
+  busy 4 starts, 2 running
+busy 3 -> 3
+busy 4 -> 4
+  busy 5 starts, 1 running
+busy 5 -> 5
+  handler: sleep 50, no deadline
+client closed
+  server closed
+slow: slept 50
+  client closed
+second pair done
+  handler: sleep 30, no deadline
+first: slept 30
+  client closed
+second: ERemoteError Disconnected [] the peer closed the connection
+  server closed
+third pair done
+  server closed
+  client closed
+after the peer ended: ERemoteError Disconnected [] the peer closed the connection
+  handler: sleep 1000, no deadline
+  client closed
+Serve canceled: ERemoteError Disconnected [] the connection to the peer is closed
+Serve: ECanceledError: the task was canceled
+  server closed
+done

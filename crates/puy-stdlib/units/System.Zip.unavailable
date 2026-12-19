@@ -1,0 +1,4 @@
+// Names of System.Zip in Delphi that Puy does not provide; using one is E3022
+// (docs/spec/stdlib/System.Zip/README.md 9, which has the same table). One per line: the name
+// (or `<type>.<member>`), `:`, and what to use instead (the note of E3022 is `use … instead`).
+TZipFile.RegisterCompressionHandler: `Add` with `zcStored` or `zcDeflate`

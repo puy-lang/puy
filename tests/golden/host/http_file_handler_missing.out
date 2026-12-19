@@ -1,0 +1,42 @@
+Default: ServeIndexForMissing FALSE, OnMissing FALSE
+-- ServeIndexForMissing
+GET /users/42 -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"a-18e9c0f790a46000" | Cache-Control: no-cache | "<p>app</p>"
+GET /users/42/ -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"a-18e9c0f790a46000" | Cache-Control: no-cache | "<p>app</p>"
+HEAD /users -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"a-18e9c0f790a46000" | Cache-Control: no-cache | ""
+GET /users/42 -> HTTP/1.1 304 Not Modified | ETag: W/"a-18e9c0f790a46000" | Cache-Control: no-cache | ""
+GET /users/42 -> HTTP/1.1 206 Partial Content | Content-Type: text/html; charset=utf-8 | Content-Range: bytes 3-5/10 | ETag: W/"a-18e9c0f790a46000" | Cache-Control: no-cache | "app"
+GET /app.js -> HTTP/1.1 200 OK | Content-Type: text/javascript; charset=utf-8 | ETag: W/"6-18e9c0f790a46000" | Cache-Control: no-cache | "run();"
+GET /app.js/next -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"a-18e9c0f790a46000" | Cache-Control: no-cache | "<p>app</p>"
+GET /missing.js -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /users/v1.2 -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /docs/ -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /.git/config -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /.missing -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /con -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+POST /users -> HTTP/1.1 405 Method Not Allowed | Content-Type: text/plain; charset=utf-8 | "Method Not Allowed"
+GET /users -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /users -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+-- OnMissing
+  OnMissing: mkNotFound "nope/deeper" root /site GET /nope/deeper
+GET /nope/deeper -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "hook: nope/deeper"
+  OnMissing: mkNotFound "nope.js" root /site HEAD /nope.js
+HEAD /nope.js -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | ""
+  OnMissing: mkNoIndex "docs" root /site GET /docs/
+GET /docs/ -> HTTP/1.1 200 OK | Content-Type: text/plain; charset=utf-8 | "listing: a.txt b.txt"
+GET / -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"a-18e9c0f790a46000" | "<p>app</p>"
+  OnMissing: mkNotFound "pass/through" root /site GET /pass/through
+GET /pass/through -> HTTP/1.1 200 OK | Content-Type: text/html; charset=utf-8 | ETag: W/"a-18e9c0f790a46000" | "<p>app</p>"
+  OnMissing: mkNotFound "pass/through.css" root /site GET /pass/through.css
+GET /pass/through.css -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+  OnMissing: mkNotFound "fail" root /site GET /fail
+GET /fail -> HTTP/1.1 500 Internal Server Error | Content-Type: text/plain; charset=utf-8 | "Internal Server Error"
+GET /.git/config -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+GET /app.js -> HTTP/1.1 200 OK | Content-Type: text/javascript; charset=utf-8 | ETag: W/"6-18e9c0f790a46000" | "run();"
+GET /users -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+  OnMissing: mkNotFound "pass/through" root /site GET /pass/through
+GET /pass/through -> HTTP/1.1 404 Not Found | Content-Type: text/plain; charset=utf-8 | "Not Found"
+  OnMissing: mkNoIndex "" root /bare GET /
+GET / -> HTTP/1.1 200 OK | Content-Type: text/plain; charset=utf-8 | "listing: app.js"
+-- Create
+EArgumentException: THttpFileHandlerOptions.ServeIndexForMissing needs an IndexFile
+EArgumentException: THttpFileHandlerOptions.ServeIndexForMissing needs an IndexFile

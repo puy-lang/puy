@@ -64,17 +64,21 @@ begin
   Result := TNamedPipeClient.Create(Handle);
 end;
 
-constructor TNamedPipeListener.Create(const Handle: TNamedPipeListenerHandle; const Path: string);
+constructor TNamedPipeListener.Create(
+  const Handle: TNamedPipeListenerHandle;
+  const Path, Name: string
+);
 begin
   inherited Create;
   FHandle := Handle;
   FPath := Path;
+  FName := Name;
 end;
 
 class function TNamedPipeListener.Listen(const Name: string): TNamedPipeListener;
 begin
   var Path := NamedPipePath(Name, 'TNamedPipeListener.Listen');
-  Result := TNamedPipeListener.Create(ListenNamedPipe(Path, Name), Path);
+  Result := TNamedPipeListener.Create(ListenNamedPipe(Path, Name), Path, Name);
 end;
 
 procedure TNamedPipeListener.CheckOpen;
@@ -108,6 +112,17 @@ begin
       raise EInOutError.Create(E.Message);
   end;
   Result := TNamedPipeClient.Create(Accepted);
+end;
+
+function TNamedPipeListener.AcceptStream(Timeout: Integer): TIOStream;
+begin
+  Result := Accept(Timeout);
+end;
+
+function TNamedPipeListener.Address: string;
+begin
+  CheckOpen;
+  Result := 'pipe:' + FName;
 end;
 
 procedure TNamedPipeListener.Close;
@@ -148,4 +163,26 @@ begin
   CheckOpen;
   Result := FHandle.DetachOSHandle;
   Close;
+end;
+
+constructor TNamedPipeDialer.Create(const Name: string);
+begin
+  inherited Create;
+  if Name = '' then
+    raise EArgumentException.Create('TNamedPipeDialer.Create: the name is empty');
+  FName := Name;
+end;
+
+function TNamedPipeDialer.Dial(Timeout: Integer): TIOStream;
+begin
+  if Timeout < -1 then
+    raise EArgumentOutOfRangeException.Create(
+      'TNamedPipeDialer.Dial: the timeout must be -1 or more'
+    );
+  Result := TNamedPipe.Connect(FName, Timeout);
+end;
+
+function TNamedPipeDialer.Address: string;
+begin
+  Result := 'pipe:' + FName;
 end;

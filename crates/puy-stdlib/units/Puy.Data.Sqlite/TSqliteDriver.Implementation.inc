@@ -5,6 +5,14 @@ const
   SqliteMaxFetchRows = 65536;
   SqliteMinFetchBytes = 1024;
   SqliteMaxFetchBytes = 64 * 1024 * 1024;
+  // The limit of a database of ssInMemory when the options give 0, and its bounds
+  SqliteInMemoryLimit = 64 * 1024 * 1024;
+  SqliteMinInMemoryLimit = 64 * 1024;
+  SqliteMaxInMemoryLimit = 1024 * 1024 * 1024;
+
+  // SQLite's result codes the driver gives itself
+  SqliteIoErr = 10;
+  SqliteFull = 13;
 
 { TSqliteOptions }
 
@@ -19,6 +27,8 @@ begin
   Result.TransactionMode := TSqliteTransactionMode.tmImmediate;
   Result.FetchRows := SqliteFetchRows;
   Result.FetchBytes := SqliteFetchBytes;
+  Result.Storage := TSqliteStorage.ssDirect;
+  Result.InMemoryLimit := SqliteInMemoryLimit;
 end;
 
 const
@@ -62,6 +72,13 @@ type
     FQueryOnly: Boolean;
     // BeginTx has begun a transaction that Commit or Rollback has not ended
     FInTx: Boolean;
+    // The database is in memory and written back to FPath on FFs at each commit (ssInMemory;
+    // docs/spec/stdlib/Puy.Data.Sqlite/README.md 1.2), and the database taken out after a
+    // commit that could not be written back yet
+    FInMemory: Boolean;
+    FPath: string;
+    FImage: TBytes;
+    FUnwritten: Boolean;
     // An operation of the transaction was given up (a deadline or a cancel), and the
     // transaction was rolled back (docs/spec/stdlib/Puy.Data.Sqlite/README.md 5)
     FTxBroken: Boolean;
@@ -72,6 +89,9 @@ type
     procedure GaveUp;
     // Raises EDbError when the transaction was rolled back by an interrupt.
     procedure CheckTx;
+    // For ssInMemory, writes the database a commit took out back to the file. Force: writes the
+    // database that could not be written back before even when no commit took one out (Close).
+    procedure WriteBack(Force: Boolean = False);
     // Carries out the requests of puy-fs an operation gives until it ends, and returns its
     // result. An exception other than EInOutError gives the operation up. ToEnd: the
     // operation runs to its end (Rollback, Close), and a deadline or a cancel does not stop
@@ -168,6 +188,92 @@ begin
     raise EDbError.Create(SqliteTxInterrupted);
 end;
 
+// Writes Image as the file Path of Fs: into Path.puy-tmp first, which then takes the place of
+// Path (docs/spec/stdlib/Puy.Data.Sqlite/README.md 1.2). A file system whose Rename does not
+// replace a file (ekAlreadyExists) has Path removed first; one without Rename has Path
+// overwritten.
+procedure SqliteStore(const Fs: IFileSystem; const Path: string; const Image: TBytes);
+var
+  Temp: string;
+  // Path was removed for Temp to take its place: Temp is then the only copy, and stays
+  Replacing: Boolean;
+
+  procedure WriteFile(const Name: string);
+  var
+    H: IFileHandle;
+  begin
+    H := Fs.OpenFile(Name, TFileOpenMode.omCreate);
+    if H = nil then
+      raise EInOutError.Create('the file system gave no file for ''' + Name + '''');
+    try
+      H.Write(Image, 0, Length(Image));
+      H.Flush;
+    finally
+      H.Close;
+    end;
+  end;
+
+begin
+  Temp := Path + '.puy-tmp';
+  Replacing := False;
+  try
+    WriteFile(Temp);
+    try
+      Fs.Rename(Temp, Path);
+    except
+      on E: EInOutError do
+        if E.ErrorKind = TIOErrorKind.ekAlreadyExists then
+        begin
+          Fs.RemoveFile(Path);
+          Replacing := True;
+          Fs.Rename(Temp, Path);
+        end
+        else
+          raise;
+      on ENotSupportedException do
+      begin
+        Fs.RemoveFile(Temp);
+        WriteFile(Path);
+      end;
+    end;
+  except
+    // The temporary file is not left behind (it may not be there: what fails removing it is
+    // dropped for the failure that came first), unless Path is gone and it holds the database
+    if not Replacing then
+      try
+        Fs.RemoveFile(Temp);
+      except
+      end;
+    raise;
+  end;
+end;
+
+procedure TSqliteConnection.WriteBack(Force: Boolean);
+begin
+  if not FInMemory then
+    Exit;
+  if FNative.HasImage then
+  begin
+    FImage := FNative.TakeImage;
+    FUnwritten := True;
+  end
+  else if not (Force and FUnwritten) then
+    Exit;
+  try
+    SqliteStore(FFs, FPath, FImage);
+  except
+    on E: EInOutError do
+      raise SqliteException(
+        'the transaction was committed in memory, but writing it back to ''' + FPath +
+            ''' failed: ' + E.Message,
+        SqliteIoErr,
+        SqliteIoErr
+      );
+  end;
+  FUnwritten := False;
+  FImage := nil;
+end;
+
 function TSqliteConnection.Prepare(const SQL: string): TDbDriverStatement;
 var
   R: TSqliteNativeResult;
@@ -247,6 +353,7 @@ begin
     begin
       FInTx := False;
       EndQueryOnly;
+      WriteBack;
       Exit;
     end;
     GaveUp;
@@ -256,6 +363,7 @@ begin
   SqliteCheck(R);
   FInTx := False;
   EndQueryOnly;
+  WriteBack;
 end;
 
 procedure TSqliteConnection.Rollback;
@@ -282,8 +390,15 @@ begin
 end;
 
 procedure TSqliteConnection.Close;
+var
+  R: TSqliteNativeResult;
 begin
-  SqliteCheck(Serve(FNative.Close, True));
+  R := Serve(FNative.Close, True);
+  // A commit that closing made (a statement finalized), and a database that could not be
+  // written back before. A failure to write back is raised before the error of closing (if
+  // any), as it loses committed data
+  WriteBack(True);
+  SqliteCheck(R);
 end;
 
 function TSqliteConnection.Serve(
@@ -478,6 +593,7 @@ begin
     raise;
   end;
   SqliteCheck(R);
+  FConn.WriteBack;
   Result := Default(TDbExecResult);
   Result.RowsAffected := R.Changes;
   Result.LastInsertId := R.LastInsertId;
@@ -497,6 +613,8 @@ begin
     raise;
   end;
   SqliteCheck(R);
+  // A query of an automatic transaction that writes (RETURNING) commits when its rows end
+  FConn.WriteBack;
   Rows := TSqliteRows.Create;
   Rows.FConn := FConn;
   Rows.FNative := FNative;
@@ -551,9 +669,13 @@ begin
       raise;
     end;
     SqliteCheck(R);
-    FRow := 0;
+    // The batch is kept before writing back, and its first row stays unread if writing fails,
+    // so that a Next after the failure reads it
+    FRow := -1;
     FRows := FNative.RowCount(FId);
     FLast := FNative.Done(FId);
+    FConn.WriteBack;
+    FRow := 0;
   end;
   Result := True;
 end;
@@ -602,6 +724,13 @@ begin
       'TSqliteDriver.Create: FetchBytes must be 0 or ' + IntToStr(SqliteMinFetchBytes) + ' to ' +
           IntToStr(SqliteMaxFetchBytes) + ', not ' + IntToStr(Options.FetchBytes)
     );
+  if (Options.InMemoryLimit <> 0) and
+      ((Options.InMemoryLimit < SqliteMinInMemoryLimit) or
+      (Options.InMemoryLimit > SqliteMaxInMemoryLimit)) then
+    raise EArgumentOutOfRangeException.Create(
+      'TSqliteDriver.Create: InMemoryLimit must be 0 or ' + IntToStr(SqliteMinInMemoryLimit) +
+          ' to ' + IntToStr(SqliteMaxInMemoryLimit) + ', not ' + IntToStr(Options.InMemoryLimit)
+    );
 end;
 
 constructor TSqliteDriver.Create(const Options: TSqliteOptions);
@@ -615,22 +744,122 @@ const
   SqliteJournalNames: array[TSqliteJournalMode] of string =
       ('', 'DELETE', 'TRUNCATE', 'PERSIST', 'MEMORY', 'WAL', 'OFF');
 
+// Reads the database file Path of Fs whole for ssInMemory (docs/spec/stdlib/Puy.Data.Sqlite/
+// README.md 1.2): nil for a file that is missing and may be made (at the first commit).
+function SqliteLoad(
+  const Fs: IFileSystem;
+  const Path: string;
+  const Options: TSqliteOptions;
+  Limit: Integer
+): TBytes;
+var
+  H: IFileHandle;
+  Size: Int64;
+  Part: TBytes;
+  N: Integer;
+begin
+  Result := nil;
+  try
+    H := Fs.OpenFile(Path, TFileOpenMode.omRead);
+    if H = nil then
+      raise EInOutError.Create('the file system gave no file');
+    try
+      Size := H.GetSize;
+      if Size > Limit then
+        raise SqliteException(
+          'cannot open the database ''' + Path + ''': the file is ' + IntToStr(Size) +
+              ' bytes, more than the limit ' + IntToStr(Limit),
+          SqliteFull,
+          SqliteFull
+        );
+      SetLength(Result, Size);
+      N := 0;
+      // A read may give fewer bytes; the file may also have shrunk since GetSize
+      while N < Size do
+      begin
+        Part := H.Read(Size - N);
+        if Length(Part) = 0 then
+          Break;
+        for var I := 0 to High(Part) do
+          Result[N + I] := Part[I];
+        Inc(N, Length(Part));
+      end;
+      SetLength(Result, N);
+    finally
+      H.Close;
+    end;
+  except
+    on E: EInOutError do
+      if E.ErrorKind <> TIOErrorKind.ekNotFound then
+        raise SqliteException(
+          'cannot open the database ''' + Path + ''': ' + E.Message,
+          SqliteIoErr,
+          SqliteIoErr
+        )
+      else if Options.CreateIfMissing and not Options.ReadOnly then
+        Result := nil
+      else
+        raise SqliteException(
+          'cannot open the database ''' + Path + ''': unable to open database file',
+          SqliteCantOpen,
+          SqliteCantOpen
+        );
+  end;
+end;
+
+// The file system a database file goes through with puy-fs: the one the program installed, or
+// the host's when it is not the OS's; nil when SQLite opens the OS's files itself
+// (docs/design/data.md 7.1)
+function SqliteProgramFs: IFileSystem;
+begin
+  Result := TFileSystem.Installed;
+  if (Result = nil) and (HostFileSystem = SqliteHostOther) then
+    Result := TFileSystem.Host;
+end;
+
 function TSqliteDriver.Connect(const ConnectionString: string): TDbDriverConnection;
 var
   N: TSqliteNativeConnection;
   R: TSqliteNativeResult;
   C: TSqliteConnection;
-  FetchRows, FetchBytes: Integer;
+  FetchRows, FetchBytes, Limit: Integer;
   Fs: IFileSystem;
+  InMemory: Boolean;
+  Image: TBytes;
 begin
-  // A database file goes through the file system the program installed, or through the host's
-  // when it is not the OS's (puy-fs; docs/design/data.md 7.1)
   Fs := nil;
-  if not IsMemoryDatabase(ConnectionString) then
+  InMemory := (FOptions.Storage = TSqliteStorage.ssInMemory) and
+      not IsMemoryDatabase(ConnectionString);
+  // Without the host's threads (the browser), a database file of the program's file system
+  // cannot go through puy-fs, so it is read whole and written back whatever the Storage
+  // (docs/spec/stdlib/Puy.Data.Sqlite/README.md 1.2)
+  if not InMemory and not IsMemoryDatabase(ConnectionString) and not HostHasThreads and
+      (SqliteProgramFs <> nil) then
+    InMemory := True;
+  Limit := FOptions.InMemoryLimit;
+  if Limit = 0 then
+    Limit := SqliteInMemoryLimit;
+  Image := nil;
+  if InMemory then
   begin
+    // The file is read and written by its name on the file system the program installed, else
+    // on the host's (docs/spec/stdlib/Puy.Data.Sqlite/README.md 1.2)
+    if Copy(ConnectionString, 1, 5) = 'file:' then
+      raise ENotSupportedException.Create(
+        'a URI is not supported with ssInMemory: give the name of the file'
+      );
+    if FOptions.JournalMode = TSqliteJournalMode.jmWal then
+      raise EDbError.Create('the journal mode jmWal cannot be used with ssInMemory');
     Fs := TFileSystem.Installed;
-    if (Fs = nil) and (HostFileSystem = SqliteHostOther) then
+    if Fs = nil then
       Fs := TFileSystem.Host;
+    Image := SqliteLoad(Fs, ConnectionString, FOptions, Limit);
+  end
+  else if not IsMemoryDatabase(ConnectionString) then
+  begin
+    // A database file goes through the file system the program installed, or through the
+    // host's when it is not the OS's (puy-fs; docs/design/data.md 7.1)
+    Fs := SqliteProgramFs;
     if (Fs <> nil) and (FOptions.JournalMode = TSqliteJournalMode.jmWal) then
       raise EDbError.Create(
         'the journal mode jmWal needs the file system of the OS, not the program''s'
@@ -646,6 +875,8 @@ begin
   C := TSqliteConnection.Create;
   C.FNative := N;
   C.FFs := Fs;
+  C.FInMemory := InMemory;
+  C.FPath := ConnectionString;
   C.FTransactionMode := FOptions.TransactionMode;
   R := C.Serve(
     N.Open(
@@ -657,7 +888,10 @@ begin
       SqliteJournalNames[FOptions.JournalMode],
       FetchRows,
       FetchBytes,
-      Fs <> nil
+      (Fs <> nil) and not InMemory,
+      InMemory,
+      Image,
+      Limit
     )
   );
   if R.Code <> 0 then
@@ -676,9 +910,10 @@ end;
 
 function TSqliteDriver.MaxConnections(const ConnectionString: string): Integer;
 begin
-  // A connection of puy-fs holds its database alone (docs/design/data.md 7.2)
-  if IsMemoryDatabase(ConnectionString) or (TFileSystem.Installed <> nil) or
-      (HostFileSystem = SqliteHostOther) then
+  // A connection of puy-fs holds its database alone (docs/design/data.md 7.2), and one of
+  // ssInMemory a copy of its own
+  if IsMemoryDatabase(ConnectionString) or (FOptions.Storage = TSqliteStorage.ssInMemory) or
+      (SqliteProgramFs <> nil) then
     Result := 1
   else
     Result := 0;

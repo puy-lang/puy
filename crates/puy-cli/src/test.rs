@@ -1,6 +1,7 @@
 //! `puy test` (`docs/spec/test.md`): finds the test units, compiles them into one module, runs
 //! each test in an isolate of its own and reports the results.
 
+mod bench;
 #[cfg(not(target_os = "wasi"))]
 mod parallel;
 mod report;
@@ -89,10 +90,12 @@ struct TestLocation {
 
 impl TestLocation {
     fn new(module: &Module, entry: &puy_core::bytecode::TestEntry) -> Self {
-        // The thunk is named `<unit>.<test:...>`, even when the declaration is in an include.
-        let (unit, _) = module.funcs[entry.func as usize]
-            .name
+        // The thunk is named `<unit>.<test:...>` (`<unit>.<bench:...>` for a benchmark), even
+        // when the declaration is in an include.
+        let name = &module.funcs[entry.func as usize].name;
+        let (unit, _) = name
             .split_once(".<test:")
+            .or_else(|| name.split_once(".<bench:"))
             .expect("the compiler names the test thunk after its unit");
         Self {
             unit: unit.to_owned(),
@@ -204,6 +207,12 @@ fn compile_failed(
     args: &TestArgs,
     opts: &Options,
 ) -> u8 {
+    if let Some(b) = &args.bench {
+        if opts.format == Format::Json {
+            bench::report_none(b, json.as_deref(), opts);
+        }
+        return 1;
+    }
     if opts.format == Format::Json {
         report::print_json(&[], 0, summary, json.as_deref(), None);
     }
@@ -249,7 +258,7 @@ pub fn script_metadata(args: &TestArgs, opts: &Options) -> Result<Option<ScriptM
                 eprintln!(
                     "{}",
                     crate::args::usage_text(
-                        Some("test"),
+                        Some(args.command()),
                         &format!(
                             "the inline metadata of `{}` and of `{program}` differ; run their tests with separate `puy test`",
                             f.path
@@ -337,7 +346,14 @@ fn test_package(
     settings: &runtime::StartupSettings,
     here: Option<(PackageRoot, String)>,
 ) -> u8 {
-    let shutdown_grace = settings.shutdown_grace;
+    // The file of `--compare` is read before anything else (`docs/spec/test.md` 15.5)
+    let base = match args.bench.as_ref().and_then(|b| b.compare.as_deref()) {
+        Some(path) => match bench::Baseline::read(path, opts) {
+            Ok(b) => Some(b),
+            Err(code) => return code,
+        },
+        None => None,
+    };
     let (root, prefix) = match here {
         Some((r, p)) => (Some(r), Some(p)),
         None => (None, None),
@@ -438,7 +454,12 @@ fn test_package(
         .as_ref()
         .map(|p| p.warnings.clone())
         .unwrap_or_default();
-    let co = crate::compile_options_for_package(root.clone(), warnings, opts);
+    let mut co = crate::compile_options_for_package(root.clone(), warnings, opts);
+    // `puy bench` compiles a release build unless `--debug` (`docs/spec/test.md` 15.1)
+    if let Some(b) = &args.bench {
+        co.build.release = !b.debug;
+        co.build.test = false;
+    }
     let seed = settings
         .random_seed
         .expect("the settings of the tests have the run's seed") as i64;
@@ -472,7 +493,7 @@ fn test_package(
     let entry = if opts.no_cache {
         None
     } else {
-        crate::compiled::Key::new("test").and_then(|mut key| {
+        crate::compiled::Key::new(args.command()).and_then(|mut key| {
             for t in &sources {
                 key.input(&t.path, &t.bytes);
                 key.text("rel", &format!("{:?}", t.rel));
@@ -490,6 +511,9 @@ fn test_package(
             let Some(out) = compile_tests(sources, prefix, &mut recorder, &co) else {
                 // No test unit: the same report as when no test is chosen (`docs/spec/test.md`
                 // 1, 5)
+                if let Some(b) = &args.bench {
+                    return bench::report_none(b, None, opts);
+                }
                 if opts.format == Format::Text {
                     print_running(0, seed);
                 }
@@ -540,10 +564,32 @@ fn test_package(
     };
     runtime::set_running();
     let tests = &module.module().tests;
-    let chosen: Vec<usize> = (0..tests.len())
+    // The tests of `puy test`, or the benchmarks of `puy bench` (`docs/spec/test.md` 15)
+    let of_kind: Vec<usize> = (0..tests.len())
+        .filter(|&i| tests[i].bench == args.bench.is_some())
+        .collect();
+    let chosen: Vec<usize> = of_kind
+        .iter()
+        .copied()
         .filter(|&i| selected(&tests[i].name, args))
         .collect();
-    let filtered_out = tests.len() - chosen.len();
+    let filtered_out = of_kind.len() - chosen.len();
+    if let Some(b) = &args.bench {
+        return bench::run(
+            &module,
+            &chosen,
+            filtered_out,
+            b,
+            seed,
+            diagnostics.as_deref(),
+            bench::Context {
+                config: test_config(settings, resources, 1),
+                make_host: Arc::new(test_host),
+                base,
+            },
+            opts,
+        );
+    }
     if opts.format == Format::Text {
         print_running(chosen.len(), seed);
     }
@@ -573,24 +619,14 @@ fn test_package(
         seed,
         timeout: args.timeout,
         snapshots: Arc::clone(&snapshots),
-        config: IsolateConfig {
-            shutdown_grace,
-            long_host_operation: settings.long_host_operation,
-            parallel_tests: summary.jobs > 1,
-            stdout_buffering: settings.stdout_buffering,
-            leak_check: true,
-            settings: Arc::clone(&settings.table),
-            log: settings.log.clone(),
-            extensions: runtime::extensions(),
-            resources: resources.map(|p| Arc::new(p.disk()) as Arc<dyn puy_host::Resources>),
-            ..Default::default()
-        },
+        config: test_config(settings, resources, summary.jobs),
         make_host: Arc::new(test_host),
     };
     let port = Arc::new(InterruptPort::default());
     // SIGINT / SIGTERM nobody watches interrupt the run (`docs/design/process.md` 7.4)
     #[cfg(not(target_os = "wasi"))]
     {
+        let shutdown_grace = settings.shutdown_grace;
         let port = Arc::clone(&port);
         let _ = runtime::install_process_shutdown(move |signal| {
             port.interrupt(signal);
@@ -657,9 +693,33 @@ impl InterruptPort {
 /// A signal interrupted the run (`docs/design/process.md` 7.4).
 struct Interrupted {
     signal: puy_host::Signal,
-    /// The tests that were running then, by their position in the test table and their names:
-    /// not results.
+    /// The tests or benchmarks that were running then, by their position and name.
     running: Vec<(usize, String)>,
+}
+
+impl Interrupted {
+    fn print_text(&self, noun: &str) {
+        println!();
+        let count = self.running.len();
+        println!(
+            "interrupted by {}: {count} running {noun}{} not reported",
+            self.signal.name(),
+            if count == 1 { "" } else { "s" }
+        );
+        for (_, name) in &self.running {
+            println!("  {name}");
+        }
+    }
+
+    fn write_json(&self, w: &mut puy_core::diagnostics::json::JsonWriter) {
+        w.field_object("interrupted")
+            .field_string("signal", self.signal.name())
+            .field_array("running");
+        for (_, name) in &self.running {
+            w.string(name);
+        }
+        w.end_array().end_field().end_object().end_field();
+    }
 }
 
 struct RunSummary {
@@ -785,7 +845,7 @@ fn collect(
             eprintln!(
                 "{}",
                 crate::args::usage_text(
-                    Some("test"),
+                    Some(args.command()),
                     "no package (`puy.toml`) was found; pass the test files to run"
                 )
             );
@@ -850,7 +910,7 @@ fn collect(
             eprintln!(
                 "{}",
                 crate::args::usage_text(
-                    Some("test"),
+                    Some(args.command()),
                     &format!("`{p}` is not a test file (`*_test.pas`)")
                 )
             );
@@ -992,13 +1052,7 @@ impl Fatal {
                 output::emit_fatal("F0001", &error.text(), opts);
             }
             Self::Isolate(error) => {
-                let code = match error {
-                    IsolateError::HostFunction(_) => "F0005",
-                    IsolateError::InvalidModule(_) => "F0004",
-                    IsolateError::Extension(_) => "F0007",
-                    _ => "F0001",
-                };
-                output::emit_fatal(code, &error.to_string(), opts);
+                output::emit_fatal(error.fatal_code(), &error.to_string(), opts);
             }
         }
         std::process::exit(101);
@@ -1111,6 +1165,26 @@ impl TestRun {
             program,
             last,
         }))
+    }
+}
+
+/// The configuration of the isolates of the tests (and of the benchmarks), run `jobs` at a time.
+fn test_config(
+    settings: &runtime::StartupSettings,
+    resources: Option<crate::resources::Plan>,
+    jobs: usize,
+) -> IsolateConfig {
+    IsolateConfig {
+        shutdown_grace: settings.shutdown_grace,
+        long_host_operation: settings.long_host_operation,
+        parallel_tests: jobs > 1,
+        stdout_buffering: settings.stdout_buffering,
+        leak_check: true,
+        settings: Arc::clone(&settings.table),
+        log: settings.log.clone(),
+        extensions: runtime::extensions(),
+        resources: resources.map(|p| Arc::new(p.disk()) as Arc<dyn puy_host::Resources>),
+        ..Default::default()
     }
 }
 
@@ -1323,16 +1397,7 @@ fn print_summary(
         }
     }
     if let Some(info) = &summary.interrupted {
-        println!();
-        let count = info.running.len();
-        println!(
-            "interrupted by {}: {count} running test{} not reported",
-            info.signal.name(),
-            if count == 1 { "" } else { "s" }
-        );
-        for (_, name) in &info.running {
-            println!("  {name}");
-        }
+        info.print_text("test");
     }
 }
 

@@ -12,11 +12,12 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags, ffi};
+use rusqlite::serialize::OwnedData;
+use rusqlite::{Connection, FileControl, MAIN_DB, OpenFlags, ffi};
 
 use super::vfs::{Context, Registered};
 
@@ -68,7 +69,7 @@ impl Failure {
     fn from_rusqlite(error: rusqlite::Error) -> Self {
         match error {
             rusqlite::Error::SqliteFailure(e, message) => Failure::new(
-                e.extended_code,
+                e.extended_code.get(),
                 message.unwrap_or_else(|| e.to_string()),
             ),
             other => Failure::new(ffi::SQLITE_ERROR, other.to_string()),
@@ -133,8 +134,12 @@ impl Interrupt {
 struct Handlers {
     interrupt: Arc<Interrupt>,
     busy_timeout: Duration,
-    /// When the busy handler began to wait for the current lock.
-    busy_since: Cell<Instant>,
+    /// When the busy handler began to wait for the current lock (`None` before its first wait;
+    /// the clock is read only when it waits, as the browser's target has no `Instant`).
+    busy_since: Cell<Option<Instant>>,
+    /// A transaction that wrote has committed since the database was last taken out
+    /// (`ssInMemory`; set by the commit hook).
+    committed: Cell<bool>,
 }
 
 /// The progress handler: a nonzero answer ends the statement with `SQLITE_INTERRUPT`.
@@ -146,17 +151,21 @@ unsafe extern "C" fn on_progress(data: *mut c_void) -> c_int {
 
 /// The busy handler: waits for another connection's lock up to the busy timeout, in short
 /// sleeps, and gives up at once when the operation is given up (SQLite's own `busy_timeout`
-/// sleeps up to 100 ms and does not look at an interrupt).
+/// sleeps up to 100 ms and does not look at an interrupt). The browser's target has one thread,
+/// which cannot sleep, and no other connection to wait for (`ssInMemory` only): it gives up.
 unsafe extern "C" fn on_busy(data: *mut c_void, count: c_int) -> c_int {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        return 0;
+    }
     // SAFETY: as in `on_progress`; the handler runs only on the lane's thread.
     let handlers = unsafe { &*data.cast::<Handlers>() };
     if count == 0 {
-        handlers.busy_since.set(Instant::now());
+        handlers.busy_since.set(Some(Instant::now()));
     }
     if handlers.interrupt.is_interrupted() {
         return 0;
     }
-    let waited = handlers.busy_since.get().elapsed();
+    let waited = handlers.busy_since.get().map_or(Duration::ZERO, |since| since.elapsed());
     let Some(left) = handlers.busy_timeout.checked_sub(waited).filter(|left| !left.is_zero()) else {
         return 0;
     };
@@ -164,6 +173,34 @@ unsafe extern "C" fn on_busy(data: *mut c_void, count: c_int) -> c_int {
     let delay = Duration::from_millis(1 << count.clamp(0, 3)).min(BUSY_SLICE);
     std::thread::sleep(delay.min(left));
     c_int::from(!handlers.interrupt.is_interrupted())
+}
+
+/// The commit hook of a database in memory (`ssInMemory`): marks that a transaction that wrote
+/// commits, so that the database is taken out for the Pascal side to write back
+/// (`docs/spec/stdlib/Puy.Data.Sqlite/README.md` 1.2). SQLite calls it only for a transaction
+/// that wrote, and before the commit is done; a commit that fails after it leaves the database
+/// as it was, which is written back all the same (no harm).
+unsafe extern "C" fn on_commit(data: *mut c_void) -> c_int {
+    // SAFETY: as in `on_progress`; the hook runs only on the lane's thread.
+    let handlers = unsafe { &*data.cast::<Handlers>() };
+    handlers.committed.set(true);
+    0
+}
+
+/// Where the lane leaves the database taken out after a commit (`ssInMemory`) for the isolate's
+/// side to take: the newest one replaces one not yet taken.
+pub type Images = Arc<Mutex<Option<Vec<u8>>>>;
+
+/// A database read whole into memory and written back at each commit (`ssInMemory`;
+/// `docs/spec/stdlib/Puy.Data.Sqlite/README.md` 1.2).
+#[derive(Debug, Clone)]
+pub struct InMemory {
+    /// The bytes of the file (empty: a new database).
+    pub image: Vec<u8>,
+    /// The most bytes the database may grow to (`TSqliteOptions.InMemoryLimit`).
+    pub limit: i64,
+    /// Where a commit leaves the database taken out.
+    pub images: Images,
 }
 
 /// What the connection is opened with (`TSqliteOptions`).
@@ -179,6 +216,8 @@ pub struct OpenOptions {
     pub fetch_rows: usize,
     /// The bytes of texts and blobs that end a batch (at least 1).
     pub fetch_bytes: usize,
+    /// The database is read into memory and written back by the Pascal side (`ssInMemory`).
+    pub in_memory: Option<InMemory>,
 }
 
 /// A batch of rows: the values row after row, and whether the statement has no more rows.
@@ -216,9 +255,11 @@ pub struct Worker {
     connection: Connection,
     // Declared after `connection`: the handlers read it through a pointer until the connection
     // is closed
-    _handlers: Box<Handlers>,
+    handlers: Box<Handlers>,
     fetch_rows: usize,
     fetch_bytes: usize,
+    /// Where a commit leaves the database taken out (`ssInMemory`), else `None`.
+    images: Option<Images>,
     // Declared last: unregistered after the connection is closed
     _vfs: Registered,
 }
@@ -232,7 +273,12 @@ impl Worker {
         let fs = context.is_fs();
         let vfs = Registered::new(context)?;
         let mut flags = OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        if options.read_only {
+        // A database in memory opens as `:memory:` on the connection's VFS (which gives the
+        // time), and its main database is then replaced by the bytes read
+        let path = if options.in_memory.is_some() { ":memory:" } else { path };
+        if options.in_memory.is_some() {
+            flags |= OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+        } else if options.read_only {
             flags |= OpenFlags::SQLITE_OPEN_READ_ONLY;
         } else {
             flags |= OpenFlags::SQLITE_OPEN_READ_WRITE;
@@ -242,13 +288,14 @@ impl Worker {
         }
         // rusqlite adds the path to the message; the Pascal side names the database itself
         let connection = Connection::open_with_flags_and_vfs(path, flags, vfs.name()).map_err(|error| {
-            let code = error.sqlite_error().map_or(ffi::SQLITE_ERROR, |e| e.extended_code);
+            let code = error.sqlite_error().map_or(ffi::SQLITE_ERROR, |e| e.extended_code.get());
             Failure::new(code, describe(code))
         })?;
         let handlers = Box::new(Handlers {
             interrupt,
             busy_timeout: options.busy_timeout,
-            busy_since: Cell::new(Instant::now()),
+            busy_since: Cell::new(None),
+            committed: Cell::new(false),
         });
         let data = ptr::from_ref::<Handlers>(&handlers).cast_mut().cast::<c_void>();
         // SAFETY: the connection is open; `data` points to the boxed handlers, which the worker
@@ -262,11 +309,15 @@ impl Worker {
         let mut worker = Worker {
             statements: HashMap::new(),
             connection,
-            _handlers: handlers,
+            handlers,
             fetch_rows: options.fetch_rows.max(1),
             fetch_bytes: options.fetch_bytes.max(1),
+            images: None,
             _vfs: vfs,
         };
+        if let Some(in_memory) = &options.in_memory {
+            worker.load(in_memory, options.read_only)?;
+        }
         if fs {
             // One connection holds a database of puy-fs: its locks do nothing, and it has no
             // shared memory for WAL (docs/design/data.md 7.2)
@@ -277,6 +328,68 @@ impl Worker {
         }
         worker.configure(options)?;
         Ok(worker)
+    }
+
+    /// Replaces the main database of the connection just opened with the bytes read
+    /// (`ssInMemory`), bounds its size, and marks its commits.
+    fn load(&mut self, in_memory: &InMemory, read_only: bool) -> Result<(), Failure> {
+        let image = &in_memory.image;
+        if is_wal(image) {
+            return Err(Failure::new(
+                ffi::SQLITE_CANTOPEN,
+                "the database is in WAL mode, which ssInMemory cannot read; open it with ssDirect \
+                 and set another journal mode first",
+            ));
+        }
+        // SQLite frees the buffer when the connection closes (or when deserializing fails); it
+        // has at least one byte, as sqlite3_malloc64(0) gives none
+        let len = image.len();
+        let size = u64::try_from(len.max(1)).expect("a length fits in 64 bits");
+        // SAFETY: a plain allocation of SQLite's, checked below.
+        let raw = unsafe { ffi::sqlite3_malloc64(size) }.cast::<u8>();
+        let raw = NonNull::new(raw).ok_or_else(|| Failure::new(ffi::SQLITE_NOMEM, describe(ffi::SQLITE_NOMEM)))?;
+        // SAFETY: the buffer holds at least `len` bytes and does not overlap `image`; it is
+        // handed to SQLite as `len` bytes of a database, which SQLite may grow (resizeable).
+        let data = unsafe {
+            ptr::copy_nonoverlapping(image.as_ptr(), raw.as_ptr(), len);
+            OwnedData::from_raw_nonnull(raw, len)
+        };
+        self.connection
+            .deserialize(MAIN_DB, data, read_only)
+            .map_err(Failure::from_rusqlite)?;
+        // The size was checked before reading, so the limit is not below it (SQLite would raise
+        // it to the size silently)
+        let mut limit = in_memory.limit;
+        self.connection
+            .file_control(Some(MAIN_DB), FileControl::SizeLimit(&mut limit))
+            .map_err(Failure::from_rusqlite)?;
+        let data = ptr::from_ref::<Handlers>(&self.handlers).cast_mut().cast::<c_void>();
+        // SAFETY: as for the busy and progress handlers in `open`.
+        unsafe { ffi::sqlite3_commit_hook(self.db(), Some(on_commit), data) };
+        // The temporary tables and sorts stay in memory too, off the OS's files
+        self.connection
+            .execute_batch("PRAGMA temp_store = MEMORY")
+            .map_err(Failure::from_rusqlite)?;
+        self.images = Some(Arc::clone(&in_memory.images));
+        Ok(())
+    }
+
+    /// After a job on the lane: a database in memory that a transaction committed to is taken
+    /// out for the isolate's side to write back. A database that cannot be taken out (no
+    /// memory) is tried again after the next job.
+    pub fn settle(&mut self) {
+        let Some(images) = &self.images else {
+            return;
+        };
+        if !self.handlers.committed.replace(false) {
+            return;
+        }
+        match self.connection.serialize(MAIN_DB) {
+            Ok(data) => {
+                *images.lock().expect("a job on the lane does not panic") = Some(data.to_vec());
+            }
+            Err(_) => self.handlers.committed.set(true),
+        }
     }
 
     /// Applies the options to the connection just opened.
@@ -618,10 +731,19 @@ impl Worker {
     /// Finalizes the statements and closes the connection.
     pub fn close(mut self) -> Result<(), Failure> {
         self.statements.clear();
+        // Finalizing a statement may commit (a query of an automatic transaction not read to
+        // its end)
+        self.settle();
         self.connection
             .close()
             .map_err(|(_, error)| Failure::from_rusqlite(error))
     }
+}
+
+/// Whether `image` is a database whose header says WAL (the file format versions at bytes 18
+/// and 19 are 2), which a database in memory cannot read.
+fn is_wal(image: &[u8]) -> bool {
+    image.len() >= 100 && image.starts_with(b"SQLite format 3\0") && (image[18] == 2 || image[19] == 2)
 }
 
 /// SQLite's description of a result code.
@@ -712,6 +834,7 @@ mod tests {
             journal_mode: None,
             fetch_rows,
             fetch_bytes,
+            in_memory: None,
         }
     }
 

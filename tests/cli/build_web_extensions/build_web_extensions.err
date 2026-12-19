@@ -1,0 +1,7 @@
+building the custom puy with the extension crates of this project (the first build takes a few minutes)
+building the custom runtime of `web` with the extension crates of this project (the first build takes a few minutes)
+fake cargo: cannot build puy-runtime-web-custom for wasm32-unknown-unknown
+error[E2515]: cannot build the custom runtime of `web` with the extension crates of this project
+  = note: Cargo's output is above
+  = note: the extension crates must build for `wasm32-unknown-unknown`: Rust alone, without JavaScript
+  = note: building for `wasm32-unknown-unknown` needs its target of Rust (`rustup target add wasm32-unknown-unknown`), and clang that builds for WebAssembly with `llvm-ar` for the C code of the standard library

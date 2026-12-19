@@ -1,4 +1,4 @@
-error[E3200]: type helpers for built-in types are not supported yet (planned for M5)
+error[E3200]: type helpers for built-in types are not supported yet (planned for a later release)
    --> unsupported_m2.pas:15:8
     |
  15 |   Z := C.ToHexString;

@@ -19,13 +19,20 @@ puy-stdlib-ext.workspace = true
 # The formatter's cases (`tests/fmt/`; docs/design/testing.md 3.2) and the sources kept
 # formatted (`kept_formatted`, `fmt-stdlib`)
 puy-fmt.workspace = true
+# The results of the browser runtime's runner in Node (`check-web`; docs/design/testing.md 3.12)
+serde_json = { workspace = true, features = ["preserve_order"] }
 
 [dev-dependencies]
 # The interface of `System`, for the formatter's table of names (`builtin_names.rs`)
 puy-stdlib.workspace = true
 # How the isolates of the cases start (on threads natively, in turns on wasm32)
 puy-runtime-native.workspace = true
-serde_json = { workspace = true, features = ["preserve_order"] }
+
+# The list of the imports of the browser runtime, which `check-web` compares with the glue's
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+puy-runtime-web = { path = "../puy-runtime-web", default-features = false }
+# The native WebSocket server that `check-web` runs for the cases of the browser's client
+puy-runtime-native.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
@@ -41,6 +48,18 @@ path = "src/bin/record_fpc.rs"
 [[bin]]
 name = "check-dcc"
 path = "src/bin/check_dcc.rs"
+
+# Runs the diff and web cases with the browser runtime in Node (native only; docs/design/testing.md
+# 3.12)
+[[bin]]
+name = "check-web"
+path = "src/bin/check_web.rs"
+
+# Builds programs with `puy build --target web` and runs them in Node and headless Chromium
+# (native only; docs/design/testing.md 3.12)
+[[bin]]
+name = "check-web-build"
+path = "src/bin/check_web_build.rs"
 
 # Child process fixture for native golden cases.
 [[bin]]

@@ -1,0 +1,28 @@
+-- data only
+write 1: data: hello\n\n
+-- all the fields
+write 2: event: update\nid: 42\nretry: 2500\ndata: payload\n\n
+-- the lines of the data
+write 3: data: one\ndata: two\ndata: three\ndata: four\n\n
+write 4: data: trailing\ndata:\n\n
+write 5: data:\ndata: leading\n\n
+-- empty data, spaces kept
+write 6: data:\n\n
+write 7: event:  spaced\nid:  id\ndata:   two spaces\n\n
+-- retry 0, and the Retry of Create
+write 8: retry: 0\ndata: r\n\n
+Create leaves Retry at -1
+-- non-ASCII
+write 9: event: ünïcode\nid: id-é\ndata: 日本語 ✓\n\n
+-- comments
+write 10: : keep-alive\n
+write 11: :\n
+write 12: : a\n: b\n
+-- argument checks
+EArgumentException: TEventStreamWriter.Send: the event type has a line break
+EArgumentException: TEventStreamWriter.Send: the event type has a line break
+EArgumentException: TEventStreamWriter.Send: the event ID has a line break or NUL
+EArgumentException: TEventStreamWriter.Send: the event ID has a line break or NUL
+EArgumentOutOfRangeException: TEventStreamWriter.Send: Retry must be -1 or more
+writes after the checks: 0
+EArgumentNilException: TEventStreamWriter.Create: the stream is nil

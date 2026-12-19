@@ -163,7 +163,7 @@ error[E0700]: `Integer` has no member `Foo`
  120 |   N.Foo := 1;                                    // E0700: no helper has `Foo`
      |     ^^^
 
-error[E3200]: type helpers for built-in types are not supported yet (planned for M5)
+error[E3200]: type helpers for built-in types are not supported yet (planned for a later release)
     --> helper_errors.pas:121:11
      |
  121 |   WriteLn(Cur.ToHexString);                      // E3200: `Currency` has no members yet

@@ -23,3 +23,10 @@ type
     class function URLEncode(const S: string; SpaceAsPlus: Boolean = False): string; static;
     class function URLDecode(const S: string; PlusAsSpace: Boolean = False): string; static;
   end;
+
+// The host as a URL writes it: an IPv6 address in brackets.
+function HttpHostText(const Host: string): string;
+
+// The value of Authorization or Proxy-Authorization (Basic, RFC 7617) for the user name and
+// password of URI, percent-decoded and in UTF-8.
+function HttpBasicCredentials(const URI: TURI): string;

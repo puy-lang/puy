@@ -1,0 +1,14 @@
+0
+Random(N) as TRandom.Next(N): TRUE
+Random as NextDouble: TRUE TRUE
+Random(Int64) as NextInt64: TRUE
+0
+4 8 8 8
+again: TRUE
+read back: TRUE
+-7
+negative seed: TRUE
+Integer and Int64: TRUE
+EArgumentException: MaxValue must be positive, found 0
+EArgumentException: MaxValue must be positive, found -3
+not moved: TRUE

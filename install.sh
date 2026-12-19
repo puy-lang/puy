@@ -97,8 +97,9 @@ main() {
     trap 'exit 1' INT TERM
 
     fetch "$base/$dir/SHA256SUMS" "$tmp/SHA256SUMS"
-    # A line is `<SHA-256>  puy-<version>-<target>.tar.gz`
-    line=$(grep -E "^[0-9a-f]{64}  puy-[^ ]+-$target\.tar\.gz\$" "$tmp/SHA256SUMS" | head -n 1 || true)
+    # A line is `<SHA-256>  puy-<version>-<target>.tar.gz` (the version starts with a digit:
+    # not `puy-runtime-<version>-<target>.tar.gz`, the archive of the runtime alone)
+    line=$(grep -E "^[0-9a-f]{64}  puy-[0-9][^ ]*-$target\.tar\.gz\$" "$tmp/SHA256SUMS" | head -n 1 || true)
     [ -n "$line" ] || fail "the release has no archive for $target"
     want=${line%% *}
     archive=${line##* }

@@ -1,0 +1,4 @@
+building the custom puy with the extension crates of this project (the first build takes a few minutes)
+building the custom runtime of `web` with the extension crates of this project (the first build takes a few minutes)
+error[E2515]: the custom runtime of `web` imports `now` of `env`, which the glue of puy does not give
+  = note: an extension crate for `web` is Rust alone: it cannot import JavaScript (as crates that use `wasm-bindgen` do)

@@ -1,0 +1,63 @@
+EArgumentException: TTransport.Dialer: cannot read the address '': the scheme is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'example.test:80': the scheme 'example.test' is not known
+EArgumentException: TTransport.Dialer: cannot read the address ':80': the scheme is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'udp://example.test:53': the scheme 'udp' is not known
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp:example.test:80': the address must have the form tcp://host:port
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test': the port is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:': the port is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://:80': the host is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:0': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:65536': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:99999999999': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:8o': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:-1': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:080': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://[example.test]:80': only an IPv6 address may be in brackets
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://[127.0.0.1]:80': only an IPv6 address may be in brackets
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://::1:80': an IPv6 address must be in brackets
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://[::1]': the port is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://[::1:80': the IPv6 address has no closing ']'
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://[]:80': the IPv6 address is empty
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:80/': there is more after the port
+EArgumentException: TTransport.Dialer: cannot read the address 'tcp://example.test:80?a': there is more after the port
+EArgumentException: TTransport.Dialer: cannot read the address 'tls://example.test': the port is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'unix:': the path is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'unix://': the path is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'unix://host/run/a.sock': a unix:// address must have an empty host (unix:///path)
+EArgumentException: TTransport.Dialer: cannot read the address 'pipe:': the name is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'ws:example.test': the address must have the form ws://host[:port][/path]
+EArgumentException: TTransport.Dialer: cannot read the address 'wss://': the host is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'ws:///chat': the host is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'ws://example.test:0/': the port must be a number from 1 to 65535
+EArgumentException: TTransport.Dialer: cannot read the address 'ws://example.test:/': the port is missing
+EArgumentException: TTransport.Dialer: cannot read the address 'ws://::1/': an IPv6 address must be in brackets
+EArgumentException: TTransport.Dialer: cannot read the address 'ws://example.test/#top': a WebSocket address must not have a fragment
+EArgumentException: TTransport.Dialer: cannot read the address 'ws://user:secret@example.test/': a user name or a password cannot be in the address
+ws://example.test -> ws://example.test/
+WSS://example.test -> wss://example.test/
+ws://example.test:8080/chat?room=1 -> ws://example.test:8080/chat?room=1
+ws://example.test?x -> ws://example.test/?x
+wss://[::1]:8443/a/b -> wss://[::1]:8443/a/b
+EArgumentOutOfRangeException: TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+EArgumentException: TTransport.Listen: cannot read the address 'tcp://example.test': the port is missing
+EArgumentException: TTransport.Listen: cannot read the address 'tcp://:65536': the port must be a number from 0 to 65535
+EArgumentException: TTransport.Listen: cannot listen on 'tls://:443': the certificate cannot be given in the address; wrap the listener in TTlsListener
+EArgumentException: TTransport.Listen: cannot listen on 'TLS://127.0.0.1:443': the certificate cannot be given in the address; wrap the listener in TTlsListener
+EArgumentException: TTransport.Listen: cannot read the address 'unix:': the path is missing
+EArgumentException: TTransport.Listen: cannot read the address 'pipe:': the name is missing
+EArgumentException: TTransport.Listen: cannot listen on 'wss://:443/': the certificate cannot be given in the address; wrap a TTlsListener in TWebSocketListener
+EArgumentException: TTransport.Listen: cannot listen on 'ws://:0/chat?x': a listening address must not have a query
+EArgumentException: TTransport.Listen: cannot read the address 'ws://:65536/': the port must be a number from 0 to 65535
+EArgumentOutOfRangeException: TTransport.Dial: the timeout must be -1 or more
+EArgumentException: TTransport.Dial: cannot read the address 'nonsense': the scheme is missing
+EArgumentException: TTcpDialer.Create: the host name is empty
+EArgumentException: TUnixDialer.Create: the path is empty
+EArgumentException: TNamedPipeDialer.Create: the name is empty
+EArgumentNilException: TTlsDialer.Create: the inner dialer is nil
+EArgumentException: TTlsDialer.Create: TTlsClientOptions.ServerName must not be empty
+EArgumentNilException: TTlsListener.Create: the inner listener is nil
+EArgumentOutOfRangeException: TTcpDialer.Dial: the timeout must be -1 or more
+EArgumentOutOfRangeException: TUnixDialer.Dial: the timeout must be -1 or more
+EArgumentOutOfRangeException: TNamedPipeDialer.Dial: the timeout must be -1 or more
+EArgumentOutOfRangeException: TTlsDialer.Dial: the timeout must be -1 or more
+EArgumentOutOfRangeException: TWebSocketDialer.Dial: the timeout must be -1 or more

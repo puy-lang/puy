@@ -1,0 +1,8 @@
+-- the server pings a client that does not receive
+server: EWebSocketError: no pong within 500 ms (code 1006)
+-- the client pings a server that does not receive
+client: EWebSocketError: no pong within 500 ms (code 1006)
+client CloseCode 1006
+-- the options are checked
+Connect: TWebSocketOptions.PingInterval must be 0 or more
+Accept: TWebSocketOptions.PongTimeout must be -1 or more

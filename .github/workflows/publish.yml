@@ -10,9 +10,13 @@
 #
 # The release archives are built from this repository's source by the `build` job, one row
 # of its matrix per target (scripts/export-public.py checks the rows against its list of
-# targets). The `draft` job creates the release as a draft, each `build` job uploads its
-# archive to it, and the `release` job adds SHA256SUMS and the install scripts and publishes
-# it. Re-running a failed job uploads its files again over the old ones.
+# targets). Each row makes two archives: the toolchain (`puy-<version>-<target>`, with `puy`)
+# and the runtime alone (`puy-runtime-<version>-<target>.tar.gz`, which `puy build --target`
+# and `puy toolchain install` fetch on other computers). The `web` job makes the archive of the
+# runtime of the browser (`puy-runtime-<version>-web.tar.gz`) the same way. The `draft` job
+# creates the release as a draft, each `build` job and the `web` job upload their archives to
+# it, and the `release` job adds SHA256SUMS and the install scripts and publishes it. Re-running a failed job uploads its
+# files again over the old ones.
 #
 # Requires the repository secret CARGO_REGISTRY_TOKEN (a crates.io API token with the
 # publish-new and publish-update scopes).
@@ -144,8 +148,14 @@ jobs:
     with: {crate: puy-runtime-wasi}
     secrets: inherit
 
+  puy-exe:
+    needs: [puy-host]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-exe}
+    secrets: inherit
+
   puy:
-    needs: [puy-core, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib-ext, puy-toml]
+    needs: [puy-core, puy-exe, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib-ext, puy-toml]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy}
     secrets: inherit
@@ -157,6 +167,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - name: Create the release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,8 +175,10 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "the release $GITHUB_REF_NAME exists"
           else
+            python3 .github/scripts/changelog-section.py CHANGELOG.md "${GITHUB_REF_NAME#v}" > notes.md
+            printf '\nSee the README for how to install Puy.\n' >> notes.md
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Puy $GITHUB_REF_NAME" --notes "Puy $GITHUB_REF_NAME. See the README for how to install it."
+              --title "Puy $GITHUB_REF_NAME" --notes-file notes.md
           fi
 
   build:
@@ -235,14 +248,20 @@ jobs:
           fi
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The runtime alone, with its description (`--describe`) for the computers that cannot
+      # run it
+      - name: Make the archive of the runtime
+        run: |
+          $PYTHON .github/scripts/runtime-archive.py "$VERSION" "$TARGET" "target/$RUST_TARGET/release" dist
+          echo "RUNTIME_ARCHIVE=puy-runtime-$VERSION-$TARGET.tar.gz" >> "$GITHUB_ENV"
       # Install the archive with the install script from a local mirror, as a user would, and
       # build and run a program with what was installed
       - name: Try the archive
         run: |
           mirror="$RUNNER_TEMP/mirror"
           mkdir -p "$mirror/download/v$VERSION"
-          cp "dist/$ARCHIVE" "$mirror/download/v$VERSION/"
-          (cd "$mirror/download/v$VERSION" && $PYTHON -c 'import hashlib, sys; d = open(sys.argv[1], "rb").read(); print(hashlib.sha256(d).hexdigest() + "  " + sys.argv[1])' "$ARCHIVE" > SHA256SUMS)
+          cp "dist/$ARCHIVE" "dist/$RUNTIME_ARCHIVE" "$mirror/download/v$VERSION/"
+          (cd "$mirror/download/v$VERSION" && $PYTHON -c 'import hashlib, sys; [print(hashlib.sha256(open(f, "rb").read()).hexdigest() + "  " + f) for f in sys.argv[1:]]' "$ARCHIVE" "$RUNTIME_ARCHIVE" > SHA256SUMS)
           bin="$RUNNER_TEMP/puy-bin"
           if [ "$RUNNER_OS" = Windows ]; then
             PUY_TOOLCHAIN_MIRROR=$(cygpath -w "$mirror")
@@ -263,27 +282,103 @@ jobs:
           test "$(./hello$exe)" = 'Hello from Puy'
           "$bin/puy$exe" build --compress -o hello-small$exe hello.pas
           test "$(./hello-small$exe)" = 'Hello from Puy'
+          # The archive of the runtime installs from the mirror into the toolchains of PUY_HOME
+          if [ "$RUNNER_OS" = Windows ]; then
+            PUY_HOME=$(cygpath -w "$RUNNER_TEMP/puy-home")
+          else
+            PUY_HOME="$RUNNER_TEMP/puy-home" PUY_TOOLCHAIN_MIRROR="$mirror"
+          fi
+          export PUY_HOME PUY_TOOLCHAIN_MIRROR
+          "$bin/puy$exe" toolchain install --target "$TARGET"
+          "$bin/puy$exe" toolchain list | grep -F "$TARGET"
+      - name: Upload the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "dist/$ARCHIVE" "dist/$RUNTIME_ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+
+  # The runtime of the browser (wasm32-unknown-unknown) with its glue, the templates of the pages
+  # and the unpacker of `--compress`, for `puy build --target web` (docs/spec/build.md 2.9, 7.5,
+  # 8.5) and the export of the Playground (`standalone.html`, the page that opens from file://;
+  # docs/spec/playground.md 8.3). Its description is read from the runtime with the glue in Node.
+  web:
+    needs: [draft]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Build
+        run: cargo build --release --locked --target wasm32-unknown-unknown -p puy-runtime-web -p puy-stub-web
+      - name: Collect the third-party notices
+        run: python3 .github/scripts/third-party-notices.py wasm32-unknown-unknown puy-runtime-web puy-stub-web > THIRD-PARTY-NOTICES
+      - name: Make the archive of the runtime
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir -p dist
+          python3 .github/scripts/runtime-archive.py "$version" web target/wasm32-unknown-unknown/release dist
+          tar -tzf "dist/puy-runtime-$version-web.tar.gz"
+          tar -tzf "dist/puy-runtime-$version-web.tar.gz" | grep -qx "puy-runtime-$version-web/standalone.html"
+          echo "RUNTIME_ARCHIVE=puy-runtime-$version-web.tar.gz" >> "$GITHUB_ENV"
       - name: Upload the archive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "dist/$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "dist/$RUNTIME_ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
 
   release:
-    needs: [build]
+    needs: [build, web]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Add SHA256SUMS and the install scripts, and publish the release
+      # Runs the program built for `web` (the glue needs Node 22 or later)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Collect the archives and write SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
+          # `puy-*` takes the archives of the runtimes (`puy-runtime-*.tar.gz`) too
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist \
             --pattern 'puy-*.tar.gz' --pattern 'puy-*.zip'
           (cd dist && sha256sum puy-* > SHA256SUMS && cat SHA256SUMS)
+      # The runtimes of every target (the browser's too), built on their own computers, describe
+      # the same extensions as the `puy` of Linux: it fetches each and builds for it
+      - name: Build for every target from Linux
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mirror="$RUNNER_TEMP/mirror"
+          mkdir -p "$mirror/download"
+          cp -r dist "$mirror/download/$GITHUB_REF_NAME"
+          tar -xzf "dist/puy-$version-linux-x64.tar.gz" -C "$RUNNER_TEMP"
+          puy="$RUNNER_TEMP/puy-$version-linux-x64/puy"
+          export PUY_HOME="$RUNNER_TEMP/puy-home" PUY_TOOLCHAIN_MIRROR="$mirror"
+          "$puy" toolchain install --target all
+          cd "$RUNNER_TEMP"
+          echo "WriteLn('Hello from Puy');" > hello.pas
+          for target in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64; do
+            "$puy" build --target "$target" -o "hello-$target" hello.pas
+            "$puy" build --compress --target "$target" -o "hello-small-$target" hello.pas
+          done
+          test "$(./hello-linux-x64)" = 'Hello from Puy'
+          # The browser runtime: the folder of `web` runs in Node with the glue it holds
+          "$puy" build --target web -o hello-web hello.pas
+          test "$(node --input-type=module -e 'const g = await import("./hello-web/puy.js"); const fs = await import("node:fs"); await g.start({ wasm: fs.readFileSync("hello-web/hello.wasm"), payload: fs.readFileSync("hello-web/hello.puyc") });')" = 'Hello from Puy'
+          # The compressed folder unpacks with the unpacker it holds
+          "$puy" build --compress --target web -o hello-web-small hello.pas
+          test "$(node --input-type=module -e 'const g = await import("./hello-web-small/puy.js"); const fs = await import("node:fs"); await g.start({ wasm: fs.readFileSync("hello-web-small/hello.wasm"), payload: fs.readFileSync("hello-web-small/hello.puyc"), unpacker: fs.readFileSync("hello-web-small/puy-stub.wasm") });')" = 'Hello from Puy'
+      - name: Add SHA256SUMS and the install scripts, and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS install.sh install.ps1 \
             --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

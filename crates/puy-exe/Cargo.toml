@@ -1,0 +1,17 @@
+[package]
+name = "puy-exe"
+description = "Executable writers of Puy: ELF, PE, Mach-O, Windows resources and the bundle of compressed executables"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+puy-host.workspace = true
+ring.workspace = true
+shiguredo_zstd.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# Selects ring's getrandom backend on bare Wasm; this crate only uses ring for SHA-256.
+getrandom02.workspace = true

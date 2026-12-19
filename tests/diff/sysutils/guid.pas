@@ -1,4 +1,4 @@
-// puy-test: random=1234567890123
+// puy-test: random=1234567890123, skip-web
 program Guid;
 
 // TGUID and the GUID routines of System.SysUtils (stdlib/System/TGUID.md): the fields,

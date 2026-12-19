@@ -1,0 +1,34 @@
+id: a011d1a958821122edf813f7e5dc6e34 (32 digits)
+first take: client 1 missed=False []
+push a: TRUE
+push b: TRUE
+push c: TRUE
+take after 0, at most 2: client 1 missed=False [1 tick one, 2 tick two]
+take after 0 again: client 1 missed=False [1 tick one, 2 tick two, 3 done three]
+take after 2: client 1 missed=False [3 done three]
+take after 3: client 1 missed=False []
+push d: TRUE
+take after 99: client 1 missed=False []
+push e: TRUE
+take after 4: client 1 missed=False [5 tick five]
+take with MaxCount 0: client 1 missed=False []
+push to an unknown ID: FALSE
+push under another identity: FALSE
+ids differ: TRUE
+clients of 'alice': 1 2
+clients of 'bob': 3
+clients of 'carol':
+take of A under bob: client 4 missed=True []
+clients of 'alice': 1 2
+clients of 'bob': 3 4
+clients of 'alice': 1 2
+clients of 'alice': 2
+push to a removed client: FALSE
+new id differs: TRUE
+take of the removed ID: client 5 missed=True []
+push: TRUE
+take after 0: client 1 missed=False [1 tick first again]
+take after an overflow: client 1 missed=True [3 n 3, 4 n 4]
+take again: client 1 missed=False [3 n 3, 4 n 4]
+take after 4: client 1 missed=False []
+take after 4 again: client 1 missed=False [5 n 5, 6 n 6]

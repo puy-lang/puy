@@ -10,13 +10,11 @@ use crate::semver::VersionSet;
 use puy_core::diagnostics::codes::{self, similar_name};
 use puy_core::diagnostics::{Code, Diagnostic, Fix, Severity, Stage, TextEdit};
 use puy_core::directives::WarnState;
+use puy_core::package::{EDITIONS, NameError, check_name};
 use puy_core::source::{FileId, Span, TextRange, normalize_path};
 use puy_toml::{Item, Table, Value};
 use std::cmp::Ordering;
 use std::ops::Range;
-
-/// The editions this puy knows, oldest first (requirements §9.9).
-const EDITIONS: &[&str] = &["2027"];
 
 /// The top-level keys of `puy.toml` read now.
 const PROJECT_KEYS: &[&str] = &[
@@ -31,6 +29,7 @@ const PROJECT_KEYS: &[&str] = &[
     "tasks",
     "workspace",
     "extensions",
+    "web",
 ];
 
 /// The top-level tables a workspace root cannot have, with the table that stands for each
@@ -44,6 +43,7 @@ const NOT_IN_WORKSPACE_ROOT: &[(&str, &str)] = &[
     ("executable", "the `puy.toml` of a member"),
     ("translations", "the `puy.toml` of a member"),
     ("extensions", "`[workspace.extensions]`"),
+    ("web", "the `puy.toml` of a member"),
 ];
 
 /// The keys of `[workspace]` (`docs/spec/packages.md` 8.1).
@@ -85,6 +85,7 @@ const EXECUTABLE_KEYS: &[&str] = &[
     "company",
     "copyright",
     "resources",
+    "resources-gzip",
 ];
 
 /// The top-level keys of inline metadata (requirements §9.3).
@@ -95,6 +96,7 @@ const INLINE_KEYS: &[&str] = &[
     "executable",
     "runtime",
     "resources",
+    "resources-gzip",
 ];
 
 /// The keys of `[package]` (`docs/design/packages.md` 2.2).
@@ -111,6 +113,7 @@ const PACKAGE_KEYS: &[&str] = &[
     "include",
     "exclude",
     "resources",
+    "resources-gzip",
 ];
 
 /// The keys of a dependency written as a table (`docs/design/packages.md` 2.3).
@@ -160,6 +163,11 @@ pub struct Manifest {
     pub executable_resources: Vec<ResourceGlob>,
     /// `resources` of each `[executable.<name>]`: added for that program of `bin/`
     pub program_resources: Vec<(String, Vec<ResourceGlob>)>,
+    /// `resources-gzip` (`docs/spec/build.md` 5.5) of `[package]` or the top of inline metadata,
+    /// of `[executable]`, and of each `[executable.<name>]`: the files kept as gzip
+    pub resources_gzip: Vec<ResourceGlob>,
+    pub executable_resources_gzip: Vec<ResourceGlob>,
+    pub program_resources_gzip: Vec<(String, Vec<ResourceGlob>)>,
     /// The other keys of `[executable]` (`docs/spec/build.md` 2.6)
     pub executable: ExecutableKeys,
     /// The other keys of each `[executable.<name>]`: over `[executable]` for that program
@@ -173,6 +181,9 @@ pub struct Manifest {
     pub workspace: Option<WorkspaceTable>,
     /// `[extensions]` (`docs/spec/build.md` 6.1), in the order written
     pub extensions: Vec<ExtensionCrate>,
+    /// `output` of `[web]` (`docs/spec/build.md` 2.2): the folder of the outputs of `web` instead
+    /// of `dist/web/`, from the root (with `/`, without the last `/`)
+    pub web_output: Option<String>,
 }
 
 /// An extension crate of `[extensions]` or `[workspace.extensions]` (`docs/spec/build.md` 6.1).
@@ -246,6 +257,8 @@ pub struct WorkspaceTable {
 
 /// What a member's `puy.toml` is read with: its workspace (`docs/spec/packages.md` 8.2).
 pub struct MemberContext<'a> {
+    /// The member's folder from the working directory, for `web.output` (docs/spec/build.md 2.2).
+    dir: std::path::PathBuf,
     pub table: &'a WorkspaceTable,
     /// The package name and the folder (from the root) of each member whose name was read
     pub members: Vec<(String, String)>,
@@ -301,6 +314,7 @@ impl ExecutableSource {
 
 /// A key in the build report (`docs/spec/build.md` 2.7). Boolean values also have a string
 /// representation in the JSON report; only TOML string values need quotes in the text report.
+#[cfg(not(target_os = "wasi"))]
 pub struct ReportedExecutableKey<'a> {
     pub name: &'static str,
     pub value: &'a str,
@@ -308,6 +322,7 @@ pub struct ReportedExecutableKey<'a> {
     source: &'a ExecutableSource,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl ReportedExecutableKey<'_> {
     pub fn source(&self) -> std::borrow::Cow<'_, str> {
         match self.source {
@@ -319,6 +334,7 @@ impl ReportedExecutableKey<'_> {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl ExecutableKeys {
     /// The keys of `self`, with those of `base` where `self` has none.
     fn or(self, base: ExecutableKeys) -> ExecutableKeys {
@@ -378,6 +394,7 @@ impl ExecutableKeys {
 impl Manifest {
     /// The keys of `[executable]` for the program `program` (its name in `bin/`, if it is one
     /// there): the command line over its own table's over `[executable]`'s.
+    #[cfg(not(target_os = "wasi"))]
     pub fn executable_of(&self, program: Option<&str>, args: &ExecutableKeys) -> ExecutableKeys {
         let keys = self
             .program_executables
@@ -392,17 +409,43 @@ impl Manifest {
     /// The patterns of `resources` of the program `program` (its name in `bin/`, if it is one
     /// there): `[package]`'s, `[executable]`'s, then its own table's.
     pub fn resources_of(&self, program: Option<&str>) -> Vec<ResourceGlob> {
-        let mut out = self.resources.clone();
-        out.extend(self.executable_resources.iter().cloned());
-        if let Some(program) = program {
-            for (name, globs) in &self.program_resources {
-                if name == program {
-                    out.extend(globs.iter().cloned());
-                }
+        patterns_of(
+            &self.resources,
+            &self.executable_resources,
+            &self.program_resources,
+            program,
+        )
+    }
+
+    /// The patterns of `resources-gzip` of the program `program` (`docs/spec/build.md` 5.5), as
+    /// [`Manifest::resources_of`].
+    pub fn resources_gzip_of(&self, program: Option<&str>) -> Vec<ResourceGlob> {
+        patterns_of(
+            &self.resources_gzip,
+            &self.executable_resources_gzip,
+            &self.program_resources_gzip,
+            program,
+        )
+    }
+}
+
+/// The patterns of the package, of `[executable]`, then of the table of `program`.
+fn patterns_of(
+    package: &[ResourceGlob],
+    executable: &[ResourceGlob],
+    programs: &[(String, Vec<ResourceGlob>)],
+    program: Option<&str>,
+) -> Vec<ResourceGlob> {
+    let mut out = package.to_vec();
+    out.extend(executable.iter().cloned());
+    if let Some(program) = program {
+        for (name, globs) in programs {
+            if name == program {
+                out.extend(globs.iter().cloned());
             }
         }
-        out
     }
+    out
 }
 
 /// A source named in `[sources]` (`docs/spec/packages.md` 6.1).
@@ -620,6 +663,7 @@ pub struct Workspace {
     /// The member around what is done (`None` at the root)
     pub member: Option<usize>,
     /// The `[tasks]` of the root
+    #[cfg(not(target_os = "wasi"))]
     pub tasks: Vec<Task>,
 }
 
@@ -643,6 +687,7 @@ impl Workspace {
     /// What the `puy.toml` of the member in the folder `dir` (from the root) is read with.
     pub fn context(&self, dir: &str) -> MemberContext<'_> {
         MemberContext {
+            dir: std::path::Path::new(&self.root).join(dir),
             table: &self.table,
             members: self
                 .members
@@ -786,9 +831,9 @@ fn read_found(shown: String, bytes: Vec<u8>, first: u32, config: bool) -> Found 
     }
     let Some((root, root_bytes, dir)) = find_workspace(&prefix) else {
         let (diagnostics, manifest) = if config {
-            check_root(FileId(first), &bytes)
+            check_root(FileId(first), &bytes, Some(prefix.into()))
         } else {
-            check_project(FileId(first), &bytes, false)
+            check_with(FileId(first), &bytes, false, None, Some(prefix.into()))
         };
         return Found {
             diagnostics,
@@ -911,17 +956,25 @@ pub fn workspace_root_of(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// `path` with `.` and `..` folded as text.
 fn fold_os_path(path: &std::path::Path) -> std::path::PathBuf {
+    fold_os_path_with_escape(path).0
+}
+
+/// Also report whether a parent component went above the starting directory.
+fn fold_os_path_with_escape(path: &std::path::Path) -> (std::path::PathBuf, bool) {
+    let mut escaped = false;
     let mut out = std::path::PathBuf::new();
     for c in path.components() {
         match c {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                out.pop();
+                if !out.pop() {
+                    escaped = true;
+                }
             }
             c => out.push(c.as_os_str()),
         }
     }
-    out
+    (out, escaped)
 }
 
 /// Reads the `puy.toml` of the workspace root at `root` (`bytes`, numbered `file`) and the names
@@ -982,16 +1035,16 @@ fn read_workspace(
             span: *span,
         });
     }
-    let tasks = manifest
-        .as_ref()
-        .map(|m| m.tasks.clone())
-        .unwrap_or_default();
     let mut workspace = Workspace {
         root: root.to_string(),
         member: None,
         members,
         table,
-        tasks,
+        #[cfg(not(target_os = "wasi"))]
+        tasks: manifest
+            .as_ref()
+            .map(|m| m.tasks.clone())
+            .unwrap_or_default(),
     };
     workspace.member = member.and_then(|m| workspace.member_at(m));
     if let Some(m) = &mut manifest {
@@ -1023,6 +1076,52 @@ pub fn translations_dir_here() -> String {
         Some(format!("{prefix}{dir}"))
     });
     found.unwrap_or_else(|| DEFAULT_TRANSLATIONS_DIR.to_string())
+}
+
+/// Why `path` cannot be `output` of `[web]` (`docs/spec/build.md` 2.2): it is a folder from the
+/// root of the package, which `..` can leave, and not the package's `web/` or a folder in it,
+/// whose files are copied to the output.
+fn web_output_problem(path: &str, dir: Option<&std::path::Path>) -> Option<&'static str> {
+    let trimmed = path.strip_suffix('/').unwrap_or(path);
+    if trimmed.is_empty() {
+        Some("it is empty")
+    } else if trimmed.contains('\\') {
+        Some("use `/` between the parts of the path")
+    } else if trimmed.starts_with('/') || trimmed.contains(':') {
+        Some("it must be a path from the root of the package, not an absolute path")
+    } else if trimmed.split('/').any(|p| p.is_empty() || p == ".") {
+        Some("a part of the path is empty or `.`")
+    } else if trimmed.contains('\0') {
+        Some("it contains #0")
+    } else {
+        web_destination_problem(std::path::Path::new(trimmed), dir)
+    }
+}
+
+/// Only a path that leaves the package needs its location to tell whether it comes back.
+fn web_destination_problem(
+    path: &std::path::Path,
+    dir: Option<&std::path::Path>,
+) -> Option<&'static str> {
+    let (folded, escaped) = fold_os_path_with_escape(path);
+    let destination;
+    let first = if escaped {
+        let root = absolute(dir?);
+        destination = fold_os_path(&root.join(path));
+        if !destination.starts_with(&root) {
+            return None;
+        }
+        destination.iter().nth(root.iter().count())
+    } else {
+        folded.iter().next()
+    };
+    match first {
+        None => Some("it cannot be the root of the package, which holds `web/`"),
+        Some(p) if p.eq_ignore_ascii_case("web") => {
+            Some("it cannot be in `web/`, whose files are copied to the output")
+        }
+        _ => None,
+    }
 }
 
 /// The files `puy i18n extract` / `update` compile when none is given (`docs/spec/i18n.md` 1):
@@ -1080,7 +1179,7 @@ fn units_under(dir: &str, rel: &str, out: &mut Vec<String>) {
 /// Checks the text of a `puy.toml` (`file`) of the package itself (`puy add` / `remove` check
 /// the text they would write; `docs/spec/packages.md` 9.5).
 pub fn check_manifest(file: FileId, bytes: &[u8]) -> (Vec<Diagnostic>, Option<Manifest>) {
-    check_root(file, bytes)
+    check_root(file, bytes, None)
 }
 
 /// Reads the `puy.toml` of the package whose root is `prefix` (empty, or ending with `/`) for
@@ -1094,8 +1193,12 @@ pub fn load_at(prefix: &str) -> Option<Loaded> {
 
 /// Checks the `puy.toml` of the package itself: with the errors of the user's `config.toml`
 /// when it has dependencies, whose sources may come from there (`docs/spec/packages.md` 6.1).
-fn check_root(file: FileId, bytes: &[u8]) -> (Vec<Diagnostic>, Option<Manifest>) {
-    let (mut diags, manifest) = check_project(file, bytes, false);
+fn check_root(
+    file: FileId,
+    bytes: &[u8],
+    dir: Option<std::path::PathBuf>,
+) -> (Vec<Diagnostic>, Option<Manifest>) {
+    let (mut diags, manifest) = check_with(file, bytes, false, None, dir);
     if manifest
         .as_ref()
         .is_some_and(|m| !m.dependencies.is_empty())
@@ -1131,7 +1234,7 @@ pub fn latest_edition() -> &'static str {
 /// Why `name` is not a package name (`docs/spec/packages.md` 3.1), for the usage errors of the
 /// commands that take one; `None` when it is right.
 pub fn package_name_problem(name: &str) -> Option<&'static str> {
-    match check_package_name(name) {
+    match check_name(name) {
         Ok(()) => None,
         Err(NameError::Reserved) => Some("`puy`, `system` and `xml` name the standard library"),
         Err(NameError::Form) => Some(
@@ -1203,6 +1306,15 @@ pub fn dependency_resources(bytes: &[u8]) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The patterns of `resources-gzip` of `[package]` in the `puy.toml` of a dependency package:
+/// which of its files a build keeps as gzip (`docs/spec/build.md` 5.5).
+pub fn dependency_resources_gzip(bytes: &[u8]) -> Vec<String> {
+    check_project(FileId(0), bytes, true)
+        .1
+        .map(|m| m.resources_gzip.into_iter().map(|g| g.pattern).collect())
+        .unwrap_or_default()
+}
+
 /// The folder of `[translations]` in the `puy.toml` of a dependency package, if it writes the
 /// table: the translations it carries (`docs/spec/packages.md` 10.4).
 pub fn dependency_translations(bytes: &[u8]) -> Option<String> {
@@ -1217,7 +1329,7 @@ fn check_project(
     bytes: &[u8],
     dependency: bool,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
-    check_with(file, bytes, dependency, None)
+    check_with(file, bytes, dependency, None, None)
 }
 
 /// Checks the `puy.toml` (`file`) of a member of a workspace (`docs/spec/packages.md` 8.2): its
@@ -1228,7 +1340,7 @@ pub fn check_member(
     bytes: &[u8],
     context: &MemberContext<'_>,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
-    check_with(file, bytes, false, Some(context))
+    check_with(file, bytes, false, Some(context), Some(context.dir.clone()))
 }
 
 /// [`check_project`] with the workspace of a member.
@@ -1237,6 +1349,7 @@ fn check_with(
     bytes: &[u8],
     dependency: bool,
     ws: Option<&MemberContext<'_>>,
+    dir: Option<std::path::PathBuf>,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
     let mut cx = Checker {
         file,
@@ -1244,6 +1357,7 @@ fn check_with(
         src: "",
         inline: false,
         dependency,
+        dir,
         ws,
         ws_root: false,
         diags: Vec::new(),
@@ -1347,6 +1461,11 @@ fn check_with(
             "tasks" => {
                 if let Some(t) = cx.table(&root, key, "`tasks`") {
                     manifest.tasks = cx.tasks(t);
+                }
+            }
+            "web" => {
+                if let Some(t) = cx.table(&root, key, "`web`") {
+                    manifest.web_output = cx.web(t);
                 }
             }
             // A dependency package is Pascal only: its `[extensions]` is not read
@@ -1537,6 +1656,7 @@ fn check_inline(bytes: &[u8], in_project: bool, diags: &mut Vec<Diagnostic>) -> 
         base: start + 2 + b"! puy".len() + i,
         src,
         inline: true,
+        dir: None,
         dependency: false,
         ws: None,
         ws_root: false,
@@ -1595,6 +1715,9 @@ fn check_inline(bytes: &[u8], in_project: bool, diags: &mut Vec<Diagnostic>) -> 
                 }
             }
             "resources" => manifest.resources = cx.resources(&root, key, item, "resources"),
+            "resources-gzip" => {
+                manifest.resources_gzip = cx.resources(&root, key, item, "resources-gzip")
+            }
             // A script is one file: there is nothing to leave out (`docs/spec/fmt.md` 6.6)
             "fmt" => cx.error(
                 range,
@@ -1652,6 +1775,8 @@ fn char_range(src: &str, at: usize) -> Range<usize> {
 
 /// Checks a manifest's text (`src`, at `base` in `file`), collecting the diagnostics.
 struct Checker<'a> {
+    /// The package folder from the working directory. Without it, skip paths that leave the package.
+    dir: Option<std::path::PathBuf>,
     file: FileId,
     base: usize,
     src: &'a str,
@@ -1747,7 +1872,7 @@ impl Checker<'_> {
     /// The form of a package name (`docs/spec/packages.md` 3.1), at `r`: E2513, with the name
     /// in the right form as a suggestion when there is one. Whether it is right.
     fn package_name(&mut self, r: Range<usize>, name: &str) -> bool {
-        let Err(why) = check_package_name(name) else {
+        let Err(why) = check_name(name) else {
             return true;
         };
         let span = self.span(r.clone());
@@ -1773,7 +1898,7 @@ impl Checker<'_> {
         }
         .with_primary(span, "");
         let fixed = name.to_ascii_lowercase().replace('_', "-");
-        if fixed != name && check_package_name(&fixed).is_ok() {
+        if fixed != name && check_name(&fixed).is_ok() {
             // Inside the quotes of a quoted value or key
             let quoted = matches!(self.src.as_bytes().get(r.start), Some(b'"' | b'\''));
             let inner = if quoted && r.len() >= 2 {
@@ -1940,6 +2065,9 @@ impl Checker<'_> {
                 "exclude" => p.exclude = self.strings(t, key, item, &shown),
                 "resources" => {
                     manifest.resources = self.resources(t, key, item, "package.resources")
+                }
+                "resources-gzip" => {
+                    manifest.resources_gzip = self.resources(t, key, item, "package.resources-gzip")
                 }
                 _ => self.unknown_key(
                     key,
@@ -2498,8 +2626,11 @@ impl Checker<'_> {
             match &item.value {
                 Value::Table(inner) if !self.inline => {
                     let range = key_range(t, key);
-                    let (globs, keys) = self.executable_keys(inner, key);
+                    let (globs, gzip, keys) = self.executable_keys(inner, key);
                     manifest.program_resources.push((key.to_string(), globs));
+                    manifest
+                        .program_resources_gzip
+                        .push((key.to_string(), gzip));
                     manifest.program_executables.push((key.to_string(), keys));
                     programs.push((key.to_string(), self.span(range)));
                 }
@@ -2507,8 +2638,10 @@ impl Checker<'_> {
                     let mut keys = std::mem::take(&mut manifest.executable);
                     let globs = self.executable_key(t, key, item, "executable", &source, &mut keys);
                     manifest.executable = keys;
-                    if let Some(globs) = globs {
-                        manifest.executable_resources = globs;
+                    match globs {
+                        Some((false, globs)) => manifest.executable_resources = globs,
+                        Some((true, globs)) => manifest.executable_resources_gzip = globs,
+                        None => {}
                     }
                 }
             }
@@ -2516,22 +2649,31 @@ impl Checker<'_> {
         programs
     }
 
-    /// The keys of `[executable.<program>]`: the patterns of its `resources` and its other keys.
-    fn executable_keys(&mut self, t: &Table, program: &str) -> (Vec<ResourceGlob>, ExecutableKeys) {
+    /// The keys of `[executable.<program>]`: the patterns of its `resources` and of its
+    /// `resources-gzip`, and its other keys.
+    #[allow(clippy::type_complexity)]
+    fn executable_keys(
+        &mut self,
+        t: &Table,
+        program: &str,
+    ) -> (Vec<ResourceGlob>, Vec<ResourceGlob>, ExecutableKeys) {
         let mut globs = Vec::new();
+        let mut gzip = Vec::new();
         let mut keys = ExecutableKeys::default();
         let table = format!("executable.{program}");
         let source = ExecutableSource::Program(program.to_string());
         for (key, item) in t.iter() {
-            if let Some(g) = self.executable_key(t, key, item, &table, &source, &mut keys) {
-                globs = g;
+            match self.executable_key(t, key, item, &table, &source, &mut keys) {
+                Some((false, g)) => globs = g,
+                Some((true, g)) => gzip = g,
+                None => {}
             }
         }
-        (globs, keys)
+        (globs, gzip, keys)
     }
 
     /// One key of `[executable]` (`shown`, the table): its kind and its value, kept in `keys`,
-    /// and for `resources` its patterns.
+    /// and for `resources` and `resources-gzip` (`true`) its patterns.
     fn executable_key(
         &mut self,
         t: &Table,
@@ -2540,18 +2682,21 @@ impl Checker<'_> {
         table: &str,
         source: &ExecutableSource,
         keys: &mut ExecutableKeys,
-    ) -> Option<Vec<ResourceGlob>> {
+    ) -> Option<(bool, Vec<ResourceGlob>)> {
         let shown = format!("`{table}.{key}`");
         match key {
             // A script has one program: its files are written at the top (`docs/spec/build.md`
             // 5.1)
-            "resources" if self.inline => self.error(
+            "resources" | "resources-gzip" if self.inline => self.error(
                 key_range(t, key),
-                "`executable.resources` is not allowed in inline metadata: write `resources` \
-                 at the top"
-                    .to_string(),
+                format!(
+                    "`executable.{key}` is not allowed in inline metadata: write `{key}` at the top"
+                ),
             ),
-            "resources" => return Some(self.resources(t, key, item, &format!("{table}.{key}"))),
+            "resources" | "resources-gzip" => {
+                let globs = self.resources(t, key, item, &format!("{table}.{key}"));
+                return Some((key == "resources-gzip", globs));
+            }
             "icon" | "product-name" | "company" | "copyright" => {
                 let value = self.string(t, key, item, &shown);
                 *match key {
@@ -2679,6 +2824,26 @@ impl Checker<'_> {
             }
         }
         dir
+    }
+
+    /// `[web]` (`docs/spec/build.md` 2.2): `output`, when it is written and right.
+    fn web(&mut self, t: &Table) -> Option<String> {
+        let mut output = None;
+        for (key, item) in t.iter() {
+            if key != "output" {
+                self.unknown_key(key, key_range(t, key), "in `[web]`", ["output"].into_iter());
+                continue;
+            }
+            let Some(d) = self.string(t, key, item, "`web.output`") else {
+                continue;
+            };
+            let r = self.scalar_range(item).unwrap_or_else(|| key_range(t, key));
+            match web_output_problem(&d, self.dir.as_deref()) {
+                None => output = Some(d.strip_suffix('/').unwrap_or(&d).to_string()),
+                Some(why) => self.error(r, format!("invalid folder `{d}` in `web.output`: {why}")),
+            }
+        }
+        output
     }
 
     /// `[fmt]` (`docs/spec/fmt.md` 6.6): the patterns of `exclude`, without the wrong ones.
@@ -3297,44 +3462,6 @@ fn is_git_url(text: &str) -> bool {
     }
 }
 
-/// Why a package name is not right (`docs/spec/packages.md` 3.1).
-#[derive(Debug, PartialEq, Eq)]
-enum NameError {
-    /// Not of the form.
-    Form,
-    /// `puy`, `system` or `xml` (as the owner or as a name without one).
-    Reserved,
-}
-
-/// The names reserved as owners and as names without an owner (`docs/spec/packages.md` 3.1).
-const RESERVED_NAMES: &[&str] = &["puy", "system", "xml"];
-
-/// Checks the form of a package name: `@owner/name` or `name` (`docs/spec/packages.md` 3.1).
-fn check_package_name(name: &str) -> Result<(), NameError> {
-    fn part(p: &str) -> bool {
-        (1..=64).contains(&p.len())
-            && p.split('-').all(|w| {
-                w.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                    && w.bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-            })
-    }
-    let (owner, rest) = match name.strip_prefix('@') {
-        Some(scoped) => match scoped.split_once('/') {
-            Some((owner, rest)) => (Some(owner), rest),
-            None => return Err(NameError::Form),
-        },
-        None => (None, name),
-    };
-    if !owner.is_none_or(part) || !part(rest) {
-        return Err(NameError::Form);
-    }
-    if RESERVED_NAMES.contains(&owner.unwrap_or(rest)) {
-        return Err(NameError::Reserved);
-    }
-    Ok(())
-}
-
 /// The prefix of the units of a package (`docs/spec/packages.md` 3.2): `@acme/http-kit` is
 /// `Acme.HttpKit`, each word of each part capitalized. For a name of the right form.
 pub fn unit_prefix(name: &str) -> String {
@@ -3524,12 +3651,13 @@ pub fn find_package_root(path: &str) -> Option<puy_core::driver::PackageRoot> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ExecutableKeys, ExecutableSource, Manifest, NameError, Version, check_package_name,
-        check_project, http_url, is_git_url, unit_prefix,
-    };
+    #[cfg(not(target_os = "wasi"))]
+    use super::{ExecutableKeys, ExecutableSource, Manifest, check_project};
+    use super::{NameError, Version, check_name, http_url, is_git_url, unit_prefix};
+    #[cfg(not(target_os = "wasi"))]
     use puy_core::source::FileId;
 
+    #[cfg(not(target_os = "wasi"))]
     fn executable_manifest() -> Manifest {
         let toml = "[package]\nname = \"app\"\nedition = \"2027\"\n\n\
                     [executable]\nicon = \"app.png\"\ncompany = \"Acme\"\ndpi-aware = true\n\n\
@@ -3539,6 +3667,7 @@ mod tests {
         m.expect("a manifest")
     }
 
+    #[cfg(not(target_os = "wasi"))]
     fn reported(keys: &ExecutableKeys) -> Vec<(&'static str, &str, String)> {
         keys.report()
             .map(|key| (key.name, key.value, key.source().into_owned()))
@@ -3546,6 +3675,7 @@ mod tests {
     }
 
     // A program without its own table inherits every explicitly set package key.
+    #[cfg(not(target_os = "wasi"))]
     #[test]
     fn executable_keys_without_a_program_table() {
         let m = executable_manifest();
@@ -3564,6 +3694,7 @@ mod tests {
     }
 
     // The program table overrides the package table one key at a time.
+    #[cfg(not(target_os = "wasi"))]
     #[test]
     fn executable_keys_of_a_program() {
         let keys = executable_manifest().executable_of(Some("tool"), &ExecutableKeys::default());
@@ -3587,6 +3718,7 @@ mod tests {
     }
 
     // The command line wins key by key, leaving the other values and sources from the tables.
+    #[cfg(not(target_os = "wasi"))]
     #[test]
     fn executable_arguments_win_over_tables() {
         let args = ExecutableKeys {
@@ -3662,7 +3794,7 @@ mod tests {
             "@a1/b2",
         ];
         for name in ok {
-            assert_eq!(check_package_name(name), Ok(()), "{name}");
+            assert_eq!(check_name(name), Ok(()), "{name}");
         }
         let long = "a".repeat(65);
         let bad = [
@@ -3682,13 +3814,13 @@ mod tests {
             long.as_str(),
         ];
         for name in bad {
-            assert_eq!(check_package_name(name), Err(NameError::Form), "{name}");
+            assert_eq!(check_name(name), Err(NameError::Form), "{name}");
         }
         for name in ["puy", "system", "xml", "@puy/json", "@xml/a"] {
-            assert_eq!(check_package_name(name), Err(NameError::Reserved), "{name}");
+            assert_eq!(check_name(name), Err(NameError::Reserved), "{name}");
         }
-        assert_eq!(check_package_name(&"a".repeat(64)), Ok(()));
-        assert_eq!(check_package_name("@acme/puy"), Ok(()));
+        assert_eq!(check_name(&"a".repeat(64)), Ok(()));
+        assert_eq!(check_name("@acme/puy"), Ok(()));
     }
 
     // The prefix of the units of a package (`docs/spec/packages.md` 3.2).

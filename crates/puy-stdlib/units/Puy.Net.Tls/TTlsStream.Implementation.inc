@@ -22,6 +22,8 @@ begin
   FPeerName := Options.ServerName;
   FInner := Inner;
   FOwnsInner := OwnsInner;
+  FHandshakeLock := TMutex.Create;
+  FFlushLock := TMutex.Create;
 end;
 
 constructor TTlsStream.CreateServer(
@@ -47,6 +49,8 @@ begin
   FPeerName := 'a client';
   FInner := Inner;
   FOwnsInner := OwnsInner;
+  FHandshakeLock := TMutex.Create;
+  FFlushLock := TMutex.Create;
 end;
 
 class function TTlsStream.Connect(const Host: string; Port: Word; Timeout: Integer): TTlsStream;
@@ -69,12 +73,20 @@ begin
   Result := TTlsStream.Create(Client, Effective);
 end;
 
-procedure TTlsStream.BeginOperation;
+procedure TTlsStream.BeginRead;
 begin
   CheckUsable;
-  if FBusy then
-    raise EStreamError.Create('another operation on the TLS stream is in progress');
-  FBusy := True;
+  if FReading then
+    raise EStreamError.Create('another read on the TLS stream is in progress');
+  FReading := True;
+end;
+
+procedure TTlsStream.BeginWrite;
+begin
+  CheckUsable;
+  if FWriting then
+    raise EStreamError.Create('another write on the TLS stream is in progress');
+  FWriting := True;
 end;
 
 procedure TTlsStream.RaiseTlsError(Reason: TTlsErrorReason; const Fingerprint, Detail: string);
@@ -91,25 +103,48 @@ begin
   raise E;
 end;
 
-procedure TTlsStream.FlushCiphertext;
+// Sends the ciphertext the session has queued. With Wait = False (a reader), a task already
+// sending leaves the bytes to it instead of waiting: the reader then never waits behind a
+// write that the peer may not read until this side reads.
+procedure TTlsStream.FlushCiphertext(Wait: Boolean);
 begin
-  var Bytes := FSession.Outgoing;
-  var Done := 0;
-  // Keep the transport alive across an I/O wait, even if another task closes this wrapper.
-  var Inner := FInner;
+  // A task waiting for the lock also sends the bytes queued meanwhile, so a reader need not
+  // wait behind it either.
+  if (FFlushers > 0) and not Wait then
+    Exit;
+  Inc(FFlushers);
   try
-    while Done < Length(Bytes) do
-    begin
-      var Remaining := Length(Bytes) - Done;
-      var N := Inner.Write(Bytes, Done, Remaining);
-      if (N <= 0) or (N > Remaining) then
-        raise EWriteError.Create('cannot write TLS ciphertext to the inner stream');
-      Inc(Done, N);
+    FFlushLock.Acquire;
+    try
+      // Keep the transport alive across an I/O wait, even if another task closes this wrapper.
+      var Inner := FInner;
+      try
+        // Bytes queued by a reader while this task waited go out after this task's own.
+        while FSession <> nil do
+        begin
+          var Bytes := FSession.Outgoing;
+          if Length(Bytes) = 0 then
+            Break;
+          var Done := 0;
+          while Done < Length(Bytes) do
+          begin
+            var Remaining := Length(Bytes) - Done;
+            var N := Inner.Write(Bytes, Done, Remaining);
+            if (N <= 0) or (N > Remaining) then
+              raise EWriteError.Create('cannot write TLS ciphertext to the inner stream');
+            Inc(Done, N);
+          end;
+        end;
+      except
+        // Once ciphertext is handed to the transport, a failed write may have sent part of it.
+        MarkBroken;
+        raise;
+      end;
+    finally
+      FFlushLock.Release;
     end;
-  except
-    // Once ciphertext is handed to the transport, a failed write may have sent part of it.
-    MarkBroken;
-    raise;
+  finally
+    Dec(FFlushers);
   end;
 end;
 
@@ -136,7 +171,7 @@ begin
   begin
     try
       // Deliver rustls's fatal alert before the failing stream is marked broken.
-      FlushCiphertext;
+      FlushCiphertext(False);
     except
       // Keep the TLS failure for transport errors. Cancellation, deadlines and interrupts propagate.
       on EStreamError do
@@ -154,47 +189,53 @@ procedure TTlsStream.HandshakeCore;
 begin
   if FHandshakeComplete then
     Exit;
+  // A read and a write that start together run one handshake: the later one waits here.
+  FHandshakeLock.Acquire;
   try
-    FlushCiphertext;
-    // Close may have run while the first write waited.
+    // The handshake the later one waited for may have failed, or Close may have run.
     CheckUsable;
-    while FSession.Handshaking do
-    begin
-      ReceiveCiphertext;
+    if FHandshakeComplete then
+      Exit;
+    try
       FlushCiphertext;
+      // Close may have run while the first write waited.
       CheckUsable;
+      while FSession.Handshaking do
+      begin
+        ReceiveCiphertext;
+        FlushCiphertext;
+        CheckUsable;
+      end;
+      FHandshakeComplete := True;
+    except
+      MarkBroken;
+      raise;
     end;
-    FHandshakeComplete := True;
-  except
-    MarkBroken;
-    raise;
+  finally
+    FHandshakeLock.Release;
   end;
 end;
 
 procedure TTlsStream.Handshake;
 begin
-  BeginOperation;
-  try
-    if FHandshakeComplete then
-      Exit;
-    if ReadTimeout = -1 then
-      HandshakeCore
-    else
-      TTask.WithTimeout(
-        Cardinal(ReadTimeout),
-        procedure
-        begin
-          HandshakeCore;
-        end
-      );
-  finally
-    FBusy := False;
-  end;
+  CheckUsable;
+  if FHandshakeComplete then
+    Exit;
+  if ReadTimeout = -1 then
+    HandshakeCore
+  else
+    TTask.WithTimeout(
+      Cardinal(ReadTimeout),
+      procedure
+      begin
+        HandshakeCore;
+      end
+    );
 end;
 
 function TTlsStream.ReadCore(var Buffer: TBytes; Offset, Count: Integer): Integer;
 begin
-  BeginOperation;
+  BeginRead;
   try
     HandshakeCore;
     Result := 0;
@@ -211,17 +252,17 @@ begin
       if FSession.PeerClosed then
         Exit;
       ReceiveCiphertext;
-      FlushCiphertext;
+      FlushCiphertext(False);
       CheckUsable;
     end;
   finally
-    FBusy := False;
+    FReading := False;
   end;
 end;
 
 function TTlsStream.WriteCore(const Buffer: TBytes; Offset, Count: Integer): Integer;
 begin
-  BeginOperation;
+  BeginWrite;
   try
     HandshakeCore;
     Result := 0;
@@ -238,7 +279,7 @@ begin
       Inc(Result, N);
     end;
   finally
-    FBusy := False;
+    FWriting := False;
   end;
 end;
 
@@ -248,7 +289,8 @@ begin
   if FSession <> nil then
     FSession.ClosePoll;
   try
-    if FHandshakeComplete and not Broken and not FBusy then
+    // A write or a flush in progress or waiting would interleave its records with close_notify.
+    if FHandshakeComplete and not Broken and not FWriting and (FFlushers = 0) then
       try
         FSession.SendCloseNotify;
         if CloseWriteTimeout = -1 then

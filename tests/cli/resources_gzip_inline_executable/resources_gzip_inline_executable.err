@@ -1,0 +1,7 @@
+error[E2513]: `executable.resources-gzip` is not allowed in inline metadata: write `resources-gzip` at the top
+  --> app.pas:5:1
+   |
+ 5 | resources-gzip = ["data/*.txt"]
+   | ^^^^^^^^^^^^^^
+
+error: aborting due to 1 error

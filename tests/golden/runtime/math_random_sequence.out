@@ -1,0 +1,13 @@
+53 43 97 45 90 
+-3.594631705175187
+40 b
+RandomRange as Next: TRUE
+RandG as NextGaussian: TRUE
+RandG(7, 0): 7.0
+RandomFrom as Next: TRUE
+42 1.5 only
+EInvalidArgument: RandomRange: the range from 5 up to 5 is empty
+EInvalidArgument: RandomRange: the range from -1 up to -1 is empty
+EInvalidArgument: RandomFrom: the array is empty
+EInvalidArgument: RandomFrom: the array is empty
+not moved: TRUE

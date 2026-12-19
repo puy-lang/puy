@@ -4,6 +4,7 @@
 //! - Execution budget (decremented by 1 on every backward jump and `Call`).
 //! - Rust panics are not converted into Pascal exceptions (§5.10).
 
+mod describe;
 mod destroy;
 mod display;
 mod exec;
@@ -18,6 +19,7 @@ mod lend;
 mod local;
 mod logging;
 mod pool;
+mod random;
 pub mod report;
 mod resstr;
 mod rtti;
@@ -39,6 +41,7 @@ use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{self, ConstEntry, Module, exc, op};
 use crate::numfmt;
+pub use describe::runtime_description;
 use destroy::DTOR_FN;
 use heap::{BadRef, Heap, OutOfMemory, PStr, Piece, Trace, try_join};
 pub use isolate::IsolateHandle;
@@ -46,8 +49,8 @@ pub use local::LocalIsolates;
 use puy_ext::IsolateTypeUsage;
 use puy_host::{HostError, HostFuture, HostSet, OutStream};
 pub use report::{
-    ExceptionReport, IsolateReport, PropValue, ShutdownReport, StackFrame, TaskReport, leaks_json,
-    render_leaks,
+    EndReport, ExceptionReport, IsolateReport, PropValue, ShutdownReport, StackFrame, TaskReport,
+    end_reports, leaks_json, render_leaks,
 };
 pub use runtime_info::runtime_info_json;
 pub use task::WakeQueue;
@@ -323,6 +326,19 @@ pub enum IsolateError {
     /// An extension unit, function or class of the module cannot be bound to the runtime's
     /// extensions (F0007; `docs/spec/extensions.md` 4).
     Extension(String),
+}
+
+impl IsolateError {
+    /// The code of the fatal error a runtime reports when the isolate cannot start
+    /// (`docs/spec/diagnostics.md` 4.9).
+    pub fn fatal_code(&self) -> &'static str {
+        match self {
+            IsolateError::HostFunction(_) => "F0005",
+            IsolateError::InvalidModule(_) => "F0004",
+            IsolateError::Extension(_) => "F0007",
+            _ => "F0001",
+        }
+    }
 }
 
 impl std::fmt::Display for IsolateError {
@@ -5769,6 +5785,12 @@ impl Isolate {
                     return step;
                 }
             }
+            op::intr::RANDOM_OP => {
+                let step = self.op_random(ra, rb);
+                if !matches!(step, Step::Continue) {
+                    return step;
+                }
+            }
             op::intr::ISOLATE_NAME => {
                 let step = self.op_isolate_name(ra);
                 if !matches!(step, Step::Continue) {
@@ -5853,10 +5875,15 @@ impl Isolate {
                 }
             }
             op::intr::TASK_STAT => {
-                regs[ra] = match regs[rb] {
+                let n = match regs[rb] {
                     0 => self.sched.abandoned.len() as Slot,
-                    _ => self.sched.live() as Slot,
+                    1 => self.sched.live() as Slot,
+                    _ => match self.scope_remaining() {
+                        Ok(n) => n,
+                        Err(e) => return Step::Error(e),
+                    },
                 };
+                self.task.regs[ra] = n;
             }
             // Groups, the end of tasks, the dump (`task.rs`, `warn.rs`)
             op::intr::SCOPE_CANCEL => {

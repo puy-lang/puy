@@ -1,0 +1,3 @@
+[package]
+name = "text-stats"
+edition = "2027"

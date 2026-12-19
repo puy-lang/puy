@@ -1,0 +1,33 @@
+-- round trip and subprotocol
+subprotocol: v2; accept header: v2
+echo hi via v2
+binary of 4 bytes
+client closed with 1000 
+no common subprotocol: []
+-- origins
+same host and port: open
+allowed origin (case ignored): open
+/echo (https://evil.test): 403 the server answered the handshake with 403 Forbidden
+/echo (http://127.0.0.1:1): 403 the server answered the handshake with 403 Forbidden
+/echo (null): 403 the server answered the handshake with 403 Forbidden
+/any (https://evil.test): hello
+  closed with 1000
+-- refused requests
+400 the request has no Upgrade: websocket
+400 the WebSocket handshake must be a GET request
+400 the request has no Upgrade: websocket
+400 the request has no Connection: upgrade
+426 the WebSocket version must be 13 [Sec-WebSocket-Version: 13]
+426 the WebSocket version must be 13 [Sec-WebSocket-Version: 13]
+400 the request has no Sec-WebSocket-Key of 16 bytes in Base64
+400 the WebSocket handshake must be an HTTP/1.1 request
+-- IsUpgradeRequest and the argument checks
+200 IsUpgradeRequest=True; TWebSocket.Accept: the procedure is nil; TWebSocketAcceptOptions.Subprotocols: `a b` is not a valid subprotocol name; TWebSocketAcceptOptions.AllowedOrigins: an origin is empty; TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+200 IsUpgradeRequest=False; TWebSocket.Accept: the procedure is nil; TWebSocketAcceptOptions.Subprotocols: `a b` is not a valid subprotocol name; TWebSocketAcceptOptions.AllowedOrigins: an origin is empty; TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+-- the end of the procedure
+OnError: /fail: EInvalidOperation: the procedure failed
+failed procedure: the peer closed the WebSocket with code 1011
+-- the server shuts down
+echo before via 
+closed by the server with 1001
+stopped

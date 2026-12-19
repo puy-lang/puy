@@ -28,16 +28,28 @@ begin
 end;
 
 begin
-  var Dir := TPath.Combine(TPath.GetTempPath, 'puy-sqlite-cancel-' + IntToStr(GetProcessId));
-  Assert(CreateDir(Dir));
+  Randomize;
+  var Dir := '';
+  var Created := False;
+  for var Attempt := 1 to 10 do
+  begin
+    Dir := TPath.Combine(TPath.GetTempPath, 'puy-sqlite-cancel-' + IntToStr(GetProcessId) + '-' +
+      IntToStr(Random(1000000000)));
+    Created := CreateDir(Dir);
+    if Created then
+      Break;
+  end;
+  Assert(Created);
   var Path := TPath.Combine(Dir, 'app.db');
+  var Db: TDatabase := nil;
+  var Other: TDatabase := nil;
   try
     var Options := TSqliteOptions.Default;
     Options.BusyTimeout := TTimeSpan.FromSeconds(60);
-    var Db := TDatabase.Open(TSqliteDriver.Create(Options), Path);
+    Db := TDatabase.Open(TSqliteDriver.Create(Options), Path);
     // Reads a row at a time, so that a query whose rows are not all read keeps its lock
     Options.FetchRows := 1;
-    var Other := TDatabase.Open(TSqliteDriver.Create(Options), Path);
+    Other := TDatabase.Open(TSqliteDriver.Create(Options), Path);
     Db.Exec('create table t(x integer)');
 
     // A statement waits for the write lock another database holds
@@ -75,8 +87,17 @@ begin
     Other.Close;
     Db.Close;
   finally
-    for var F in TDirectory.GetFiles(Dir) do
-      TFile.Delete(F);
-    RemoveDir(Dir);
+    if Other <> nil then Other.Close;
+    if Db <> nil then Db.Close;
+    try
+      for var F in TDirectory.GetFiles(Dir) do
+        TFile.Delete(F);
+      RemoveDir(Dir);
+    except
+      on EInOutError do
+      begin
+        // A later run uses a different directory name.
+      end;
+    end;
   end;
 end.

@@ -1,0 +1,5 @@
+pipe:transport-1
+pong ping TNamedPipeClient
+pipe:transport-1
+EInOutError ekNotFound: cannot connect to pipe 'transport-1': file not found
+EArgumentException: TNamedPipe.Connect: the name contains an invalid character

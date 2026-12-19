@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<!--
+  A program of Puy in one page that opens from file:// (double-click it): the glue, the runtime
+  and the program (compressed with Zstandard) and the unpacker are in the page. It shows the
+  output of the program. The Playground writes it from the template next to the browser runtime
+  (docs/spec/playground.md 8.3).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+  body { margin: 1rem; font-family: system-ui, sans-serif; }
+  #output { margin: 0; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+  #output .stderr { color: #b3261e; }
+</style>
+</head>
+<body>
+<pre id="output"></pre>
+<!--
+  The options of the program, as JSON: "args" (a list of strings), "env" (an object of strings),
+  "stdin" (a string) and "memoryLimit" (bytes), for example
+  {"args": ["a", "b"], "memoryLimit": 268435456}
+-->
+<script type="application/json" id="puy-options">{}</script>
+<!-- The runtime (.wasm) and the program (.puyc), compressed or not, and the unpacker
+     (puy-stub.wasm), in Base64 -->
+<script type="application/octet-stream" id="puy-wasm">{{wasm}}</script>
+<script type="application/octet-stream" id="puy-payload">{{payload}}</script>
+<script type="application/octet-stream" id="puy-unpacker">{{unpacker}}</script>
+<script type="module">
+{{glue}}
+// The page: a block, so that its names do not meet those of the glue above
+{
+  const output = document.getElementById("output");
+  // Each call gets one line (or the rest of one) of standard output or standard error
+  const sink = (kind) => (text) => {
+    const span = document.createElement("span");
+    span.className = kind;
+    span.textContent = text;
+    output.append(span);
+  };
+  // The bytes of the Base64 in the element `id`
+  const bytes = (id) => {
+    const text = document.getElementById(id).textContent.trim();
+    if (typeof Uint8Array.fromBase64 === "function") {
+      return Uint8Array.fromBase64(text);
+    }
+    const binary = atob(text);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  };
+  const options = JSON.parse(document.getElementById("puy-options").textContent);
+  try {
+    const { exitCode } = await start({
+      ...options,
+      wasm: bytes("puy-wasm"),
+      payload: bytes("puy-payload"),
+      unpacker: bytes("puy-unpacker"),
+      onStdout: sink("stdout"),
+      onStderr: sink("stderr"),
+    });
+    output.dataset.exitCode = String(exitCode);
+  } catch (e) {
+    // A fatal error of the runtime (F0001, F0003) was written to standard error already
+    if (!(e instanceof PuyFatalError)) {
+      sink("stderr")(`${e}\n`);
+    }
+    output.dataset.exitCode = String(e?.exitCode ?? 101);
+  }
+}
+</script>
+</body>
+</html>

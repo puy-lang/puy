@@ -1,2 +1,2 @@
-error: `--no-cache` is only available with `run` and `test`
+error: `--no-cache` is only available with `run`, `test` and `bench`
 Try `puy check --help` for more information.

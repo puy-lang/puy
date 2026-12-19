@@ -1,0 +1,933 @@
+// Runs one case with the browser runtime in Node (`check-web`; docs/design/testing.md 3.12) and
+// writes what happened as one line of JSON to standard output:
+//
+//   { "exitCode": 0, "report": "", "fatal": null, "stdout": ["line\n", …], "stderr": […] }
+//
+// `stdout` and `stderr` are the texts the glue handed to `onStdout` / `onStderr`, one per call,
+// so that `check-web` sees that they come line by line. `fatal` is the text of a fatal error of
+// the runtime (the run was rejected), else null.
+//
+// Usage:
+//   node run.mjs <puy.js> <runtime.wasm> <case.puyc> [--arg <argument>]… [--stdin <file>]
+//                [--memory-limit <bytes>] [--unpacker <puy-stub.wasm>] [--unpack-limit <bytes>]
+//   node run.mjs --self-test <puy.js> <runtime.wasm> <program.puyc>
+//
+// `--self-test` checks the glue itself: the names of its imports against those of the runtime,
+// the exports it calls, the default sinks (`console.log` / `console.error`), that the option
+// `files` is refused by a runtime without a file system, and that a `network` that is not one is
+// refused.
+//
+// The runner is split into the same sections as the glue (docs/spec/web.md 2). A section is an
+// object with `setup(ctx)`, which may start what its cases talk to (a server) and returns options
+// to add to those of `start`, and `teardown()`; `started(run, ctx)`, if it has one, gets the
+// promise `start` returned and may drive the program while it runs (the runner waits for the
+// promise it returns). An item adds lines only inside its own section. A section that gives the
+// option `network` adds its items to `ctx.network`, so that the sections do not replace each
+// other's (as with `ctx.env`).
+
+import { readFile } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import { Duplex } from "node:stream";
+import { pathToFileURL } from "node:url";
+
+// ---- core ----
+// The name of the case of the payload (`web_sockets_page.puyc` -> `sockets_page`).
+function caseName(ctx) {
+  return ctx.payload.replace(/^.*[\\/]/, "").replace(/\.puyc$/, "").replace(/^web_/, "");
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Adds the items `items` to the option `network` of the case.
+function addNetwork(ctx, items) {
+  ctx.network = { ...ctx.network, ...items };
+  return { network: ctx.network };
+}
+
+const core = {
+  async setup(ctx) {
+    const options = { args: ctx.args };
+    if (ctx.stdin !== undefined) {
+      options.stdin = await readFile(ctx.stdin);
+    }
+    if (ctx.memoryLimit !== undefined) {
+      options.memoryLimit = ctx.memoryLimit;
+    }
+    // The output of `puy build --compress` (docs/spec/web.md 4.7)
+    if (ctx.unpacker !== undefined) {
+      options.unpacker = await readFile(ctx.unpacker);
+    }
+    if (ctx.unpackLimit !== undefined) {
+      options.unpackLimit = ctx.unpackLimit;
+    }
+    return options;
+  },
+  async teardown() {},
+};
+// ---- end core ----
+
+// ---- fetch (M6-55) ----
+// A local HTTP server for the cases of `THTTPClient` (tests/web/http_*.pas), whose URL the
+// program reads from the environment variable PUY_TEST_HTTP. The routes:
+//
+//   /text            200, "hello\n", X-Test: a, X-Utf8: é
+//   /echo            the method, the headers the cases look at and the body, one per line
+//   /stream          "part1\n", then "part2\n" once /release was asked for
+//   /release         lets /stream go on (204)
+//   /redirect        302 to /text
+//   /no-location     302 without Location, with a body
+//   /status/<n>      the status n
+//   /big, /big-chunked  100 bytes, with and without Content-Length
+//   /hang            never answers; /aborted counts those the client gave up
+//   /slow-body       the head and "a", then nothing more (/aborted counts it given up too)
+//   /broken          the head and "a", then the connection is cut
+//   /events          server-sent events
+//   /rpc             the RPC of Puy.Net.HttpRpc (CBOR): `echo` answers with the body, `fail`
+//                    with an error, a notification with 204
+
+// The CBOR value at `at` of `bytes` (what the envelopes use): [value, next offset].
+function cborRead(bytes, at) {
+  const head = bytes[at++];
+  const major = head >> 5;
+  const info = head & 31;
+  let n = info;
+  if (info === 24) {
+    n = bytes[at++];
+  } else if (info === 25) {
+    n = (bytes[at] << 8) | bytes[at + 1];
+    at += 2;
+  } else if (info === 26) {
+    n = new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0);
+    at += 4;
+  } else if (info === 27) {
+    n = Number(new DataView(bytes.buffer, bytes.byteOffset + at, 8).getBigUint64(0));
+    at += 8;
+  }
+  switch (major) {
+    case 0:
+      return [n, at];
+    case 1:
+      return [-1 - n, at];
+    case 2:
+      return [bytes.slice(at, at + n), at + n];
+    case 3:
+      return [new TextDecoder().decode(bytes.subarray(at, at + n)), at + n];
+    case 4: {
+      const items = [];
+      for (let i = 0; info === 31 ? bytes[at] !== 0xff : i < n; i++) {
+        let v;
+        [v, at] = cborRead(bytes, at);
+        items.push(v);
+      }
+      return [items, info === 31 ? at + 1 : at];
+    }
+    case 5: {
+      const map = {};
+      for (let i = 0; info === 31 ? bytes[at] !== 0xff : i < n; i++) {
+        let k;
+        let v;
+        [k, at] = cborRead(bytes, at);
+        [v, at] = cborRead(bytes, at);
+        map[k] = v;
+      }
+      return [map, info === 31 ? at + 1 : at];
+    }
+    default:
+      return [info === 21 ? true : info === 20 ? false : null, at];
+  }
+}
+
+// The head of a CBOR item of `major` with the length or value `n` (under 65536).
+function cborHead(major, n) {
+  if (n < 24) {
+    return [(major << 5) | n];
+  }
+  if (n < 256) {
+    return [(major << 5) | 24, n];
+  }
+  return [(major << 5) | 25, n >> 8, n & 255];
+}
+
+function cborText(t) {
+  const b = new TextEncoder().encode(t);
+  return [...cborHead(3, b.length), ...b];
+}
+
+// An envelope (an indefinite map, as TCbor writes it) of the keys and values given.
+function cborEnvelope(fields) {
+  const out = [0xbf];
+  for (const [key, value] of fields) {
+    out.push(...cborText(key));
+    if (typeof value === "number") {
+      out.push(...cborHead(0, value));
+    } else if (typeof value === "string") {
+      out.push(...cborText(value));
+    } else {
+      out.push(...cborHead(2, value.length), ...value);
+    }
+  }
+  out.push(0xff);
+  return Buffer.from(out);
+}
+
+async function readBody(req) {
+  const parts = [];
+  for await (const part of req) {
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+function startHttpServer() {
+  let release = null;
+  let released = false;
+  let aborted = 0;
+  const handlers = {
+    "/text": (req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Length": "6",
+        "X-Test": "a",
+        "X-Utf8": "é",
+      });
+      res.end("hello\n");
+    },
+    "/echo": async (req, res) => {
+      const body = await readBody(req);
+      const lines = [`method ${req.method}`];
+      for (const name of ["accept", "content-type", "authorization", "x-custom", "cookie", "proxy-authorization"]) {
+        if (req.headers[name] !== undefined) {
+          // Node gives the bytes of a value one character each: read them as UTF-8
+          lines.push(`${name}: ${Buffer.from(req.headers[name], "latin1").toString("utf-8")}`);
+        }
+      }
+      // The User-Agent is the host's own, not the client's (nor "mine" of a case)
+      const agent = req.headers["user-agent"] ?? "";
+      lines.push(`user-agent: ${agent.startsWith("Puy/") || agent === "mine" ? agent : "other"}`);
+      lines.push(`body ${body.toString("utf-8")}`);
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end(lines.join("\n") + "\n");
+    },
+    "/stream": (req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write("part1\n");
+      const finish = () => res.end("part2\n");
+      if (released) {
+        finish();
+      } else {
+        release = finish;
+      }
+    },
+    "/release": (req, res) => {
+      released = true;
+      release?.();
+      res.writeHead(204);
+      res.end();
+    },
+    "/redirect": (req, res) => {
+      res.writeHead(302, { Location: "/text" });
+      res.end();
+    },
+    "/no-location": (req, res) => {
+      res.writeHead(302, { "Content-Type": "text/plain" });
+      res.end("stay\n");
+    },
+    "/big": (req, res) => {
+      res.writeHead(200, { "Content-Length": "100" });
+      res.end("x".repeat(100));
+    },
+    "/big-chunked": (req, res) => {
+      res.writeHead(200);
+      res.write("x".repeat(50));
+      res.end("x".repeat(50));
+    },
+    "/hang": (req, res) => {
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          aborted++;
+        }
+      });
+    },
+    "/aborted": (req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end(String(aborted));
+    },
+    "/slow-body": (req, res) => {
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          aborted++;
+        }
+      });
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write("a");
+    },
+    "/broken": (req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write("a");
+      setTimeout(() => res.destroy(), 20);
+    },
+    "/events": (req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write("data: one\n\n");
+      setTimeout(() => res.end("event: tick\ndata: two\n\n"), 20);
+    },
+    "/rpc": async (req, res) => {
+      const [env] = cborRead(await readBody(req), 0);
+      if (env.kind === 2) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      const answer =
+        env.method === "echo"
+          ? cborEnvelope([["kind", 3], ["body", env.body]])
+          : cborEnvelope([["kind", 4], ["class", "EBoom"], ["message", `no ${env.method}`]]);
+      res.writeHead(200, { "Content-Type": "application/cbor" });
+      res.end(answer);
+    },
+  };
+  const server = http.createServer((req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname;
+    const status = /^\/status\/(\d+)$/.exec(path);
+    if (status) {
+      res.writeHead(Number(status[1]), { "Content-Type": "text/plain" });
+      res.end(`status ${status[1]}\n`);
+      return;
+    }
+    const handler = handlers[path];
+    if (handler === undefined) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    Promise.resolve(handler(req, res)).catch(() => res.destroy());
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+// `network.fetch` of the case fetch_override (docs/spec/web.md 4.10): answers with what it got of
+// the Request the glue built; /not-a-response gives a string, /reject rejects.
+async function fakeFetch(request) {
+  const url = new URL(request.url);
+  if (url.pathname === "/not-a-response") {
+    return "not a response";
+  }
+  if (url.pathname === "/reject") {
+    throw new Error("refused by the runner");
+  }
+  const lines = [`${request.method} ${request.url}`];
+  for (const [name, value] of [...request.headers].sort()) {
+    // A header value is a byte string: its bytes are UTF-8
+    lines.push(`${name}: ${Buffer.from(value, "latin1").toString("utf-8")}`);
+  }
+  lines.push(`redirect ${request.redirect}, credentials ${request.credentials}`);
+  lines.push(`body ${await request.text()}`);
+  return new Response(`${lines.join("\n")}\n`, {
+    status: 201,
+    statusText: "Made",
+    headers: { "Content-Type": "text/plain", "X-Fake": "yes" },
+  });
+}
+
+const fetchSection = {
+  server: null,
+  async setup(ctx) {
+    this.server = await startHttpServer();
+    // Kept in ctx.env as well, so that another section adding variables keeps this one
+    ctx.env = { ...ctx.env, PUY_TEST_HTTP: `http://127.0.0.1:${this.server.address().port}` };
+    const options = { env: ctx.env };
+    if (caseName(ctx) === "fetch_override") {
+      Object.assign(options, addNetwork(ctx, { fetch: fakeFetch }));
+    }
+    return options;
+  },
+  async teardown() {
+    if (this.server !== null) {
+      this.server.closeAllConnections();
+      await new Promise((resolve) => this.server.close(resolve));
+      this.server = null;
+    }
+  },
+};
+// ---- end fetch ----
+
+// ---- websocket (M6-56) ----
+// The cases of the WebSocket client read the URL of the native server `check-web` runs
+// (crates/puy-testsuite/web/websocket_server.pas) from their environment. A section adds its
+// variables to `ctx.env`, so that the sections do not replace each other's.
+//
+// The case websocket_override gets `network.webSocket` of FakeSocket (docs/spec/web.md 4.10).
+
+// A socket of `network.webSocket` without a server: it opens with the first subprotocol asked
+// for, answers each message with the URL it was made for and the message, and closes with the
+// code and the reason it is given.
+class FakeSocket extends EventTarget {
+  constructor(url, protocols) {
+    super();
+    this.url = url;
+    this.protocol = protocols[0] ?? "";
+    this.binaryType = "blob";
+    this.bufferedAmount = 0;
+    this.readyState = 0;
+    setTimeout(() => {
+      this.readyState = 1;
+      this.dispatchEvent(new Event("open"));
+    }, 0);
+  }
+
+  send(data) {
+    // A binary message comes back with a 0 after it
+    const bytes = ArrayBuffer.isView(data) ? data : new Uint8Array(data);
+    const answer = typeof data === "string" ? `${this.url}: ${data}` : new Uint8Array([...bytes, 0]).buffer;
+    setTimeout(() => this.dispatchEvent(Object.assign(new Event("message"), { data: answer })), 0);
+  }
+
+  close(code, reason) {
+    this.readyState = 3;
+    setTimeout(
+      () => this.dispatchEvent(Object.assign(new Event("close"), { code: code ?? 1005, reason: reason ?? "", wasClean: true })),
+      0,
+    );
+  }
+}
+
+function fakeWebSocket(url, protocols) {
+  return new URL(url).pathname === "/not-a-socket" ? {} : new FakeSocket(url, protocols);
+}
+
+const websocketSection = {
+  async setup(ctx) {
+    const options = {};
+    if (caseName(ctx) === "websocket_override") {
+      Object.assign(options, addNetwork(ctx, { webSocket: fakeWebSocket }));
+    }
+    const url = process.env.PUY_TEST_WEBSOCKET_URL;
+    if (!url) {
+      return options;
+    }
+    ctx.env = { ...(ctx.env ?? {}), PUY_TEST_WEBSOCKET_URL: url };
+    return { ...options, env: ctx.env };
+  },
+  async teardown() {},
+};
+// ---- end websocket ----
+
+// ---- call (M6-57) ----
+// The cases of the calls from JavaScript (tests/web/call_*.pas) are driven by the script of the
+// same name below: it calls the functions the program exposes with `run.call` while the program
+// runs, and hands what it sees to the program's function `print`, which writes it to standard
+// output (so that it is compared with the case's `.out`, in the order of the program's output).
+
+const CALL_SCRIPTS = {
+  // Values both ways, byte arrays, exceptions, a call for each task, and Stop
+  async call_values(run) {
+    const print = (text) => run.call("print", text);
+    await print(`add: ${await run.call("add", 1, 2)}`);
+    const echoed = await run.call("echo", "é😀", true, null, 1.5, [1, { a: [2] }], undefined);
+    await print(`echo: ${JSON.stringify(echoed)}`);
+    await print(`print returns: ${await run.call("print", "nothing")}`);
+    const reversed = await run.call("reverse", new Uint8Array([1, 2, 255]));
+    await print(`reverse: ${reversed instanceof Uint8Array} ${[...reversed]}`);
+    // Node's Buffer is a Uint8Array (with a toJSON of its own)
+    const buffer = await run.call("reverse", Buffer.from([4, 5]));
+    await print(`reverse Buffer: ${buffer instanceof Uint8Array} ${[...buffer]}`);
+    const nested = await run.call("describe", { data: new Uint8Array([0, 7]), list: [new Uint8Array(0)] });
+    await print(`describe: ${nested.text}`);
+    await print(`describe bytes: ${nested.bytes instanceof Uint8Array} ${[...nested.bytes]}`);
+    for (const name of ["fail", "missing"]) {
+      try {
+        await run.call(name);
+        await print(`${name}: resolved`);
+      } catch (e) {
+        await print(`${name}: ${e instanceof Error} ${e.name} ${e.className} ${e.message}`);
+      }
+    }
+    for (const [what, args] of [
+      ["name", [1]],
+      ["view", ["echo", new Uint16Array(1)]],
+      ["buffer", ["echo", new ArrayBuffer(1)]],
+      ["key", ["echo", { "\0": 1 }]],
+    ]) {
+      try {
+        await run.call(...args);
+        await print(`${what}: resolved`);
+      } catch (e) {
+        await print(`${what}: ${e.name} ${e.message}`);
+      }
+    }
+    // `wait` returns only after `release` was called: each call runs in a task of its own
+    const waiting = run.call("wait");
+    await print(`release: ${await run.call("release", "go")}`);
+    await print(`wait: ${await waiting}`);
+    // The program writes that it stops: a call after Stop waits for another Run
+    await run.call("stop");
+    await run;
+    // A later macrotask: the glue runs nothing more once the program ended (a run it had
+    // scheduled before the end does not come), and the call is rejected (not printed)
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const late = await run.call("print", "late").then(
+      () => "resolved",
+      (e) => e.message,
+    );
+    if (late !== "puy: the program has ended") {
+      throw new Error(`a call after the end: ${late}`);
+    }
+  },
+
+  // Run canceled while a call runs: the call is rejected, then a second Run takes the calls
+  async call_cancel(run) {
+    const hanging = run.call("hang").then(
+      () => "resolved",
+      (e) => `${e.className} ${e.message}`,
+    );
+    const outcome = await hanging;
+    await run.call("print", `hang: ${outcome}`);
+    await run.call("stop");
+  },
+};
+
+const callSection = {
+  async setup(ctx) {
+    return {};
+  },
+  started(run, ctx) {
+    return CALL_SCRIPTS[caseName(ctx)]?.(run);
+  },
+  async teardown() {},
+};
+// ---- end call ----
+
+// ---- sqlite (M6-59) ----
+const sqliteSection = {
+  async setup(ctx) {
+    return {};
+  },
+  async teardown() {},
+};
+// ---- end sqlite ----
+
+// ---- serve (M6-109) ----
+// The cases serve_* run with the network inside the page (`network.loopback`; docs/spec/web.md
+// 6.2). The driver of a case in SERVE_SCRIPTS sends it requests with `run.network.fetch`
+// (docs/spec/web.md 3.7).
+
+// The text of a response: its status, the headers the driver looks at (a value is a byte
+// string: its bytes are UTF-8) and its body.
+async function describeResponse(response) {
+  const utf8 = (value) => new TextDecoder().decode(Uint8Array.from(value, (c) => c.charCodeAt(0)));
+  const headers = ["content-type", "content-length", "x-answer"]
+    .filter((name) => response.headers.has(name))
+    .map((name) => `${name}=${utf8(response.headers.get(name))}`);
+  return `${response.status} [${headers.join(", ")}] ${JSON.stringify(await response.text())}`;
+}
+
+const SERVE_SCRIPTS = {
+  async serve_receiver(run) {
+    const lines = [];
+    const url = (path) => `http://localhost:8080${path}`;
+    // The server takes requests once it runs: until then the port answers 503
+    for (let i = 0; ; i++) {
+      const response = await run.network.fetch(8080, url("/echo"));
+      if (response.status !== 503) {
+        await response.body?.cancel();
+        break;
+      }
+      if (i === 500) {
+        throw new Error("the server of the case did not start");
+      }
+      await sleep(10);
+    }
+    lines.push(`GET: ${await describeResponse(
+      await run.network.fetch(8080, url("/echo?q=1"), { headers: { "X-Test": "a" } }),
+    )}`);
+    // A body of two pieces, as a stream
+    const pieces = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("part1,"));
+        controller.enqueue(new TextEncoder().encode("part2"));
+        controller.close();
+      },
+    });
+    lines.push(`POST: ${await describeResponse(
+      await run.network.fetch(8080, url("/echo"), { method: "POST", body: pieces, duplex: "half" }),
+    )}`);
+    lines.push(`HEAD: ${await describeResponse(await run.network.fetch(8080, url("/echo"), { method: "HEAD" }))}`);
+    lines.push(`empty: ${await describeResponse(await run.network.fetch(8080, url("/empty")))}`);
+    // The pieces of a body come one at a time
+    const piecewise = await run.network.fetch(8080, new Request(url("/pieces")));
+    const reader = piecewise.body.getReader();
+    const got = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      got.push(new TextDecoder().decode(value));
+    }
+    lines.push(`pieces: ${piecewise.status} ${JSON.stringify(got)}`);
+    lines.push(`events: ${await describeResponse(await run.network.fetch(8080, url("/events")))}`);
+    lines.push(`missing: ${await describeResponse(await run.network.fetch(8080, url("/missing")))}`);
+    lines.push(`upgrade: ${await describeResponse(
+      await run.network.fetch(8080, url("/ws"), {
+        headers: {
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+        },
+      }),
+    )}`);
+    lines.push(`other port: ${await describeResponse(await run.network.fetch(8081, url("/echo")))}`);
+    for (const [what, args] of [
+      ["port", [0, url("/")]],
+      ["url", [8080, "not a url"]],
+    ]) {
+      const outcome = await run.network.fetch(...args).then(
+        () => "resolved",
+        (e) => `${e.name}`,
+      );
+      lines.push(`bad ${what}: ${outcome}`);
+    }
+    // A stream open at the shutdown ends; later requests are answered 503
+    const slow = await run.network.fetch(8080, url("/slow"));
+    const slowReader = slow.body.getReader();
+    const first = await slowReader.read();
+    lines.push(`slow: ${slow.status} ${JSON.stringify(new TextDecoder().decode(first.value))}`);
+    lines.push(`stop: ${await describeResponse(await run.network.fetch(8080, url("/stop")))}`);
+    let rest = "";
+    try {
+      for (;;) {
+        const { done, value } = await slowReader.read();
+        if (done) {
+          break;
+        }
+        rest += new TextDecoder().decode(value);
+      }
+      lines.push(`slow after the shutdown: ended ${JSON.stringify(rest)}`);
+    } catch (e) {
+      lines.push(`slow after the shutdown: ${e.message}`);
+    }
+    for (let i = 0; ; i++) {
+      const response = await run.network.fetch(8080, url("/echo"));
+      if (response.status === 503) {
+        lines.push(`after the shutdown: ${await describeResponse(response)}`);
+        break;
+      }
+      await response.body?.cancel();
+      if (i === 500) {
+        throw new Error("the server of the case did not stop");
+      }
+      await sleep(10);
+    }
+    const reported = await run.network.fetch(8090, "http://localhost:8090/", {
+      method: "POST",
+      body: lines.map((line) => `${line}\n`).join(""),
+    });
+    if (reported.status !== 204) {
+      throw new Error(`the report was answered ${reported.status}`);
+    }
+    await run;
+    lines.length = 0;
+    // After the end of the program, every port answers 503
+    const late = await run.network.fetch(8090, "http://localhost:8090/");
+    if (late.status !== 503) {
+      throw new Error(`a request after the end was answered ${late.status}`);
+    }
+  },
+};
+
+const serveSection = {
+  async setup(ctx) {
+    return caseName(ctx).startsWith("serve_") ? addNetwork(ctx, { loopback: true }) : {};
+  },
+  started(run, ctx) {
+    return SERVE_SCRIPTS[caseName(ctx)]?.(run);
+  },
+  async teardown() {},
+};
+// ---- end serve ----
+
+// ---- sockets (M6-109) ----
+// The cases sockets_* (docs/spec/web.md 6.2): sockets_page has the network inside the page only;
+// sockets_connect has `network.connect` to a TCP echo server of the runner, `network.resolve`
+// and `network.fetch`, without the network inside the page; sockets_listeners has the network
+// inside the page and `network.onListeners`, and its driver talks to the program with
+// `run.network.connect`.
+
+// A TCP server that sends back what it gets, and ends when its client ends.
+function startEchoServer() {
+  const server = net.createServer((socket) => socket.pipe(socket));
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+// `network.connect` of the case sockets_connect: every address goes to the echo server, after
+// the line `to <address> <port>`; 192.0.2.1 is refused, and 192.0.2.2 gives no streams.
+function echoConnect(echoPort) {
+  return async ({ address, port }) => {
+    if (address === "192.0.2.1") {
+      throw new Error("refused by the runner");
+    }
+    if (address === "192.0.2.2") {
+      return "no streams";
+    }
+    const socket = net.connect({ host: "127.0.0.1", port: echoPort });
+    await new Promise((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    socket.write(`to ${address} ${port}\n`);
+    return Duplex.toWeb(socket);
+  };
+}
+
+// `network.resolve` of the case sockets_connect.
+async function fakeResolve(name) {
+  switch (name) {
+    case "echo.test":
+      return ["192.0.2.10"];
+    case "none.test":
+      return [];
+    case "bad.test":
+      return "192.0.2.10";
+    default:
+      throw new Error(`unknown name ${name}`);
+  }
+}
+
+// All the bytes of a readable stream, as text.
+async function readText(readable) {
+  const parts = [];
+  for await (const part of readable) {
+    parts.push(part);
+  }
+  return Buffer.concat(parts).toString("utf-8");
+}
+
+// Writes `text` to a writable stream and closes it.
+async function writeText(writable, text) {
+  const writer = writable.getWriter();
+  await writer.write(new TextEncoder().encode(text));
+  await writer.close();
+}
+
+// The listeners `network.onListeners` is told, as text: `port` and `port http` in order.
+const listenersText = (listeners) => listeners.map(({ port, http }) => (http ? `${port} http` : `${port}`)).join(", ");
+
+const SOCKETS_SCRIPTS = {
+  async sockets_listeners(run, ctx) {
+    // Until the server runs
+    for (let i = 0; listenersText(ctx.told.at(-1) ?? []) !== "7100, 8080 http"; i++) {
+      if (i === 500) {
+        throw new Error(`the server of the case did not run: ${JSON.stringify(ctx.told)}`);
+      }
+      await sleep(10);
+    }
+    const lines = [`told: ${ctx.told.map((l) => `[${listenersText(l)}]`).join(" ")}`];
+    const conn = await run.network.connect(7100);
+    await writeText(conn.writable, "hi");
+    lines.push(`answer: ${await readText(conn.readable)}`);
+    const response = await run.network.fetch(8080, "http://localhost:8080/x");
+    lines.push(`fetch: ${response.status} ${await response.text()}`);
+    for (const port of [7101, 0]) {
+      const outcome = await run.network.connect(port).then(
+        () => "connected",
+        (e) => `${e.name}: ${e.message}`,
+      );
+      lines.push(`connect ${port}: ${outcome}`);
+    }
+    const report = await run.network.connect(7100);
+    await writeText(report.writable, lines.map((line) => `${line}\n`).join(""));
+    await readText(report.readable);
+    await run;
+    // After the report the server stops, then the listener closes, then the program ends
+    const all = ctx.told.map((l) => `[${listenersText(l)}]`).join(" ");
+    if (all !== "[7100] [7100, 8080] [7100, 8080 http] [7100] []") {
+      throw new Error(`the listeners told: ${all}`);
+    }
+    const late = await run.network.connect(7100).then(
+      () => "connected",
+      (e) => e.message,
+    );
+    if (late !== "puy: no listener of the page is on port 7100") {
+      throw new Error(`a connection after the end: ${late}`);
+    }
+  },
+};
+
+const socketsSection = {
+  echo: null,
+  async setup(ctx) {
+    const name = caseName(ctx);
+    if (name === "sockets_page") {
+      return addNetwork(ctx, { loopback: true });
+    }
+    if (name === "sockets_listeners") {
+      ctx.told = [];
+      return addNetwork(ctx, { loopback: true, onListeners: (listeners) => ctx.told.push(listeners) });
+    }
+    if (name === "sockets_connect") {
+      this.echo = await startEchoServer();
+      return addNetwork(ctx, {
+        connect: echoConnect(this.echo.address().port),
+        resolve: fakeResolve,
+        fetch: async (request) => new Response(`fetched ${request.url}`),
+      });
+    }
+    return {};
+  },
+  started(run, ctx) {
+    return SOCKETS_SCRIPTS[caseName(ctx)]?.(run, ctx);
+  },
+  async teardown() {
+    if (this.echo !== null) {
+      await new Promise((resolve) => this.echo.close(resolve));
+      this.echo = null;
+    }
+  },
+};
+// ---- end sockets ----
+
+const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection];
+
+// The exports the glue calls (crates/puy-runtime-web/src/entry.rs).
+const EXPORTS = [
+  "memory",
+  "puy_alloc",
+  "puy_free",
+  "puy_version",
+  "puy_start",
+  "puy_run",
+  "puy_complete",
+  "puy_describe",
+  "puy_interrupt",
+  "puy_network",
+];
+
+function parseArgs(argv) {
+  const positional = [];
+  const ctx = { args: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--arg") {
+      ctx.args.push(argv[++i]);
+    } else if (a === "--stdin") {
+      ctx.stdin = argv[++i];
+    } else if (a === "--memory-limit") {
+      ctx.memoryLimit = Number(argv[++i]);
+    } else if (a === "--unpacker") {
+      ctx.unpacker = argv[++i];
+    } else if (a === "--unpack-limit") {
+      ctx.unpackLimit = Number(argv[++i]);
+    } else if (a === "--self-test") {
+      ctx.selfTest = true;
+    } else {
+      positional.push(a);
+    }
+  }
+  [ctx.glue, ctx.wasm, ctx.payload] = positional;
+  return ctx;
+}
+
+async function runCase(glue, ctx) {
+  const stdout = [];
+  const stderr = [];
+  const options = {
+    wasm: await readFile(ctx.wasm),
+    payload: await readFile(ctx.payload),
+    onStdout: (t) => stdout.push(t),
+    onStderr: (t) => stderr.push(t),
+  };
+  for (const section of SECTIONS) {
+    Object.assign(options, await section.setup(ctx));
+  }
+  let result;
+  try {
+    const run = glue.start(options);
+    // What the sections do with the program while it runs (`started(run, ctx)`). A failure is
+    // written at once (the program may then wait forever) and fails the case.
+    let driverError = null;
+    const drivers = SECTIONS.map((section) =>
+      Promise.resolve(section.started?.(run, ctx)).catch((e) => {
+        driverError ??= e;
+        process.stderr.write(`run.mjs: the driver of the case failed: ${e?.stack ?? e}\n`);
+      }),
+    );
+    const r = await run;
+    await Promise.all(drivers);
+    if (driverError !== null) {
+      throw driverError;
+    }
+    result = { exitCode: r.exitCode, report: r.report, fatal: null };
+  } catch (e) {
+    if (!(e instanceof glue.PuyFatalError)) {
+      throw e;
+    }
+    result = { exitCode: e.exitCode, report: "", fatal: e.message };
+  } finally {
+    for (const section of SECTIONS) {
+      await section.teardown();
+    }
+  }
+  return { ...result, stdout, stderr };
+}
+
+async function selfTest(glue, ctx) {
+  const module = await WebAssembly.compile(await readFile(ctx.wasm));
+  const wasmImports = WebAssembly.Module.imports(module)
+    .filter((i) => i.module === "puy")
+    .map((i) => i.name)
+    .sort();
+  const otherImports = WebAssembly.Module.imports(module)
+    .filter((i) => i.module !== "puy")
+    .map((i) => `${i.module}.${i.name}`);
+  const exports = WebAssembly.Module.exports(module).map((e) => e.name);
+  const missingExports = EXPORTS.filter((e) => !exports.includes(e));
+  // The default sinks: one call of the console per line
+  const calls = [];
+  const { log, error } = console;
+  console.log = (t) => calls.push(["log", t]);
+  console.error = (t) => calls.push(["error", t]);
+  let exitCode;
+  try {
+    exitCode = (await glue.start({ wasm: module, payload: await readFile(ctx.payload) })).exitCode;
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+  // `files` needs a runtime with a file system (the Playground's `puy_files`; docs/spec/web.md
+  // 6.1): this one has none
+  let filesRefused = null;
+  try {
+    await glue.start({ wasm: module, payload: await readFile(ctx.payload), files: { "a.txt": "a" } });
+  } catch (e) {
+    filesRefused = String(e?.message ?? e);
+  }
+  // A `network` that is not one refuses the start (docs/spec/web.md 4.10)
+  const networkRefused = [];
+  for (const network of [1, { fetch: "fetch" }, { loopback: true, onListeners: {} }]) {
+    try {
+      await glue.start({ wasm: module, payload: await readFile(ctx.payload), network });
+      networkRefused.push("started");
+    } catch (e) {
+      networkRefused.push(`${e?.name}: ${e?.message ?? e}`);
+    }
+  }
+  return {
+    glueImports: glue.importNames(),
+    filesRefused,
+    networkRefused,
+    wasmImports,
+    otherImports,
+    missingExports,
+    console: calls,
+    exitCode,
+  };
+}
+
+const ctx = parseArgs(process.argv.slice(2));
+const glue = await import(pathToFileURL(ctx.glue).href);
+const out = ctx.selfTest ? await selfTest(glue, ctx) : await runCase(glue, ctx);
+process.stdout.write(`${JSON.stringify(out)}\n`);

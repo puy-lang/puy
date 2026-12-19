@@ -1,0 +1,2 @@
+error: `--serve-index-for-missing` is only available with `serve`
+Try `puy check --help` for more information.

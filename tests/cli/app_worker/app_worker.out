@@ -1,0 +1,24 @@
+main: role "", parent nil TRUE
+same connection: TRUE
+role doubler 2
+arg first 0
+arg second arg 0
+same parent 1
+grandchild role "", parent TRUE 0
+doubled 2
+doubled 4
+doubled 6
+doubler exit code 0
+EInOutError: TAppWorker.Connection: the worker `quitter` ended without connecting (exit code 3)
+EInOutError: TAppWorker.Connection: the worker `quitter` ended without connecting (exit code 3)
+quitter exit code 3
+ETimeoutError
+late
+waiter echoes 7
+EInvalidOperation: TAppWorker.ExitCode: the worker `waiter` has not ended
+waiter stopped: TRUE
+EArgumentException: TAppWorker.Start: the role is empty
+EArgumentException: TAppWorker.Start: the role is longer than 64 characters
+EArgumentException: TAppWorker.Start: the role contains an invalid character
+EArgumentException: TAppWorker.Start: the role contains an invalid character
+64 characters: w

@@ -1,0 +1,2 @@
+error: `--seed` is only available with `test`
+Try `puy bench --help` for more information.

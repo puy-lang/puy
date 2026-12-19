@@ -22,6 +22,10 @@ type
     ); overload;
     class function None: TProxySettings; static;
     class function FromEnvironment: TProxySettings; static;
+    // The proxy URL for a connection to URL ('' when it goes directly): HttpProxy for http://
+    // and ws://, HttpsProxy for https:// and wss://, none for other schemes, NoProxy and
+    // BypassLoopback as for a request of THTTPClient.
+    function ProxyFor(const URL: string): string;
   end;
 
   IHTTPResponse = interface
@@ -51,6 +55,7 @@ type
     FAllowCookies: Boolean;
     FCookieManager: TCookieManager;
     FTlsOptions: TTlsClientOptions;
+    FDialer: IStreamDialer;
     FCustomHeaders: THttpHeaders;
     FUserAgent: string;
     FAccept: string;
@@ -63,6 +68,7 @@ type
     procedure SetMaxRedirects(Value: Integer);
     procedure SetLimits(const Value: THttpLimits);
     procedure SetTlsOptions(const Value: TTlsClientOptions);
+    procedure SetDialer(const Value: IStreamDialer);
     procedure SetCookieManager(const Value: TCookieManager);
     function GetCustomHeader(const Name: string): string;
     procedure SetCustomHeader(const Name, Value: string);
@@ -141,4 +147,5 @@ type
     property ContentType: string read FContentType write FContentType;
     property Limits: THttpLimits read FLimits write SetLimits;
     property TlsOptions: TTlsClientOptions read FTlsOptions write SetTlsOptions;
+    property Dialer: IStreamDialer read FDialer write SetDialer;
   end;

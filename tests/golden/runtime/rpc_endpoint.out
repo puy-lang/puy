@@ -1,0 +1,35 @@
+call before Serve: EInvalidOperation: TRpcEndpoint.Call: Serve is not running
+area: 12
+echo-back: HI!
+Exception [EConvertError] cannot convert x
+  trace from   at RpcEndpoint.<main>.<anon2> (rpc_endpoint.pas:137)
+Exception [EConvertError] cannot convert y
+  no stack trace
+MethodNotFound [] no method 'missing' is registered
+  no stack trace
+BadRequest [] the request of 'shape.area' cannot be read: (root): expected an object but found a number
+  no stack trace
+response: ESerializationError: (root): expected a string but found a number
+  server log: one
+  server log: three
+area again: 30
+  client sends BF 64 6B 69 6E 64 01 62 69 64 09 66 6D 65 74 68 6F 64 6A 73 68 61 70 65 2E 61 72 65 61 64 62 6F 64 79 51 BF 65 57 69 64 74 68 01 66 48 65 69 67 68 74 02 FF FF
+  server sends BF 64 6B 69 6E 64 03 62 69 64 09 64 62 6F 64 79 41 02 FF
+Serve again: EInvalidOperation: TRpcEndpoint.Serve: Serve is already running
+call after Close: EInvalidOperation: TRpcEndpoint.Call: the endpoint is closed
+notify after Close: EInvalidOperation: TRpcEndpoint.Notify: the endpoint is closed
+  server closed
+server: Serve returned
+  client closed
+client: Serve returned
+Serve after it returned: EInvalidOperation: TRpcEndpoint.Serve: the endpoint has already been served
+nil connection: EArgumentNilException: TRpcEndpoint.Create: the connection is nil
+nil stream: EArgumentNilException: TRpcEndpoint.Create: the stream is nil
+bad name: EArgumentException: TRpcEndpoint.Register: 'a b' is not a method name
+nil handler: EArgumentNilException: TRpcEndpoint.Register: the handler is nil
+empty name: EArgumentException: TRpcEndpoint.Call: '' is not a method name
+long name: EArgumentException: TRpcEndpoint.Notify: 'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' is not a method name
+twice: EArgumentException: TRpcEndpoint.Register: the method 'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' is already registered
+limit 0: EArgumentOutOfRangeException: TRpcEndpoint.MaxConcurrentCalls: 0 is less than 1
+defaults: 64 TRUE
+call after Close without Serve: EInvalidOperation: TRpcEndpoint.Call: the endpoint is closed

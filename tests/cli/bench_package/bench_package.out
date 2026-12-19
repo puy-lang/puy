@@ -1,0 +1,16 @@
+running 6 benchmarks (release build)
+bench Calc_test.BenchAdd: <measured>
+bench Calc_test.BenchAsserts: <measured>
+skip  Calc_test.BenchLater: later
+ERROR Calc_test.BenchFails
+bench Calc_test.TSumBench.Sum: <measured>
+bench Other_test.Empty: <measured>
+
+---- Calc_test.BenchFails ----
+error: uncaught exception EInvalidOp: broken
+  at Calc_test.BenchFails (src/Calc_test.pas:70)
+  at Calc_test.<bench:BenchFails> (src/Calc_test.pas:25)
+stdout:
+N = 1
+
+bench result: FAILED. 4 measured; 0 failed; 1 errors; 1 skipped; 0 filtered out

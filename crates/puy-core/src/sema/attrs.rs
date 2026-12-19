@@ -11,13 +11,10 @@ use crate::syntax::TokenName;
 use crate::syntax::ast::{self, AstNode};
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
-/// The attributes of the testing framework (requirements §11): language attributes of the test
-/// units unless an attribute class of the name is found (`docs/spec/attributes.md` 5).
-const TEST_ATTRIBUTES: [&str; 5] = ["test", "testcase", "setup", "teardown", "skip"];
-
-/// The attribute of `puy bench` (requirements §9.6), E3200 until it comes in M5g unless an
-/// attribute class of the name is found (`docs/spec/attributes.md` 5).
-const BENCHMARK_ATTRIBUTE: &str = "benchmark";
+/// The attributes of the testing framework and of `puy bench` (requirements §11, §9.6): language
+/// attributes of the test units unless an attribute class of the name is found
+/// (`docs/spec/attributes.md` 5).
+const TEST_ATTRIBUTES: [&str; 6] = ["test", "testcase", "setup", "teardown", "skip", "benchmark"];
 
 /// An attribute naming an attribute class (or nothing found), read where it is written and
 /// checked once the classes and their constructors are known ([`Sema::flush_attribute_checks`]).
@@ -58,6 +55,7 @@ pub(super) enum TestAttrKind {
     Setup,
     TearDown,
     Skip,
+    Benchmark,
 }
 
 impl TestAttrKind {
@@ -68,6 +66,7 @@ impl TestAttrKind {
             "testcase" => Self::TestCase,
             "setup" => Self::Setup,
             "teardown" => Self::TearDown,
+            "benchmark" => Self::Benchmark,
             _ => Self::Skip,
         }
     }
@@ -615,14 +614,6 @@ impl Sema<'_, '_> {
                         classes: u.classes,
                     });
                 }
-                return;
-            }
-            if lower == BENCHMARK_ATTRIBUTE {
-                self.error(
-                    Code::E(3200),
-                    format!("`[{text}]` is not supported yet (planned for M5)"),
-                    name_range,
-                );
                 return;
             }
             let found = match (u.suffixed, u.plain) {

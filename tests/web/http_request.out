@@ -1,0 +1,18 @@
+method POST
+accept: text/plain
+content-type: text/x-puy
+x-custom: c1
+user-agent: other
+body héllo
+method PUT
+accept: text/plain
+content-type: text/x-puy
+authorization: Basic dXNlcjpwYSBzcw==
+x-custom: c1
+user-agent: other
+body dcb
+method DELETE
+accept: text/plain
+x-custom: ü
+user-agent: other
+body 

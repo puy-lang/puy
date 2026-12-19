@@ -11,7 +11,8 @@ unit System.Math;
 // the declarations and Name.Implementation.inc the bodies of one group of routines, read only
 // when a program names one of them. Basic is the minimum, the maximum, ranges, signs, rounding
 // and comparisons; Power the powers and logarithms; Trig the angles, the trigonometric and the
-// hyperbolic functions; Stats the sums and statistics of arrays.
+// hyperbolic functions; Stats the sums and statistics of arrays; Random the random numbers made
+// from System's Random.
 
 interface
 
@@ -63,6 +64,8 @@ type
 
 {$I System.Math/Stats.Interface.inc}
 
+{$I System.Math/Random.Interface.inc}
+
 implementation
 
 const
@@ -92,5 +95,7 @@ const
 {$I System.Math/Trig.Implementation.inc}
 
 {$I System.Math/Stats.Implementation.inc}
+
+{$I System.Math/Random.Implementation.inc}
 
 end.

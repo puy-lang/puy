@@ -1,0 +1,18 @@
+[package]
+name = "puy-stub-web"
+description = "The unpacker of the output of `puy build --target web --compress` (wasm32-unknown-unknown; not published)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+# Only the archive of the runtime of `web` carries it (`docs/spec/build.md` 7.5, 8.5)
+publish = false
+
+# The unpacker only unpacks Zstandard (`docs/design/wasm.md` 6.4): it stays small, with neither
+# the VM nor the standard library of Puy.
+[dependencies]
+shiguredo_zstd.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]

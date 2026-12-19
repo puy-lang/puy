@@ -18,8 +18,10 @@ pub mod native {
         pub name: String,
     }
 
-    /// What a name is: `Kind` 0 nothing, 1 a file, 2 a directory. `Digest` is the SHA-256 of an
-    /// embedded file in lowercase hexadecimal, empty when there is none.
+    /// What a name is: `Kind` 0 nothing, 1 a file, 2 a directory. `Size` and `Digest` are the
+    /// size and the SHA-256 of the contents (`Digest` in lowercase hexadecimal, empty when there
+    /// is none). `Gzip` tells that an embedded file is kept as gzip bytes, of `StoredSize` bytes
+    /// whose SHA-256 is `StoredDigest` (else those are `Size` and `Digest`).
     #[pascal_record(name = "TNativeResourceInfo")]
     pub struct Info {
         pub kind: i32,
@@ -27,6 +29,21 @@ pub mod native {
         pub has_modified: bool,
         pub modified: i64,
         pub digest: String,
+        pub gzip: bool,
+        pub stored_size: i64,
+        pub stored_digest: String,
+    }
+
+    /// An entry of the catalog of the files (`TResources.Catalog`): a file, by its name from the
+    /// root of its package, with what [`Info`] tells of it.
+    #[pascal_record(name = "TNativeResourceEntryInfo")]
+    pub struct CatalogEntry {
+        pub name: String,
+        pub size: i64,
+        pub digest: String,
+        pub gzip: bool,
+        pub stored_size: i64,
+        pub stored_digest: String,
     }
 
     /// The bytes of a file, if it was found.
@@ -113,25 +130,117 @@ pub mod native {
                 has_modified: false,
                 modified: 0,
                 digest: String::new(),
+                gzip: false,
+                stored_size: 0,
+                stored_digest: String::new(),
             },
-            Some(ResourceInfo {
-                directory,
-                size,
-                modified,
-                digest,
-            }) => Info {
-                kind: if directory { 2 } else { 1 },
-                size: i64::try_from(size).unwrap_or(i64::MAX),
-                has_modified: modified.is_some(),
-                modified: modified.unwrap_or(0),
-                digest: digest.map(|d| puy_ext::hex(&d)).unwrap_or_default(),
-            },
+            Some(info) => {
+                let entry = entry_of(String::new(), &info);
+                Info {
+                    kind: if info.directory { 2 } else { 1 },
+                    size: entry.size,
+                    has_modified: info.modified.is_some(),
+                    modified: info.modified.unwrap_or(0),
+                    digest: entry.digest,
+                    gzip: entry.gzip,
+                    stored_size: entry.stored_size,
+                    stored_digest: entry.stored_digest,
+                }
+            }
         })
     }
 
-    /// The bytes of the file `Name` (resolved) of `Package`.
+    /// The entry of the catalog of the file `name` that `info` describes.
+    fn entry_of(name: String, info: &ResourceInfo) -> CatalogEntry {
+        let size = i64::try_from(info.size).unwrap_or(i64::MAX);
+        let digest = info.digest.map(|d| puy_ext::hex(&d)).unwrap_or_default();
+        match info.gzip {
+            Some(g) => CatalogEntry {
+                name,
+                size,
+                digest,
+                gzip: true,
+                stored_size: i64::try_from(g.size).unwrap_or(i64::MAX),
+                stored_digest: puy_ext::hex(&g.digest),
+            },
+            None => CatalogEntry {
+                name,
+                size,
+                stored_digest: digest.clone(),
+                digest,
+                gzip: false,
+                stored_size: size,
+            },
+        }
+    }
+
+    /// The files under the directory `Dir` (resolved) of `Package`, at any depth, in name order,
+    /// with their sizes, SHA-256 and how they are kept.
+    #[pascal_function]
+    pub fn catalog(
+        ctx: &mut CallCtx<'_>,
+        package: i64,
+        dir: &str,
+    ) -> Result<Vec<CatalogEntry>, PasError> {
+        let Some((r, p)) = store(ctx, package) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for name in r.list(p, dir)? {
+            if let Some(info) = r.info(p, &name)? {
+                out.push(entry_of(name, &info));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The contents of the file `Name` (resolved) of `Package`: decompressed when it is kept as
+    /// gzip (`docs/spec/build.md` 5.5).
     #[pascal_function]
     pub fn read(ctx: &mut CallCtx<'_>, package: i64, name: &str) -> Result<Bytes, PasError> {
+        let Some((r, p)) = store(ctx, package) else {
+            return Ok(Bytes {
+                found: false,
+                bytes: Vec::new(),
+            });
+        };
+        let gzip = r.info(p, name)?.and_then(|i| i.gzip.map(|_| i.size));
+        let Some(bytes) = r.read(p, name)? else {
+            return Ok(Bytes {
+                found: false,
+                bytes: Vec::new(),
+            });
+        };
+        let bytes = match gzip {
+            Some(size) => {
+                let damaged = |why: String| {
+                    PasError::in_out(
+                        format!("the resource `{name}` is damaged: {why}"),
+                        puy_ext::io_error_kind(puy_ext::HostErrorKind::Other),
+                    )
+                };
+                let limit = usize::try_from(size).unwrap_or(usize::MAX);
+                let out = crate::gzip::decompress(&bytes, limit).map_err(damaged)?;
+                // The contents are as long as the catalog says (as the file system's handle
+                // checks)
+                if out.len() as u64 != size {
+                    return Err(damaged("its size differs from the catalog".to_string()));
+                }
+                out
+            }
+            None => bytes,
+        };
+        Ok(Bytes { found: true, bytes })
+    }
+
+    /// The bytes the file `Name` (resolved) of `Package` is kept as: the gzip bytes of a file
+    /// kept as gzip, else its contents.
+    #[pascal_function]
+    pub fn read_stored(
+        ctx: &mut CallCtx<'_>,
+        package: i64,
+        name: &str,
+    ) -> Result<Bytes, PasError> {
         let bytes = match store(ctx, package) {
             Some((r, p)) => r.read(p, name)?,
             None => None,

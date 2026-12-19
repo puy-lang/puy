@@ -9,9 +9,7 @@ use std::sync::Arc;
 use puy_core::bytecode::Module;
 use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage, json, render};
 use puy_core::source::SourceMap;
-use puy_core::vm::{
-    ExceptionReport, ExitKind, HashSeed, IsolateConfig, ShutdownReport, leaks_json, render_leaks,
-};
+use puy_core::vm::{EndReport, HashSeed, IsolateConfig, end_reports};
 
 use crate::{RunResult, RuntimeInfoOutput, StartupSettings};
 
@@ -94,56 +92,13 @@ impl Reporter {
         self.standalone(&d, false);
     }
 
-    /// An uncaught exception (`docs/spec/diagnostics.md` chapter 8).
-    pub fn exception(&self, report: &ExceptionReport) {
+    /// A report of the end of a run (an uncaught exception, the leaks, …).
+    pub fn end_report(&self, report: &EndReport<'_>) {
         if self.json {
             eprintln!("{}", report.to_json());
         } else {
             self.write_text(report.render());
         }
-    }
-
-    /// An exception that left a `finally` block while `Halt` was unwinding
-    /// (`docs/spec/exceptions.md` 7.1).
-    pub fn halt_exception(&self, report: &ExceptionReport) {
-        if self.json {
-            eprintln!("{}", report.to_halt_json());
-        } else {
-            self.write_text(report.render_halt());
-        }
-    }
-
-    /// The tasks that did not finish within the grace period (`docs/spec/tasks.md` 8.3).
-    pub fn unfinished(&self, report: &ShutdownReport) {
-        if self.json {
-            eprintln!("{}", report.to_json());
-        } else {
-            self.write_text(report.render());
-        }
-    }
-
-    /// The heap blocks left at the end (`docs/spec/diagnostics.md` 8.1).
-    pub fn leaks(&self, leaks: &[(String, u64)]) {
-        if self.json {
-            eprintln!("{}", leaks_json(leaks));
-        } else {
-            self.write_text(render_leaks(leaks));
-        }
-    }
-
-    /// The failure to flush the standard output at the end (`docs/spec/semantics.md` 7.2).
-    pub fn stdout_error(&self, e: &puy_host::HostError) {
-        let d = Diagnostic {
-            code: None,
-            severity: Severity::Error,
-            message: format!("failed to write to stdout: {}", e.message),
-            primary: None,
-            secondary: Vec::new(),
-            notes: Vec::new(),
-            fixes: Vec::new(),
-            stage: Stage::Driver,
-        };
-        self.standalone(&d, false);
     }
 }
 
@@ -225,22 +180,11 @@ fn bold_message(rest: &str) -> String {
 /// (requirements §9.3, `docs/spec/diagnostics.md` 4.9).
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
-        let msg = match info.payload().downcast_ref::<&str>() {
-            Some(s) => (*s).to_string(),
-            None => match info.payload().downcast_ref::<String>() {
-                Some(s) => s.clone(),
-                None => "panic".to_string(),
-            },
-        };
-        let location = info
-            .location()
-            .map(|l| format!(" ({}:{})", l.file(), l.line()))
-            .unwrap_or_default();
         let mut text = String::new();
         let _ = crate::write_fatal(
             &mut text,
             "F0001",
-            &format!("internal error: {msg}{location}"),
+            &puy_core::diagnostics::fatal::panic_message(info),
         );
         let mut err = std::io::stderr().lock();
         let _ = err.write_all(text.as_bytes());
@@ -275,41 +219,12 @@ pub fn run_on_big_stack(f: impl FnOnce() -> u8 + Send + 'static) -> u8 {
 /// extensions it registers (each unit with its fingerprint, its extension crate, the capabilities
 /// it declares, and its Pascal declaration), with the fingerprint of the whole set.
 pub fn describe() -> String {
-    let extensions = crate::extensions();
-    // The set's fingerprint: FNV-1a 64 of the units' names and fingerprints, in the order of
-    // registration
-    let mut listed = String::new();
-    for ext in extensions.iter() {
-        listed.push_str(&format!("{}\n{:016x}\n", ext.unit, ext.fingerprint));
-    }
-    let mut w = json::JsonWriter::new();
-    w.begin_object();
-    w.field_string("schema", "puy.runtime-description/1");
-    w.field_string("version", puy_core::VERSION);
-    w.field_string("target", &puy_host::runtime_target());
-    w.field_string("profile", puy_host::runtime_build());
-    w.field_string(
-        "fingerprint",
-        &format!("{:016x}", puy_core::ext::fingerprint(&listed)),
-    );
-    w.field_array("extensions");
-    for ext in extensions.iter() {
-        w.begin_object();
-        w.field_string("unit", ext.unit);
-        w.field_string("fingerprint", &format!("{:016x}", ext.fingerprint));
-        w.field_opt_string("crate", crate::extension_crate(ext.unit));
-        w.field_bool("internal", extensions.is_internal(ext.unit));
-        w.field_array("capabilities");
-        for capability in ext.capabilities {
-            w.string(capability);
-        }
-        w.end_array().end_field();
-        w.field_string("declaration", ext.source);
-        w.end_object();
-    }
-    w.end_array().end_field();
-    w.end_object();
-    w.finish()
+    puy_core::vm::runtime_description(
+        &puy_host::runtime_target(),
+        puy_host::runtime_build(),
+        &crate::extensions(),
+        crate::extension_crate,
+    )
 }
 
 /// Runs the encoded module `bytes` with the program arguments `argv` (`ParamStr(0)` first) and
@@ -417,6 +332,11 @@ fn execute_module(
         }
     };
     let host = crate::host_set(Some(&reactor));
+    // On WASI nothing in this function uses the information after the run.
+    #[cfg(target_os = "wasi")]
+    let run_info = info.take();
+    #[cfg(not(target_os = "wasi"))]
+    let run_info = info.as_deref_mut();
     match crate::run_module(
         module,
         host,
@@ -424,31 +344,12 @@ fn execute_module(
         config,
         argv,
         install_shutdown,
-        info.as_deref_mut(),
+        run_info,
     ) {
         Ok(RunResult::Exit { program, last }) => {
-            // Order of `docs/spec/units.md` 5.4: the program's uncaught exception, the exceptions
-            // dropped during `Halt`, those of `<fini>`, the leak report, then the flush failure.
-            if let ExitKind::UncaughtException(report) = &program.kind {
-                reporter.exception(report);
-            }
-            for report in &program.halt_exceptions {
-                reporter.halt_exception(report);
-            }
-            if let Some(report) = &program.unfinished {
-                reporter.unfinished(report);
-            }
-            for report in &last.fini_exceptions {
-                reporter.exception(report);
-            }
-            for report in &last.halt_exceptions {
-                reporter.halt_exception(report);
-            }
-            if !last.leaks.is_empty() {
-                reporter.leaks(&last.leaks);
-            }
-            if let Some(e) = program.stdout_error.as_ref().or(last.stdout_error.as_ref()) {
-                reporter.stdout_error(e);
+            // Order of `docs/spec/units.md` 5.4
+            for report in end_reports(&program, &last) {
+                reporter.end_report(&report);
             }
             // Interrupted by a signal: the process ends by it (`docs/design/process.md` 7.2)
             #[cfg(not(target_os = "wasi"))]
@@ -470,13 +371,7 @@ fn execute_module(
             101
         }
         Err(e) => {
-            let code = match e {
-                puy_core::vm::IsolateError::HostFunction(_) => "F0005",
-                puy_core::vm::IsolateError::InvalidModule(_) => "F0004",
-                puy_core::vm::IsolateError::Extension(_) => "F0007",
-                _ => "F0001",
-            };
-            reporter.fatal(code, &e.to_string());
+            reporter.fatal(e.fatal_code(), &e.to_string());
             101
         }
     }

@@ -9,8 +9,8 @@ program GenericRuleErrors;
 // selector, a conversion to `T` and `T.Create` with arguments (3.3), a type parameter passed to a
 // generic routine's constraint, written or inferred (E0759; 3.5), the concrete part of a mixed
 // type argument (3.5), no covariance (4.1), too few type arguments (E0761; 5.1), `TFunc` with
-// six type arguments and `TProc` taking its arguments by value (6.2), and `TypeInfo(T)` (E3200
-// planned for M5; chapter 10).
+// six type arguments and `TProc` taking its arguments by value (6.2), and `TypeInfo(T)`
+// (chapter 10, supported since M5-49).
 
 type
   TPlainHelper = class helper for TObject

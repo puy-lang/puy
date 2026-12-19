@@ -853,13 +853,53 @@ impl InterfaceBody {
 }
 
 impl MethodResolution {
-    /// `IFoo.Run`: the interface's name and the method's name.
+    /// `IFoo.Run`: the interface's name and the method's name (the form without type arguments).
     pub fn target(&self) -> Option<QualifiedName> {
         child(&self.0)
     }
-    /// The name of the class's method after `=`.
+    /// `IFoo<Integer>`: the interface with type arguments (`docs/spec/objects.md` 7.1).
+    pub fn generic_intf(&self) -> Option<GenericTypeRef> {
+        child(&self.0)
+    }
+    /// The name of the interface's method (`Run` in `IFoo.Run` and `IFoo<Integer>.Run`).
+    pub fn intf_method(&self) -> Option<SyntaxToken> {
+        match self.target() {
+            Some(t) => t.idents().nth(1),
+            None => self.idents_before_eq().next(),
+        }
+    }
+    /// The interface and its method as written (`IFoo.Run`, `IFoo<Integer>.Run`): from the
+    /// interface's name to the method's name.
+    pub fn target_range(&self) -> Option<rowan::TextRange> {
+        if let Some(t) = self.target() {
+            return Some(t.syntax().text_range());
+        }
+        let start = self.generic_intf()?.syntax().text_range().start();
+        let end = self.intf_method().map_or_else(
+            || self.generic_intf().map(|g| g.syntax().text_range().end()),
+            |m| Some(m.text_range().end()),
+        )?;
+        Some(rowan::TextRange::new(start, end))
+    }
+    /// The name of the class's method after `=` (with type arguments and no `=`, the name after
+    /// the interface method's).
     pub fn method(&self) -> Option<SyntaxToken> {
-        token(&self.0, IDENT)
+        let tokens = self.0.children_with_tokens().filter_map(|e| e.into_token());
+        if token(&self.0, EQ).is_some() {
+            tokens
+                .skip_while(|t| t.kind() != EQ)
+                .find(|t| t.kind() == IDENT)
+        } else {
+            tokens.filter(|t| t.kind() == IDENT).nth(1)
+        }
+    }
+    /// The identifiers that are direct children before `=`.
+    fn idents_before_eq(&self) -> impl Iterator<Item = SyntaxToken> {
+        self.0
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .take_while(|t| t.kind() != EQ)
+            .filter(|t| t.kind() == IDENT)
     }
     pub fn is_function(&self) -> bool {
         token(&self.0, FUNCTION_KW).is_some()

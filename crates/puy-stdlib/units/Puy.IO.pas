@@ -60,6 +60,20 @@ type
     property WriteTimeout: Integer read GetWriteTimeout write SetWriteTimeout;
   end;
 
+  // What makes a connection (docs/spec/stdlib/Puy.Net.Transport/README.md). Declared here so
+  // that the units of the concrete transports implement it below Puy.Net.Transport.
+  IStreamDialer = interface
+    function Dial(Timeout: Integer = -1): TIOStream;
+    function Address: string;
+  end;
+
+  // What accepts connections (docs/spec/stdlib/Puy.Net.Transport/README.md).
+  IStreamListener = interface
+    function AcceptStream(Timeout: Integer = -1): TIOStream;
+    procedure Close;
+    function Address: string;
+  end;
+
 implementation
 
 uses

@@ -1,0 +1,11 @@
+[package]
+name = "app"
+edition = "2027"
+resources = ["site/**"]
+resources-gzip = ["src/**", "../x", 3, "**/*.js"]
+
+[executable]
+resources-gzip = "site"
+
+[executable.app]
+resources-gzip = ["dist"]

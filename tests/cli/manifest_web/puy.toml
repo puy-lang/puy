@@ -1,0 +1,9 @@
+# The keys of `[web]`: `output`, a folder from the root of the package
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[web]
+output = "/srv/www"
+out-dir = "public"

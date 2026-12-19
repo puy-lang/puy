@@ -1,5 +1,5 @@
 type
-  TTcpListener = class(TRefObject, IPollable)
+  TTcpListener = class(TRefObject, IPollable, IStreamListener)
   private
     FHandle: TTcpListenerHandle;
     constructor Create(const Handle: TTcpListenerHandle);
@@ -11,6 +11,8 @@ type
         overload; static;
     class function PassedListeners: TArray<TTcpListener>; static;
     function Accept(Timeout: Integer = -1): TTcpClient;
+    function AcceptStream(Timeout: Integer = -1): TIOStream;
+    function Address: string;
     procedure Close;
     function PollSource: TPollSource;
     function PollPending(Events: TPollEvents): TPollEvents;

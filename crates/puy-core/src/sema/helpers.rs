@@ -1078,7 +1078,7 @@ impl<'a, 's> Sema<'a, 's> {
     pub(super) fn helpers_to_come(&mut self, whole: TextRange) {
         self.error(
             Code::E(3200),
-            "type helpers for built-in types are not supported yet (planned for M5)",
+            "type helpers for built-in types are not supported yet (planned for a later release)",
             whole,
         );
     }

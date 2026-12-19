@@ -1,0 +1,1 @@
+bench --compare base.json

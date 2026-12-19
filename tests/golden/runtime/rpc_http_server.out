@@ -1,0 +1,85 @@
+-- the defaults
+MaxBatchEvents 100, MaxRequestSize 16777216, SendStackTraces FALSE, Authorize FALSE, Queue FALSE
+a queue is made: TRUE, the handlers: TRUE
+-- a request and a notification
+  200 [Content-Type: application/cbor]
+  kind 3 id 0 body 05
+  log: noted
+  204
+  200 [Content-Type: application/cbor]
+  kind 3 id 0 body 02
+  200 [Content-Type: application/cbor]
+  kind 3 id 0 body 09
+-- errors in the answer
+  200 [Content-Type: application/cbor]
+  kind 4 id 0 error [MethodNotFound] class [] trace FALSE message no method 'missing' is registered
+  200 [Content-Type: application/cbor]
+  kind 4 id 0 error [MethodNotFound] class [] trace FALSE message no method 'rpc.authenticate' is registered
+  200 [Content-Type: application/cbor]
+  kind 4 id 0 error [MethodNotFound] class [] trace FALSE message no method 'rpc.other' is registered
+  200 [Content-Type: application/cbor]
+  kind 4 id 0 error [BadRequest] class [] trace FALSE message the request of 'math.add' cannot be read: (root): expected an object but found a string
+  200 [Content-Type: application/cbor]
+  kind 4 id 0 error [] class [EInvalidOperation] trace FALSE message it went wrong
+  204
+  204
+-- refused at the HTTP level
+  405 [Content-Type: text/plain; charset=utf-8] [Allow: POST]
+  body: the method must be POST
+  405 [Content-Type: text/plain; charset=utf-8] [Allow: POST]
+  body: the method must be POST
+  415 [Content-Type: text/plain; charset=utf-8]
+  body: the content type must be application/cbor
+  415 [Content-Type: text/plain; charset=utf-8]
+  body: the content type must be application/cbor
+  415 [Content-Type: text/plain; charset=utf-8]
+  body: the content type must be application/cbor
+  400 [Content-Type: text/plain; charset=utf-8]
+  body: the request is not an envelope of TRpcEndpoint: (root): unexpected end of CBOR data (byte 1)
+  400 [Content-Type: text/plain; charset=utf-8]
+  body: the envelope of kind 3 is neither a request nor a notification
+  400 [Content-Type: text/plain; charset=utf-8]
+  body: the envelope of kind 5 is neither a request nor a notification
+-- MaxRequestSize
+  200 [Content-Type: application/cbor]
+  kind 3 id 0 body 03
+  413 [Content-Type: text/plain; charset=utf-8]
+  body: the request is longer than 38 bytes
+-- Authorize
+  200 [Content-Type: application/cbor]
+  kind 3 id 0 body 'who by [user-alice] client []'
+  401 [Content-Type: text/plain; charset=utf-8]
+  body: unauthorized
+  401 [Content-Type: text/plain; charset=utf-8]
+  body: unauthorized
+  401 [Content-Type: text/plain; charset=utf-8]
+  body: unauthorized
+  405 [Content-Type: text/plain; charset=utf-8] [Allow: POST]
+  body: the method must be POST
+  415 [Content-Type: text/plain; charset=utf-8]
+  body: the content type must be application/cbor
+  413 [Content-Type: text/plain; charset=utf-8]
+  body: the request is longer than 8 bytes
+  401 [Content-Type: text/plain; charset=utf-8]
+  body: unauthorized
+  the server got EArgumentException: the check failed
+  500 [Content-Type: text/plain; charset=utf-8]
+  body: Internal Server Error
+  200 [Content-Type: application/cbor]
+  kind 4 id 0 error [] class [EInvalidOperation] trace TRUE message it went wrong
+-- the queue
+  200 [Content-Type: application/cbor]
+  kind 3 id 0 body BF 66 63 6C 69 65 6E 74 78 20 32 65 66 36 33 33 64 39 35 61 65 35 34 37 35 36 34 32 38 65 62 33 30 63 62 34 32 32 36 36 31 66 FF
+  503 [Content-Type: text/plain; charset=utf-8] [Retry-After: 1]
+  body: the event queue has no room for a new client
+  the server got EInOutError: the store is down
+  500 [Content-Type: text/plain; charset=utf-8]
+  body: Internal Server Error
+  503 [Content-Type: text/plain; charset=utf-8] [Retry-After: 1]
+  body: no room in the store
+-- Create and Handle
+nil handlers: EArgumentNilException: TRpcHttpServer.Create: the handlers are nil
+MaxBatchEvents 0: EArgumentOutOfRangeException: TRpcHttpServer.Create: MaxBatchEvents 0 is less than 1
+MaxRequestSize -1: EArgumentOutOfRangeException: TRpcHttpServer.Create: MaxRequestSize -1 is less than 1
+both: EArgumentNilException: TRpcHttpServer.Create: the handlers are nil
+nil request: EArgumentNilException: TRpcHttpServer.Handle: the request is nil

@@ -51,14 +51,15 @@ mod sqlite_tests {
             .expect("every option is text")
     }
 
-    // The bundled SQLite runs a query; its version is the one data.md 6.1 chose.
+    // The bundled SQLite runs a query; its version is the one of the `libsqlite3-sys` that
+    // `rusqlite` 0.44 brings (data.md 6.1; raised for the browser's SQLite, wasm.md 4.9).
     #[test]
     fn bundled_sqlite_runs() {
         let db = rusqlite::Connection::open_in_memory().expect("an in-memory database opens");
         let version: String = db
             .query_row("select sqlite_version()", [], |row| row.get(0))
             .expect("the query runs");
-        assert_eq!(version, "3.54.1");
+        assert_eq!(version, "3.55.0");
     }
 
     // LIBSQLITE3_FLAGS in .cargo/config.toml takes loading extensions out, so a statically

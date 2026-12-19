@@ -1,0 +1,45 @@
+-- let in: the identity of the socket
+  Authorize: GET /chat room=7 bearer=good sid=s1 tls=FALSE id=[] body=[]
+client identity: []
+hi from alice
+-- refused by Authorize: 401
+  Authorize: GET /chat room= bearer=bad sid= tls=FALSE id=[] body=[]
+EWebSocketHandshakeError: refused the WebSocket handshake with 401: unauthorized (status 401)
+  calls: 1
+  answer 401 unauthorized (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned
+  Authorize: GET /chat room= bearer= sid= tls=FALSE id=[] body=[]
+EWebSocketHandshakeError: refused the WebSocket handshake with 401: unauthorized (status 401)
+  calls: 1
+  answer 401 unauthorized (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned
+-- Authorize fails: 500 and its exception
+  Authorize: GET /chat room= bearer=boom sid= tls=FALSE id=[] body=[]
+EInvalidOperation: the store of sessions is down
+  calls: 1
+  answer 500 Internal Server Error (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned
+-- Authorize canceled: no answer
+  Authorize: GET /chat room= bearer=cancel sid= tls=FALSE id=[] body=[]
+ECanceledError: the task was canceled
+  calls: 1
+  no answer
+EStreamError: the stream is broken: an operation on it was abandoned
+-- refused before Authorize
+EWebSocketHandshakeError: refused the WebSocket handshake with 404: no WebSocket is served at `/other` (status 404)
+  calls: 0
+  answer 404 no WebSocket is served at `/other` (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: refused the WebSocket handshake with 400: the WebSocket handshake must be a GET request (status 400)
+  calls: 0
+  answer 400 the WebSocket handshake must be a GET request (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: refused the WebSocket handshake with 403: the origin `https://evil.test` is not allowed (status 403)
+  calls: 0
+  answer 403 the origin `https://evil.test` is not allowed (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned
+-- a path the server rules cannot decode: 400 and EHttpProtocolError
+EHttpProtocolError: the HTTP request target `/a%zz` is not supported
+  calls: 0
+  answer 400 the HTTP request target `/a%zz` is not supported (text/plain; charset=utf-8)
+EStreamError: the stream is broken: an operation on it was abandoned

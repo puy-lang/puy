@@ -1,0 +1,43 @@
+server (reads of 2147483647)
+  text 'héllo'
+  binary len=0 []
+  binary len=126 [07 07 07 07 07 07 07 07]
+  binary len=70000 [09 09 09 09 09 09 09 09]
+  text 'fragment'
+  wrote op=10 fin=TRUE masked=FALSE len=1 [70]
+  closed code=1000 reason='bye' state=3 stream closed=TRUE
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+server (reads of 1)
+  text 'héllo'
+  binary len=0 []
+  binary len=126 [07 07 07 07 07 07 07 07]
+  binary len=70000 [09 09 09 09 09 09 09 09]
+  text 'fragment'
+  wrote op=10 fin=TRUE masked=FALSE len=1 [70]
+  closed code=1000 reason='bye' state=3 stream closed=TRUE
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+server (reads of 5)
+  text 'héllo'
+  binary len=0 []
+  binary len=126 [07 07 07 07 07 07 07 07]
+  binary len=70000 [09 09 09 09 09 09 09 09]
+  text 'fragment'
+  wrote op=10 fin=TRUE masked=FALSE len=1 [70]
+  closed code=1000 reason='bye' state=3 stream closed=TRUE
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+client (reads of 2147483647)
+  binary len=3 [01 02 03]
+  text 'ab'
+  closed code=1005 reason='' state=3 stream closed=TRUE
+  wrote op=10 fin=TRUE masked=TRUE len=0 []
+  wrote op=8 fin=TRUE masked=TRUE
+client (reads of 2)
+  binary len=3 [01 02 03]
+  text 'ab'
+  closed code=1005 reason='' state=3 stream closed=TRUE
+  wrote op=10 fin=TRUE masked=TRUE len=0 []
+  wrote op=8 fin=TRUE masked=TRUE
+split character (reads of 2147483647)
+  text '€'
+  closed code=4000 reason='' state=3 stream closed=TRUE
+  wrote op=8 fin=TRUE masked=FALSE code=4000 reason=''

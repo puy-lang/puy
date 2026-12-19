@@ -12,13 +12,26 @@ pub const NO_PACKAGE: u32 = u32::MAX;
 pub struct ResourceInfo {
     /// A directory: some file is under it (the root `""` always is one).
     pub directory: bool,
-    /// The size of a file in bytes (0 for a directory).
+    /// The size of the contents of a file in bytes (0 for a directory), as the program reads
+    /// them (decompressed when the file is kept as gzip).
     pub size: u64,
     /// When a file on the disk was last modified, in nanoseconds since the UNIX epoch (`None`
     /// for an embedded file and for a directory).
     pub modified: Option<i64>,
-    /// The SHA-256 of an embedded file (`None` on the disk and for a directory).
+    /// The SHA-256 of the contents of an embedded file (`None` on the disk and for a directory).
     pub digest: Option<[u8; 32]>,
+    /// For an embedded file kept only as gzip (`docs/spec/build.md` 5.5): the gzip bytes it is
+    /// kept as, which [`Resources::read`] gives. `None` for a file kept as it is.
+    pub gzip: Option<ResourceGzip>,
+}
+
+/// The gzip bytes an embedded file is kept as ([`ResourceInfo::gzip`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResourceGzip {
+    /// Their size in bytes.
+    pub size: u64,
+    /// Their SHA-256.
+    pub digest: [u8; 32],
 }
 
 /// A package that writes `[translations]` ([`Resources::translations`]).
@@ -40,7 +53,8 @@ pub trait Resources: Send + Sync {
     /// What `name` is among the files of `package`: `None` when it is no file and no directory
     /// with a file under it.
     fn info(&self, package: u32, name: &str) -> Result<Option<ResourceInfo>, HostError>;
-    /// The bytes of the file `name` of `package` (`None` when it is not one of its files).
+    /// The bytes of the file `name` of `package` as they are kept (`None` when it is not one of
+    /// its files): the gzip bytes when [`ResourceInfo::gzip`] says so, else the contents.
     fn read(&self, package: u32, name: &str) -> Result<Option<Vec<u8>>, HostError>;
     /// The names of the files of `package` under the directory `dir` (`""`: all), at any depth,
     /// in the order of their bytes.

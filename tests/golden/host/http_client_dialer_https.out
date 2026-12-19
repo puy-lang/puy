@@ -1,0 +1,4 @@
+/secure Host=localhost tls=True
+ETlsError: NameMismatch
+/override Host=invalid.test:8443 tls=True
+ETimeoutError

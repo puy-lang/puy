@@ -1,0 +1,68 @@
+-- the answer and the bytes after the head
+OnResponse: /shout 101 0
+  HTTP/1.1 101 Switching Protocols
+  X-Extra: yes
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: Upgrade
+  Upgrade: shout
+FIRST
+SECOND
+closed after bye: TRUE
+-- requests that cannot be upgraded
+OnError: /shout: EInvalidOperation: THttpServerResponse.Upgrade: an HTTP/1.0 request cannot be upgraded
+OnResponse: /shout 500 21
+  HTTP/1.0 500 Internal Server Error
+OnError: /shout: EInvalidOperation: THttpServerResponse.Upgrade: a HEAD request cannot be upgraded
+OnResponse: /shout 500 21
+  HTTP/1.1 500 Internal Server Error
+OnError: /shout: EInvalidOperation: THttpServerResponse.Upgrade: a request with a body cannot be upgraded
+OnResponse: /shout 500 21
+  HTTP/1.1 500 Internal Server Error
+-- an empty body is no body
+OnResponse: /shout 101 0
+  HTTP/1.1 101 Switching Protocols
+  X-Extra: yes
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: Upgrade
+  Upgrade: shout
+closed after bye: TRUE
+-- a failure of the procedure
+OnResponse: /fail 101 0
+OnError: /fail: EInvalidOperation: the upgraded procedure failed
+  HTTP/1.1 101 Switching Protocols
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: Upgrade
+  Upgrade: shout
+closed: TRUE
+-- arguments
+THttpServerResponse.Upgrade: `a b` is not a valid protocol name
+THttpServerResponse.Upgrade: the procedure is nil
+status 101
+THttpServerResponse.Status: an upgrade answers with 101
+-- shutdown
+OnResponse: /shout 101 0
+  HTTP/1.1 101 Switching Protocols
+  X-Extra: yes
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: Upgrade
+  Upgrade: shout
+X
+Shutdown returned
+server stopping
+closed: TRUE
+stopped
+-- upgraded while stopping
+OnResponse: /late 101 0
+late: OnShutdown called at once
+late: after setting OnShutdown
+  HTTP/1.1 101 Switching Protocols
+stopped
+-- ShutdownTimeout
+  HTTP/1.1 101 Switching Protocols
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  Connection: Upgrade
+  Upgrade: shout
+deaf: OnShutdown called
+deaf: canceled
+closed: TRUE
+stopped

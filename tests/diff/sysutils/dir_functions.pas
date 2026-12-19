@@ -1,4 +1,4 @@
-// puy-test: test-fs
+// puy-test: test-fs, skip-web
 program DirFunctions;
 
 // The directory functions of System.SysUtils return False when the OS refuses

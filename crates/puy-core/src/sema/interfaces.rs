@@ -15,11 +15,12 @@ use crate::syntax::ast::{self, AstNode};
 
 /// A class of the `type` section being declared whose interface table waits for the methods of
 /// the section (`docs/spec/objects.md` 7.3): the interfaces written in its parentheses and its
-/// method resolution clauses.
+/// method resolution clauses, each with its interface resolved where the class is declared when
+/// written with type arguments (`IFoo<T>.Run`, whose `T` is seen only there).
 pub(super) struct PendingImpl {
     pub class: TypeId,
     pub listed: Vec<(TypeId, TextRange)>,
-    pub resolutions: Vec<ast::MethodResolution>,
+    pub resolutions: Vec<(ast::MethodResolution, Option<Ty>)>,
 }
 
 /// A method resolution clause applied to one interface method: (the clause's position, the
@@ -471,14 +472,40 @@ impl<'a, 's> Sema<'a, 's> {
     /// E0750 for a method resolution clause naming an interface the type does not implement
     /// (`docs/spec/objects.md` 7.1).
     pub(super) fn resolution_not_implemented(&mut self, r: &ast::MethodResolution, class: TypeId) {
-        let Some(target) = r.target() else { return };
-        let text = target.text();
-        let intf = text.rsplit_once('.').map_or(text.as_str(), |(i, _)| i);
+        let Some(range) = r.target_range() else {
+            return;
+        };
+        let intf = match (r.target(), r.generic_intf()) {
+            (Some(target), _) => {
+                let text = target.text();
+                text.rsplit_once('.')
+                    .map_or(text.as_str(), |(i, _)| i)
+                    .to_string()
+            }
+            // Spelled as a type's name (`IFoo<Integer, string>`), as the class's clauses are:
+            // the tokens without trivia, a space after each `,`
+            (None, Some(g)) => g
+                .syntax()
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| !t.kind().is_trivia())
+                .map(|t| match t.kind() {
+                    crate::syntax::SyntaxKind::COMMA => ", ".to_string(),
+                    _ => t.text().to_string(),
+                })
+                .collect(),
+            (None, None) => return,
+        };
+        self.intf_not_implemented(&intf, class, range);
+    }
+
+    /// E0750 `` `IFoo` is not an interface implemented by `TBar` `` at `range`.
+    fn intf_not_implemented(&mut self, intf: &str, class: TypeId, range: TextRange) {
         let cname = self.types.name(Ty::Class(class));
         self.error(
             Code::E(750),
             format!("`{intf}` is not an interface implemented by `{cname}`"),
-            target.syntax().text_range(),
+            range,
         );
     }
 
@@ -528,8 +555,8 @@ impl<'a, 's> Sema<'a, 's> {
         }
         // The method resolution clauses: (interface, method name, class method name, clause)
         let mut clauses: Vec<(TypeId, String, String, TextRange)> = Vec::new();
-        for r in &p.resolutions {
-            if let Some(c) = self.resolution_clause(r, class, &own, &table) {
+        for (r, generic) in &p.resolutions {
+            if let Some(c) = self.resolution_clause(r, *generic, class, &own, &table) {
                 clauses.push(c);
             }
         }
@@ -672,59 +699,89 @@ impl<'a, 's> Sema<'a, 's> {
 
     /// A method resolution clause of a class (`procedure IFoo.Run = DoRun;`): (the interface, the
     /// interface's method name, the class's method name, the class method's position), after
-    /// checking that the interface is one the class implements and has the method.
+    /// checking that the interface is one the class implements and has the method. `generic` is
+    /// the interface written with type arguments (`procedure IFoo<T>.Run = DoRun;`), resolved
+    /// where the class is declared.
     fn resolution_clause(
         &mut self,
         r: &ast::MethodResolution,
+        generic: Option<Ty>,
         class: TypeId,
         own: &[TypeId],
         table: &[IntfImpl],
     ) -> Option<(TypeId, String, String, TextRange)> {
-        let target = r.target()?;
         let method = r.method()?;
-        let text = target.text();
-        let (intf_text, name) = text.rsplit_once('.')?;
-        let lower = intf_text.to_ascii_lowercase();
+        let range = r.target_range()?;
+        let name = self.text(&r.intf_method()?).to_string();
         let implemented = |s: &Self, i: TypeId| {
             own.contains(&i) || table.iter().any(|e| e.intf == i) || s.types.implements(class, i)
         };
-        let found =
-            self.lookup_type_symbol(&lower).or_else(|| {
-                match super::builtins::lookup_system(&lower) {
-                    Some(super::builtins::SystemName::Type(t)) => Some(Some(t)),
-                    _ => None,
+        let intf = match r.target() {
+            Some(target) => {
+                let text = target.text();
+                let (intf_text, _) = text.rsplit_once('.')?;
+                let lower = intf_text.to_ascii_lowercase();
+                // The interface's name alone (an error found in several units points at it)
+                let name_range = target.idents().next().map_or(range, |t| t.text_range());
+                // As a type name: a declared type, a type of a unit in `uses`, then one of
+                // `System`
+                let found = match self.lookup_simple_type(&lower, intf_text, name_range) {
+                    super::typedecl::SimpleType::Type(t) => Some(Some(t)),
+                    super::typedecl::SimpleType::NotType => Some(None),
+                    super::typedecl::SimpleType::Error => return None,
+                    super::typedecl::SimpleType::NotFound => {
+                        match super::builtins::lookup_system(&lower) {
+                            Some(super::builtins::SystemName::Type(t)) => Some(Some(t)),
+                            _ => None,
+                        }
+                    }
+                };
+                match found {
+                    Some(Some(Ty::Intf(i))) if implemented(self, i) => i,
+                    Some(Some(Ty::Error)) => return None,
+                    Some(Some(Ty::Intf(_))) => {
+                        self.resolution_not_implemented(r, class);
+                        return None;
+                    }
+                    Some(_) => {
+                        self.error(
+                            Code::E(750),
+                            format!("`{intf_text}` is not an interface"),
+                            range,
+                        );
+                        return None;
+                    }
+                    None => {
+                        self.error(
+                            Code::E(700),
+                            format!("undeclared identifier `{intf_text}`"),
+                            range,
+                        );
+                        return None;
+                    }
                 }
-            });
-        let range = target.syntax().text_range();
-        let intf = match found {
-            Some(Some(Ty::Intf(i))) if implemented(self, i) => i,
-            Some(Some(Ty::Error)) => return None,
-            Some(Some(Ty::Intf(_))) => {
-                self.resolution_not_implemented(r, class);
-                return None;
             }
-            Some(_) => {
-                self.error(
-                    Code::E(750),
-                    format!("`{intf_text}` is not an interface"),
-                    range,
-                );
-                return None;
-            }
-            None => {
-                self.error(
-                    Code::E(700),
-                    format!("undeclared identifier `{intf_text}`"),
-                    range,
-                );
-                return None;
-            }
+            // The type was resolved (and an error in it reported) with the class's declaration
+            None => match generic? {
+                Ty::Intf(i) if implemented(self, i) => i,
+                Ty::Error => return None,
+                Ty::Intf(i) => {
+                    let n = self.tn(Ty::Intf(i));
+                    self.intf_not_implemented(&n, class, range);
+                    return None;
+                }
+                other => {
+                    let n = self.tn(other);
+                    self.error(Code::E(750), format!("`{n}` is not an interface"), range);
+                    return None;
+                }
+            },
         };
         if !self
             .types
             .intf_methods(intf)
             .iter()
-            .any(|(_, m)| m.name.eq_ignore_ascii_case(name))
+            .any(|(_, m)| m.name.eq_ignore_ascii_case(&name))
         {
             let iname = self.types.name(Ty::Intf(intf));
             self.error(
@@ -735,7 +792,7 @@ impl<'a, 's> Sema<'a, 's> {
             return None;
         }
         let target_name = self.text(&method).to_string();
-        Some((intf, name.to_string(), target_name, method.text_range()))
+        Some((intf, name, target_name, method.text_range()))
     }
 
     /// E0749 for an interface method no method of the class implements (`docs/spec/objects.md`

@@ -1,0 +1,65 @@
+error[E0785]: `[Setup]` cannot be written on a benchmark
+   --> bench_attr_test.pas:24:6
+    |
+ 24 |     [Setup]
+    |      ^^^^^
+
+error[E0786]: a benchmark takes one parameter of type `TBenchmark`
+   --> bench_attr_test.pas:56:11
+    |
+ 56 | procedure NoParam;
+    |           ^^^^^^^
+    |
+    = note: declare it as `procedure Name(const B: TBenchmark)`, with `Puy.Testing` in `uses`
+
+error[E0786]: a benchmark takes one parameter of type `TBenchmark`
+   --> bench_attr_test.pas:61:11
+    |
+ 61 | procedure WrongType(const B: Integer);
+    |           ^^^^^^^^^
+    |
+    = note: declare it as `procedure Name(const B: TBenchmark)`, with `Puy.Testing` in `uses`
+
+error[E0786]: a benchmark takes one parameter of type `TBenchmark`
+   --> bench_attr_test.pas:66:11
+    |
+ 66 | procedure ByVar(var B: TBenchmark);
+    |           ^^^^^
+    |
+    = note: declare it as `procedure Name(const B: TBenchmark)`, with `Puy.Testing` in `uses`
+
+error[E0786]: a benchmark takes one parameter of type `TBenchmark`
+   --> bench_attr_test.pas:71:11
+    |
+ 71 | procedure Two(const B: TBenchmark; X: Integer);
+    |           ^^^
+    |
+    = note: declare it as `procedure Name(const B: TBenchmark)`, with `Puy.Testing` in `uses`
+
+error[E0785]: `[Benchmark]` cannot be written on a function
+   --> bench_attr_test.pas:75:2
+    |
+ 75 | [Benchmark]
+    |  ^^^^^^^^^
+
+error[E0785]: `[Benchmark]` cannot be written on a test
+   --> bench_attr_test.pas:81:2
+    |
+ 81 | [Benchmark]
+    |  ^^^^^^^^^
+
+error[E0705]: wrong number of arguments: expected 0, found 1
+   --> bench_attr_test.pas:87:11
+    |
+ 87 | [Benchmark(1)]
+    |           ^^^
+
+error[E0785]: `[Skip]` can only be written on a test or a benchmark
+   --> bench_attr_test.pas:92:2
+    |
+ 92 | [Skip]
+    |  ^^^^
+    |
+    = note: `[Skip]` goes with `[Test]`, `[TestCase]` or `[Benchmark]`
+
+error: aborting due to 9 errors

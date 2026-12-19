@@ -1,0 +1,17 @@
+input closed
+output closed
+counter: sum 10, closed without an error
+polling: 5
+polling: more FALSE 0
+input 2 closed
+output 2 closed
+polling: closed without an error
+direct: 7
+direct: the channel is closed
+input 4 closed
+output 4 closed
+direct: closed without an error
+early: 6
+early: EInOutError: cannot write: the peer closed the connection
+input 3 closed
+output 3 closed

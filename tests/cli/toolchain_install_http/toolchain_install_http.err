@@ -1,0 +1,2 @@
+error[E2515]: cannot fetch the runtime for `linux-x64` from `http://example.invalid/releases`: a mirror over plain HTTP is not used (use `https://` or a directory)
+  = note: `PUY_TOOLCHAIN_MIRROR` names where the runtimes are fetched from (a URL or a directory)

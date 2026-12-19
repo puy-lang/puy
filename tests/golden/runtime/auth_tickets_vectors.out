@@ -1,0 +1,21 @@
+-- hs256 vector
+  TRUE [user-42]
+  FALSE []
+-- ed25519 vector
+  TRUE [user-42]
+  FALSE []
+-- ed25519 issued from the private key of the vector
+  ed25519 auth-1 dXNlci00Mg 1798761640 nonce=22 sig=86
+  TRUE [user-42]
+  FALSE []
+-- hs256, hs384 and hs512 round trips
+  hs256 k1 44Om44O844K244O8IDc 1798761640 nonce=22 sig=43
+  TRUE [ユーザー 7]
+  hs384 k1 44Om44O844K244O8IDc 1798761640 nonce=22 sig=64
+  TRUE [ユーザー 7]
+  hs512 k1 44Om44O844K244O8IDc 1798761640 nonce=22 sig=86
+  TRUE [ユーザー 7]
+-- the default constructor: hs256 with the key 'default'
+  hs256 default
+  TRUE []
+  nonce OTAAAAAAAAA5MAAAAAAAAA

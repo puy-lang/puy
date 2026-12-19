@@ -1,0 +1,13 @@
+error[E0796]: type `TJob` cannot be serialized
+   --> rpc_endpoint_not_serializable.pas:16:19
+    |
+ 11 |     Callback: TProc;
+    |     -------- declared here
+...
+ 16 |   WriteLn(Rpc.Call<TJob, Integer>('run', Default(TJob)));
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `Callback` has type `TProc`, which cannot be serialized
+    = note: mark the member with [SerialIgnore] to skip it
+
+error: aborting due to 1 error

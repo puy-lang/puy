@@ -38,6 +38,17 @@ impl BitWriter {
         }
     }
 
+    fn stored(&mut self, input: &[u8], last: bool) {
+        debug_assert!(input.len() <= usize::from(u16::MAX));
+        self.bits(u16::from(last), 1);
+        self.bits(0, 2);
+        self.align();
+        let length = input.len() as u16;
+        self.output.extend_from_slice(&length.to_le_bytes());
+        self.output.extend_from_slice(&(!length).to_le_bytes());
+        self.output.extend_from_slice(input);
+    }
+
     fn length_distance(&mut self, length: usize, distance: usize) {
         let length_index = code_index(&LENGTH_BASES, length);
         self.literal(257 + length_index as u16);
@@ -148,7 +159,7 @@ pub(crate) struct Deflater {
     writer: BitWriter,
     /// The window of history followed by the block being encoded.
     bytes: Vec<u8>,
-    /// Built by the first coded block (stored blocks need no chains).
+    /// Built by the first coded block (level zero needs no chains).
     matches: Option<Matches>,
     window: usize,
     candidates: usize,
@@ -169,21 +180,34 @@ impl Deflater {
     }
 
     pub(crate) fn block(&mut self, input: &[u8], last: bool) -> Vec<u8> {
-        self.writer.bits(u16::from(last), 1);
         if self.candidates == 0 {
-            self.writer.bits(0, 2);
-            self.writer.align();
-            let length = input.len() as u16;
-            self.writer.output.extend_from_slice(&length.to_le_bytes());
-            self.writer.output.extend_from_slice(&(!length).to_le_bytes());
-            self.writer.output.extend_from_slice(input);
+            self.writer.stored(input, last);
         } else {
+            let BitWriter {
+                pending,
+                count,
+                ref output,
+            } = self.writer;
+            let start = output.len();
+            self.writer.bits(u16::from(last), 1);
             self.writer.bits(1, 2);
             self.coded(input);
             self.writer.literal(256);
-        }
-        if last {
-            self.writer.align();
+            if last {
+                self.writer.align();
+            }
+
+            // Compare end positions from the byte containing the first header bit.
+            // Stored blocks align after the three header bits, then write LEN and NLEN.
+            let fixed_end = (self.writer.output.len() - start) * 8 + usize::from(self.writer.count);
+            let stored_end = (usize::from(count) + 3).next_multiple_of(8) + 32 + input.len() * 8;
+            if stored_end < fixed_end {
+                // Keep the match chains and history for references from later blocks.
+                self.writer.output.truncate(start);
+                self.writer.pending = pending;
+                self.writer.count = count;
+                self.writer.stored(input, last);
+            }
         }
         std::mem::take(&mut self.writer.output)
     }
@@ -223,8 +247,101 @@ impl Deflater {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Inflater, crc32};
+    use super::super::{CHUNK, Inflater, crc32};
     use super::*;
+
+    #[test]
+    fn equal_sizes_prefer_fixed_codes() {
+        // Thirty distinct nine-bit literals plus the header and end code take exactly 35 bytes.
+        let input: Vec<u8> = (144..174).collect();
+        let stream = Deflater::new(32768, 2).block(&input, true);
+        assert_eq!(stream.len(), 35);
+        assert_eq!(stream[0] & 7, 0b011);
+    }
+
+    #[test]
+    fn repeated_bytes_keep_the_fixed_stream() {
+        // Compressible input must retain its original fixed Huffman encoding.
+        assert_eq!(
+            Deflater::new(32768, 2).block(&[b'a'; 100], true),
+            [75, 164, 3, 0, 0]
+        );
+    }
+
+    fn random_bytes(size: usize) -> Vec<u8> {
+        let mut seed = 42u32;
+        (0..size)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn final_stored_header_follows_pending_bits() {
+        // The fixed block ends with two zero bits. BFINAL must follow both of them.
+        let mut deflater = Deflater::new(CHUNK, 2);
+        let mut stream = deflater.block(&[b'a'; 100], false);
+        assert_eq!(deflater.writer.count, 2);
+        let data = random_bytes(4096);
+        let last = deflater.block(&data, true);
+        assert_eq!(last[0], 0b100);
+        stream.extend(last);
+
+        let expected = [&[b'a'; 100][..], &data].concat();
+        let mut inflater = Inflater::new(CHUNK);
+        let output = inflater.pull(&stream, expected.len() + 1).expect("the stream inflates");
+        assert!(inflater.is_done());
+        assert_eq!(output.bytes, expected);
+    }
+
+    #[test]
+    fn stored_block_preserves_history() {
+        // Switch to stored mid-byte, then match the stored prefix at maximum distance.
+        let data = random_bytes(CHUNK);
+        let prefix = &data[..1024];
+        let mut deflater = Deflater::new(CHUNK, 2);
+        let mut stream = deflater.block(&[b'a'; 100], false);
+        assert_ne!(deflater.writer.count, 0);
+        stream.extend(deflater.block(&data, false));
+        assert_eq!(deflater.writer.count, 0);
+        let last = deflater.block(prefix, true);
+        assert!(last.len() < 64, "{}", last.len());
+        stream.extend(last);
+
+        let expected = [&[b'a'; 100][..], &data, prefix].concat();
+        let mut inflater = Inflater::new(CHUNK);
+        let output = inflater.pull(&stream, expected.len() + 1).expect("the stream inflates");
+        assert!(inflater.is_done());
+        assert_eq!(output.bytes, expected);
+    }
+
+    #[test]
+    fn incompressible_blocks_bound_expansion() {
+        // Check stored block overhead and decoding across full and partial chunks.
+        let data = random_bytes(2 * CHUNK + 4096);
+        for size in [4096, CHUNK, data.len()] {
+            let mut deflater = Deflater::new(CHUNK, 2);
+            let mut stream = Vec::new();
+            let chunks = data[..size].chunks(CHUNK);
+            let blocks = chunks.len();
+            for (index, chunk) in chunks.enumerate() {
+                stream.extend(deflater.block(chunk, index + 1 == blocks));
+            }
+            assert!(
+                stream.len() <= size + blocks * 5 + 1,
+                "{size}: {}",
+                stream.len()
+            );
+            let mut inflater = Inflater::new(CHUNK);
+            let output = inflater
+                .pull(&stream, size + 1)
+                .expect("the stream inflates");
+            assert!(inflater.is_done(), "{size}");
+            assert_eq!(output.bytes, data[..size], "{size}");
+        }
+    }
 
     #[test]
     fn length_codes_at_extra_bit_boundaries() {

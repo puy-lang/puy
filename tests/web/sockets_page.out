@@ -1,0 +1,22 @@
+network: TRUE
+port 0 listens on 127.0.0.1:49152
+POST localhost: 200 hello from 127.0.0.1:49152 to 127.0.0.1, body hi
+POST 127.0.0.1: 200 hello from 127.0.0.1:49152 to 127.0.0.1, body hi
+POST [::1]: 200 hello from [::1]:49152 to ::1, body hi
+GET /missing: 404
+events: 200 text/event-stream
+  tick 1: tick 1
+  tick 2: tick 2
+  tick 3: tick 3
+websocket: echo: one
+websocket: echo: two
+listen again: ESocketError ekAddrInUse: cannot listen on 0.0.0.0:49152: address in use
+listener: 8080
+accepted from 127.0.0.1:32772 to 127.0.0.1:8080
+OSHandle: ENotSupportedException: the TCP listener has no OS handle on this host
+connect to a port without a listener: ESocketError ekConnectionRefused: cannot connect to 127.0.0.1:8081: connection refused
+connect outside: ENotSupportedException: cannot connect to 93.184.216.34:80: not supported
+resolve a name: ESocketError ekHostNotFound: cannot resolve host 'example.com': host not found
+https: ENotSupportedException: TLS is not available on this platform
+udp: ENotSupportedException: cannot bind to [::]:0: not supported
+server stopped

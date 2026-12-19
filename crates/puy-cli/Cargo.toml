@@ -12,6 +12,7 @@ readme = "../../README.md"
 [dependencies]
 puy-core = { workspace = true, features = ["compiler"] }
 puy-host.workspace = true
+puy-exe.workspace = true
 puy-fmt.workspace = true
 puy-po.workspace = true
 puy-toml.workspace = true
@@ -19,8 +20,6 @@ puy-toml.workspace = true
 puy-stdlib-ext.workspace = true
 # SHA-256 of the package archives (docs/design/packages.md 6.4)
 ring.workspace = true
-# Compresses the runtime of `puy build --compress` (docs/spec/build.md 7)
-shiguredo_zstd.workspace = true
 
 # On WASI, use puy-runtime-wasi (docs/design/host-interface.md 3.6)
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
@@ -36,11 +35,17 @@ puy-host.workspace = true
 
 [dev-dependencies]
 puy-testsuite.workspace = true
+# Checks the Zstandard output of `puy build --target web --compress`.
+shiguredo_zstd.workspace = true
 
 # A TLS client for the HTTPS test of `puy serve` (where the native runtime has TLS)
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
 rustls.workspace = true
+
+# Stops the process group of a `puy` that went past its time limit in the tests
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
 
 [[bin]]
 name = "puy"

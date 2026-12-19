@@ -1,0 +1,5 @@
+IsValid: FALSE
+ENotSupportedException (mode 0)
+in memory: 0
+write: ENotSupportedException (mode 0)
+Add: ENotSupportedException, entries: 0

@@ -76,13 +76,13 @@ error[E0702]: type mismatch: expected `string`, found `Integer` (argument 1, par
  124 |   O.Add(1);
      |         ^
 
-error[E3200]: `TOther.UnitName` is not supported yet (planned for M5)
+error[E3200]: `TOther.UnitName` is not supported yet (planned for a later release)
     --> method_variant_errors.pas:126:13
      |
  126 |   WriteLn(O.UnitName);
      |             ^^^^^^^^
 
-error[E3200]: `TOther.QualifiedClassName` is not supported yet (planned for M5)
+error[E3200]: `TOther.QualifiedClassName` is not supported yet (planned for a later release)
     --> method_variant_errors.pas:127:13
      |
  127 |   WriteLn(O.QualifiedClassName);

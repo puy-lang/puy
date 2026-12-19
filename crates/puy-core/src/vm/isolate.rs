@@ -21,6 +21,7 @@ use puy_host::{IsolateHost, Signal};
 use super::heap::{OutOfMemory, PStr, Trace};
 use super::host::{Deliver, WAIT_IN_CALLBACK};
 use super::pool::{Job, Member, PoolLink};
+use super::random::SeedError;
 use super::report::{IsolateReport, RuntimeWarning, StackFrame, TaskReport, WarningField};
 use super::task::{HostWait, OUTSIDE, Pending, WakeQueue, tasks_unit_function};
 use super::transfer::{self, ISOLATE_BOUNDARY, PackError, Packet};
@@ -488,6 +489,10 @@ pub(super) struct IsolateLink {
     /// The isolates it started with `TIsolate.Run` / `TIsolate.Detached` (15.3): those the host
     /// started, not the calls that failed.
     spawned: u64,
+    /// The isolates of its pool of `TParallel` it started (15.3), counted apart from `spawned`.
+    pool_spawned: u64,
+    /// The sequence of `Random` (`random.rs`), once used or seeded.
+    pub(super) system_random: Option<super::random::SystemRandom>,
     /// Set in an isolate the program started.
     pub(super) child: Option<Child>,
     /// The isolates of the root (`docs/spec/isolates.md` 13).
@@ -520,6 +525,8 @@ impl IsolateLink {
             start_limit: config.memory_limit,
             random_seed: config.random_seed,
             spawned: 0,
+            pool_spawned: 0,
+            system_random: None,
             child: None,
             program: Arc::default(),
             canceled: false,
@@ -958,9 +965,18 @@ impl Isolate {
         let mut config = template.clone();
         config.memory_limit = usize::try_from(limit).ok().filter(|&n| n > 0);
         let module = module.clone();
-        // The order among the children started (15.3): counted once the host started it
-        let k = self.link.spawned + 1;
-        config.random_seed = self.random_seed().map(|q| child_random_seed(q, k));
+        // The order among the children started, or among the isolates of the pool (15.3):
+        // counted once the host started it
+        let (k, p) = (self.link.spawned + 1, self.link.pool_spawned + 1);
+        let pool = job.is_some();
+        // Without a seed (no source, or it failed), the child takes its own from its source
+        config.random_seed = self.random_seed().ok().map(|q| {
+            if pool {
+                pool_random_seed(q, p)
+            } else {
+                child_random_seed(q, k)
+            }
+        });
         let number = self.link.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let started = self.isolate_start(full);
         let body = Arc::new(IsolateBody::new(number, name.clone(), started));
@@ -1010,6 +1026,8 @@ impl Isolate {
                 suppressed: Vec::new(),
             };
             conclude_start(&self.link.program, &body, member.as_deref(), outcome);
+        } else if pool {
+            self.link.pool_spawned = p;
         } else {
             self.link.spawned = k;
         }
@@ -1588,14 +1606,15 @@ impl Isolate {
 
     /// The random seed `q` of the isolate (`docs/spec/isolates.md` 15.3): fixed when it was
     /// made, or else taken from the host's source of random numbers the first time (8 bytes,
-    /// little-endian). `None` without a source, or when it fails (it is asked again next time).
-    pub(super) fn random_seed(&mut self) -> Option<u64> {
-        if self.link.random_seed.is_none() {
-            let mut buf = [0; 8];
-            self.host.random.as_mut()?.fill(&mut buf).ok()?;
-            self.link.random_seed = Some(u64::from_le_bytes(buf));
+    /// little-endian). An error without a source, or when it fails (it is asked again next
+    /// time).
+    pub(super) fn random_seed(&mut self) -> Result<u64, SeedError> {
+        if let Some(q) = self.link.random_seed {
+            return Ok(q);
         }
-        self.link.random_seed
+        let q = self.fresh_seed()?;
+        self.link.random_seed = Some(q);
+        Ok(q)
     }
 
     /// `IsolateName` (`I189`; `docs/spec/isolates.md` 12.7): `rA :=` the name of the isolate
@@ -1673,6 +1692,15 @@ const CHILD_SEED_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
 /// `mix64(parent xor (k * $9E3779B97F4A7C15))`, the product cut to 64 bits.
 pub(super) fn child_random_seed(parent: u64, k: u64) -> u64 {
     super::hash::mix64(parent ^ k.wrapping_mul(CHILD_SEED_STEP))
+}
+
+/// What the order of an isolate of the pool is multiplied by (`docs/spec/isolates.md` 15.3).
+const POOL_SEED_STEP: u64 = 0xC2B2_AE3D_27D4_EB4F;
+
+/// The random seed of the `p`th isolate (from 1) of the pool of `TParallel` of a parent of seed
+/// `parent` (`docs/spec/isolates.md` 15.3): `mix64(parent xor (p * $C2B2AE3D27D4EB4F))`.
+pub(super) fn pool_random_seed(parent: u64, p: u64) -> u64 {
+    super::hash::mix64(parent ^ p.wrapping_mul(POOL_SEED_STEP))
 }
 
 #[cfg(test)]
@@ -1803,6 +1831,35 @@ end.
         run_to_wait(&mut root);
         let seeds: Vec<_> = starts.take().iter().map(|s| s.config.random_seed).collect();
         assert_eq!(seeds, vec![Some(0xBDD7_3226_2FEB_6E95)]);
+    }
+
+    // The isolates of the pool of `TParallel` get their seeds from the order among the pool's
+    // isolates, and do not count among the children (`docs/spec/isolates.md` 15.3): the child
+    // started after them gets the seed of a first child.
+    #[test]
+    fn pool_seeds_are_counted_apart_from_children() {
+        let src = "program T;
+uses Puy.Tasks, Puy.Isolates;
+var O: TParallelOptions;
+begin
+  O.MaxIsolates := 2;
+  // Runs once the pool's isolates started and the program waits for them
+  TTask.Future(procedure begin TIsolate.Detached(procedure begin end) end);
+  TParallel.&For(1, 4, procedure(const I: Integer) begin end, O);
+end.
+";
+        let starts = Arc::new(KeepStarts::default());
+        let mut root = start_root(src, &starts);
+        run_to_wait(&mut root);
+        let seeds: Vec<_> = starts.take().iter().map(|s| s.config.random_seed).collect();
+        assert_eq!(
+            seeds,
+            vec![
+                Some(0xAA52_55FF_67BF_8BBF),
+                Some(0x7275_A12C_91BF_9919),
+                Some(0xBDD7_3226_2FEB_6E95)
+            ]
+        );
     }
 
     // The isolates the program starts get the root's table of the runtime settings

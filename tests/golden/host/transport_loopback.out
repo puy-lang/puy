@@ -1,0 +1,29 @@
+tcp://127.0.0.1:0 -> tcp://127.0.0.1:49152: HELLO hello TTcpClient
+tcp://[::1]:0 -> tcp://[::1]:49154: HELLO hello TTcpClient
+TCP://localhost:0 -> tcp://127.0.0.1:49156: HELLO hello TTcpClient
+unix:/run/transport.sock -> unix:/run/transport.sock: HELLO hello TUnixClient
+unix:///run/transport.sock -> unix:/run/transport.sock: HELLO hello TUnixClient
+unix:relative.sock -> unix:relative.sock: HELLO hello TUnixClient
+ws://127.0.0.1:0/echo -> ws://127.0.0.1:49158/echo: HELLO hello TWebSocketStream
+WS://[::1]:0 -> ws://[::1]:49160/: HELLO hello TWebSocketStream
+tcp://:0 -> tcp://[::]:<port>
+AGAIN again
+TTcpClient TRUE
+EInOutError: the listener is closed
+EInOutError: the listener is closed
+tcp://example.test:80 -> tcp://example.test:80
+tcp://[2001:db8::1]:8080 -> tcp://[2001:db8::1]:8080
+tls://example.test:443 -> tls://example.test:443
+unix:/run/a.sock -> unix:/run/a.sock
+unix:///run/a.sock -> unix:/run/a.sock
+pipe:service -> pipe:service
+ws://example.test/chat -> ws://example.test/chat
+wss://example.test:8443 -> wss://example.test:8443/
+unix:/run/b.sock tcp://[::1]:7
+ETimeoutError: the time limit of 50 ms was exceeded
+ETimeoutError: the time limit of 50 ms was exceeded
+ETimeoutError: the time limit of 50 ms was exceeded
+ESocketError ekConnectionRefused: cannot connect to 127.0.0.1:1: connection refused
+ESocketError ekNotFound: cannot connect to '/run/missing.sock': file not found
+ESocketError ekHostNotFound: cannot resolve host 'nowhere.test': host not found
+ESocketError ekHostNotFound: cannot resolve host 'empty.test': host not found

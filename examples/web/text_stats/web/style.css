@@ -1,0 +1,9 @@
+/* The look of text_stats: follows the light or dark setting of the browser */
+:root { color-scheme: light dark; }
+body { margin: 1rem; max-width: 40rem; font-family: system-ui, sans-serif; }
+label { display: block; margin-bottom: 0.25rem; }
+textarea { box-sizing: border-box; width: 100%; font: inherit; }
+table { margin: 1rem 0; border-collapse: collapse; }
+th { padding: 0.125rem 1rem 0.125rem 0; text-align: left; font-weight: normal; }
+td { text-align: right; font-variant-numeric: tabular-nums; }
+#status { color: GrayText; }

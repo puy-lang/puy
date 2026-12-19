@@ -1,0 +1,23 @@
+defaults: [] [] 60000 8192 sub TRUE FALSE
+HS256 vector: eyJhbGciOiJIUzI1NiIsImtpZCI6ImhtYWMifQ.eyJpc3MiOiJpc3N1ZXIiLCJhdWQiOiJhcGkiLCJleHAiOjE3MDAwMDAwNjAsInN1YiI6ImFsaWNlIn0.EFg_nPZoqOXr-wan_HdxnmjDrU_4QDpRKrKqNzozIQQ
+one key, no kid: alice exp=1700000060
+HS256 (copied key): alice exp=1700000060
+HS384 (second key): alice exp=1700000060
+HS256 (first key): alice exp=1700000060
+HS512: alice exp=1700000060
+EdDSA: alice exp=1700000060
+Ed25519: alice exp=1700000060
+ES256: alice exp=1700000060
+ES384: alice exp=1700000060
+RS256: alice exp=1700000060
+RS384: alice exp=1700000060
+RS512: alice exp=1700000060
+PS256: alice exp=1700000060
+PS384: alice exp=1700000060
+PS512: alice exp=1700000060
+audience array and skew: alice exp=1699999999
+fractional expiry and exact nbf/iat: alice exp=1700000000.251
+saturated integer dates: alice exp=9223372036854775807
+scope and literal identity: TRUE alice callback saw same object=TRUE
+scope denied: FALSE retained=read
+validate raised, retained=read

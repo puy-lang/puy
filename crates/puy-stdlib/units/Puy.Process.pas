@@ -155,6 +155,11 @@ type
     Output: TChildOutput;
     OnLine: TProc<string, Boolean, string>;
     class function Create(const Name: string; const Command: TCommand): TSupervisedChild; static;
+    class function CreateRole(const Name, Role: string): TSupervisedChild; overload; static;
+    class function CreateRole(
+      const Name, Role: string;
+      const Args: array of string
+    ): TSupervisedChild; overload; static;
   end;
 
   TChildInfo = record
@@ -241,6 +246,23 @@ type
     property BackoffMax: Integer read FBackoffMax write SetBackoffMax;
     property HandleSignals: Boolean read FHandleSignals write FHandleSignals;
   end;
+
+// The environment variables that give a part of the program its role and the way back to the
+// part that started it (Puy.Workers). Internal to the runtime and not part of the API: a child
+// started by TCommand never inherits them, and only TAppWorker and TSupervisedChild.CreateRole
+// set them.
+const
+  AppRoleVar = 'PUY_APP_ROLE';
+  AppParentVar = 'PUY_APP_PARENT';
+  AppTokenVar = 'PUY_APP_TOKEN';
+
+// The command that starts this program again as a part with Role, Args as its parameters, or
+// EArgumentException naming Operation when Role is not a role name. Not part of the API.
+function AppRoleCommand(
+  const Role: string;
+  const Args: array of string;
+  const Operation: string
+): TCommand;
 
 implementation
 
@@ -843,6 +865,22 @@ begin
     Stream.Close;
 end;
 
+// The changes to a child's environment: the role of a part of the program is removed first, so
+// that a child does not take the role its parent was started with; Env set it again.
+function ChildEnv(const Changes: array of TNativeEnvChange): TArray<TNativeEnvChange>;
+begin
+  var Names: TArray<string> := [AppRoleVar, AppParentVar, AppTokenVar];
+  SetLength(Result, Length(Names) + Length(Changes));
+  for var I := 0 to High(Names) do
+  begin
+    Result[I].Name := Names[I];
+    Result[I].Value := '';
+    Result[I].Remove := True;
+  end;
+  for var I := 0 to High(Changes) do
+    Result[Length(Names) + I] := Changes[I];
+end;
+
 // Starts the child. The streams handed over are closed in the parent whether or not the child
 // starts.
 function TCommand.Launch(
@@ -872,7 +910,7 @@ begin
       SpawnChild(
         FProgram,
         FArgs,
-        FEnv,
+        ChildEnv(FEnv),
         FClearEnv,
         FDir,
         [NativeStdio(InIo), NativeStdio(OutIo), NativeStdio(ErrIo)],
@@ -1021,6 +1059,43 @@ begin
   Result.StopTimeout := 10000;
   Result.StartSeconds := 1000;
   Result.Output := TChildOutput.Prefixed;
+end;
+
+class function TSupervisedChild.CreateRole(const Name, Role: string): TSupervisedChild;
+begin
+  Result := CreateRole(Name, Role, []);
+end;
+
+class function TSupervisedChild.CreateRole(
+  const Name, Role: string;
+  const Args: array of string
+): TSupervisedChild;
+begin
+  Result := Create(Name, AppRoleCommand(Role, Args, 'TSupervisedChild.CreateRole'));
+end;
+
+// The longest role name, in characters.
+const
+  AppRoleMaxLength = 64;
+
+function AppRoleCommand(
+  const Role: string;
+  const Args: array of string;
+  const Operation: string
+): TCommand;
+begin
+  if Role = '' then
+    raise EArgumentException.Create(Operation + ': the role is empty');
+  if Length(Role) > AppRoleMaxLength then
+    raise EArgumentException.Create(
+      Operation + ': the role is longer than ' + IntToStr(AppRoleMaxLength) + ' characters'
+    );
+  for var C in Role do
+    if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
+        ((C >= '0') and (C <= '9')) or
+        (C = '-') or (C = '_')) then
+      raise EArgumentException.Create(Operation + ': the role contains an invalid character');
+  Result := TCommand.CreateSelf.Args(Args).Env(AppRoleVar, Role);
 end;
 
 { TSupervisorSlot }

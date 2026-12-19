@@ -1,0 +1,20 @@
+within the limits: 200 read 8
+long request line: 414 the HTTP request line is longer than 64 bytes
+long header line: 431 an HTTP header line is longer than 64 bytes
+too many headers: 431 the HTTP message has more than 3 headers
+control character: 400 the HTTP header `X-Bad` has a control character
+line break in a value: 400 the HTTP header `X-Bad` has a control character
+colon in a name: 400 the HTTP header line is malformed
+line break in a name: 400 the HTTP header line is malformed
+line break in the target: 400 the HTTP request line is malformed
+two Host headers: 400 the HTTP request has more than one Host header
+malformed method: 400 the HTTP request line is malformed
+CONNECT: 501 the method CONNECT is not supported
+CONNECT with a large body: 501 the method CONNECT is not supported
+relative target: 400 the HTTP request target `relative` is not supported
+bad escape: 400 the HTTP request target `/%zz` is not supported
+expectation: 417 the expectation `something` is not supported
+Content-Length above the limit: 413 the HTTP message body is larger than 8 bytes
+invalid Content-Length: 400 the Content-Length `x` is not a valid length
+body above the limit: 413 the HTTP message body is larger than 8 bytes
+body that stops coming: 408 a read of the HTTP request body took longer than 500 ms

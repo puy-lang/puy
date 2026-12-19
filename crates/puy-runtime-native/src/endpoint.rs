@@ -407,6 +407,27 @@ mod tests {
         }
     }
 
+    /// Waits until the reading end reaches the end of the stream and returns what it then reads
+    /// (`None` there). A child of another test, between fork and exec, holds a copy of every
+    /// descriptor of the process until exec closes it (they are close-on-exec), so the end can
+    /// come some time after the last copy in this test closes. Gives up after ten seconds.
+    fn at_end(receiver: &mut Receiver) -> Option<Vec<u8>> {
+        let mut poll_fd = libc::pollfd {
+            fd: std::os::fd::AsRawFd::as_raw_fd(receiver),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: poll on one pollfd that lives across the call.
+            match unsafe { libc::poll(&mut poll_fd, 1, 10_000) } {
+                0 => panic!("the reading end does not reach the end of the stream"),
+                -1 if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {}
+                -1 => panic!("{}", std::io::Error::last_os_error()),
+                _ => return available(receiver),
+            }
+        }
+    }
+
     // Closing an endpoint while an extension holds a pin of its handle deregisters it but
     // leaves the OS handle open until the pin goes (`docs/design/net.md` 10).
     #[test]
@@ -426,11 +447,7 @@ mod tests {
             .unwrap();
         assert_eq!(available(&mut receiver), Some(b"held".to_vec()));
         drop(pin);
-        assert_eq!(
-            available(&mut receiver),
-            None,
-            "the last pin closes the pipe"
-        );
+        assert_eq!(at_end(&mut receiver), None, "the last pin closes the pipe");
     }
 
     // Taking the handle is refused while it is pinned; afterwards the handle leaves the endpoint
@@ -457,6 +474,6 @@ mod tests {
         file.write_all(b"taken").unwrap();
         assert_eq!(available(&mut receiver), Some(b"taken".to_vec()));
         drop(file);
-        assert_eq!(available(&mut receiver), None);
+        assert_eq!(at_end(&mut receiver), None);
     }
 }

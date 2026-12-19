@@ -1,0 +1,35 @@
+contains: TRUE FALSE FALSE
+shared by default: TRUE
+identity before Serve: below:alice
+server identity: user:alice, client id: []
+shared.echo: shared echo hi
+whoami: method whoami, identity [user:alice], peer is the server: True
+owned: from the endpoint's table
+endpoint.context: endpoint.context by [user:alice]
+missing: MethodNotFound: no method 'missing' is registered
+late: late one
+SharedHandlers while serving: EInvalidOperation: TRpcEndpoint.SharedHandlers: Serve is already running
+Identity while serving: EInvalidOperation: TRpcEndpoint.Identity: Serve is already running
+start: 1
+progress: job started
+progress: job done
+endpoint notify name: EArgumentException: TRpcEndpoint.Notify: 'a b' is not a method name
+  server closed
+  client closed
+SharedHandlers after Serve: EInvalidOperation: TRpcEndpoint.SharedHandlers: Serve is already running
+notify after Close: EInvalidOperation: TRpcEndpoint.Notify: the endpoint is closed
+Identity after Serve: EInvalidOperation: TRpcEndpoint.Identity: Serve is already running
+whoami: method whoami, identity [u-1001], peer is the server: True
+  server closed
+  client closed
+print peer: count, 1 bytes
+print peer: rpc.reserved, 18 bytes
+print peer identity: [], client id: []
+peer notify name: EArgumentException: TRpcPeer.Notify: '' is not a method name
+bad name: EArgumentException: TRpcHandlers.Register: 'a b' is not a method name
+reserved: EArgumentException: TRpcHandlers.Register: the method name 'rpc.x' is reserved
+nil handler: EArgumentNilException: TRpcHandlers.Register: the handler is nil
+nil context handler: EArgumentNilException: TRpcHandlers.Register: the handler is nil
+twice: EArgumentException: TRpcHandlers.Register: the method 'a' is already registered
+endpoint context form, reserved: EArgumentException: TRpcEndpoint.Register: the method name 'rpc.authenticate' is reserved
+endpoint context form, nil: EArgumentNilException: TRpcEndpoint.Register: the handler is nil

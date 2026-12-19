@@ -1,0 +1,6 @@
+# `[web]` is written in the `puy.toml` of a member, not of the workspace root
+[workspace]
+members = ["app"]
+
+[web]
+output = "public"

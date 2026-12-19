@@ -1,0 +1,14 @@
+TTlsStream Tls13
+hello
+ETimeoutError: the time limit of 200 ms was exceeded
+NameMismatch: TLS handshake with localhost failed: the certificate is not valid for localhost
+tls://127.0.0.1:<port>
+again
+tls+unix:/run/a.sock
+tls://127.0.0.1:<port>
+accepted before the handshake: TTlsStream
+pong ping
+EInOutError: the listener is closed
+wss://127.0.0.1:<port>/secure
+pong ping TWebSocketStream
+EArgumentException: TTlsServerOptions.CertificatePem: the PEM text contains no certificates

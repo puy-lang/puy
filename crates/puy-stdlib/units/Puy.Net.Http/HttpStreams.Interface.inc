@@ -25,6 +25,7 @@ type
     function OpenRequestBody(const Head: THttpRequestHead): TStream;
     function OpenResponseBody(const Head: THttpResponseHead; const RequestMethod: string): TStream;
     function DiscardBody(const Body: TStream): Boolean;
+    function TakeBuffered: TBytes;
     property Inner: TStream read FInner;
     property Limits: THttpLimits read FLimits;
   end;

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/puy-lang/puy"
@@ -15,19 +15,20 @@ license = "MIT"
 # (`cargo publish` drops such dev-dependencies).
 # Without the compiler by default, so that the runtimes do not carry it (`docs/design/build.md` 3.1):
 # the crates that compile ask for `features = ["compiler"]`.
-puy-core = { path = "crates/puy-core", version = "0.1.1", default-features = false }
-puy-host = { path = "crates/puy-host", version = "0.1.1" }
-puy-ext = { path = "crates/puy-ext", version = "0.1.1" }
-puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.1.1" }
-puy-stdlib = { path = "crates/puy-stdlib", version = "0.1.1" }
-puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.1.1" }
-puy-fmt = { path = "crates/puy-fmt", version = "0.1.1" }
-puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.1.1" }
-puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.1.1" }
-puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.1.1" }
-puy-po = { path = "crates/puy-po", version = "0.1.1" }
-puy-markdown = { path = "crates/puy-markdown", version = "0.1.1" }
-puy-toml = { path = "crates/puy-toml", version = "0.1.1" }
+puy-core = { path = "crates/puy-core", version = "0.2.0", default-features = false }
+puy-host = { path = "crates/puy-host", version = "0.2.0" }
+puy-exe = { path = "crates/puy-exe", version = "0.2.0" }
+puy-ext = { path = "crates/puy-ext", version = "0.2.0" }
+puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.2.0" }
+puy-stdlib = { path = "crates/puy-stdlib", version = "0.2.0" }
+puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.2.0" }
+puy-fmt = { path = "crates/puy-fmt", version = "0.2.0" }
+puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.2.0" }
+puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.2.0" }
+puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.2.0" }
+puy-po = { path = "crates/puy-po", version = "0.2.0" }
+puy-markdown = { path = "crates/puy-markdown", version = "0.2.0" }
+puy-toml = { path = "crates/puy-toml", version = "0.2.0" }
 puy-testsuite = { path = "crates/puy-testsuite" }
 
 # The CST of puy-core (docs/design/compiler-pipeline.md 3.1). MIT / Apache-2.0. Works on WASM
@@ -80,10 +81,12 @@ webpki-roots = "=1.0.12"
 webpki-root-certs = "=1.0.12"
 # SQLite (requirements §4.6, §8.6; docs/design/data.md 6.1): `bundled` builds the C sources of
 # SQLite with `cc`. Without the default features (`cache` pulls in `hashlink`; the statement cache
-# lives in Puy.Data, and `ffi-sqlite-wasm-rs` is for the browser, M6). The compile-time options
-# of SQLite are set in `.cargo/config.toml` (`LIBSQLITE3_FLAGS`). Native runtimes only.
-# MIT (SQLite itself is in the public domain)
-rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
+# lives in Puy.Data). The compile-time options of SQLite are set in `.cargo/config.toml`
+# (`LIBSQLITE3_FLAGS`). The native runtimes and the browser's: on `wasm32-unknown-unknown`,
+# `ffi-sqlite-wasm-rs` builds SQLite with `sqlite-wasm-rs` (its own options, which leave out
+# loading extensions too) without `wasm-bindgen`, and `puy-runtime-web` supplies the services it
+# links against (docs/design/wasm.md 4.9). MIT (SQLite itself is in the public domain)
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "serialize", "ffi-sqlite-wasm-rs"] }
 # Zstandard for the compressed executables (`puy build --compress`; requirements §4.6,
 # docs/spec/build.md 7): `puy` compresses the runtime and `puy-stub` unpacks it. No dependencies,
 # no `unsafe`. Apache-2.0
@@ -94,7 +97,9 @@ rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pe
 # WASM assumes panic=abort (requirements §5.10, §14.3). The release executables carry no
 # symbols and no debug information (stack traces come from the line tables of the bytecode;
 # docs/design/build.md 12.1). The export copies this profile into the manifests of the crates
-# `cargo install` installs (docs/spec/build.md 8.4).
+# `cargo install` installs (docs/spec/build.md 8.4), and `puy` writes the same profile (and the
+# one of libsqlite3-sys below) into the project of the custom `puy` and runtimes (docs/spec/build.md
+# 6.2; a unit test of crates/puy-cli/src/custom.rs checks that they match).
 [profile.release]
 panic = "abort"
 lto = true

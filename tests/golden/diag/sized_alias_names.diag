@@ -1,0 +1,21 @@
+error[E0702]: type mismatch: expected `Integer`, found `Char`
+   --> sized_alias_names.pas:10:8
+    |
+ 10 |   A := 'a';
+    |        ^^^
+
+error[E0714]: constant value 300 is out of range for `Byte` (0..255)
+   --> sized_alias_names.pas:11:8
+    |
+ 11 |   B := 300;
+    |        ^^^
+
+error[E0702]: type mismatch: expected `SmallInt`, found `Double`
+   --> sized_alias_names.pas:12:8
+    |
+ 12 |   C := 1.5;
+    |        ^^^
+    |
+    = note: convert a floating-point value to an integer with `Trunc` or `Round`
+
+error: aborting due to 3 errors

@@ -23,6 +23,7 @@ pub mod ir;
 pub mod lexer;
 pub mod log;
 pub mod numfmt;
+pub mod package;
 #[cfg(feature = "compiler")]
 pub mod parser;
 #[cfg(feature = "compiler")]
@@ -31,6 +32,7 @@ pub mod source;
 #[cfg(feature = "compiler")]
 pub mod syntax;
 pub mod vm;
+pub mod web;
 
 /// The API of extensions (`puy-ext`), for the runtimes that register them.
 pub use puy_ext as ext;

@@ -1,0 +1,31 @@
+max open: 1
+journal mode: 'memory'
+after open: none
+after create: 8192
+after insert: TRUE
+read: 2
+before commit: TRUE
+names: 'alpha,beta,delta'
+returning: 4
+temporary file: FALSE
+direct: 'alpha,beta,delta,epsilon'
+integrity: 'ok'
+again: 'alpha,beta,delta,epsilon,zeta'
+now: '2025-12-02 00:00:00'
+ESqliteError (13): database or disk is full
+rows: 1
+small.db: ESqliteError (13): cannot open the database 'small.db': the file is 81920 bytes, more than the limit 65536
+small.db: ok, journal 'memory'
+read-only: 5
+ESqliteError (8): attempt to write a readonly database
+missing.db: ESqliteConnectionError (14): cannot open the database 'missing.db': unable to open database file
+missing.db: ESqliteConnectionError (14): cannot open the database 'missing.db': unable to open database file
+missing: none
+text.db: ESqliteConnectionError (26): cannot open the database 'text.db': file is not a database
+empty.db: ok, journal 'memory'
+wal.db: ESqliteConnectionError (14): cannot open the database 'wal.db': the database is in WAL mode, which ssInMemory cannot read; open it with ssDirect and set another journal mode first
+app.db: EDbError: the journal mode jmWal cannot be used with ssInMemory
+:memory:: ok, journal 'memory'
+file:app.db?mode=ro: ENotSupportedException: a URI is not supported with ssInMemory: give the name of the file
+:memory:: ok, journal 'memory'
+memory max open: 1

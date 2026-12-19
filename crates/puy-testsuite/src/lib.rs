@@ -4,6 +4,7 @@
 //! which calls `puy-core`'s `compile` and `Isolate` directly (no process is spawned).
 
 pub mod ext;
+pub mod fuzz;
 pub mod kept_formatted;
 pub mod loopback;
 pub mod memfs;
@@ -12,7 +13,8 @@ pub mod pipes;
 /// One case (a set of files sharing the same stem).
 #[derive(Debug)]
 pub struct Case {
-    /// `diff` / `golden` / `lifetime`
+    /// `diff` / `golden` / `lifetime` / `examples` / `web` (the cases of the browser runtime, which
+    /// only `check-web` runs; `docs/design/testing.md` 3.12)
     pub group: &'static str,
     pub name: &'static str,
     /// The stem of the source and expectation files: the case name, or for a package `main`
@@ -93,6 +95,60 @@ impl Case {
     }
 }
 
+/// How a case is compiled (the same for every runner): the path of the program, the sources the
+/// compiler can read, and the options with `extensions`.
+pub fn compile_options(
+    case: &Case,
+    cfg: &CaseConfig,
+    extensions: puy_core::ext::ExtensionSet,
+) -> (
+    String,
+    puy_core::source::MemorySourceProvider,
+    puy_core::driver::CompileOptions,
+) {
+    let path = format!("{}.pas", case.stem);
+    let mut provider = puy_core::source::MemorySourceProvider::new();
+    for (name, bytes) in case.includes() {
+        provider = provider.with_file(name, bytes.to_vec());
+    }
+    let opts = puy_core::driver::CompileOptions {
+        build: puy_core::directives::BuildConfig {
+            release: cfg.release,
+            test: false,
+            defines: cfg.defines.clone(),
+            ..Default::default()
+        },
+        extra_diagnostics: Vec::new(),
+        script_name: Some(script_name(case.stem)),
+        extra_files: Vec::new(),
+        // The passed file is `main.pas` at the root, or a test unit under `src/`
+        package: case.package.then(|| puy_core::driver::PackageRoot {
+            levels: path.matches('/').count() as u32,
+            file: Some(path.clone()),
+            // The runner does not read `puy.toml`: E2509 is checked through `puy` (`tests/cli/`)
+            unit_prefix: None,
+            ..Default::default()
+        }),
+        extensions,
+        ..Default::default()
+    };
+    (path, provider, opts)
+}
+
+/// The name a case's program is compiled with: the stem when it is an identifier, else `Script`.
+fn script_name(name: &str) -> String {
+    let b = name.as_bytes();
+    let ident = !b.is_empty()
+        && (b[0].is_ascii_alphabetic() || b[0] == b'_')
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        && puy_core::syntax::SyntaxKind::reserved_word(&name.to_ascii_lowercase()).is_none();
+    if ident {
+        name.to_string()
+    } else {
+        "Script".to_string()
+    }
+}
+
 pub fn find_case(name: &str) -> Option<&'static Case> {
     CASES.iter().find(|c| c.name == name)
 }
@@ -105,6 +161,9 @@ pub fn find_fmt_case(name: &str) -> Option<&'static FmtCase> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CaseConfig {
     pub native_only: bool,
+    /// `skip-web`: the case cannot run with the browser runtime (`check-web`;
+    /// `docs/design/testing.md` 3.12). The other runners ignore it.
+    pub skip_web: bool,
     pub release: bool,
     pub defines: Vec<String>,
     pub no_console: bool,
@@ -198,6 +257,29 @@ pub struct CaseConfig {
     /// `no-random`: the case depends on the source of random numbers being `None`, as the runner
     /// leaves it without `random=` (the `puy` command, which has one, does not run it).
     pub no_random: bool,
+    /// `random-sequence=SEED` sets it with `random` (and the runner sets it for the examples;
+    /// `docs/design/testing.md` 3.11): the source of random numbers then gives a sequence that
+    /// does not repeat ([`SequenceRandom`] seeded with `random`) instead of [`FixedRandom`], so
+    /// that two IDs or two nonces a case draws differ.
+    pub random_sequence: bool,
+    /// `random-seed=SEED`: the random seed of the root isolate (`IsolateConfig::random_seed`;
+    /// `docs/spec/isolates.md` 15.3), as `PUY_RANDOM_SEED` fixes it; 0 if not given. The `puy`
+    /// command runs the case with `PUY_RANDOM_SEED` set to it.
+    pub random_seed: Option<i64>,
+    /// `random-seed=none`: the root isolate has no random seed, which it then takes from its
+    /// source of random numbers (the `puy` command, whose seed is not fixed then, does not run
+    /// it).
+    pub no_random_seed: bool,
+}
+
+/// `random=` and `random-sequence=` both name the source of random numbers: one of them, once.
+fn check_random_unset(cfg: &CaseConfig) -> Result<(), String> {
+    if cfg.random.is_some() {
+        return Err(
+            "the source of random numbers is named twice (random= / random-sequence=)".into(),
+        );
+    }
+    Ok(())
 }
 
 /// Parses the settings. Unknown items are an `Err`.
@@ -237,6 +319,7 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
         }
         match item {
             "native-only" => cfg.native_only = true,
+            "skip-web" => cfg.skip_web = true,
             "release" => cfg.release = true,
             "no-console" => cfg.no_console = true,
             "no-env" => cfg.no_env = true,
@@ -298,7 +381,22 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
                     cfg.tz_changes.push(change);
                 } else if let Some(v) = item.strip_prefix("os=") {
                     cfg.os = Some(v.to_string());
+                } else if item == "random-seed=none" {
+                    cfg.no_random_seed = true;
+                } else if let Some(v) = item.strip_prefix("random-seed=") {
+                    cfg.random_seed = Some(
+                        v.parse()
+                            .map_err(|_| format!("invalid random-seed `{v}`"))?,
+                    );
+                } else if let Some(v) = item.strip_prefix("random-sequence=") {
+                    check_random_unset(&cfg)?;
+                    cfg.random = Some(
+                        v.parse()
+                            .map_err(|_| format!("invalid random-sequence `{v}`"))?,
+                    );
+                    cfg.random_sequence = true;
                 } else if let Some(v) = item.strip_prefix("random=") {
+                    check_random_unset(&cfg)?;
                     cfg.random = Some(v.parse().map_err(|_| format!("invalid random `{v}`"))?);
                 } else if let Some(v) = item.strip_prefix("long-host-operation=") {
                     cfg.long_host_operation_ms = Some(
@@ -463,6 +561,57 @@ impl puy_host::Clock for FixedClock {
     }
 }
 
+/// The source of random numbers of a case: none without `random=`, [`FixedRandom`] with it, and
+/// [`SequenceRandom`] from the same seed with `random-sequence=` and for the examples
+/// (`CaseConfig::random_sequence`).
+pub fn random_source(cfg: &CaseConfig) -> Option<Box<dyn puy_host::Random>> {
+    let seed = cfg.random?;
+    Some(if cfg.random_sequence {
+        Box::new(SequenceRandom::new(seed))
+    } else {
+        Box::new(FixedRandom(seed))
+    })
+}
+
+/// A source of random numbers that does not repeat but is the same on every run: SplitMix64
+/// from a seed, each output written little-endian (`docs/design/testing.md` 3.11). The examples
+/// get it, because they draw several values that must differ (session IDs, nonces of tickets).
+pub struct SequenceRandom {
+    state: u64,
+    // The bytes of the last output not handed out yet
+    pending: Vec<u8>,
+}
+
+impl SequenceRandom {
+    pub fn new(seed: i64) -> Self {
+        SequenceRandom {
+            state: u64::from_le_bytes(seed.to_le_bytes()),
+            pending: Vec::new(),
+        }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+impl puy_host::Random for SequenceRandom {
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), puy_host::HostError> {
+        for b in buf.iter_mut() {
+            if self.pending.is_empty() {
+                let next = self.next().to_le_bytes();
+                self.pending.extend(next.iter().rev());
+            }
+            *b = self.pending.pop().expect("refilled above when empty");
+        }
+        Ok(())
+    }
+}
+
 /// A source of random numbers that repeats one value (`random=SEED`; `docs/design/testing.md`
 /// 3.2): `fill` writes the 8 bytes of the value, little-endian, over and over, so that a seed
 /// taken from it is the value itself.
@@ -533,6 +682,21 @@ pub fn replace_ascii_case_insensitive(text: &str, pat: &str, rep: &str) -> Strin
 mod tests {
     use super::*;
 
+    // The examples' source gives SplitMix64 from the seed, little-endian, across calls of any
+    // size, so the values an example draws differ but are the same on every run.
+    #[test]
+    fn sequence_random_is_splitmix64() {
+        use puy_host::Random;
+        let mut r = SequenceRandom::new(12345);
+        let mut first = [0u8; 3];
+        let mut rest = [0u8; 13];
+        r.fill(&mut first).unwrap();
+        r.fill(&mut rest).unwrap();
+        let all: Vec<u8> = first.iter().chain(rest.iter()).copied().collect();
+        let hex: String = all.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "a011d1a958821122edf813f7e5dc6e34");
+    }
+
     // `tz-change=` may be repeated in the order of time; a malformed one, or one not after the
     // one before it, is an error.
     #[test]
@@ -598,6 +762,25 @@ mod tests {
             "tz-posix=EST5EDT",
             "clock=0, tz-posix=EST5EDT, tz=Asia/Tokyo",
             "clock=0, tz-posix=EST5EDT, tz-offset=3600",
+        ] {
+            let src = format!("// puy-test: {bad}\n");
+            assert!(parse_config(src.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    // `random-sequence=` gives the source that does not repeat from its seed; beside `random=`,
+    // which names the other source, it is an error in either order.
+    #[test]
+    fn random_sequence_setting() {
+        let c = parse_config(b"// puy-test: random-sequence=7\n").unwrap();
+        assert_eq!((c.random, c.random_sequence), (Some(7), true));
+        let c = parse_config(b"// puy-test: random=7\n").unwrap();
+        assert_eq!((c.random, c.random_sequence), (Some(7), false));
+        for bad in [
+            "random-sequence=x",
+            "random=1, random-sequence=2",
+            "random-sequence=2, random=1",
+            "random=1, random=2",
         ] {
             let src = format!("// puy-test: {bad}\n");
             assert!(parse_config(src.as_bytes()).is_err(), "{bad}");

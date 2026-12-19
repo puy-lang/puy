@@ -7,6 +7,10 @@ Puy is an Object Pascal implementation modeled on the feel of writing Delphi cod
 It compiles Pascal source to bytecode and runs it on a stackless VM written in Rust,
 aiming at single native binaries, WASI and the browser from the same source.
 
+Try the [Playground](https://puy-lang.org/playground/) to compile, run and format
+Pascal in your browser. Export your project as a ZIP file or use **Build** to
+produce a native executable or web files you can distribute.
+
 Puy aims to keep the feel of the Object Pascal that people have written with Delphi and
 Free Pascal, while adding modern features and making it hard to write unsafe code:
 
@@ -35,17 +39,34 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 > It also has data formats and features for applications: JSON (streaming, a DOM and
 > typed conversion), XML, TOML, CSV and `.env` files, Base64 and other encodings, hashes,
 > zlib, cryptography and UUIDs, structured logging, command-line argument parsing, a
-> database API with SQLite (natively), Markdown, time zones, runtime information, and
-> translations of applications (`resourcestring` with gettext PO files and `puy i18n`)
+> database API with SQLite (natively and in the browser), Markdown, time zones,
+> runtime information, and translations of applications
+> (`resourcestring` with gettext PO files and `puy i18n`)
 > (see [`examples/`](#example)).
-> This release adds the toolchain: packages with dependencies (`puy.toml`, `puy.lock`,
+> The toolchain includes packages with dependencies (`puy.toml`, `puy.lock`,
 > local repositories, HTTP indexes and Git, workspaces and tasks), `puy build` for single
 > native executables (optionally compressed, with embedded files and Windows resources), a
 > runtime with your own Rust extensions built in, the formatter (`puy fmt`), a cache of
 > compiled units, and prebuilt executables with install scripts.
-> `puy build` for WASI and the browser, building for another operating system or CPU,
-> networking on WASI and running in the browser are not implemented yet; using a feature
-> that is not implemented reports a "not supported yet" error (E3200).
+>
+> This release adds WebSocket clients and servers, Server-Sent Events (SSE),
+> CBOR, typed channels between processes, and request/response messaging and RPC
+> (including RPC over HTTP). WebSocket and SSE connections support authentication
+> with tickets and JWT verification. You can work with ZIP archives using
+> `System.Zip` and start another part of your application with `TAppWorker`.
+>
+> Build for the browser with `puy build --target web` or produce a single HTML
+> file you can open via `file://` with `--target web-standalone`. Browser programs
+> can use `THTTPClient` (via `fetch`), WebSocket clients and SQLite, and expose
+> Pascal functions to JavaScript. You can also build for another OS or CPU
+> (`puy toolchain install` downloads the runtime), embed a gzip-compressed site
+> in an executable and preview client-side routes with `puy serve --serve-index-for-missing`.
+> Mark benchmarks with `[Benchmark]` and run them with `puy bench`.
+> The new Playground brings the compiler and formatter to the browser.
+>
+> `puy build --target wasi` is not supported yet. WASI still lacks sockets, TLS,
+> child processes and SQLite. Using an unimplemented language feature reports
+> a "not supported yet" error (E3200).
 
 ## Compatibility
 
@@ -161,7 +182,23 @@ More samples are in [`examples/`](examples/):
 | `multicore.pas` | Lightweight tasks in one isolate per core, with a job queue shared across isolates, `TTask.Group`, and task switching during `Sleep` |
 | `sockets.pas` | A line-based TCP key-value server with a task per connection and concurrent clients, UDP datagrams, waiting on several sockets with `TPoll` |
 | `http_service.pas` | A small HTTP service with `THttpServer` (routing on method and path, query parameters, bodies, cookies, redirects, status codes) called by `THTTPClient`, and a graceful `Shutdown` |
+| `chat_room.pas` | A WebSocket chat server and clients on the loopback interface |
+| `sse_clock.pas` | A clock that sends a tick every second over SSE |
+| `rpc_jobs.pas` | One set of RPC handlers shared by WebSocket and HTTP clients |
+| `auth_chat.pas` | Sign in and get a ticket to join a WebSocket chat room |
+| `auth_event_stream.pas` | Subscribe to an SSE stream with a ticket in the query string |
+| `auth_separate_server.pas` | WebSocket servers verify Ed25519-signed tickets and JWTs and use introspection to check opaque access tokens from a separate identity provider |
+| `embedded_site/` | From this folder, run `puy run bin/site.pas` to serve files from disk or `puy build` to embed the site in one executable |
+| `web/chat_client.pas`, `web/fetch_members.pas` | Build with `--target web` to chat over WebSocket or fetch the member list with `THTTPClient` |
+| `web/chat_server.pas` | Native chat server that also serves the built pages with `--root <dir>` |
+| `web/call_from_js.pas` | Call Pascal from JavaScript. Build with `--target web`, then copy `call_from_js.html` as `index.html` and `call_from_js.mjs` into the output folder |
+| `web/text_stats/` | A text statistics package. Run `puy build --target web main.pas` here and serve `dist/web/main/` |
+| `web/guestbook.pas` | A guestbook served by `THttpServer`. Use `puy run` or run it in the Playground |
 | `processes.pas` | Child processes of Puy itself (`GetExecutablePath`): output and exit status, standard input, `ECommandFailed`, a pipe between two children, stopping a child, and a `TSupervisor` restarting a failing child |
+| `worker_rpc.pas` | Start a counter process with `TAppWorker` and call it over RPC |
+| `supervised_pipe.pas` | Two supervised processes communicate over a named pipe |
+| `prefork_server.pas` | HTTP workers started with `TCommand.CreateSelf` accept connections on a shared listener |
+| `supervised_prefork.pas` | A supervisor runs the web workers of a pre-forked HTTP server by role |
 | `order_import.pas` | A CSV order export read into records with `Puy.Csv`, totals published as JSON with `TJson`, and read back with the `System.JSON` DOM |
 | `app_settings.pas` | Settings from TOML with `Puy.Toml`, overrides from a `.env` file with `Puy.DotEnv`, and `ESerializationError` with the paths of mistyped values |
 | `feed_digest.pas` | An XML feed read with `Xml.XMLDoc` and `TXmlConvert`, sorted newest first, and a digest built with the `System.JSON` DOM |
@@ -201,12 +238,15 @@ The `puy` command:
 | Command | Description |
 |---|---|
 | `puy run <file\|->` | Compile and run a program (`puy <file>` is the same; `-` reads the source from stdin) |
-| `puy build [name\|file]` | Build the programs of `bin/` (or the one named, or a file) into executables (`--compress`, `--emit bytecode`, `--debug` and more) |
+| `puy build [name\|file]` | Build the programs of `bin/` (or the one named, or a file) with `--compress`, `--emit bytecode`, `--debug` and more. Use `--target` for `web`, `web-standalone` or another OS or CPU |
+| `puy toolchain install --target <target>` | Install a runtime for cross-compilation or the browser (`all` installs every available runtime) |
+| `puy toolchain list` | List installed runtimes by version and target |
+| `puy bench` | Run benchmarks marked with `[Benchmark]` |
 | `puy check <file\|->` | Type-check only; `--dump tokens\|cst\|hir\|ir\|bytecode` prints a compiler stage |
 | `puy fix <file>` | Apply the safe fixes suggested by diagnostics |
 | `puy fmt [paths...]` | Format the sources of the package, or the files and folders given (`-` formats stdin) |
 | `puy test [paths...]` | Run the tests of the package, or of the test files given (`--filter`, `--junit`, `--update` and more) |
-| `puy serve [directory]` | Serve a directory over HTTP or HTTPS for development (`127.0.0.1:8000` by default; `--port`, `--bind`, `--no-listing`, `--tls-cert` / `--tls-key`) |
+| `puy serve [directory]` | Serve a directory over HTTP or HTTPS for development (`127.0.0.1:8000` by default; `--port`, `--bind`, `--no-listing`, `--serve-index-for-missing`, `--tls-cert` / `--tls-key`) |
 | `puy i18n extract\|update\|init\|check` | Extract, merge, create and check the translations of an application (gettext PO files under `locales/` by default) |
 | `puy init [directory]` | Make a package |
 | `puy add <name>[@<range>]` / `puy remove <name>` | Add a dependency to `puy.toml` (resolving and fetching it), or remove one |
@@ -227,14 +267,27 @@ commands and `puy help <command>` the options of one.
 ```sh
 # WASI (run with a WASI runtime such as wasmtime)
 cargo build -p puy --target wasm32-wasip2
-
-# Browser (build only for now)
-cargo build -p puy-core -p puy-runtime-web --target wasm32-unknown-unknown
 ```
 
 On WASI, sockets, TLS, child processes and SQLite are not available yet (sockets and
 SQLite are planned). `TCapabilities` in `Puy.Platform` tells a program what the host
 provides.
+
+For the browser, build a folder and serve it over HTTP. If the web runtime is
+missing locally, the first `puy build --target web` downloads it from GitHub Releases.
+
+```sh
+puy build --target web -o site examples/hello.pas
+puy serve site
+```
+
+Open <http://127.0.0.1:8000/>. The page loads JavaScript modules and fetches
+the runtime and bytecode, so keep the files together. To open the program
+directly via `file://`, build a single self-contained HTML file instead:
+
+```sh
+puy build --target web-standalone -o hello.html examples/hello.pas
+```
 
 ## Testing
 
@@ -244,7 +297,8 @@ cargo test --workspace
 
 The end-to-end cases live under `tests/` (see [tests/README.md](tests/README.md)).
 Each release is built and tested on Linux, Windows and macOS (x86_64 and aarch64 each)
-and on `wasm32-wasip2` before it is published here.
+and on `wasm32-wasip2` before it is published here. We also build for
+`wasm32-unknown-unknown` and test the web output in Node.js and Chromium.
 
 ## Repository layout
 
@@ -261,6 +315,9 @@ crates/
   puy-runtime-web/     Browser runtime
   puy-runtime/         The runtime without the compiler, which `puy build` attaches the bytecode to
   puy-stub/            Unpacks and starts the runtime of a compressed executable
+  puy-stub-web/        Decompresses web builds in the browser (not published)
+  puy-playground/      Compiler, formatter and browser runtime for the Playground (not published)
+  puy-exe/             Writers for ELF, PE, Mach-O, Windows resources, and compressed bundles
   puy-cli/             The puy command (crate `puy`)
   puy-stdlib/          Pascal sources of the standard library units (embedded; no I/O)
   puy-stdlib-ext/      The Rust parts of the standard library, written as extensions (no I/O)

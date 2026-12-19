@@ -42,7 +42,7 @@ error: uncaught exception EAssertionFailed: expected an exception of class EConv
   at Testing_test.SkipInsideRaisesFails (tests/Testing_test.pas:127)
   at Testing_test.<test:SkipInsideRaisesFails> (tests/Testing_test.pas:124)
   caused by: ESkipTest: too late
-    at Puy.Testing.Skip (<stdlib>/Puy.Testing.pas:41)
+    at Puy.Testing.Skip (<stdlib>/Puy.Testing.pas:43)
     at Testing_test.SkipInsideRaisesFails.<anon1> (tests/Testing_test.pas:130)
     at Puy.Testing.AssertRaises<EConvertError> (<stdlib>/Puy.Testing/Asserts.Implementation.inc:6)
     at Testing_test.SkipInsideRaisesFails (tests/Testing_test.pas:127)

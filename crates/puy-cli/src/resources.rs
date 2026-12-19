@@ -162,6 +162,10 @@ pub struct Plan {
     /// The root, absolute.
     pub root: PathBuf,
     pub globs: Vec<ResourceGlob>,
+    /// The patterns of `resources-gzip` (`docs/spec/build.md` 5.5): which of the files a build
+    /// keeps as gzip (a build only: `puy` for WASI does not build).
+    #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    pub gzip: Vec<String>,
     /// The name of the package (empty for a script or a package without a name).
     pub package: String,
     /// The patterns are in inline metadata (else in `puy.toml`).
@@ -199,7 +203,32 @@ pub struct Dependency {
     pub name: String,
     /// The folder of its `[translations]` (`docs/spec/packages.md` 10.4).
     pub translations: Option<String>,
+    /// The patterns of `resources-gzip` of its `[package]` (`docs/spec/build.md` 5.5).
+    #[cfg_attr(target_os = "wasi", allow(dead_code))]
+    pub gzip: Vec<String>,
     files: Store,
+}
+
+/// A file to embed and how to keep it (`docs/spec/build.md` 5.5): the list a build makes of the
+/// files before it puts them in section 7, so that a step between the two can change it.
+#[cfg(not(target_os = "wasi"))]
+#[derive(Debug, Clone)]
+pub struct Planned {
+    /// The number of its package (0: the program's).
+    pub package: u32,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    /// Whether to keep it as gzip (if the gzip bytes are small enough).
+    pub gzip: bool,
+}
+
+/// Whether a build keeps the file `name` of a package as gzip: the patterns `gzip` of the
+/// package name it, and it is not one of its translations (`translations`), which the runtime
+/// reads as they are when the program starts.
+#[cfg(not(target_os = "wasi"))]
+fn wants_gzip(gzip: &[String], translations: Option<&str>, name: &str) -> bool {
+    gzip.iter().any(|g| matches(g, name))
+        && !translations.is_some_and(|dir| matches(&translations_pattern(dir), name))
 }
 
 /// Where the files of a package are.
@@ -233,11 +262,15 @@ fn dependencies_of(
         .map(|p| {
             let name = p.prefix.package.clone();
             let translations;
+            let gzip;
             let files = match provider.files_of(&p.root) {
                 Some(archive) => {
                     let manifest = archive.files.get("puy.toml");
                     translations =
                         manifest.and_then(|b| crate::manifest::dependency_translations(b));
+                    gzip = manifest
+                        .map(|b| crate::manifest::dependency_resources_gzip(b))
+                        .unwrap_or_default();
                     let patterns = with_translations(
                         manifest
                             .map(|b| crate::manifest::dependency_resources(b))
@@ -260,6 +293,10 @@ fn dependencies_of(
                     translations = manifest
                         .as_deref()
                         .and_then(crate::manifest::dependency_translations);
+                    gzip = manifest
+                        .as_deref()
+                        .map(crate::manifest::dependency_resources_gzip)
+                        .unwrap_or_default();
                     let patterns = with_translations(
                         manifest
                             .map(|b| crate::manifest::dependency_resources(&b))
@@ -276,6 +313,7 @@ fn dependencies_of(
             Dependency {
                 name,
                 translations,
+                gzip,
                 files,
             }
         })
@@ -296,6 +334,11 @@ impl Plan {
         Some(Plan {
             root: std::fs::canonicalize(dir).ok()?,
             globs: m.resources_of(program),
+            gzip: m
+                .resources_gzip_of(program)
+                .into_iter()
+                .map(|g| g.pattern)
+                .collect(),
             package: m
                 .package
                 .as_ref()
@@ -374,18 +417,24 @@ impl Plan {
         })
     }
 
-    /// The files to embed (`docs/spec/build.md` 5.4) with the numbers of their packages: the
-    /// program's own (0), then each dependency's, the files of `overrides/` in place of those
-    /// they replace. The error is the name of a file that cannot be read (a dependency's after
-    /// its package's name) and why.
-    #[allow(clippy::type_complexity)]
-    pub fn contents(&self) -> Result<Vec<(u32, String, Vec<u8>)>, (String, HostError)> {
+    /// The files to embed (`docs/spec/build.md` 5.4) with the numbers of their packages and
+    /// whether to keep them as gzip (5.5): the program's own (0), then each dependency's, the
+    /// files of `overrides/` in place of those they replace (kept as the dependency's patterns
+    /// say for the name). The error is the name of a file that cannot be read (a dependency's
+    /// after its package's name) and why.
+    #[cfg(not(target_os = "wasi"))]
+    pub fn contents(&self) -> Result<Vec<Planned>, (String, HostError)> {
         let mut out = Vec::new();
         let own = self.own();
         for name in own.all() {
             let bytes = std::fs::read(self.root.join(&name))
                 .map_err(|e| (name.clone(), HostError::from_io(&e)))?;
-            out.push((0, name, bytes));
+            out.push(Planned {
+                package: 0,
+                gzip: wants_gzip(&self.gzip, self.translations.as_deref(), &name),
+                name,
+                bytes,
+            });
         }
         for (k, dep) in self.dependencies.iter().enumerate() {
             let number = k as u32 + 1;
@@ -414,7 +463,12 @@ impl Plan {
                         Store::Archive(a) => a[&name].clone(),
                     }
                 };
-                out.push((number, name, bytes));
+                out.push(Planned {
+                    package: number,
+                    gzip: wants_gzip(&dep.gzip, dep.translations.as_deref(), &name),
+                    name,
+                    bytes,
+                });
             }
         }
         Ok(out)
@@ -423,6 +477,7 @@ impl Plan {
     /// The names of the files under `overrides/<name of dep>/` (each regular, inside the root and
     /// spelled as on the disk, as walking finds them), whether or not they replace a file of
     /// `dep`. None for a script.
+    #[cfg(not(target_os = "wasi"))]
     fn replacements(&self, root: &Path, dep: &Dependency) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         if self.inline {
@@ -655,6 +710,7 @@ impl DiskFiles {
     }
 
     /// All the files the patterns name, in name order.
+    #[cfg(not(target_os = "wasi"))]
     fn all(&self) -> Vec<String> {
         walk(&self.root, &self.patterns).0.into_iter().collect()
     }
@@ -702,6 +758,7 @@ fn disk_info(path: &Path) -> Result<ResourceInfo, HostError> {
         size: meta.len(),
         modified,
         digest: None,
+        gzip: None,
     })
 }
 
@@ -711,10 +768,12 @@ const DIRECTORY: ResourceInfo = ResourceInfo {
     size: 0,
     modified: None,
     digest: None,
+    gzip: None,
 };
 
 impl Store {
     /// All its files, in name order.
+    #[cfg(not(target_os = "wasi"))]
     fn names(&self) -> Vec<String> {
         match self {
             Store::Disk(d) => d.all(),
@@ -747,6 +806,7 @@ impl Store {
                             size: bytes.len() as u64,
                             modified: None,
                             digest: None,
+                            gzip: None,
                         }));
                     }
                 }

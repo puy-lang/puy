@@ -61,6 +61,35 @@ type
   EChannelClosed = class(Exception);
 
   TChannel<T> = class;
+  IReceiver<T> = interface;
+
+  // The sending side of a channel: TChannel<T> within and between isolates, and
+  // TRemoteChannel<T> (Puy.IO.Channels) over a connection.
+  ISender<T> = interface
+    procedure Send(const Value: T);
+    procedure Close;
+  end;
+
+  // The for-in of an IReceiver<T>: it ends when the channel is closed and empty, instead of
+  // EChannelClosed. A TChannel<T> is received from directly; any other receiver through Receive,
+  // with EChannelClosed for the end.
+  TReceiverEnumerator<T> = record
+  private
+    FChannel: TChannel<T>;
+    FReceiver: IReceiver<T>;
+    FCurrent: T;
+  public
+    class function Create(const Receiver: IReceiver<T>): TReceiverEnumerator<T>; static;
+    function MoveNext: Boolean;
+    property Current: T read FCurrent;
+  end;
+
+  // The receiving side of a channel (see ISender<T>).
+  IReceiver<T> = interface
+    function Receive: T;
+    function TryReceive(out Value: T): Boolean;
+    function GetEnumerator: TReceiverEnumerator<T>;
+  end;
 
   // A wait in a queue of a channel, with the value it sends or receives.
   TValueWaiter<T> = class(TWaiter)
@@ -68,15 +97,6 @@ type
     Value: T;
     // A case of a select put in the body of a channel outside the heap, not in its queues
     Outer: Boolean;
-  end;
-
-  TChannelEnumerator<T> = record
-  private
-    FChannel: TChannel<T>;
-    FCurrent: T;
-  public
-    function MoveNext: Boolean;
-    property Current: T read FCurrent;
   end;
 
   // What the channels of every type share; not part of the API. The VM reads and writes these
@@ -96,7 +116,7 @@ type
 
   // A channel between the tasks of an isolate (docs/spec/tasks.md 7.1), and between isolates
   // once it moved out of the heap (docs/spec/isolates.md 14.1).
-  TChannel<T> = class(TChannelCore)
+  TChannel<T> = class(TChannelCore, ISender<T>, IReceiver<T>)
   private
     // The values sent and not received yet: a ring of FCapacity places
     FBuffer: TArray<T>;
@@ -131,7 +151,7 @@ type
     procedure Close;
     function Receiving: ISelectCase<T>;
     function Sending(const Value: T): ISelectCase;
-    function GetEnumerator: TChannelEnumerator<T>;
+    function GetEnumerator: TReceiverEnumerator<T>;
     property Capacity: Integer read GetCapacity;
     property Closed: Boolean read GetClosed;
   end;
@@ -609,18 +629,40 @@ begin
   Result := C;
 end;
 
-function TChannel<T>.GetEnumerator: TChannelEnumerator<T>;
+function TChannel<T>.GetEnumerator: TReceiverEnumerator<T>;
 begin
-  Result := Default(TChannelEnumerator<T>);
+  Result := Default(TReceiverEnumerator<T>);
   Result.FChannel := Self;
 end;
 
-{ TChannelEnumerator<T> }
+{ TReceiverEnumerator<T> }
 
-function TChannelEnumerator<T>.MoveNext: Boolean;
+class function TReceiverEnumerator<T>.Create(const Receiver: IReceiver<T>): TReceiverEnumerator<T>;
+begin
+  if Receiver = nil then
+    raise EArgumentNilException.Create('TReceiverEnumerator.Create: the receiver is nil');
+  Result := Default(TReceiverEnumerator<T>);
+  if Receiver is TChannel<T> then
+    Result.FChannel := TChannel<T>(Receiver)
+  else
+    Result.FReceiver := Receiver;
+end;
+
+function TReceiverEnumerator<T>.MoveNext: Boolean;
 begin
   // Ends when the channel is closed and empty, instead of EChannelClosed
-  Result := FChannel.ReceiveOrEnd(FCurrent);
+  if FChannel <> nil then
+    Exit(FChannel.ReceiveOrEnd(FCurrent));
+  try
+    FCurrent := FReceiver.Receive;
+  except
+    on EChannelClosed do
+    begin
+      FCurrent := Default(T);
+      Exit(False);
+    end;
+  end;
+  Result := True;
 end;
 
 { TReceiveCase<T> }

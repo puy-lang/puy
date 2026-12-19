@@ -1,0 +1,1 @@
+{"schema":"puy.bench/1","build":"debug","bench_time_ms":1000,"count":5,"duration_ms":10,"summary":{"measured":1,"failed":0,"errors":0,"skipped":0,"filtered_out":0},"benchmarks":[{"name":"Timer_test.Stopped","file":"src/Timer_test.pas","line":12,"result":"ok","n":1000000000,"median_ns":0.500,"min_ns":0.400,"max_ns":0.600,"peak_bytes":0,"stdout":"","stderr":""}]}

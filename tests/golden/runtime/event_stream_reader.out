@@ -1,0 +1,76 @@
+-- LF, CR LF and CR
+  event=message data=a id= retry=-1
+  event=message data=b id= retry=-1
+  event=message data=c id= retry=-1
+  end; LastEventId= Retry=-1
+-- line ends split across reads
+  event=message data=a\nb id= retry=-1
+  event=message data=c id= retry=-1
+  end; LastEventId= Retry=-1
+-- a CR LF is one line end, a LF CR is two
+  event=message data=a id= retry=-1
+  event=message data=b id= retry=-1
+  end; LastEventId= Retry=-1
+-- the byte order mark
+  event=message data=x id= retry=-1
+  end; LastEventId= Retry=-1
+-- a second byte order mark is part of the field name
+  end; LastEventId= Retry=-1
+-- comments and unknown fields
+  event=message data=kept id= retry=-1
+  end; LastEventId= Retry=-1
+-- the space after the colon
+  event=message data=none\none\n two\n\n id= retry=-1
+  end; LastEventId= Retry=-1
+-- the event type and the default
+  event=first data=1 id= retry=-1
+  event=message data=2 id= retry=-1
+  event=message data=3 id= retry=-1
+  end; LastEventId= Retry=-1
+-- IDs carry over; a NUL is ignored; an empty one resets
+  event=message data=a id=1 retry=-1
+  event=message data=b id=1 retry=-1
+  event=message data=c id=1 retry=-1
+  event=message data=d id= retry=-1
+  end; LastEventId= Retry=-1
+-- an ID without data still counts
+  event=message data=after id=9 retry=-1
+  end; LastEventId=9 Retry=-1
+-- retry
+  event=message data=a id= retry=100
+  event=message data=b id= retry=-1
+  event=message data=c id= retry=-1
+  end; LastEventId= Retry=200
+-- an event type without data is dropped with the event
+  event=message data=plain id= retry=-1
+  end; LastEventId= Retry=-1
+-- an event cut off at the end
+  event=message data=whole id= retry=-1
+  end; LastEventId= Retry=-1
+-- a line cut off at the end
+  event=message data=whole id= retry=-1
+  end; LastEventId= Retry=-1
+-- malformed UTF-8
+  event=message data=� id= retry=-1
+  end; LastEventId= Retry=-1
+-- empty stream
+  end; LastEventId= Retry=-1
+-- the enumerator
+  message: x
+  e: y
+  after the end: FALSE, retry -1
+-- MaxLineSize
+  default 65536
+  event=message data=12345 id= retry=-1
+  EEventStreamError: a line of the event stream is longer than 11 bytes
+  again: the event stream reader stopped at an earlier error
+-- a long line split across reads
+  a line of the event stream is longer than 11 bytes
+-- MaxEventSize
+  default 1048576
+  event=message data=1234\n5 id= retry=-1
+  the data of an event is larger than 6 bytes
+-- argument checks
+  EArgumentNilException: TEventStreamReader.Create: the stream is nil
+  EArgumentOutOfRangeException: TEventStreamReader.MaxLineSize must be 1 or more
+  EArgumentOutOfRangeException: TEventStreamReader.MaxEventSize must be 1 or more

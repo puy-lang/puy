@@ -1,0 +1,9 @@
+{
+  "name": "puy-web-checks",
+  "private": true,
+  "description": "Tools of the checks of the browser runtime (check-web-build): not a part of puy",
+  "license": "MIT",
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

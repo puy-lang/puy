@@ -3,8 +3,8 @@ program SqliteOptions;
 
 // TSqliteOptions and the exceptions of the SQLite driver
 // (docs/spec/stdlib/Puy.Data.Sqlite/README.md 2, 4): the defaults, foreign keys on and off,
-// the journal mode, one connection for an in-memory database, a negative busy timeout, the
-// classes and codes of the constraints, and opening by a registered name.
+// the journal mode, one connection for an in-memory database and for ssInMemory, the options out
+// of range, the classes and codes of the constraints, and opening by a registered name.
 
 uses
   System.SysUtils, System.TimeSpan, Puy.Data, Puy.Data.Sqlite;
@@ -40,6 +40,8 @@ begin
   WriteLn('TransactionMode: ', Ord(Options.TransactionMode));
   WriteLn('FetchRows: ', Options.FetchRows);
   WriteLn('FetchBytes: ', Options.FetchBytes);
+  WriteLn('Storage: ', Ord(Options.Storage));
+  WriteLn('InMemoryLimit: ', Options.InMemoryLimit);
   WriteLn('TSqliteDriver.Create: ', Ord(TSqliteDriver.Create.Options.TransactionMode));
 
   var Db := TDatabase.Open(TSqliteDriver.Create, ':memory:');
@@ -83,6 +85,9 @@ begin
   WriteLn('file:x?mode=memory&cache=private: ',
     Driver.MaxConnections('file:x?mode=memory&cache=private'));
   WriteLn('app.db: ', Driver.MaxConnections('app.db'));
+  Options := TSqliteOptions.Default;
+  Options.Storage := TSqliteStorage.ssInMemory;
+  WriteLn('app.db in memory: ', TSqliteDriver.Create(Options).MaxConnections('app.db'));
   Db := TDatabase.Open(Driver, 'file:mem1?mode=memory');
   WriteLn('uri: ', Text(Db, 'select 40 + 2'));
 
@@ -117,6 +122,27 @@ begin
       on E: EArgumentOutOfRangeException do
         WriteLn(E.ClassName, ': ', E.Message);
     end;
+  end;
+
+  var BadLimits: TArray<Integer> := [-1, 65535, 1024 * 1024 * 1024 + 1];
+  for var Limit in BadLimits do
+  begin
+    Options := TSqliteOptions.Default;
+    Options.InMemoryLimit := Limit;
+    try
+      TSqliteDriver.Create(Options);
+    except
+      on E: EArgumentOutOfRangeException do
+        WriteLn(E.ClassName, ': ', E.Message);
+    end;
+  end;
+  // The bounds and 0 (the default) are taken
+  var GoodLimits: TArray<Integer> := [0, 65536, 1024 * 1024 * 1024];
+  for var Limit in GoodLimits do
+  begin
+    Options := TSqliteOptions.Default;
+    Options.InMemoryLimit := Limit;
+    WriteLn('InMemoryLimit ', Limit, ': ', TSqliteDriver.Create(Options).Options.InMemoryLimit);
   end;
 
   TDbDrivers.Register('sqlite', TSqliteDriver.Create);

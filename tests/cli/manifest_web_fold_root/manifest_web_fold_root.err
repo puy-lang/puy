@@ -1,0 +1,7 @@
+error[E2513]: invalid folder `a/..` in `web.output`: it cannot be the root of the package, which holds `web/`
+  --> puy.toml:8:10
+   |
+ 8 | output = "a/.."
+   |          ^^^^^^
+
+error: aborting due to 1 error

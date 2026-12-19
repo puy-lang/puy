@@ -407,12 +407,13 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -572,9 +573,11 @@ dependencies = [
 
 [[package]]
 name = "puy"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
+ "libc",
  "puy-core",
+ "puy-exe",
  "puy-fmt",
  "puy-host",
  "puy-po",
@@ -591,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "puy-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libm",
  "puy-ext",
@@ -603,8 +606,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "puy-exe"
+version = "0.2.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "puy-host",
+ "ring",
+ "shiguredo_zstd",
+]
+
+[[package]]
 name = "puy-ext"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "puy-ext-macros",
  "puy-host",
@@ -612,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "puy-ext-macros"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -621,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "puy-fmt"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -630,22 +643,35 @@ dependencies = [
 
 [[package]]
 name = "puy-host"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "puy-markdown"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
+name = "puy-playground"
+version = "0.2.0"
+dependencies = [
+ "puy-core",
+ "puy-exe",
+ "puy-fmt",
+ "puy-host",
+ "puy-runtime-web",
+ "serde_json",
+ "shiguredo_zstd",
+]
+
+[[package]]
 name = "puy-po"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "puy-runtime"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "puy-core",
@@ -655,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-native"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -677,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-wasi"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -686,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -695,11 +721,11 @@ dependencies = [
 
 [[package]]
 name = "puy-stdlib"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "puy-stdlib-ext"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "getrandom 0.2.17",
@@ -720,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "puy-stub"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "puy-host",
@@ -730,14 +756,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "puy-stub-web"
+version = "0.2.0"
+dependencies = [
+ "shiguredo_zstd",
+]
+
+[[package]]
 name = "puy-testsuite"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "puy-core",
  "puy-ext",
  "puy-fmt",
  "puy-host",
  "puy-runtime-native",
+ "puy-runtime-web",
  "puy-stdlib",
  "puy-stdlib-ext",
  "rcgen",
@@ -748,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "puy-tls-roots"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ring",
  "rustls-pki-types",
@@ -759,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "puy-toml"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "quote"
@@ -846,10 +880,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "rusqlite"
-version = "0.43.0"
+name = "rsqlite-vfs"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "rusqlite"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags",
  "fallible-iterator",
@@ -1004,9 +1047,9 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -1014,18 +1057,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1080,6 +1123,16 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "sqlite-wasm-rs"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
+dependencies = [
+ "cc",
+ "rsqlite-vfs",
+]
 
 [[package]]
 name = "subtle"

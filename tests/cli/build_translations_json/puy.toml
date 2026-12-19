@@ -1,9 +1,11 @@
 # The translations of `[translations]` are embedded without `resources`: the files with the
-# extension `.po` directly in the folder (not `messages.pot`, nor those in folders under it)
+# extension `.po` directly in the folder (not `messages.pot`, nor those in folders under it),
+# kept as they are even when `resources-gzip` names them (the runtime reads them as they are)
 [package]
 name = "@demo/app"
 version = "0.1.0"
 edition = "2027"
+resources-gzip = ["**/*.po"]
 
 [dependencies]
 "@acme/ui" = { path = "ui" }

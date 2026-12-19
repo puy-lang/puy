@@ -14,9 +14,11 @@
 #![cfg(not(target_os = "wasi"))]
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 fn puy() -> &'static str {
     env!("CARGO_BIN_EXE_puy")
@@ -98,13 +100,67 @@ struct Outcome {
     code: i32,
 }
 
+/// A run of `puy` that went past its time limit: stopped with its process group, with what it
+/// wrote until then.
+struct TimedOut {
+    limit: Duration,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    /// Whether the output stayed open after the stop (a process out of the group holds it).
+    output_left_open: bool,
+    /// Whether `puy` itself ended within the limit, and only its output did not close.
+    puy_ended: bool,
+}
+
+impl TimedOut {
+    fn message(&self) -> String {
+        let what = if self.puy_ended {
+            "ended, but its output (held by a program it started) did not close"
+        } else {
+            "did not end"
+        };
+        let mut text = format!(
+            "{what} within {} s; stopped\n--- stdout until then ---\n{}\n--- stderr until then ---\n{}\n",
+            self.limit.as_secs(),
+            String::from_utf8_lossy(&self.stdout),
+            String::from_utf8_lossy(&self.stderr)
+        );
+        if self.output_left_open {
+            text.push_str(
+                "the output stayed open after the stop: a process out of its group holds it\n",
+            );
+        }
+        text
+    }
+}
+
+/// The time limit of a run of `puy` in the tests (a case of `tests/cli/` sets its own in
+/// `<name>.timeout`; `docs/design/testing.md` 3.10): a run past it is stopped and fails, rather
+/// than holding up the tests until the job's own limit.
+const RUN_LIMIT: Duration = Duration::from_secs(120);
+
 /// Runs `puy` with arguments in `cwd`, feeding `stdin` to standard input.
 fn run(cwd: &Path, args: &[String], stdin: &[u8]) -> Outcome {
     run_with_env(cwd, args, stdin, Vec::new())
 }
 
+/// [`run`] with environment overrides; a run past [`RUN_LIMIT`] fails the test.
 fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, String)>) -> Outcome {
-    let mut child = Command::new(puy())
+    run_limited(cwd, args, stdin, env, RUN_LIMIT)
+        .unwrap_or_else(|t| panic!("puy {}: {}", args.join(" "), t.message()))
+}
+
+/// Runs `puy` in a process group of its own, stopped with the whole group (the programs it
+/// started included) past `limit`.
+fn run_limited(
+    cwd: &Path,
+    args: &[String],
+    stdin: &[u8],
+    env: Vec<(String, String)>,
+    limit: Duration,
+) -> Result<Outcome, TimedOut> {
+    let mut command = Command::new(puy());
+    command
         .args(args)
         .current_dir(cwd)
         .env("PUY_STDOUT_BUFFERING", "full")
@@ -131,22 +187,172 @@ fn run_with_env(cwd: &Path, args: &[String], stdin: &[u8], env: Vec<(String, Str
         // `cargo test` builds the runtime in debug: no W0044 on every `puy build` (a test that
         // checks it sets the variable empty)
         .env("PUY_ALLOW_DEBUG_RUNTIME", "1")
+        // A directory that is not there: the runtimes of other targets are never fetched from the
+        // network (`docs/spec/build.md` 8.6); a case names its own mirror in its `.env`
+        .env("PUY_TOOLCHAIN_MIRROR", "no-toolchain-mirror")
         .envs(env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn puy");
+        .stderr(Stdio::piped());
+    let mut child = Supervised::spawn(&mut command);
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (sender, receiver) = mpsc::channel();
+        let mut pipe = pipe.expect("a piped output");
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            // Taken up to where the reading stops; an error ends the output there
+            let _ = pipe.read_to_end(&mut bytes);
+            let _ = sender.send(bytes);
+        });
+        receiver
+    };
+    let stdout = read(child.child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = read(child.child.stderr.take().map(|p| Box::new(p) as _));
     {
-        let mut input = child.stdin.take().unwrap();
-        // Writing may fail for a child process that exits without reading
-        let _ = input.write_all(stdin);
+        // On a thread of its own, so that a child that does not read it cannot hold up the
+        // limit; writing fails once the child is stopped
+        let mut input = child.child.stdin.take().expect("a piped stdin");
+        let stdin = stdin.to_vec();
+        std::thread::spawn(move || {
+            let _ = input.write_all(&stdin);
+        });
     }
-    let out = child.wait_with_output().expect("wait puy");
-    Outcome {
-        stdout: out.stdout,
-        stderr: out.stderr,
-        code: exit_code(&out.status),
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.child.try_wait().expect("wait puy") {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // Within the limit too, for the output that a program `puy` started may keep open
+    let output = |receiver: &mpsc::Receiver<Vec<u8>>, until: Instant| {
+        receiver
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .ok()
+    };
+    let (out, err) = match status {
+        Some(_) => {
+            // The output of a `puy` that ended near the limit may still be on its way from the
+            // reader threads
+            let until = deadline.max(Instant::now() + Duration::from_secs(1));
+            (output(&stdout, until), output(&stderr, until))
+        }
+        None => (None, None),
+    };
+    if let (Some(status), Some(out), Some(err)) = (status, &out, &err) {
+        child.finish();
+        return Ok(Outcome {
+            stdout: out.clone(),
+            stderr: err.clone(),
+            code: exit_code(&status),
+        });
+    }
+    child.stop();
+    // The programs of the group are gone: their output ends soon
+    let grace = Instant::now() + Duration::from_secs(10);
+    let out = out.or_else(|| output(&stdout, grace));
+    let err = err.or_else(|| output(&stderr, grace));
+    Err(TimedOut {
+        limit,
+        puy_ended: status.is_some(),
+        output_left_open: out.is_none() || err.is_none(),
+        stdout: out.unwrap_or_default(),
+        stderr: err.unwrap_or_default(),
+    })
+}
+
+/// A child process in a process group of its own (Unix), with a watcher that stops the group
+/// when this test process ends without saying the child is done: a test process killed (a
+/// cancelled CI job, Ctrl+C) leaves no `puy` behind. On Windows only the child is stopped, at
+/// its time limit.
+struct Supervised {
+    child: std::process::Child,
+    /// The watcher's standard input: `done` and its end stand it down, its end alone (this
+    /// process gone) has it stop the group.
+    #[cfg(unix)]
+    watcher: Option<(std::process::ChildStdin, std::process::Child)>,
+}
+
+impl Supervised {
+    fn spawn(command: &mut Command) -> Supervised {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let child = command.spawn().expect("spawn puy");
+        #[cfg(unix)]
+        {
+            // The group's number is the child's process ID. The watcher ignores the signals
+            // that end the tests with it (Ctrl+C reaches the whole foreground group).
+            let mut watcher = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    r#"trap '' INT TERM HUP; read line; [ "$line" = done ] || kill -s KILL -- "-$1""#,
+                    "puy-test-watcher",
+                ])
+                .arg(child.id().to_string())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn the watcher of puy");
+            let input = watcher.stdin.take().expect("a piped stdin");
+            Supervised {
+                child,
+                watcher: Some((input, watcher)),
+            }
+        }
+        #[cfg(not(unix))]
+        Supervised { child }
+    }
+
+    /// Stops the child with its group and waits for it.
+    fn stop(&mut self) {
+        #[cfg(unix)]
+        {
+            let group = libc::pid_t::try_from(self.child.id()).expect("a process ID");
+            // The group's number is the child's while the child is not waited for. Once it is,
+            // only a program left in the group keeps the number taken; with none left (the
+            // output is held by a program that moved to a group of its own) the number may be
+            // reused, so the group is stopped only if it still has a member. A window remains
+            // between the check and the stop, and the watcher of a test process killed after
+            // the child was waited for has the same one: both are accepted, as the OS hands the
+            // process IDs out in turn and comes round to one only after many others.
+            let ended = self.child.try_wait().ok().flatten().is_some();
+            // SAFETY: `kill` takes no pointers
+            if !ended || unsafe { libc::kill(-group, 0) } == 0 {
+                // SAFETY: as above
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.finish();
+    }
+
+    /// Stands the watcher down once the child has ended.
+    fn finish(&mut self) {
+        #[cfg(unix)]
+        if let Some((mut input, mut watcher)) = self.watcher.take() {
+            let _ = input.write_all(b"done\n");
+            drop(input);
+            let _ = watcher.wait();
+        }
+    }
+}
+
+impl Drop for Supervised {
+    // A test that panicked before the child ended leaves no `puy` behind either.
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            self.stop();
+        } else {
+            self.finish();
+        }
     }
 }
 
@@ -242,15 +448,20 @@ fn parse_cmd(bytes: &[u8]) -> Vec<String> {
 }
 
 /// Replaces the version of this puy where E2514 names it (`` this puy (`0.0.9`) ``;
-/// `docs/spec/packages.md` 1.4) with `<version>`, so that the expected output does not change when
-/// the version is raised.
+/// `docs/spec/packages.md` 1.4) and where the runtimes of the targets are fetched from and put
+/// (`download/v0.0.9/`, `puy-runtime-0.0.9-`, `toolchains/0.0.9`; `docs/spec/build.md` 8.6) with
+/// `<version>`, so that the expected output does not change when the version is raised.
 fn mask_version(bytes: &[u8]) -> Vec<u8> {
-    let current = format!("this puy (`{}`)", puy_core::VERSION);
+    let v = puy_core::VERSION;
+    let current = format!("this puy (`{v}`)");
     // The line of the toolchain in a lock file (`docs/spec/packages.md` 7.1)
-    let lock = format!("toolchain = \"{}\"", puy_core::VERSION);
+    let lock = format!("toolchain = \"{v}\"");
     String::from_utf8_lossy(bytes)
         .replace(&current, "this puy (`<version>`)")
         .replace(&lock, "toolchain = \"<version>\"")
+        .replace(&format!("download/v{v}/"), "download/v<version>/")
+        .replace(&format!("puy-runtime-{v}-"), "puy-runtime-<version>-")
+        .replace(&format!("toolchains/{v}/"), "toolchains/<version>/")
         .into_bytes()
 }
 
@@ -316,6 +527,39 @@ fn mask_durations(stdout: &[u8]) -> Vec<u8> {
         }
     }
     out.into_bytes()
+}
+
+/// Replaces what `puy bench` measured (`docs/spec/test.md` 15.3) with `<measured>`: the rest of a
+/// line of a measured benchmark (`bench <name>: …`) and of a line of the comparison
+/// (`  <name>: … ns/op, was …`), so that the expected output does not depend on the machine.
+fn mask_measurements(stdout: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches('\n');
+        let measured = (body.starts_with("bench ") && !body.starts_with("bench result: "))
+            || (body.starts_with("  ") && body.contains("/op, was "));
+        match body.find(": ").filter(|_| measured) {
+            Some(at) => {
+                out.push_str(&body[..at + 2]);
+                out.push_str("<measured>");
+                out.push_str(&line[body.len()..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out.into_bytes()
+}
+
+/// Sets what `puy bench --format json` measured (`docs/spec/test.md` 15.4, 15.5) to zero: the
+/// times and the ratios. `n` and `peak_bytes` are kept: the cases measure benchmarks for which
+/// they do not depend on the machine.
+fn mask_bench_json(report: &[u8]) -> Vec<u8> {
+    let mut out = report.to_vec();
+    for key in ["duration_ms", "median_ns", "min_ns", "max_ns", "ratio"] {
+        out = mask_report_times(&out, &format!("\"{key}\":"), "0");
+    }
+    out
 }
 
 /// Sets the elapsed times in JSON and JUnit to zero for comparison.
@@ -499,6 +743,7 @@ fn runs_through_puy_run(pas: &Path) -> bool {
         || cfg.no_clock
         || cfg.random.is_some()
         || cfg.no_random
+        || cfg.no_random_seed
         || cfg.long_host_operation_ms.is_some()
     {
         return false;
@@ -539,10 +784,13 @@ fn run_case_through_puy_run(pas: &Path) -> Option<String> {
         args.extend(parse_args(&a));
     }
     let stdin = sibling(pas, "in").unwrap_or_default();
-    let env = match &cfg.log_time {
+    let mut env = match &cfg.log_time {
         Some(t) => vec![("PUY_LOG_TIME".to_string(), t.clone())],
         None => Vec::new(),
     };
+    if let Some(seed) = cfg.random_seed {
+        env.push(("PUY_RANDOM_SEED".to_string(), seed.to_string()));
+    }
     let r = run_with_env(pas.parent().unwrap(), &args, &stdin, env);
     let mut expected_err = sibling(pas, "diag").unwrap_or_default();
     expected_err.extend(err.unwrap_or_default());
@@ -614,7 +862,9 @@ fn runner_cases_through_puy_run() {
 /// it. `puy run` does not enable leak detection, so leaks are checked by the `puy-testsuite`
 /// runner, which also runs `examples/` (`docs/design/testing.md` 3.11). A package with
 /// `[extensions]` is skipped: it needs Cargo to build its custom puy, and
-/// `examples_expr_calc_with_cargo` runs it instead.
+/// `examples_expr_calc_with_cargo` runs it instead. `examples/web/` holds the browser examples
+/// (programs, and packages such as the Web app `text_stats/`), which are not read here:
+/// `check-web-build` builds them for `web`, and runs the programs.
 #[test]
 fn examples_run_cleanly() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -1213,6 +1463,144 @@ fn kill_on_parent_exit_on_normal_exit() {
 #[test]
 fn kill_on_parent_exit_on_abrupt_death() {
     check_kill_on_parent_exit(true);
+}
+
+/// Runs `program` (a `.pas` source) in a fresh directory beside `sleeper.pas`, a program that
+/// sleeps for ten minutes, with a time limit of ten seconds; it must not end by itself.
+fn run_past_the_limit(name: &str, program: &str) -> TimedOut {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("sleeper.pas"),
+        "program Sleeper; uses System.SysUtils; begin Sleep(600000); end.",
+    )
+    .unwrap();
+    fs::write(dir.join("main.pas"), program).unwrap();
+    let env = vec![
+        ("PUY_TEST_COMMAND".to_string(), puy().to_string()),
+        ("PUY_STDOUT_BUFFERING".to_string(), "line".to_string()),
+    ];
+    let started = Instant::now();
+    let limit = Duration::from_secs(10);
+    let args = ["run".to_string(), "main.pas".to_string()];
+    let Err(t) = run_limited(&dir, &args, b"", env, limit) else {
+        panic!("{name}: the program ended");
+    };
+    assert!(
+        started.elapsed() < limit + Duration::from_secs(20),
+        "{name}"
+    );
+    let _ = fs::remove_dir_all(dir);
+    t
+}
+
+// A run past its time limit is stopped and fails with what it wrote until then.
+#[test]
+fn run_limit_stops_a_run_that_does_not_end() {
+    let t = run_past_the_limit(
+        "run-limit",
+        "program Main; uses System.SysUtils; begin WriteLn('started'); Sleep(600000); end.",
+    );
+    assert_eq!(String::from_utf8_lossy(&t.stdout), "started\n");
+    assert!(!t.puy_ended, "{}", t.message());
+    assert!(!t.output_left_open, "{}", t.message());
+}
+
+// The stop is of the process group: a program the run started does not keep its output open.
+#[cfg(unix)]
+#[test]
+fn run_limit_stops_the_process_group() {
+    let t = run_past_the_limit(
+        "run-limit-group",
+        "program Main;
+uses System.SysUtils, Puy.Process;
+begin
+  TCommand.Create(GetEnvironmentVariable('PUY_TEST_COMMAND')).Args(['run', 'sleeper.pas']).Spawn;
+  WriteLn('started');
+  Sleep(600000);
+end.
+",
+    );
+    assert_eq!(String::from_utf8_lossy(&t.stdout), "started\n");
+    assert!(!t.puy_ended, "{}", t.message());
+    assert!(!t.output_left_open, "{}", t.message());
+}
+
+// A program left by a `puy` that ended keeps the output open: the limit still applies, and the
+// stop takes that program with the group.
+#[cfg(unix)]
+#[test]
+fn run_limit_covers_output_kept_open_after_the_end() {
+    let t = run_past_the_limit(
+        "run-limit-left",
+        "program Main;
+uses System.SysUtils, Puy.Process;
+begin
+  TCommand.Create(GetEnvironmentVariable('PUY_TEST_COMMAND')).Args(['run', 'sleeper.pas']).Spawn;
+  WriteLn('started');
+end.
+",
+    );
+    assert_eq!(String::from_utf8_lossy(&t.stdout), "started\n");
+    assert!(t.puy_ended, "{}", t.message());
+    assert!(!t.output_left_open, "{}", t.message());
+}
+
+// A `puy` that writes more than a pipe holds before reading its standard input does not
+// deadlock with the writing of a large input.
+#[test]
+fn large_input_and_output_do_not_deadlock() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run-large-input");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("main.pas"),
+        "program Main;
+uses System.SysUtils;
+begin
+  for var I := 1 to 1000 do
+    WriteLn(StringOfChar('x', 999));
+  var Line: string;
+  ReadLn(Line);
+  WriteLn(Line);
+end.
+",
+    )
+    .unwrap();
+    let mut input = b"first\n".to_vec();
+    input.extend(std::iter::repeat_n(b'y', 1 << 20));
+    let args = ["run".to_string(), "main.pas".to_string()];
+    let r = run_limited(&dir, &args, &input, Vec::new(), Duration::from_secs(60))
+        .unwrap_or_else(|t| panic!("{}", t.message()));
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.stdout.len(), 1000 * 1000 + "first\n".len());
+    assert!(r.stdout.ends_with(b"x\nfirst\n"));
+    let _ = fs::remove_dir_all(dir);
+}
+
+// When the test process ends without standing the watcher down (killed by a cancelled job), the
+// watcher stops the child's process group.
+#[cfg(unix)]
+#[test]
+fn watcher_stops_the_group_when_the_tests_end() {
+    let mut supervised = Supervised::spawn(Command::new("sleep").arg("600"));
+    let (input, mut watcher) = supervised.watcher.take().expect("a watcher");
+    drop(input);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = supervised.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the watcher did not stop the child"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    assert!(watcher.wait().unwrap().success());
 }
 
 /// The child program of the console Ctrl+C tests: it reports once it watches `sigTerm`, then
@@ -2203,6 +2591,45 @@ fn serve_no_listing_answers_not_found_for_a_directory() {
     check_serve_log(&line, &["GET", "/sub/", "404", "9"]);
 }
 
+/// `--serve-index-for-missing` answers the root `index.html` for a missing path without an
+/// extension and 404 for one with an extension; without it, the missing path is 404 too
+/// (`docs/spec/serve.md` 2).
+#[test]
+fn serve_index_for_missing_answers_the_index_for_a_missing_path() {
+    let index = "<p>app</p>\n";
+    let mut served = start_serve(
+        "serve-index-for-missing",
+        &["--port", "0", "--serve-index-for-missing", "www"],
+    );
+    fs::write(
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("serve-index-for-missing/www/index.html"),
+        index,
+    )
+    .unwrap();
+    let route = http_get(&served.address, "/users/42");
+    let script = http_get(&served.address, "/missing.js");
+    let _ = served.child.kill();
+    let _ = served.child.wait();
+
+    let mut plain = start_serve("serve-no-index-for-missing", &["--port", "0", "www"]);
+    fs::write(
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("serve-no-index-for-missing/www/index.html"),
+        index,
+    )
+    .unwrap();
+    let plain_route = http_get(&plain.address, "/users/42");
+    let _ = plain.child.kill();
+    let _ = plain.child.wait();
+
+    assert!(route.starts_with("HTTP/1.1 200 OK\r\n"), "{route}");
+    assert!(route.ends_with("\r\n\r\n<p>app</p>\n"), "{route}");
+    assert!(script.starts_with("HTTP/1.1 404 Not Found\r\n"), "{script}");
+    assert!(
+        plain_route.starts_with("HTTP/1.1 404 Not Found\r\n"),
+        "{plain_route}"
+    );
+}
+
 /// `--tls-cert` and `--tls-key` serve HTTPS: the `Serving` line says `https://`, a client that
 /// trusts the certificate gets the file with http/1.1 by ALPN, and the request is logged
 /// (`docs/spec/serve.md` 1, 2). Where the native runtime has TLS.
@@ -2681,6 +3108,7 @@ fn cli_cases() {
                             | "readonly"
                             | "xml"
                             | "dir"
+                            | "timeout"
                     )
                 );
             if !is_runner_file {
@@ -2705,11 +3133,33 @@ fn cli_cases() {
             Ok(dir) => work.join(dir.trim()),
             Err(_) => work.clone(),
         };
-        let mut r = run_with_env(&cwd, &args, &stdin, env);
+        // The time limit, in seconds, of a case that takes longer than the others
+        let limit = match fs::read_to_string(stem.with_extension("timeout")) {
+            Ok(secs) => Duration::from_secs(
+                secs.trim()
+                    .parse()
+                    .unwrap_or_else(|_| panic!("{name}: {name}.timeout is not whole seconds")),
+            ),
+            Err(_) => RUN_LIMIT,
+        };
+        let mut r = match run_limited(&cwd, &args, &stdin, env, limit) {
+            Ok(r) => r,
+            Err(t) => {
+                failures.push(format!("[{name}]\n{}", t.message()));
+                if let Some(list) = &readonly {
+                    make_readonly(&work, list, false);
+                }
+                continue;
+            }
+        };
         if r.stdout.starts_with(b"{\"schema\":\"puy.test/1\"") {
             r.stdout = mask_report_times(&r.stdout, "\"duration_ms\":", "0");
+        } else if r.stdout.starts_with(b"{\"schema\":\"puy.bench/1\"") {
+            r.stdout = mask_bench_json(&r.stdout);
         } else if args.first().is_some_and(|a| a == "test") {
             r.stdout = mask_durations(&r.stdout);
+        } else if args.first().is_some_and(|a| a == "bench") {
+            r.stdout = mask_measurements(&r.stdout);
         }
         if let Some(list) = &readonly {
             make_readonly(&work, list, false);
@@ -3388,7 +3838,8 @@ fn build_is_reproducible() {
 
 // The executable reads the files `resources` named from itself, not from the disk (they are
 // removed before it runs), and the handler of static files on them answers with the SHA-256 as a
-// strong entity tag (`docs/spec/build.md` 5.2, 5.4).
+// strong entity tag, serves the index file for a missing path with ServeIndexForMissing, and gives
+// OnMissing the embedded file system (`docs/spec/build.md` 5.2, 5.4).
 #[cfg(target_os = "linux")]
 #[test]
 fn built_executable_reads_its_resources() {
@@ -3402,6 +3853,7 @@ fn built_executable_reads_its_resources() {
     )
     .unwrap();
     fs::write(dir.join("static/hello.txt"), "hello").unwrap();
+    fs::write(dir.join("static/index.html"), "<p>app</p>").unwrap();
     fs::write(
         dir.join("bin/app.pas"),
         r#"program App;
@@ -3426,15 +3878,30 @@ function TDuplex.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
 begin
   Result := Output.Write(Buffer, Offset, Count);
 end;
-procedure Get(const Fields: string);
+procedure Serve(const Handler: THttpHandler; const Target, Fields: string);
 begin
   var D := TDuplex.Create;
-  D.Input := TBytesStream.Create(TEncoding.UTF8.GetBytes('GET /hello.txt HTTP/1.1'#13#10'Host: h'#13#10 + Fields + 'Connection: close'#13#10#13#10));
+  D.Input := TBytesStream.Create(TEncoding.UTF8.GetBytes('GET ' + Target + ' HTTP/1.1'#13#10'Host: h'#13#10 + Fields + 'Connection: close'#13#10#13#10));
   D.Output := TBytesStream.Create;
-  THttpServer.Create(THttpFileHandler.Create(TResources.FileSystem, 'static')).ServeConnection(D, TIPEndPoint.Parse('192.0.2.7:1'));
-  for var Line in TEncoding.UTF8.GetString(D.Output.Bytes, 0, D.Output.Size).Split([#13#10]) do
+  THttpServer.Create(Handler).ServeConnection(D, TIPEndPoint.Parse('192.0.2.7:1'));
+  var Text := TEncoding.UTF8.GetString(D.Output.Bytes, 0, D.Output.Size);
+  for var Line in Text.Split([#13#10]) do
     if Line.StartsWith('HTTP/') or Line.StartsWith('ETag') or Line.StartsWith('Last-Modified') or Line.StartsWith('Content-Range') then
       WriteLn(Line);
+  WriteLn(Copy(Text, Pos(#13#10#13#10, Text) + 4, Length(Text)));
+end;
+procedure Get(const Fields: string);
+begin
+  Serve(THttpFileHandler.Create(TResources.FileSystem, 'static'), '/hello.txt', Fields);
+end;
+function Hook(const Missing: THttpFileMissing): THttpServerResponse;
+begin
+  if Missing.Kind = THttpFileMissingKind.mkNotFound then
+    Exit(THttpServerResponse.Text('missing ' + Missing.Path, THttpStatus.NotFound));
+  var Names := '';
+  for var Entry in Missing.FileSystem.ListDirectory(IncludeTrailingPathDelimiter(Missing.Root) + Missing.Path) do
+    Names := Names + ' ' + Entry.Name;
+  Result := THttpServerResponse.Text('listing' + Names);
 end;
 begin
   WriteLn(TResources.ReadAllText('static/hello.txt'), ' ', TResources.ReadAllText('@acme/app/static/hello.txt'));
@@ -3442,6 +3909,15 @@ begin
   Get('If-None-Match: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"'#13#10);
   Get('Range: bytes=1-2'#13#10'If-Range: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"'#13#10);
   Get('Range: bytes=1-2'#13#10'If-Range: "other"'#13#10);
+  var Options := THttpFileHandlerOptions.Default;
+  Options.ServeIndexForMissing := True;
+  Serve(THttpFileHandler.Create(TResources.FileSystem, 'static', Options), '/users/42', '');
+  Serve(THttpFileHandler.Create(TResources.FileSystem, 'static', Options), '/missing.js', '');
+  Options := THttpFileHandlerOptions.Default;
+  Options.IndexFile := '';
+  Options.OnMissing := Hook;
+  Serve(THttpFileHandler.Create(TResources.FileSystem, 'static', Options), '/', '');
+  Serve(THttpFileHandler.Create(TResources.FileSystem, 'static', Options), '/users/42', '');
 end.
 "#,
     )
@@ -3460,13 +3936,321 @@ end.
         "hello hello\n\
          HTTP/1.1 200 OK\n\
          ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         hello\n\
          HTTP/1.1 304 Not Modified\n\
          ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         \n\
          HTTP/1.1 206 Partial Content\n\
          Content-Range: bytes 1-2/5\n\
          ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         el\n\
          HTTP/1.1 200 OK\n\
-         ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n",
+         ETag: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\n\
+         hello\n\
+         HTTP/1.1 200 OK\n\
+         ETag: \"fa6746f825ab14d41abb4df2cbb6b8077199dae27059bf9d74d4b8181b320a84\"\n\
+         <p>app</p>\n\
+         HTTP/1.1 404 Not Found\n\
+         Not Found\n\
+         HTTP/1.1 200 OK\n\
+         listing hello.txt index.html\n\
+         HTTP/1.1 404 Not Found\n\
+         missing users/42\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+// A file `resources-gzip` names is kept only as gzip when that makes it small enough: the
+// build reports it, `TResources` reads its contents, the file system's handles seek in them, and
+// the handler of static files sends its gzip bytes to a request that accepts gzip (ranges in
+// them) and decompresses it for the others, with `Vary`; a file that does not shrink enough is
+// kept as it is (`docs/spec/build.md` 5.5).
+#[cfg(target_os = "linux")]
+#[test]
+fn built_executable_serves_gzip_resources() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("build-resources-gzip");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::create_dir_all(dir.join("site")).unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"@acme/site\"\nedition = \"2027\"\nresources = [\"site/**\"]\n\
+         resources-gzip = [\"**/*.js\", \"**/*.bin\"]\n",
+    )
+    .unwrap();
+    // 4480 bytes that shrink well, 3000 bytes that do not, and a file not named
+    fs::write(
+        dir.join("site/app.js"),
+        "console.log(\"hello, gzip\");\n".repeat(160),
+    )
+    .unwrap();
+    let mut seed = 12345u32;
+    let noise: Vec<u8> = (0..3000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as u8
+        })
+        .collect();
+    fs::write(dir.join("site/logo.bin"), noise).unwrap();
+    fs::write(dir.join("site/plain.txt"), "plain").unwrap();
+    fs::write(
+        dir.join("bin/app.pas"),
+        r#"program App;
+uses System.SysUtils, System.Classes, System.ZLib, Puy.Net.Sockets, Puy.Net.Http, Puy.Net.HttpServer, Puy.Resources;
+type
+  TDuplex = class(TStream)
+  public
+    Input, Output: TBytesStream;
+    function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; override;
+    function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+function TDuplex.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  raise EStreamError.Create('no seeking');
+end;
+function TDuplex.Read(var Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  Result := Input.Read(Buffer, Offset, Count);
+end;
+function TDuplex.Write(const Buffer: TBytes; Offset, Count: Integer): Integer;
+begin
+  Result := Output.Write(Buffer, Offset, Count);
+end;
+var
+  Contents: TBytes;
+  Entry: TResourceEntry;
+function Same(const A, B: TBytes): Boolean;
+begin
+  Result := Length(A) = Length(B);
+  if Result then
+    for var I := 0 to High(A) do
+      if A[I] <> B[I] then
+        Exit(False);
+end;
+function Hex(const B: TBytes): string;
+begin
+  Result := '';
+  for var I := 0 to High(B) do
+    Result := Result + IntToHex(B[I], 2);
+end;
+procedure Get(const Target, Fields: string);
+begin
+  var D := TDuplex.Create;
+  D.Input := TBytesStream.Create(TEncoding.UTF8.GetBytes('GET ' + Target + ' HTTP/1.1'#13#10'Host: h'#13#10 + Fields + 'Connection: close'#13#10#13#10));
+  D.Output := TBytesStream.Create;
+  THttpServer.Create(THttpFileHandler.Create(TResources.FileSystem, 'site')).ServeConnection(D, TIPEndPoint.Parse('192.0.2.7:1'));
+  var Raw := D.Output.Bytes;
+  var Size := Integer(D.Output.Size);
+  var Ends := 0;
+  while (Ends + 3 < Size) and not ((Raw[Ends] = 13) and (Raw[Ends + 1] = 10) and (Raw[Ends + 2] = 13) and (Raw[Ends + 3] = 10)) do
+    Inc(Ends);
+  var Body: TBytes;
+  SetLength(Body, Size - Ends - 4);
+  for var I := 0 to High(Body) do
+    Body[I] := Raw[Ends + 4 + I];
+  var Gzip := False;
+  for var Line in TEncoding.UTF8.GetString(Raw, 0, Ends).Split([#13#10]) do
+    if Line.StartsWith('Content-Range') then
+      WriteLn(Line.Replace('/' + IntToStr(Entry.StoredSize), '/stored'))
+    else if Line.StartsWith('HTTP/') or Line.StartsWith('Content-Encoding') or Line.StartsWith('Vary') then
+    begin
+      WriteLn(Line);
+      Gzip := Gzip or (Line = 'Content-Encoding: gzip');
+    end
+    else if Line = 'Content-Length: ' + IntToStr(Entry.StoredSize) then
+      WriteLn('Content-Length: stored')
+    else if Line.StartsWith('Content-Length') then
+      WriteLn(Line)
+    else if Line = 'ETag: "' + Entry.StoredDigest + '"' then
+      WriteLn('ETag: stored')
+    else if Line = 'ETag: "' + Entry.Digest + '"' then
+      WriteLn('ETag: contents')
+    else if Line.StartsWith('ETag: "') then
+      WriteLn('ETag: another strong tag');
+  if Gzip and (Length(Body) = Entry.StoredSize) then
+  begin
+    var Plain := TMemoryStream.Create;
+    var Source := TZDecompressionStream.Create(TBytesStream.Create(Body), 31);
+    var Buffer: TBytes;
+    SetLength(Buffer, 1000);
+    repeat
+      var N := Source.Read(Buffer, 0, 1000);
+      if N = 0 then
+        Break;
+      Plain.WriteBuffer(Buffer, N);
+    until False;
+    if Same(Plain.ToBytes, Contents) then
+      WriteLn('body: gzip of the contents')
+    else
+      WriteLn('body: other gzip');
+  end
+  else if Same(Body, Contents) then
+    WriteLn('body: the contents')
+  else if Length(Body) <= 8 then
+    WriteLn('body: ', Hex(Body))
+  else
+    WriteLn('body: ', Length(Body), ' bytes');
+end;
+begin
+  Contents := TResources.ReadAllBytes('site/app.js');
+  WriteLn(Length(Contents), ' ', Copy(TResources.ReadAllText('site/app.js'), 1, 27));
+  for var E in TResources.Catalog('site') do
+    WriteLn(E.Name, ' ', E.Size, ' ', Ord(E.Encoding), ' ', E.StoredSize < E.Size, ' ', Length(E.Digest), ' ', E.Digest = E.StoredDigest);
+  Entry := TResourceFileSystem(TResources.FileSystem as TObject).Entry('site/app.js');
+  var H := TResources.FileSystem.OpenFile('site/app.js', TFileOpenMode.omRead);
+  WriteLn(H.GetSize, ' ', H.Seek(-6, TFileSeekOrigin.fsoEnd));
+  WriteLn(TEncoding.UTF8.GetString(H.Read(100)), '|', H.Seek(0, TFileSeekOrigin.fsoBeginning));
+  WriteLn(TEncoding.UTF8.GetString(H.Read(7)), ' ', Length(H.Read(10000)));
+  var S := TResourceFileSystem(TResources.FileSystem as TObject).OpenStored('site/app.js');
+  WriteLn(S.GetSize = Entry.StoredSize, ' ', Hex(S.Read(2)));
+  Get('/app.js', 'Accept-Encoding: br, gzip'#13#10);
+  Get('/app.js', 'Accept-Encoding: gzip'#13#10'Range: bytes=0-1'#13#10);
+  Get('/app.js', '');
+  Get('/app.js', 'Range: bytes=4470-'#13#10);
+  Get('/app.js', 'Accept-Encoding: gzip;q=0, *'#13#10);
+  Get('/app.js', 'Accept-Encoding: *'#13#10);
+  Get('/app.js', 'Accept-Encoding: br, *;q=0.000'#13#10);
+  Get('/app.js', 'Accept-Encoding: gzip'#13#10'If-None-Match: "' + Entry.StoredDigest + '"'#13#10);
+  Get('/app.js', 'Accept-Encoding: gzip'#13#10'If-None-Match: "' + Entry.Digest + '"'#13#10);
+  Get('/app.js', 'Accept-Encoding: gzip'#13#10'Range: bytes=99999-'#13#10);
+  Get('/app.js', 'Range: bytes=99999-'#13#10);
+  Get('/logo.bin', 'Accept-Encoding: gzip'#13#10'Range: bytes=0-1'#13#10);
+  Get('/plain.txt', 'Accept-Encoding: gzip'#13#10);
+end.
+"#,
+    )
+    .unwrap();
+    ensure_runtime();
+    let r = run(&dir, &["build".into()], b"");
+    let report = String::from_utf8_lossy(&r.stderr).to_string();
+    assert_eq!(r.code, 0, "{report}");
+    assert!(
+        report.contains("  resources: 3 files, 7485 bytes (stored: "),
+        "{report}"
+    );
+    assert!(
+        report.contains("\n    gzip site/app.js: 4480 -> "),
+        "{report}"
+    );
+    assert!(
+        report.contains("\n    not gzipped site/logo.bin: 3000 -> "),
+        "{report}"
+    );
+    assert!(!report.contains("plain.txt"), "{report}");
+    let json = run(
+        &dir,
+        &[
+            "build".into(),
+            "--format".into(),
+            "json".into(),
+            "-o".into(),
+            "again".into(),
+        ],
+        b"",
+    );
+    assert_eq!(json.code, 0, "{}", String::from_utf8_lossy(&json.stderr));
+    let json = String::from_utf8_lossy(&json.stdout).to_string();
+    assert!(
+        json.contains(r#""name":"site/app.js","size":4480,"sha256":""#)
+            && json.contains(r#""gzip":{"size":"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""name":"site/logo.bin","size":3000,"#)
+            && json.contains(r#""gzip":null,"gzip_skipped":true"#)
+            && json.contains(r#""gzip":null,"gzip_skipped":false"#),
+        "{json}"
+    );
+    fs::remove_dir_all(dir.join("site")).unwrap();
+    let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
+    let out = Command::new(&exe)
+        .env_remove("PUY_RUNTIME_INFO")
+        .output()
+        .expect("run the executable");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "4480 console.log(\"hello, gzip\");\n\
+         site/app.js 4480 1 TRUE 64 FALSE\n\
+         site/logo.bin 3000 0 FALSE 64 TRUE\n\
+         site/plain.txt 5 0 FALSE 64 TRUE\n\
+         4480 4474\n\
+         ip\");\n\
+         |0\n\
+         console 4473\n\
+         TRUE 1F8B\n\
+         HTTP/1.1 200 OK\n\
+         Content-Encoding: gzip\n\
+         Vary: Accept-Encoding\n\
+         ETag: stored\n\
+         Content-Length: stored\n\
+         body: gzip of the contents\n\
+         HTTP/1.1 206 Partial Content\n\
+         Content-Range: bytes 0-1/stored\n\
+         Content-Encoding: gzip\n\
+         Vary: Accept-Encoding\n\
+         ETag: stored\n\
+         Content-Length: 2\n\
+         body: 1F8B\n\
+         HTTP/1.1 200 OK\n\
+         Vary: Accept-Encoding\n\
+         ETag: contents\n\
+         Content-Length: 4480\n\
+         body: the contents\n\
+         HTTP/1.1 206 Partial Content\n\
+         Content-Range: bytes 4470-4479/4480\n\
+         Vary: Accept-Encoding\n\
+         ETag: contents\n\
+         Content-Length: 10\n\
+         body: 10 bytes\n\
+         HTTP/1.1 200 OK\n\
+         Vary: Accept-Encoding\n\
+         ETag: contents\n\
+         Content-Length: 4480\n\
+         body: the contents\n\
+         HTTP/1.1 200 OK\n\
+         Content-Encoding: gzip\n\
+         Vary: Accept-Encoding\n\
+         ETag: stored\n\
+         Content-Length: stored\n\
+         body: gzip of the contents\n\
+         HTTP/1.1 200 OK\n\
+         Vary: Accept-Encoding\n\
+         ETag: contents\n\
+         Content-Length: 4480\n\
+         body: the contents\n\
+         HTTP/1.1 304 Not Modified\n\
+         Vary: Accept-Encoding\n\
+         ETag: stored\n\
+         Content-Length: stored\n\
+         body: \n\
+         HTTP/1.1 200 OK\n\
+         Content-Encoding: gzip\n\
+         Vary: Accept-Encoding\n\
+         ETag: stored\n\
+         Content-Length: stored\n\
+         body: gzip of the contents\n\
+         HTTP/1.1 416 Range Not Satisfiable\n\
+         Content-Range: bytes */stored\n\
+         Vary: Accept-Encoding\n\
+         Content-Length: 21\n\
+         body: 21 bytes\n\
+         HTTP/1.1 416 Range Not Satisfiable\n\
+         Content-Range: bytes */4480\n\
+         Vary: Accept-Encoding\n\
+         Content-Length: 21\n\
+         body: 21 bytes\n\
+         HTTP/1.1 206 Partial Content\n\
+         Content-Range: bytes 0-1/3000\n\
+         ETag: another strong tag\n\
+         Content-Length: 2\n\
+         body: DC04\n\
+         HTTP/1.1 200 OK\n\
+         ETag: another strong tag\n\
+         Content-Length: 5\n\
+         body: 706C61696E\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -4258,5 +5042,1306 @@ fn extensions_lists_the_standard_library() {
     assert!(
         json.contains(r#"{"unit":"Puy.Runtime.Native","crate":null,"capabilities":[]}"#),
         "{json}"
+    );
+}
+
+/// The CRC-32 of gzip (RFC 1952) of `bytes`.
+fn crc32(bytes: &[u8]) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (n, slot) in t.iter_mut().enumerate() {
+            let mut c = n as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+            *slot = c;
+        }
+        t
+    });
+    !bytes.iter().fold(!0u32, |c, &b| {
+        table[((c ^ u32::from(b)) & 0xff) as usize] ^ (c >> 8)
+    })
+}
+
+/// A `.tar.gz` of `files` (ustar, the DEFLATE blocks stored): the form of the archives of the
+/// runtimes of the releases (`docs/spec/build.md` 8.5), quick to make of a runtime built in debug.
+fn tar_gz(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut tar = Vec::new();
+    for (path, data) in files {
+        let mut h = [0u8; 512];
+        h[..path.len()].copy_from_slice(path.as_bytes());
+        h[100..108].copy_from_slice(b"0000755\0");
+        h[108..116].copy_from_slice(b"0000000\0");
+        h[116..124].copy_from_slice(b"0000000\0");
+        h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+        h[136..148].copy_from_slice(b"00000000000\0");
+        h[156] = b'0';
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[263..265].copy_from_slice(b"00");
+        h[148..156].copy_from_slice(b"        ");
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        tar.extend_from_slice(&h);
+        tar.extend_from_slice(data);
+        tar.resize(tar.len().div_ceil(512) * 512, 0);
+    }
+    tar.resize(tar.len() + 1024, 0);
+    let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    let mut blocks = tar.chunks(65535).peekable();
+    while let Some(block) = blocks.next() {
+        gz.push(u8::from(blocks.peek().is_none()));
+        let len = block.len() as u16;
+        gz.extend(len.to_le_bytes());
+        gz.extend((!len).to_le_bytes());
+        gz.extend_from_slice(block);
+    }
+    gz.extend(crc32(&tar).to_le_bytes());
+    gz.extend((tar.len() as u32).to_le_bytes());
+    gz
+}
+
+/// The SHA-256 of `bytes` in lowercase hexadecimal.
+fn sha256_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The description (`--describe`) of the runtime of the tests, with `described` for its target
+/// (as the runtime of another target would describe itself).
+fn runtime_description(described: &str) -> String {
+    ensure_runtime();
+    let tools = Path::new(puy()).parent().unwrap();
+    let out = Command::new(tools.join(format!("puy-runtime{}", std::env::consts::EXE_SUFFIX)))
+        .arg("--describe")
+        .output()
+        .expect("run --describe");
+    assert!(out.status.success(), "{out:?}");
+    let own = format!(r#""target":"{}""#, puy_host::runtime_target());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .replacen(&own, &format!(r#""target":"{described}""#), 1)
+}
+
+/// The name of the archive of the runtime of `target` of this release.
+fn runtime_archive_name(target: &str) -> String {
+    format!("puy-runtime-{}-{target}.tar.gz", puy_core::VERSION)
+}
+
+/// The archive of the runtime of `target` as the releases make it (`docs/spec/build.md` 8.5).
+fn runtime_archive(target: &str, runtime: &[u8], stub: &[u8], description: &str) -> Vec<u8> {
+    let folder = format!("puy-runtime-{}-{target}", puy_core::VERSION);
+    let exe = if target.starts_with("windows-") {
+        ".exe"
+    } else {
+        ""
+    };
+    tar_gz(&[
+        (
+            format!("{folder}/describe.json"),
+            description.as_bytes().to_vec(),
+        ),
+        (format!("{folder}/puy-runtime{exe}"), runtime.to_vec()),
+        (format!("{folder}/puy-stub{exe}"), stub.to_vec()),
+        (format!("{folder}/LICENSE"), b"license\n".to_vec()),
+    ])
+}
+
+/// The archive of the runtime of `web` as the releases make it (`docs/spec/build.md` 8.5): the
+/// runtime `wasm`, the unpacker `WEB_STUB`, the glue and the template of the page `page`.
+fn web_runtime_archive(wasm: &[u8], page: &str) -> Vec<u8> {
+    let folder = format!("puy-runtime-{}-web", puy_core::VERSION);
+    tar_gz(&[
+        (
+            format!("{folder}/describe.json"),
+            runtime_description("web").into_bytes(),
+        ),
+        (format!("{folder}/puy-runtime.wasm"), wasm.to_vec()),
+        (format!("{folder}/puy-stub.wasm"), WEB_STUB.to_vec()),
+        (format!("{folder}/puy.js"), b"// the glue\n".to_vec()),
+        (format!("{folder}/index.html"), page.as_bytes().to_vec()),
+        (
+            format!("{folder}/standalone.html"),
+            WEB_STANDALONE.as_bytes().to_vec(),
+        ),
+        (format!("{folder}/LICENSE"), b"license\n".to_vec()),
+    ])
+}
+
+/// Writes a mirror of the releases in `dir` (`download/v<version>/`, as `PUY_TOOLCHAIN_MIRROR`
+/// takes it) with the archives by name and their `SHA256SUMS`.
+fn write_mirror(dir: &Path, archives: &[(String, Vec<u8>)]) {
+    let release = dir.join(format!("download/v{}", puy_core::VERSION));
+    fs::create_dir_all(&release).unwrap();
+    let mut sums = String::new();
+    for (name, bytes) in archives {
+        fs::write(release.join(name), bytes).unwrap();
+        sums.push_str(&format!("{}  {name}\n", sha256_hex(bytes)));
+    }
+    fs::write(release.join("SHA256SUMS"), sums).unwrap();
+}
+
+/// A target of the releases that is not the one of this computer, with the target its runtime
+/// describes itself with: its executables are ELF, which `puy build` makes on any computer.
+fn other_linux_target() -> (&'static str, &'static str) {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        ("linux-arm64", "native-linux-aarch64")
+    } else {
+        ("linux-x64", "native-linux-x86_64")
+    }
+}
+
+/// A fresh directory for a test of the toolchains, with `app.pas`.
+fn toolchain_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("app.pas"), "WriteLn('hello');\n").unwrap();
+    dir
+}
+
+/// Runs `puy` in `dir` with `PUY_HOME` and the mirror in it.
+fn run_with_mirror(dir: &Path, args: &[&str]) -> Outcome {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    run_with_env(
+        dir,
+        &args,
+        b"",
+        vec![("PUY_TOOLCHAIN_MIRROR".into(), "mirror".into())],
+    )
+}
+
+// `puy build --target` of a target whose runtime is not installed fetches its archive from the
+// mirror, checks it against `SHA256SUMS`, unpacks it into the toolchains of `PUY_HOME` and makes
+// the executable of the runtime there (`docs/spec/build.md` 8.6); `--compress` takes its stub.
+#[test]
+fn build_fetches_runtime_of_other_target() {
+    let (target, described) = other_linux_target();
+    let dir = toolchain_dir("toolchain-build-other");
+    let archive = runtime_archive(
+        target,
+        b"FAKE RUNTIME",
+        b"FAKE STUB",
+        &runtime_description(described),
+    );
+    write_mirror(
+        &dir.join("mirror"),
+        &[(runtime_archive_name(target), archive)],
+    );
+
+    let r = run_with_mirror(&dir, &["build", "--target", target, "./app.pas"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        format!("building release for {target}\nbuilt `app`\n")
+    );
+    let installed = dir
+        .join("puy-home/toolchains")
+        .join(puy_core::VERSION)
+        .join(target);
+    assert_eq!(
+        fs::read(installed.join("puy-runtime")).unwrap(),
+        b"FAKE RUNTIME"
+    );
+    assert_eq!(fs::read(installed.join("LICENSE")).unwrap(), b"license\n");
+    let built = fs::read(dir.join("app")).unwrap();
+    assert!(built.starts_with(b"FAKE RUNTIME"), "{:?}", &built[..16]);
+    assert_eq!(&built[built.len() - 32..built.len() - 24], b"PUYPAYLD");
+
+    // The runtime installed is used again, and its stub for `--compress`
+    fs::remove_dir_all(dir.join("mirror")).unwrap();
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--compress", "--target", target, "./app.pas"],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let built = fs::read(dir.join("app")).unwrap();
+    assert!(built.starts_with(b"FAKE STUB"), "{:?}", &built[..16]);
+}
+
+// The runtime of this computer is fetched too when there is none next to `puy` (as a `puy`
+// installed alone with `cargo install puy`), and checked with `--describe` as one next to `puy`
+// (`docs/spec/build.md` 2.5, 8.6).
+#[cfg(unix)]
+#[test]
+fn build_fetches_runtime_of_this_computer() {
+    ensure_runtime();
+    let target = match puy_host::runtime_target().as_str() {
+        "native-linux-x86_64" => "linux-x64",
+        "native-linux-aarch64" => "linux-arm64",
+        "native-macos-x86_64" => "macos-x64",
+        "native-macos-aarch64" => "macos-arm64",
+        _ => return,
+    };
+    let dir = toolchain_dir("toolchain-build-host");
+    let cli = dir.join("puy");
+    fs::copy(puy(), &cli).unwrap();
+    let tools = Path::new(puy()).parent().unwrap();
+    let archive = runtime_archive(
+        target,
+        &fs::read(tools.join("puy-runtime")).unwrap(),
+        &fs::read(tools.join("puy-stub")).unwrap(),
+        &runtime_description(&puy_host::runtime_target()),
+    );
+    write_mirror(
+        &dir.join("mirror"),
+        &[(runtime_archive_name(target), archive)],
+    );
+    let out = Command::new(&cli)
+        .args(["build", "./app.pas"])
+        .current_dir(&dir)
+        .env("PUY_HOME", "puy-home")
+        .env("PUY_TOOLCHAIN_MIRROR", "mirror")
+        .env("PUY_ALLOW_DEBUG_RUNTIME", "1")
+        .output()
+        .expect("run the copy of puy");
+    assert!(out.status.success(), "{out:?}");
+    let run = Command::new(dir.join("app")).output().expect("run app");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "hello\n");
+}
+
+// `puy toolchain install --target all` fetches the runtime of every target of the releases, and
+// again finds them installed; `puy toolchain list` shows them (`docs/spec/build.md` 8.7).
+#[test]
+fn toolchain_install_all_and_list() {
+    let dir = toolchain_dir("toolchain-install-all");
+    let targets = [
+        ("linux-x64", "native-linux-x86_64"),
+        ("linux-arm64", "native-linux-aarch64"),
+        ("macos-x64", "native-macos-x86_64"),
+        ("macos-arm64", "native-macos-aarch64"),
+        ("windows-x64", "native-windows-x86_64"),
+        ("windows-arm64", "native-windows-aarch64"),
+    ];
+    let mut archives: Vec<(String, Vec<u8>)> = targets
+        .iter()
+        .map(|(t, d)| {
+            let archive = runtime_archive(t, t.as_bytes(), b"stub", &runtime_description(d));
+            (runtime_archive_name(t), archive)
+        })
+        .collect();
+    archives.push((
+        runtime_archive_name("web"),
+        web_runtime_archive(b"web", "page"),
+    ));
+    write_mirror(&dir.join("mirror"), &archives);
+    let v = puy_core::VERSION;
+
+    let r = run_with_mirror(&dir, &["toolchain", "install", "--target", "all"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    let expected: String = targets
+        .iter()
+        .map(|(t, _)| *t)
+        .chain(["web"])
+        .map(|t| format!("installed the runtime for `{t}` in `puy-home/toolchains/{v}/{t}`\n"))
+        .collect();
+    assert_eq!(stderr, expected);
+    let exe = dir.join(format!(
+        "puy-home/toolchains/{v}/windows-x64/puy-runtime.exe"
+    ));
+    assert_eq!(fs::read(exe).unwrap(), b"windows-x64");
+    let wasm = dir.join(format!("puy-home/toolchains/{v}/web/puy-runtime.wasm"));
+    assert_eq!(fs::read(wasm).unwrap(), b"web");
+
+    let r = run_with_mirror(
+        &dir,
+        &[
+            "toolchain",
+            "install",
+            "--target",
+            "macos-arm64",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout),
+        format!(
+            "{{\"schema\":\"puy.toolchain/1\",\"command\":\"install\",\"version\":\"{v}\",\"targets\":[{{\"target\":\"macos-arm64\",\"path\":\"puy-home/toolchains/{v}/macos-arm64\",\"fetched\":false}}]}}\n"
+        )
+    );
+
+    // An older version is listed after this one, and a directory without a runtime not at all
+    fs::create_dir_all(dir.join("puy-home/toolchains/0.0.1/linux-x64")).unwrap();
+    fs::write(
+        dir.join("puy-home/toolchains/0.0.1/linux-x64/puy-runtime"),
+        "",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("puy-home/toolchains/0.0.2/linux-x64")).unwrap();
+    let r = run_with_mirror(&dir, &["toolchain", "list"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout),
+        format!(
+            "toolchains `puy-home/toolchains`\n  {v} (this puy): linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, web\n  0.0.1: linux-x64\n"
+        )
+    );
+}
+
+// An archive that does not match its SHA-256 in `SHA256SUMS`, or whose description is of
+// another target, is refused with E2515 and nothing is installed (`docs/spec/build.md` 8.6).
+#[test]
+fn toolchain_install_refuses_bad_archives() {
+    let (target, described) = other_linux_target();
+    let v = puy_core::VERSION;
+    let name = runtime_archive_name(target);
+    for (idx, (description, sums, why)) in [
+        (
+            described,
+            Some(format!("{}  {name}\n", "0".repeat(64))),
+            format!("`{name}` does not match its SHA-256 in `SHA256SUMS`"),
+        ),
+        (
+            "native-windows-x86_64",
+            None,
+            format!(
+                "`{name}`: its `describe.json` does not describe the runtime of puy {v} for `{target}`"
+            ),
+        ),
+        (
+            described,
+            Some(String::new()),
+            format!("`SHA256SUMS` has no line for `{name}`"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = toolchain_dir(&format!("toolchain-bad-archive-{idx}"));
+        let archive = runtime_archive(target, b"x", b"y", &runtime_description(description));
+        write_mirror(&dir.join("mirror"), &[(name.clone(), archive)]);
+        if let Some(sums) = sums {
+            fs::write(dir.join(format!("mirror/download/v{v}/SHA256SUMS")), sums).unwrap();
+        }
+        let r = run_with_mirror(&dir, &["toolchain", "install", "--target", target]);
+        assert_eq!(r.code, 1, "{idx}");
+        assert_eq!(
+            String::from_utf8_lossy(&r.stderr),
+            format!(
+                "error[E2515]: cannot fetch the runtime for `{target}` from `mirror`: {why}\n  = note: `PUY_TOOLCHAIN_MIRROR` names where the runtimes are fetched from (a URL or a directory)\n"
+            ),
+            "{idx}"
+        );
+        let toolchains = dir.join(format!("puy-home/toolchains/{v}"));
+        let left: Vec<_> = fs::read_dir(&toolchains)
+            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{idx}: {left:?}");
+    }
+}
+
+// The runtime of another target is checked with the description installed next to it, as
+// `--describe` checks the runtime of this computer: one of other extensions is refused
+// (`docs/spec/build.md` 2.5, 8.6).
+#[test]
+fn build_checks_description_of_other_target() {
+    let (target, described) = other_linux_target();
+    let dir = toolchain_dir("toolchain-other-extensions");
+    let installed = dir
+        .join("puy-home/toolchains")
+        .join(puy_core::VERSION)
+        .join(target);
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(installed.join("puy-runtime"), "FAKE").unwrap();
+    let description = runtime_description(described);
+    let at = description
+        .find(r#""fingerprint":""#)
+        .expect("a fingerprint")
+        + 15;
+    // A digit other than the first one of the fingerprint
+    let digit = if &description[at..=at] == "0" {
+        "1"
+    } else {
+        "0"
+    };
+    let other = format!("{}{digit}{}", &description[..at], &description[at + 1..]);
+    fs::write(installed.join("describe.json"), other).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", target, "./app.pas"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with("error[E2515]: the runtime `")
+            && stderr.contains("` has other extensions than this puy\n"),
+        "{stderr}"
+    );
+    assert!(!dir.join("app").exists());
+}
+
+/// The unpacker in the archives of `web` of the tests (`docs/spec/build.md` 7.5).
+const WEB_STUB: &[u8] = b"FAKE UNPACKER";
+
+/// The template of the page of the tests of `web`: its two placeholders on lines of their own.
+const WEB_PAGE: &str = "<title>{{title}}</title>\n<script>load(\"{{file}}.wasm\")</script>\n";
+
+/// The template of the page that opens from `file://` of the tests of `web-standalone`: each mark
+/// between `|`.
+const WEB_STANDALONE: &str =
+    "<title>{{title}}</title>|{{glue}}|{{wasm}}|{{payload}}|{{unpacker}}\n";
+
+/// A fresh package for a test of `web` with the programs `app` and `tool` in `bin/`, and a mirror
+/// with the archive of `web` (the template of the page `WEB_PAGE`).
+fn web_package(name: &str) -> PathBuf {
+    let dir = toolchain_dir(name);
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"site\"\nversion = \"1.0.0\"\nedition = \"2027\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(dir.join("bin/app.pas"), "WriteLn('app');\n").unwrap();
+    fs::write(dir.join("bin/tool.pas"), "WriteLn('tool');\n").unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    dir
+}
+
+// `puy build --target web` fetches the archive of `web` and writes the folder of each program of
+// the package to `dist/web/<name>/`: the runtime as it is, the program, the glue and the page
+// made from the template (`docs/spec/build.md` 2.2, 2.9).
+#[test]
+fn build_web_writes_the_folder_of_each_program() {
+    let dir = web_package("build-web-package");
+    let r = run_with_mirror(&dir, &["build", "--target", "web"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web\nbuilt `dist/web/app/`\n  wasm: 9 bytes\nbuilt `dist/web/tool/`\n  wasm: 9 bytes\n"
+    );
+    for name in ["app", "tool"] {
+        let out = dir.join("dist/web").join(name);
+        let mut files: Vec<String> = fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        let mut expected = [
+            format!("{name}.puyc"),
+            format!("{name}.wasm"),
+            "index.html".into(),
+            "puy.js".into(),
+        ];
+        expected.sort();
+        assert_eq!(files, expected, "{name}");
+        assert_eq!(
+            fs::read(out.join(format!("{name}.wasm"))).unwrap(),
+            b"FAKE WASM",
+            "{name}"
+        );
+        assert_eq!(
+            fs::read(out.join("puy.js")).unwrap(),
+            b"// the glue\n",
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_to_string(out.join("index.html")).unwrap(),
+            format!("<title>{name}</title>\n<script>load(\"{name}.wasm\")</script>\n"),
+            "{name}"
+        );
+        assert!(
+            fs::read(out.join(format!("{name}.puyc")))
+                .unwrap()
+                .starts_with(b"PUYC"),
+            "{name}"
+        );
+    }
+}
+
+// A later build keeps the page the user changed and writes the rest again; `--format json`
+// reports the folder and the size of the runtime (`docs/spec/build.md` 2.7, 2.9).
+#[test]
+fn build_web_keeps_the_page() {
+    let dir = web_package("build-web-keep-page");
+    fs::create_dir_all(dir.join("dist/web/app")).unwrap();
+    fs::write(dir.join("dist/web/app/index.html"), "mine").unwrap();
+    fs::write(dir.join("dist/web/app/puy.js"), "old").unwrap();
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web", "app", "--format", "json"],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/app/index.html")).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        fs::read(dir.join("dist/web/app/puy.js")).unwrap(),
+        b"// the glue\n"
+    );
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert!(
+        stdout.contains(r#""target":"web","emit":"executable""#)
+            && stdout.contains(r#""path":"dist/web/app/""#)
+            && stdout.contains(r#""wasm":9,"web_unused":false}"#),
+        "{stdout}"
+    );
+}
+
+// A debug build of `web` goes to `dist/web/debug/<name>/` (`docs/spec/build.md` 2.2).
+#[test]
+fn build_web_debug_folder() {
+    let dir = web_package("build-web-debug");
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "--debug", "tool"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building debug for web\nbuilt `dist/web/debug/tool/`\n  wasm: 9 bytes\n"
+    );
+    assert!(dir.join("dist/web/debug/tool/tool.wasm").is_file());
+}
+
+// Outside a package the folder is `<name>/` in the working directory, or the one `-o` names;
+// the name in the page is written as text of HTML and as a part of a URL
+// (`docs/spec/build.md` 2.2, 2.9).
+#[test]
+fn build_web_outside_a_package() {
+    let dir = toolchain_dir("build-web-file");
+    fs::write(dir.join("a b&c.pas"), "WriteLn('x');\n").unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "./a b&c.pas"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web\nbuilt `a b&c/`\n  wasm: 9 bytes\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("a b&c/index.html")).unwrap(),
+        "<title>a b&amp;c</title>\n<script>load(\"a%20b%26c.wasm\")</script>\n"
+    );
+    assert!(dir.join("a b&c/a b&c.wasm").is_file());
+
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web", "-o", "site", "./a b&c.pas"],
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web\nbuilt `site/`\n  wasm: 9 bytes\n"
+    );
+    assert!(dir.join("site/a b&c.puyc").is_file());
+}
+
+// `--compress` compresses the runtime and the program of each folder with Zstandard under the
+// same names, and adds the unpacker of the archive; the page is the same, and the report gives
+// the size of the compressed runtime (`docs/spec/build.md` 2.7, 7.5).
+#[test]
+fn build_web_compress_packs_the_runtime_and_the_program() {
+    let dir = web_package("build-web-compress");
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "--compress"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web (compressed)\nbuilt `dist/web/app/`\n  wasm: 26 bytes\nbuilt `dist/web/tool/`\n  wasm: 26 bytes\n"
+    );
+    for name in ["app", "tool"] {
+        let out = dir.join("dist/web").join(name);
+        let mut files: Vec<String> = fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        let mut expected = [
+            format!("{name}.puyc"),
+            format!("{name}.wasm"),
+            "index.html".into(),
+            "puy-stub.wasm".into(),
+            "puy.js".into(),
+        ];
+        expected.sort();
+        assert_eq!(files, expected, "{name}");
+        let unpack = |file: String| {
+            let bytes = fs::read(out.join(file)).unwrap();
+            assert!(bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]), "{name}");
+            shiguredo_zstd::decoder::decode(&bytes).unwrap()
+        };
+        assert_eq!(unpack(format!("{name}.wasm")), b"FAKE WASM", "{name}");
+        assert!(
+            unpack(format!("{name}.puyc")).starts_with(b"PUYC"),
+            "{name}"
+        );
+        assert_eq!(
+            fs::read(out.join("puy-stub.wasm")).unwrap(),
+            WEB_STUB,
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_to_string(out.join("index.html")).unwrap(),
+            format!("<title>{name}</title>\n<script>load(\"{name}.wasm\")</script>\n"),
+            "{name}"
+        );
+    }
+    // The same input makes the same bytes (`docs/spec/build.md` 2.8)
+    let first = fs::read(dir.join("dist/web/app/app.puyc")).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "--compress", "app"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(fs::read(dir.join("dist/web/app/app.puyc")).unwrap(), first);
+}
+
+// `--compress` for `web` needs the unpacker next to the runtime; nothing is written without it
+// (`docs/spec/build.md` 7.5).
+#[test]
+fn build_web_compress_needs_the_unpacker() {
+    let dir = toolchain_dir("build-web-compress-no-unpacker");
+    let installed = dir
+        .join("puy-home/toolchains")
+        .join(puy_core::VERSION)
+        .join("web");
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(installed.join("puy-runtime.wasm"), "FAKE").unwrap();
+    fs::write(installed.join("describe.json"), runtime_description("web")).unwrap();
+    fs::write(installed.join("puy.js"), "// the glue\n").unwrap();
+    fs::write(installed.join("index.html"), WEB_PAGE).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "./app.pas"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(!dir.join("app/puy-stub.wasm").exists());
+    fs::remove_dir_all(dir.join("app")).unwrap();
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web", "--compress", "./app.pas"],
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with("error[E2515]: cannot read `")
+            && stderr.contains("puy-stub.wasm` of the runtime: file not found\n"),
+        "{stderr}"
+    );
+    assert!(!dir.join("app").exists());
+}
+
+// A runtime of `web` without the glue next to it is refused before anything is written
+// (`docs/spec/build.md` 2.9).
+#[test]
+fn build_web_needs_the_glue() {
+    let dir = toolchain_dir("build-web-no-glue");
+    let installed = dir
+        .join("puy-home/toolchains")
+        .join(puy_core::VERSION)
+        .join("web");
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(installed.join("puy-runtime.wasm"), "FAKE").unwrap();
+    fs::write(installed.join("describe.json"), runtime_description("web")).unwrap();
+    fs::write(installed.join("index.html"), WEB_PAGE).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "./app.pas"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with("error[E2515]: cannot read `")
+            && stderr.contains("puy.js` of the runtime: file not found\n"),
+        "{stderr}"
+    );
+    assert!(!dir.join("app").exists());
+}
+
+/// The bytes of the Base64 `text` (RFC 4648, with padding).
+fn from_base64(text: &str) -> Vec<u8> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in text.bytes().filter(|&c| c != b'=') {
+        let value = ALPHABET
+            .iter()
+            .position(|&a| a == c)
+            .expect("a Base64 digit");
+        acc = (acc << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+/// The parts of a page made from `WEB_STANDALONE`: the title, the glue, and the runtime and the
+/// program unpacked and the unpacker from their Base64.
+fn standalone_parts(page: &str) -> (String, String, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let parts: Vec<&str> = page.trim_end().split('|').collect();
+    assert_eq!(parts.len(), 5, "{page}");
+    let unpack = |text: &str| {
+        let bytes = from_base64(text);
+        assert!(bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]), "{page}");
+        shiguredo_zstd::decoder::decode(&bytes).unwrap()
+    };
+    (
+        parts[0].to_string(),
+        parts[1].to_string(),
+        unpack(parts[2]),
+        unpack(parts[3]),
+        from_base64(parts[4]),
+    )
+}
+
+// `puy build --target web-standalone` writes one page per program to
+// `dist/web-standalone/<name>.html`: the template `standalone.html` of the archive of `web` filled
+// with the glue, the compressed runtime and program and the unpacker in Base64; it is always
+// compressed, and the report gives the size of the compressed runtime (`docs/spec/build.md` 2.2,
+// 2.7, 2.10).
+#[test]
+fn build_web_standalone_writes_one_page_per_program() {
+    let dir = web_package("build-web-standalone");
+    let r = run_with_mirror(&dir, &["build", "--target", "web-standalone"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web-standalone (compressed)\nbuilt `dist/web-standalone/app.html`\n  wasm: 26 bytes\nbuilt `dist/web-standalone/tool.html`\n  wasm: 26 bytes\n"
+    );
+    assert_eq!(
+        files_under(&dir.join("dist")),
+        ["web-standalone/app.html", "web-standalone/tool.html"]
+    );
+    for name in ["app", "tool"] {
+        let page =
+            fs::read_to_string(dir.join(format!("dist/web-standalone/{name}.html"))).unwrap();
+        let (title, glue, wasm, program, unpacker) = standalone_parts(&page);
+        assert_eq!(title, format!("<title>{name}</title>"), "{name}");
+        assert_eq!(glue, "// the glue\n", "{name}");
+        assert_eq!(wasm, b"FAKE WASM", "{name}");
+        assert!(program.starts_with(b"PUYC"), "{name}");
+        assert_eq!(unpacker, WEB_STUB, "{name}");
+    }
+}
+
+// `--compress` changes nothing for `web-standalone`, which is always compressed
+// (`docs/spec/build.md` 2.10).
+#[test]
+fn build_web_standalone_compress_changes_nothing() {
+    let dir = web_package("build-web-standalone-compress");
+    let r = run_with_mirror(&dir, &["build", "--target", "web-standalone", "app"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let first = fs::read(dir.join("dist/web-standalone/app.html")).unwrap();
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web-standalone", "--compress", "app"],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        fs::read(dir.join("dist/web-standalone/app.html")).unwrap(),
+        first
+    );
+}
+
+// The program in the page is the one `--target web` writes, compressed (`docs/spec/build.md` 2.8,
+// 2.10).
+#[test]
+fn build_web_standalone_holds_the_program_of_web() {
+    let dir = web_package("build-web-standalone-program");
+    let r = run_with_mirror(&dir, &["build", "--target", "web-standalone", "app"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let first = fs::read(dir.join("dist/web-standalone/app.html")).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "app"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let (_, _, _, program, _) = standalone_parts(&String::from_utf8(first).unwrap());
+    assert_eq!(
+        fs::read(dir.join("dist/web/app/app.puyc")).unwrap(),
+        program
+    );
+}
+
+// A debug build goes to `dist/web-standalone/debug/<name>.html` (`docs/spec/build.md` 2.2).
+#[test]
+fn build_web_standalone_debug_page() {
+    let dir = web_package("build-web-standalone-debug");
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web-standalone", "--debug", "tool"],
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building debug for web-standalone (compressed)\nbuilt `dist/web-standalone/debug/tool.html`\n  wasm: 26 bytes\n"
+    );
+}
+
+// Outside a package the page is `<name>.html` in the working directory (`docs/spec/build.md`
+// 2.2).
+#[test]
+fn build_web_standalone_outside_a_package_goes_to_the_working_directory() {
+    let dir = toolchain_dir("build-web-standalone-file");
+    fs::write(dir.join("a b&c.pas"), "WriteLn('x');\n").unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web-standalone", "./a b&c.pas"],
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web-standalone (compressed)\nbuilt `a b&c.html`\n  wasm: 26 bytes\n"
+    );
+    assert!(dir.join("a b&c.html").is_file());
+}
+
+// The name of the program in the title of the page is text of HTML (`docs/spec/build.md` 2.10).
+#[test]
+fn build_web_standalone_title_is_text_of_html() {
+    let dir = toolchain_dir("build-web-standalone-title");
+    fs::write(dir.join("a b&c.pas"), "WriteLn('x');\n").unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    let r = run_with_mirror(
+        &dir,
+        &["build", "--target", "web-standalone", "./a b&c.pas"],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let page = fs::read_to_string(dir.join("a b&c.html")).unwrap();
+    assert_eq!(standalone_parts(&page).0, "<title>a b&amp;c</title>");
+}
+
+// `-o` names the file of the page as it is, without adding `.html` (`docs/spec/build.md` 2.2).
+#[test]
+fn build_web_standalone_output_names_the_file() {
+    let dir = toolchain_dir("build-web-standalone-output");
+    fs::write(dir.join("a b&c.pas"), "WriteLn('x');\n").unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    let r = run_with_mirror(
+        &dir,
+        &[
+            "build",
+            "--target",
+            "web-standalone",
+            "-o",
+            "out/page.htm",
+            "./a b&c.pas",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web-standalone (compressed)\nbuilt `out/page.htm`\n  wasm: 26 bytes\n"
+    );
+    assert!(dir.join("out/page.htm").is_file());
+}
+
+// The page in one file does not use the package's `web/` nor `output` of `[web]`: the report says
+// that `web/` is not used, in text and as `web_unused` in JSON (`docs/spec/build.md` 2.7, 2.10).
+#[test]
+fn build_web_standalone_does_not_use_the_web_folder() {
+    let dir = web_package("build-web-standalone-web-folder");
+    fs::create_dir_all(dir.join("web")).unwrap();
+    fs::write(dir.join("web/index.html"), "mine").unwrap();
+    fs::write(dir.join("web/app.css"), "body {}").unwrap();
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"site\"\nversion = \"1.0.0\"\nedition = \"2027\"\n\n[web]\noutput = \"public\"\n",
+    )
+    .unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web-standalone", "app"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web-standalone (compressed)\nbuilt `dist/web-standalone/app.html`\n  wasm: 26 bytes\n  web/ not used for web-standalone: the page in one file cannot load its files\n"
+    );
+    assert_eq!(files_under(&dir.join("dist")), ["web-standalone/app.html"]);
+    assert!(!dir.join("public").exists());
+    let r = run_with_mirror(
+        &dir,
+        &[
+            "build",
+            "--target",
+            "web-standalone",
+            "app",
+            "--format",
+            "json",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(
+        stdout.contains(r#""target":"web-standalone","emit":"executable","compressed":true"#)
+            && stdout.contains(r#""path":"dist/web-standalone/app.html""#)
+            && stdout.contains(r#""wasm":26,"web_unused":true}"#),
+        "{stdout}"
+    );
+    // Without `web/` there is nothing to say
+    fs::remove_dir_all(dir.join("web")).unwrap();
+    let r = run_with_mirror(
+        &dir,
+        &[
+            "build",
+            "--target",
+            "web-standalone",
+            "app",
+            "--format",
+            "json",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert!(
+        stdout.contains(r#""wasm":26,"web_unused":false}"#),
+        "{stdout}"
+    );
+}
+
+// The template of the page that opens from `file://` is one of the files the archive of `web` must
+// have (`docs/spec/build.md` 8.5, 8.6); one installed without it is refused when the page is built
+// (2.10).
+#[test]
+fn build_web_standalone_needs_the_template() {
+    let dir = toolchain_dir("build-web-standalone-no-template");
+    let folder = format!("puy-runtime-{}-web", puy_core::VERSION);
+    let archive = tar_gz(&[
+        (
+            format!("{folder}/describe.json"),
+            runtime_description("web").into_bytes(),
+        ),
+        (format!("{folder}/puy-runtime.wasm"), b"FAKE".to_vec()),
+        (format!("{folder}/puy-stub.wasm"), WEB_STUB.to_vec()),
+        (format!("{folder}/puy.js"), b"// the glue\n".to_vec()),
+        (format!("{folder}/index.html"), WEB_PAGE.as_bytes().to_vec()),
+    ]);
+    write_mirror(
+        &dir.join("mirror"),
+        &[(runtime_archive_name("web"), archive)],
+    );
+    let r = run_with_mirror(&dir, &["toolchain", "install", "--target", "web"]);
+    assert_eq!(r.code, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "error[E2515]: cannot fetch the runtime for `web` from `mirror`: `{}` has no `{folder}/standalone.html`\n  = note: `PUY_TOOLCHAIN_MIRROR` names where the runtimes are fetched from (a URL or a directory)\n",
+            runtime_archive_name("web")
+        )
+    );
+
+    let installed = dir
+        .join("puy-home/toolchains")
+        .join(puy_core::VERSION)
+        .join("web");
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(installed.join("puy-runtime.wasm"), "FAKE").unwrap();
+    fs::write(installed.join("describe.json"), runtime_description("web")).unwrap();
+    fs::write(installed.join("puy.js"), "// the glue\n").unwrap();
+    fs::write(installed.join("index.html"), WEB_PAGE).unwrap();
+    fs::write(installed.join("puy-stub.wasm"), WEB_STUB).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web-standalone", "./app.pas"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with("error[E2515]: cannot read `")
+            && stderr.contains("standalone.html` of the runtime: file not found\n"),
+        "{stderr}"
+    );
+    assert!(!dir.join("app.html").exists());
+}
+
+/// The files under the folder `dir`, as paths from it with `/`, sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{rel}{}", entry.file_name().into_string().unwrap());
+            if entry.file_type().unwrap().is_dir() {
+                walk(&entry.path(), &format!("{name}/"), out);
+            } else {
+                out.push(name);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out);
+    out.sort();
+    out
+}
+
+// The files of the package's `web/` are copied to the folder of each program as they are, with
+// their folders; its `index.html` replaces the page of the template, also over one the folder
+// has (`docs/spec/build.md` 2.9).
+#[test]
+fn build_web_copies_the_web_folder() {
+    let dir = web_package("build-web-copies-web");
+    fs::create_dir_all(dir.join("web/css")).unwrap();
+    fs::create_dir_all(dir.join("web/img/icons")).unwrap();
+    fs::create_dir_all(dir.join("web/.well-known")).unwrap();
+    fs::write(dir.join("web/index.html"), "<p>my page {{title}}</p>\n").unwrap();
+    fs::write(dir.join("web/css/site.css"), "p { color: red; }\n").unwrap();
+    fs::write(
+        dir.join("web/img/icons/a.png"),
+        [0x89, b'P', b'N', b'G', 0, 0xff],
+    )
+    .unwrap();
+    fs::write(dir.join("web/.well-known/security.txt"), "Contact: x\n").unwrap();
+    fs::create_dir_all(dir.join("dist/web/app")).unwrap();
+    fs::write(dir.join("dist/web/app/index.html"), "old").unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    for name in ["app", "tool"] {
+        let out = dir.join("dist/web").join(name);
+        let mut expected = [
+            ".well-known/security.txt".to_string(),
+            format!("{name}.puyc"),
+            format!("{name}.wasm"),
+            "css/site.css".into(),
+            "img/icons/a.png".into(),
+            "index.html".into(),
+            "puy.js".into(),
+        ];
+        expected.sort();
+        assert_eq!(files_under(&out), expected, "{name}");
+        assert_eq!(
+            fs::read_to_string(out.join("index.html")).unwrap(),
+            "<p>my page {{title}}</p>\n",
+            "{name}"
+        );
+        assert_eq!(
+            fs::read(out.join("img/icons/a.png")).unwrap(),
+            [0x89, b'P', b'N', b'G', 0, 0xff],
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_to_string(out.join("css/site.css")).unwrap(),
+            "p { color: red; }\n",
+            "{name}"
+        );
+    }
+}
+
+// A `web/` without `index.html` is copied, and the page is made from the template and kept when
+// the folder has one, as without `web/`; also with `--compress` (`docs/spec/build.md` 2.9, 7.5).
+#[test]
+fn build_web_folder_without_a_page() {
+    let dir = web_package("build-web-without-page");
+    fs::create_dir_all(dir.join("web/pages")).unwrap();
+    fs::write(dir.join("web/app.js"), "start();\n").unwrap();
+    fs::write(dir.join("web/pages/index.html"), "<p>about</p>\n").unwrap();
+    fs::create_dir_all(dir.join("dist/web/tool")).unwrap();
+    fs::write(dir.join("dist/web/tool/index.html"), "mine").unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "--compress"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        files_under(&dir.join("dist/web/app")),
+        [
+            "app.js",
+            "app.puyc",
+            "app.wasm",
+            "index.html",
+            "pages/index.html",
+            "puy-stub.wasm",
+            "puy.js"
+        ]
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/app/index.html")).unwrap(),
+        "<title>app</title>\n<script>load(\"app.wasm\")</script>\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/app/pages/index.html")).unwrap(),
+        "<p>about</p>\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/tool/index.html")).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/tool/app.js")).unwrap(),
+        "start();\n"
+    );
+}
+
+// A file at the top of `web/` with the name of a file puy writes in the folder is refused before
+// anything is written, also the unpacker without `--compress`; one in a folder of `web/` is
+// copied (`docs/spec/build.md` 2.9).
+#[test]
+fn build_web_refuses_the_names_of_puy_in_web() {
+    let dir = web_package("build-web-name-clash");
+    fs::create_dir_all(dir.join("web/js")).unwrap();
+    fs::write(dir.join("web/js/puy.js"), "mine").unwrap();
+    fs::write(dir.join("web/Tool.wasm"), "mine").unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert_eq!(
+        stderr,
+        "error[E2515]: `web/Tool.wasm` has the name of a file `puy build` writes for `tool`\n  = note: rename it: `tool.wasm`, `tool.puyc`, `puy.js` and `puy-stub.wasm` are the files of puy, and the page is `index.html`\n"
+    );
+    assert!(!dir.join("dist").exists());
+
+    fs::remove_file(dir.join("web/Tool.wasm")).unwrap();
+    fs::write(dir.join("web/puy-stub.wasm"), "mine").unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "app"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "error[E2515]: `web/puy-stub.wasm` has the name of a file `puy build` writes for `app`\n"
+        ),
+        "{stderr}"
+    );
+    assert!(!dir.join("dist").exists());
+    fs::remove_file(dir.join("web/puy-stub.wasm")).unwrap();
+    let r = run_with_mirror(&dir, &["build", "--target", "web", "app"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/app/js/puy.js")).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        fs::read(dir.join("dist/web/app/puy.js")).unwrap(),
+        b"// the glue\n"
+    );
+}
+
+// `output` of `[web]` puts the folders of `web` under another folder from the root of the
+// package, which can be outside it; `--debug` adds `debug/` under it, and `-o` names the folder
+// instead (`docs/spec/build.md` 2.2).
+#[test]
+fn build_web_output_of_the_package() {
+    let dir = toolchain_dir("build-web-output-key");
+    let site = dir.join("site");
+    fs::create_dir_all(site.join("bin")).unwrap();
+    fs::create_dir_all(site.join("web")).unwrap();
+    fs::write(
+        site.join("puy.toml"),
+        "[package]\nname = \"site\"\nedition = \"2027\"\n\n[web]\noutput = \"../front/public/puy/\"\n",
+    )
+    .unwrap();
+    fs::write(site.join("bin/app.pas"), "WriteLn('app');\n").unwrap();
+    fs::write(site.join("web/style.css"), "body {}\n").unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    let run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let r = run_with_env(
+            &site,
+            &args,
+            b"",
+            vec![("PUY_TOOLCHAIN_MIRROR".into(), "../mirror".into())],
+        );
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        String::from_utf8_lossy(&r.stderr).into_owned()
+    };
+    assert_eq!(
+        run(&["build", "--target", "web"]),
+        "building release for web\nbuilt `../front/public/puy/app/`\n  wasm: 9 bytes\n"
+    );
+    assert_eq!(
+        files_under(&dir.join("front/public/puy/app")),
+        ["app.puyc", "app.wasm", "index.html", "puy.js", "style.css"]
+    );
+    assert_eq!(
+        run(&["build", "--target", "web", "--debug"]),
+        "building debug for web\nbuilt `../front/public/puy/debug/app/`\n  wasm: 9 bytes\n"
+    );
+    assert!(dir.join("front/public/puy/debug/app/style.css").is_file());
+    assert_eq!(
+        run(&["build", "--target", "web", "-o", "out"]),
+        "building release for web\nbuilt `out/`\n  wasm: 9 bytes\n"
+    );
+    assert!(site.join("out/style.css").is_file());
+    // The key is for `web` only
+    run(&["build", "--emit", "bytecode"]);
+    assert!(site.join("dist/app.puyc").is_file());
+    assert!(!site.join("dist/web").exists());
+}
+
+// In a workspace, `output` of `[web]` of a member is from the member's root; the programs of
+// the other members go to the `dist/` of the root, and each folder gets its member's `web/`.
+// Two members' programs of one name do not clash when their folders differ
+// (`docs/spec/build.md` 2.2, `docs/spec/packages.md` 8.3).
+#[test]
+fn build_web_output_of_a_member() {
+    let dir = toolchain_dir("build-web-output-member");
+    fs::write(
+        dir.join("puy.toml"),
+        "[workspace]\nmembers = [\"front\", \"tools\"]\n",
+    )
+    .unwrap();
+    for (member, program) in [("front", "app"), ("tools", "app")] {
+        fs::create_dir_all(dir.join(member).join("bin")).unwrap();
+        fs::create_dir_all(dir.join(member).join("web")).unwrap();
+        fs::write(
+            dir.join(member).join(format!("bin/{program}.pas")),
+            "WriteLn('x');\n",
+        )
+        .unwrap();
+        fs::write(dir.join(member).join("web/from.txt"), member).unwrap();
+    }
+    fs::write(
+        dir.join("front/puy.toml"),
+        "[package]\nname = \"front\"\nedition = \"2027\"\n\n[web]\noutput = \"public\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("tools/puy.toml"),
+        "[package]\nname = \"tools\"\nedition = \"2027\"\n",
+    )
+    .unwrap();
+    write_mirror(
+        &dir.join("mirror"),
+        &[(
+            runtime_archive_name("web"),
+            web_runtime_archive(b"FAKE WASM", WEB_PAGE),
+        )],
+    );
+    let r = run_with_mirror(&dir, &["build", "--target", "web"]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    assert_eq!(
+        stderr,
+        "building release for web\nbuilt `front/public/app/`\n  wasm: 9 bytes\nbuilt `dist/web/app/`\n  wasm: 9 bytes\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("front/public/app/from.txt")).unwrap(),
+        "front"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/web/app/from.txt")).unwrap(),
+        "tools"
     );
 }

@@ -208,6 +208,7 @@ type
     class function TrySelect(const Cases: array of ISelectCase): Integer; static;
     class function After(Milliseconds: Cardinal): ISelectCase; static;
     class procedure CheckCanceled; static;
+    class function TryGetTimeRemaining(out Remaining: TTimeSpan): Boolean; static;
     class procedure Yield; static;
   end;
 
@@ -927,6 +928,18 @@ end;
 class procedure TTask.CheckCanceled;
 begin
   TaskCheckCanceled;
+end;
+
+// The time to the first deadline of the running task's cancel scopes (docs/spec/tasks.md 5.1);
+// False with no deadline. TaskStat(2) gives it in nanoseconds (-1: none).
+class function TTask.TryGetTimeRemaining(out Remaining: TTimeSpan): Boolean;
+begin
+  var Nanos := TaskStat(2);
+  Result := Nanos >= 0;
+  if Result then
+    Remaining := TTimeSpan.Create(Nanos div 100)
+  else
+    Remaining := TTimeSpan.Zero;
 end;
 
 class procedure TTask.Yield;

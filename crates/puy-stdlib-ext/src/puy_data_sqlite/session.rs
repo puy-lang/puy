@@ -14,6 +14,10 @@
 //! waits on (`NativeResult::request`), which the Pascal side carries out on its `IFileSystem` and
 //! answers with `Answer`, whose future ends the same way. A second lane of the connection waits
 //! for either, so that the isolate's other tasks run meanwhile.
+//!
+//! A connection of `ssInMemory` (`docs/spec/stdlib/Puy.Data.Sqlite/README.md` 1.2) holds its
+//! database in memory: after each job that a transaction committed in, the lane leaves the
+//! database taken out in [`Session::images`], which the Pascal side takes and writes back.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -25,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use puy_ext::{CallCtx, ExtLane, PasError};
 use rusqlite::ffi;
 
-use super::enabled::{Batch, Failure, Interrupt, OpenOptions, Param, SqlValue, Worker};
+use super::enabled::{Batch, Failure, Images, InMemory, Interrupt, OpenOptions, Param, SqlValue, Worker};
 use super::native::NativeResult;
 use super::vfs::{ANSWER_FAILED, Answer, Bridge, Context, Request};
 
@@ -79,6 +83,9 @@ pub struct Session {
     /// The number of the next job the isolate waits for.
     next_seq: u64,
     fs: Option<FsSide>,
+    /// The database the lane took out after a commit (`ssInMemory`), until the Pascal side
+    /// takes it.
+    images: Images,
 }
 
 fn closed() -> Failure {
@@ -263,6 +270,7 @@ fn put_on(lane: &ExtLane, worker: &Shared, f: impl FnOnce(&mut Worker) + Send + 
             .as_mut()
         {
             f(worker);
+            worker.settle();
         }
     }));
 }
@@ -327,6 +335,7 @@ impl Session {
             context: None,
             next_seq: 1,
             fs: None,
+            images: Images::default(),
         })
     }
 
@@ -425,7 +434,11 @@ impl Session {
                     .expect("a job on the lane does not panic")
                     .as_mut()
                 {
-                    Some(worker) => f(worker),
+                    Some(worker) => {
+                        let result = f(worker);
+                        worker.settle();
+                        result
+                    }
                     None => Err(closed()),
                 }
             });
@@ -453,7 +466,11 @@ impl Session {
                 .expect("a job on the lane does not panic")
                 .as_mut()
             {
-                Some(worker) => f(worker),
+                Some(worker) => {
+                    let result = f(worker);
+                    worker.settle();
+                    result
+                }
                 None => Err(closed()),
             };
             finish(bridge.as_deref(), seq);
@@ -475,22 +492,32 @@ impl Session {
     }
 
     /// Opens the database. `fs`: its files go through the Pascal side (`puy-fs`), else the OS's.
+    /// `in_memory`: the bytes the Pascal side read and the limit of the size (`ssInMemory`); the
+    /// database is then in memory, opened without a file system.
     pub fn open(
         &mut self,
         ctx: &mut CallCtx<'_>,
         path: &str,
-        options: OpenOptions,
+        mut options: OpenOptions,
         fs: bool,
+        in_memory: Option<(Vec<u8>, i64)>,
     ) -> Waited {
-        let memory = is_memory(path);
+        let memory = is_memory(path) || in_memory.is_some();
         let fs = fs && !memory;
+        options.in_memory = in_memory.map(|(image, limit)| InMemory {
+            image,
+            limit,
+            images: Arc::clone(&self.images),
+        });
         let check = if names_vfs(path) {
             Err(PasError::new(
                 "ENotSupportedException",
                 "the URI parameter vfs is not supported",
             ))
         } else if fs {
-            // The waiter's lane needs a thread of its own, and the host's threads
+            // The waiter's lane needs a thread of its own, and the host's threads. `TSqliteDriver`
+            // opens such a database with `ssInMemory` on a host without threads (`HostHasThreads`;
+            // docs/spec/stdlib/Puy.Data.Sqlite/README.md 1.2), so this only guards other callers
             match ctx.host().offload {
                 Some(_) => ctx.lane().map(|waiter| Some(Rc::new(waiter))),
                 None => Err(PasError::new(
@@ -730,6 +757,21 @@ impl Session {
             result
         });
         self.drive(seq, async move { Ok(answer(done.await?.map(|()| NativeResult::default()))) })
+    }
+
+    /// Whether the lane has taken out the database after a commit (`ssInMemory`).
+    pub fn has_image(&self) -> bool {
+        self.images.lock().expect("a job on the lane does not panic").is_some()
+    }
+
+    /// The database the lane took out after the last commit (`ssInMemory`; empty when none),
+    /// which the Pascal side writes back.
+    pub fn take_image(&mut self) -> Vec<u8> {
+        self.images
+            .lock()
+            .expect("a job on the lane does not panic")
+            .take()
+            .unwrap_or_default()
     }
 
     fn with_cursor<T>(&self, id: i64, f: impl FnOnce(&Cursor) -> T) -> Result<T, PasError> {

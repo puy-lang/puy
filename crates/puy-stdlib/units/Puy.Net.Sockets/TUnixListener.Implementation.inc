@@ -57,6 +57,17 @@ begin
   Result := TUnixClient.Create(Accepted);
 end;
 
+function TUnixListener.AcceptStream(Timeout: Integer): TIOStream;
+begin
+  Result := Accept(Timeout);
+end;
+
+function TUnixListener.Address: string;
+begin
+  CheckOpen;
+  Result := 'unix:' + FPath;
+end;
+
 procedure TUnixListener.Close;
 begin
   if FHandle <> nil then

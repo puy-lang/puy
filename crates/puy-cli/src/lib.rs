@@ -36,6 +36,7 @@ mod semver;
 #[cfg(not(target_os = "wasi"))]
 mod task;
 mod test;
+mod toolchain;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -261,6 +262,7 @@ fn dispatch(parsed: args::Parsed) -> u8 {
         Command::Init(args) => init::init(&args, &opts),
         Command::Publish(args) => publish::publish(&args, &opts),
         Command::Cache(command) => cache::run(command, &opts),
+        Command::Toolchain(command) => toolchain::run(&command, &opts),
         Command::Licenses { with_text } => licenses::licenses(with_text, &opts),
         Command::Extensions => extensions::list(&opts),
         #[cfg(not(target_os = "wasi"))]
@@ -288,7 +290,7 @@ fn read_source(
 ) -> Result<(String, Vec<u8>, Option<String>), u8> {
     let (path, bytes, script_name) = match source {
         Source::File(p) => match runtime::read_source_file(p) {
-            Ok(b) => (p.clone(), b, script_name_of(p)),
+            Ok(b) => (p.clone(), b, puy_core::driver::script_name_of(p)),
             Err(e) => {
                 let d = Diagnostic::new(
                     Code::F(2),
@@ -316,18 +318,6 @@ fn read_source(
         Source::Eval(text) => ("<eval>".to_string(), text.as_bytes().to_vec(), None),
     };
     Ok((path, bytes, script_name))
-}
-
-/// Program name of a script: the file name (without extension) if it is a valid identifier
-/// (`semantics.md` 1.1).
-fn script_name_of(path: &str) -> Option<String> {
-    let stem = std::path::Path::new(path).file_stem()?.to_str()?;
-    let b = stem.as_bytes();
-    let ident = !b.is_empty()
-        && (b[0].is_ascii_alphabetic() || b[0] == b'_')
-        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
-        && puy_core::syntax::SyntaxKind::reserved_word(&stem.to_ascii_lowercase()).is_none();
-    ident.then(|| stem.to_string())
 }
 
 fn compile_options(
@@ -765,6 +755,12 @@ fn serve(args: &args::ServeArgs, opts: &Options, settings: runtime::StartupSetti
             "listing"
         } else {
             "no-listing"
+        }
+        .to_string(),
+        if args.index_for_missing {
+            "index-for-missing"
+        } else {
+            "no-index-for-missing"
         }
         .to_string(),
     ];

@@ -1,0 +1,139 @@
+a plain handshake, and a first frame with the head of the answer
+  GET /chat?room=1
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  state=1 subprotocol=[] accept=qkFGyUb2HBpCuh9Kj2tYy5d2Mm8=
+  hello
+subprotocols, Origin, more headers and the user name and password of the URL
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  Sec-WebSocket-Protocol: v2.chat, v1.chat
+  Origin: https://app.test
+  X-Trace: abc
+  Authorization: Basic dXNlcjpwQHNz
+  subprotocol=v1.chat
+a ticket in the subprotocol, and a server that chooses the ticket: no subprotocol
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  Sec-WebSocket-Protocol: chat, puy.ticket.abc.DEF-1_2, puy.ticket
+  subprotocol=[]
+a ticket in the query, after the query of the URL
+  GET /chat?room=1&ticket=abc.DEF-1_2
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  Sec-WebSocket-Protocol: chat
+the caller's Authorization wins over the URL
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  Authorization: Bearer t
+a status other than 101
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the server answered the handshake with 404 Not Found (status 404, 1 headers, close code 1006)
+a redirect is not followed
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the server answered the handshake with 302 Found (status 302, 2 headers, close code 1006)
+no Upgrade: websocket
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the answer to the handshake has no Upgrade: websocket (status 101, 3 headers, close code 1006)
+no Connection: upgrade
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the answer to the handshake has no Connection: upgrade (status 101, 3 headers, close code 1006)
+a wrong Sec-WebSocket-Accept
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the Sec-WebSocket-Accept of the answer does not match the key (status 101, 3 headers, close code 1006)
+no Sec-WebSocket-Accept
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the answer to the handshake has no Sec-WebSocket-Accept (status 101, 2 headers, close code 1006)
+an extension that was not offered
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the server answered with the extension `permessage-deflate`, which was not offered (status 101, 4 headers, close code 1006)
+a subprotocol when none was offered
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the server chose the subprotocol `chat`, which was not offered (status 101, 4 headers, close code 1006)
+a subprotocol that was not offered
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  Sec-WebSocket-Protocol: chat
+  EWebSocketHandshakeError: the server chose the subprotocol `Chat`, which was not offered (status 101, 4 headers, close code 1006)
+two subprotocols
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  Sec-WebSocket-Protocol: chat
+  EWebSocketHandshakeError: the answer to the handshake has more than one Sec-WebSocket-Protocol (status 101, 5 headers, close code 1006)
+the server closes without an answer
+  GET /
+  Host: 127.0.0.1:<port>
+  Upgrade: websocket
+  Connection: Upgrade
+  Sec-WebSocket-Key: OTAAAAAAAAA5MAAAAAAAAA==
+  Sec-WebSocket-Version: 13
+  EWebSocketHandshakeError: the server closed the connection before answering the handshake (status 0, 0 headers, close code 1006)
+a server that never answers
+  ETimeoutError: the time limit of 200 ms was exceeded
+  the server reads 0 more bytes

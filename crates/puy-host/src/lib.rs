@@ -20,11 +20,13 @@ mod fs;
 mod handle;
 mod io;
 mod macos_payload;
+mod memfs;
 mod os;
 pub mod payload;
 mod resources;
 mod runtime_info;
 mod settings;
+mod websocket;
 mod windows_manifest;
 
 pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenOptions, SeekFrom};
@@ -38,10 +40,11 @@ pub use io::{
     TlsVerifyError, UdpSocket, UnixListener, UnixStream, signal_watch_closed,
 };
 pub use macos_payload::{MACOS_PAYLOAD_RESERVED, link_macos_payload_section};
-pub use os::{Os, OsVersion, UserInfo};
+pub use memfs::MemoryFs;
+pub use os::{Os, OsVersion, UserInfo, distinct_language_tags};
 pub use resources::{
-    NO_PACKAGE, PackageTranslations, ResourceInfo, Resources, check_name as check_resource_name,
-    is_under as resource_is_under,
+    NO_PACKAGE, PackageTranslations, ResourceGzip, ResourceInfo, Resources,
+    check_name as check_resource_name, is_under as resource_is_under,
 };
 pub use runtime_info::{
     BuildInfo, IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA,
@@ -49,6 +52,7 @@ pub use runtime_info::{
     byte_count, grace_millis, hex, runtime_build, runtime_target,
 };
 pub use settings::{RuntimeSetting, RuntimeSettings, SettingSource};
+pub use websocket::{WebSocketClient, WebSocketConnection, WebSocketEvent};
 pub use windows_manifest::{link_windows_manifest, windows_manifest};
 
 /// Kinds of host errors (`docs/design/host-interface.md` 3.3).
@@ -697,6 +701,9 @@ pub struct HostSet {
     pub os: Option<Box<dyn Os>>,
     pub process: Option<Box<dyn Process>>,
     pub net: Option<Box<dyn Net>>,
+    /// The host's own WebSocket client (the browser's; `docs/design/wasm.md` 4.7). `None`:
+    /// `Puy.Net.WebSocket` speaks the protocol itself over `net`.
+    pub websocket: Option<Box<dyn WebSocketClient>>,
     /// Where the records of the log go (`docs/design/logging.md` 4.2). `None`: they go to the
     /// standard error of `console`, and without a console nowhere.
     pub log: Option<Box<dyn LogSink>>,
@@ -719,6 +726,39 @@ pub struct HostSet {
     /// The wait sets of the backends other than `io_backend` a `TPoll` may name
     /// (`docs/design/net.md` 9.3). `None`: only the reactor's.
     pub poll_sets: Option<Box<dyn PollSets>>,
+    /// What a runtime gives the extensions of its own target, found by their type
+    /// (`docs/design/host-interface.md` 3.1): the sender of the requests of `THTTPClient` in the
+    /// browser, for one. Empty by default.
+    pub extras: HostExtras,
+}
+
+/// Values a runtime adds to a [`HostSet`] for the extensions of its target, one of each type
+/// (`docs/design/host-interface.md` 3.1). The type that keys a value is the agreement between the
+/// runtime that adds it and the extension that looks it up; neither `puy-host` nor `puy-core` knows
+/// it.
+#[derive(Default)]
+pub struct HostExtras {
+    values: Vec<Box<dyn std::any::Any>>,
+}
+
+impl HostExtras {
+    /// Adds `value`, in place of the value of the same type if there was one.
+    pub fn insert<T: std::any::Any>(&mut self, value: T) {
+        match self.get_mut::<T>() {
+            Some(old) => *old = value,
+            None => self.values.push(Box::new(value)),
+        }
+    }
+
+    /// The value of the type `T`, if a runtime added one.
+    pub fn get<T: std::any::Any>(&self) -> Option<&T> {
+        self.values.iter().find_map(|v| v.downcast_ref())
+    }
+
+    /// The value of the type `T`, if a runtime added one.
+    pub fn get_mut<T: std::any::Any>(&mut self) -> Option<&mut T> {
+        self.values.iter_mut().find_map(|v| v.downcast_mut())
+    }
 }
 
 /// What the VM hands the host to start an isolate with (`docs/spec/isolates.md` 12.2): opaque
@@ -806,7 +846,9 @@ impl InlineHint {
 }
 
 /// What `puy test` does for the isolate of a test (`docs/spec/test.md` 12): the snapshots of
-/// `Puy.Testing.AssertSnapshot`, whose files only the runner reads and writes.
+/// `Puy.Testing.AssertSnapshot`, whose files only the runner reads and writes; and what
+/// `puy bench` does for the isolate of a benchmark (`docs/spec/test.md` 15): the number of times
+/// it runs and its timer (`Puy.Testing.TBenchmark`).
 pub trait TestRunner {
     /// Compares `actual` with the stored snapshot of the running test named by `name` (`None`:
     /// the next of the unnamed ones), made by the call at `file`:`line`. `Ok(None)` when they are
@@ -820,6 +862,33 @@ pub trait TestRunner {
         file: &str,
         line: u32,
     ) -> Result<Option<String>, HostError>;
+
+    /// `TBenchmark.N`: the number of times the running benchmark runs the code it measures.
+    /// `None` when no benchmark is running (a test).
+    fn bench_iterations(&mut self) -> Option<i64> {
+        None
+    }
+
+    /// Whether the timer of the running benchmark runs: a start then does nothing, and the
+    /// caller leaves the peak of the heap as it is.
+    fn bench_timer_running(&mut self) -> bool {
+        false
+    }
+
+    /// Starts, stops or resets the timer of the running benchmark. `used` is the isolate's heap
+    /// in bytes at the call, and `peak` the most it held since the last start or reset (the
+    /// caller resets the peak at a start and a reset).
+    fn bench_timer(&mut self, op: BenchTimer, used: usize, peak: usize) {
+        let _ = (op, used, peak);
+    }
+}
+
+/// What [`TestRunner::bench_timer`] does: `TBenchmark.StartTimer`, `StopTimer` and `ResetTimer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchTimer {
+    Start,
+    Stop,
+    Reset,
 }
 
 impl HostSet {
@@ -901,6 +970,9 @@ impl fmt::Debug for HostSet {
         if self.isolates.is_some() {
             d.field("isolates", &"present");
         }
+        if !self.extras.values.is_empty() {
+            d.field("extras", &self.extras.values.len());
+        }
         d.finish()
     }
 }
@@ -957,6 +1029,22 @@ mod tests {
                 std::task::Poll::Ready(Ok(()))
             ));
         }
+    }
+
+    // The extras keep one value of each type, found by its type: a second value of a type takes
+    // the place of the first, and a type never added is not there.
+    #[test]
+    fn extras_keep_one_value_of_each_type() {
+        struct Sender(&'static str);
+        let mut host = HostSet::empty();
+        assert!(host.extras.get::<Sender>().is_none());
+        host.extras.insert(Sender("a"));
+        host.extras.insert(7u32);
+        host.extras.insert(Sender("b"));
+        assert_eq!(host.extras.get::<Sender>().map(|s| s.0), Some("b"));
+        assert_eq!(host.extras.get_mut::<u32>().copied(), Some(7));
+        assert!(host.extras.get::<u64>().is_none());
+        assert_eq!(host.extras.values.len(), 2);
     }
 
     // The default `hash_seed` takes the seed once per process (`docs/spec/equality.md` 7.1): asked

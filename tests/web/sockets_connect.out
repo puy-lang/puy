@@ -1,0 +1,20 @@
+network: TRUE
+192.0.2.10: to 192.0.2.10:7 from 0.0.0.0:0, no delay TRUE
+to 192.0.2.10 7
+hello
+echo.test: to 192.0.2.10:7 from 0.0.0.0:0, no delay TRUE
+to 192.0.2.10 7
+hello
+2001:db8::1: to [2001:db8::1]:7 from [::]:0, no delay TRUE
+to 2001:db8::1 7
+hello
+127.0.0.1: to 127.0.0.1:7 from 0.0.0.0:0, no delay TRUE
+to 127.0.0.1 7
+hello
+refused: ESocketError ekConnectionRefused: cannot connect to 192.0.2.1:7: connection refused
+no streams: ESocketError ekOther: cannot connect to 192.0.2.2:7: network.connect did not give { readable, writable }
+resolve none.test: ESocketError ekHostNotFound: cannot resolve host 'none.test': host not found
+resolve bad.test: ESocketError ekOther: cannot resolve host 'bad.test': network.resolve did not give an array of addresses
+resolve localhost: ESocketError ekHostNotFound: cannot resolve host 'localhost': host not found
+listen: ENotSupportedException: cannot listen on [::]:7000: not supported
+localhost over network.fetch: fetched http://localhost:8080/x

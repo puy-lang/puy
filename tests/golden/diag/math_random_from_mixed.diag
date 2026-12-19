@@ -1,0 +1,29 @@
+error[E0735]: no overload of `RandomFrom` matches these arguments
+   --> math_random_from_mixed.pas:11:11
+    |
+ 11 |   WriteLn(RandomFrom([1, 2.5]));
+    |           ^^^^^^^^^^^^^^^^^^^^
+   ::: <stdlib>/System.Math/Random.Interface.inc:13:10
+ 13 | function RandomFrom(const AValues: array of Integer): Integer; overload;
+    |          ---------- candidate
+ 14 | function RandomFrom<T>(const AValues: array of T): T; overload;
+    |          ------------- candidate
+    |
+    = note: the arguments have types `[…]`
+    = note: conflicting types `Integer` and `Double` for the type argument `T` of `RandomFrom`
+
+error[E0735]: no overload of `RandomFrom` matches these arguments
+   --> math_random_from_mixed.pas:12:11
+    |
+ 12 |   WriteLn(RandomFrom([3, 10000000000]));
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   ::: <stdlib>/System.Math/Random.Interface.inc:13:10
+ 13 | function RandomFrom(const AValues: array of Integer): Integer; overload;
+    |          ---------- candidate
+ 14 | function RandomFrom<T>(const AValues: array of T): T; overload;
+    |          ------------- candidate
+    |
+    = note: the arguments have types `[…]`
+    = note: conflicting types `Integer` and `Int64` for the type argument `T` of `RandomFrom`
+
+error: aborting due to 2 errors

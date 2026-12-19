@@ -210,6 +210,23 @@ begin
     Result := TryStrToCurr(S, V);
 end;
 
+class function TSerialRules.TryFloatToCurrency(
+  D: Double;
+  out V: Currency;
+  out InRange: Boolean
+): Boolean;
+begin
+  V := 0;
+  InRange := not IsNan(D) and not IsInfinite(D) and (Abs(D) < 922337203685477.5807);
+  if not InRange then
+    Exit(False);
+  var C: Currency := D;
+  if Double(C) <> D then
+    Exit(False);
+  V := C;
+  Result := True;
+end;
+
 // N in decimal with zeros before it up to Width digits (N >= 0).
 function SerialPad(N: Int64; Width: Integer): string;
 begin

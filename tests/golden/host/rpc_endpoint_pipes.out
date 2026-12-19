@@ -1,0 +1,8 @@
+length: 100000
+repeat: 70000
+hang: stopped by ECanceledError
+waiting call: Canceled: the task was canceled
+A: Serve returned
+B: Serve returned
+next call: Disconnected: the connection to the peer is closed: the stream ended without the end of messages
+done

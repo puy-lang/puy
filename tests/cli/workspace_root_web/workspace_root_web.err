@@ -1,0 +1,9 @@
+error[E2513]: `[web]` is not allowed in the `puy.toml` of a workspace root
+  --> puy.toml:5:2
+   |
+ 5 | [web]
+   |  ^^^
+   |
+   = note: write it in the `puy.toml` of a member
+
+error: aborting due to 1 error

@@ -1,0 +1,2 @@
+error: `toolchain install` needs `--target <target>` (`all` for every target)
+Try `puy toolchain install --help` for more information.

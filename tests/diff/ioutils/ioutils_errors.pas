@@ -1,4 +1,4 @@
-// puy-test: test-fs
+// puy-test: test-fs, skip-web
 program IOUtilsErrors;
 
 // TFile, TDirectory and TPath of System.IOUtils (spec/stdlib/System.IOUtils) as Delphi's: the

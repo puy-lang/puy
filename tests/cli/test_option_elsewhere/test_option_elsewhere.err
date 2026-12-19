@@ -1,2 +1,2 @@
-error: `--filter` is only available with `test`
+error: `--filter` is only available with `test` and `bench`
 Try `puy check --help` for more information.

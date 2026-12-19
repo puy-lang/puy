@@ -1,0 +1,7 @@
+error[E2513]: invalid folder `../manifest_web_fold_back/WeB/x` in `web.output`: it cannot be in `web/`, whose files are copied to the output
+  --> puy.toml:8:10
+   |
+ 8 | output = "../manifest_web_fold_back/WeB/x"
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 error

@@ -74,6 +74,17 @@ begin
   Result := TTcpClient.Create(Accepted);
 end;
 
+function TTcpListener.AcceptStream(Timeout: Integer): TIOStream;
+begin
+  Result := Accept(Timeout);
+end;
+
+function TTcpListener.Address: string;
+begin
+  CheckOpen;
+  Result := 'tcp://' + LocalEndPoint.ToString;
+end;
+
 procedure TTcpListener.Close;
 begin
   if FHandle <> nil then

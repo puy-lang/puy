@@ -1,0 +1,28 @@
+closed: EZipException: the zip file is not open
+UTF8Support when closed: EZipException: the zip file is not open
+no clock: 00210000
+method 1: EZipException: unsupported compression method 1
+method 9: EZipException: unsupported compression method 9
+method 14: EZipException: unsupported compression method 14
+nil stream: EArgumentNilException: the data stream is nil
+long name: EZipException: nnn" is longer than 65535 bytes
+long comment: EZipException: the comment of the archive is longer than 65535 bytes
+FileComment[1]: EZipException: entry index 1 is out of range (1 entries)
+FileComment[-1]: EZipException: entry index -1 is out of range (1 entries)
+UTF8Support with an entry: EZipException: UTF8Support can only be changed before any entry
+entries: 2
+name without UTF-8: EZipException: the name "café.txt" is not ASCII and UTF8Support is False
+entry comment without UTF-8: EZipException: the comment of an entry is not ASCII and UTF8Support is False
+comment without UTF-8: EZipException: the comment of the archive is not ASCII and UTF8Support is False
+written: 1 plain.txt flag 0
+nil archive: EArgumentNilException: the zip file stream is nil
+read-write of a broken archive: EZipException: invalid zip file: no end of central directory record
+mode: 0
+failing source: EReadError: the source failed
+after the failure: 1 after.bin 3 at 0
+comment on a code page 437 name: EZipException: the comment of the entry "écp437.txt" cannot be written as UTF-8: its name is not UTF-8
+plain.txt flag 2048: 日本
+écp437.txt flag 0: ascii
+many: 65536
+Close with 65536 entries: EZipException: the archive cannot hold more than 65535 entries without Zip64
+mode: 0

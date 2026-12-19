@@ -1,0 +1,2 @@
+error: `base.json` is not a report of `puy bench --format json` (`puy.bench/1`)
+Try `puy bench --help` for more information.

@@ -1,0 +1,13 @@
+error[E2513]: invalid folder `/srv/www` in `web.output`: it must be a path from the root of the package, not an absolute path
+  --> puy.toml:8:10
+   |
+ 8 | output = "/srv/www"
+   |          ^^^^^^^^^^
+
+error[E2513]: unknown key `out-dir` in `[web]`
+  --> puy.toml:9:1
+   |
+ 9 | out-dir = "public"
+   | ^^^^^^^
+
+error: aborting due to 2 errors

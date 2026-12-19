@@ -10,6 +10,7 @@ Commands:
   fix                     Apply the safe fixes to a file
   fmt                     Format the sources
   test                    Run the tests
+  bench                   Run the benchmarks
   serve                   Serve a directory over HTTP or HTTPS
   i18n                    Extract and check the texts to translate
   sync                    Resolve the dependencies, write `puy.lock` and fetch them
@@ -20,6 +21,7 @@ Commands:
   init                    Make a package
   publish                 Write the package to a local repository
   cache                   Clean up the cache or show its size
+  toolchain               Install or list the runtimes of the targets
   licenses                List the licenses of the package and its dependencies
   extensions              List the extension units of this puy
   explain                 Explain an error code

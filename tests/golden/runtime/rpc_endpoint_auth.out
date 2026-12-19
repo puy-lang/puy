@@ -1,0 +1,46 @@
+initial identity: []
+default timeout: 10000
+Unauthorized: authentication is required before calling 'resize' [] []
+handled before authentication: 0
+reverse call before authentication: 12
+authenticated identity: [peer:alice]
+call after authentication: 14
+BadRequest: the peer has already authenticated [] []
+call after retry: 16
+authenticated pair finished at 5 ms
+handled in total: 2
+checking false
+Unauthorized: the credential was rejected [] []
+false pair finished, identity: []
+checking exception
+Unauthorized: the credential was rejected [] []
+exception pair finished, identity: []
+checking raised cancellation
+Unauthorized: the credential was rejected [] []
+raised cancellation pair finished, identity: []
+Unauthorized: the credential was rejected [] []
+non-text pair finished, identity: []
+Unauthorized: the credential was rejected [] []
+null pair finished, identity: []
+first reply: []
+BadRequest: the peer has already authenticated [] []
+verification attempts: 1
+expired at 10 ms, identity: []
+verification canceled
+Disconnected: the peer closed the connection [] []
+expired at 10 ms, identity: []
+caller canceled
+canceled pair finished at 1 ms, identity: []
+request deadline: end of messages
+request expired at 5 ms, identity: []
+Serve canceled: end without an error
+Serve reached its own deadline
+Serve deadline: end without an error
+invalid envelope: end without an error
+EArgumentException: TRpcEndpoint.Register: the method name 'rpc.x' is reserved
+EArgumentException: TRpcEndpoint.Register: 'rpc. x' is not a method name
+EArgumentNilException: TRpcEndpoint.RequireAuthentication: the authenticator is nil
+EInvalidOperation: TRpcEndpoint.RequireAuthentication: authentication is already required
+EArgumentOutOfRangeException: TRpcEndpoint.AuthenticationTimeout: 0 is less than 1
+MethodNotFound: no method 'rpc.authenticate' is registered [] []
+EInvalidOperation: TRpcEndpoint.RequireAuthentication: Serve is already running

@@ -1,0 +1,10 @@
+the client closes
+echo hello
+6
+echo after ping
+server: code=1000 reason=bye state=3
+client: code=1000 reason= state=3
+the server closes while another task receives
+TWebSocket.Receive: another task is already receiving
+client received one two (code=4000 reason=server done)
+server close returned in state 2; received three (code=4000)

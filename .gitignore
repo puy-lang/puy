@@ -3,3 +3,6 @@
 .puy/
 *.wasm
 __pycache__/
+node_modules/
+# What docs/guide/web.md 7 builds from the browser examples
+/examples/web/site/

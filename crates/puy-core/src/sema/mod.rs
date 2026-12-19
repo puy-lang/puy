@@ -5357,6 +5357,8 @@ impl<'a, 's> Sema<'a, 's> {
             Some(builtins::SystemName::ExitCode) => {
                 return Resolved::Global(self.exit_code_global());
             }
+            // Read as a call (an assignment to it is `assign_rand_seed`)
+            Some(builtins::SystemName::RandSeed) => return Resolved::Func(Builtin::RandSeed),
             Some(builtins::SystemName::MaxInt) => return max_int(),
             Some(builtins::SystemName::LineBreak) => return line_break(),
             Some(builtins::SystemName::StdFile(f)) => return Resolved::StdFile(f),
@@ -6147,6 +6149,7 @@ impl<'a, 's> Sema<'a, 's> {
                 Some(builtins::SystemName::Key(op)) => Resolved::Key(op, None),
                 Some(builtins::SystemName::Proc(p)) => Resolved::Proc(p),
                 Some(builtins::SystemName::ExitCode) => Resolved::Global(self.exit_code_global()),
+                Some(builtins::SystemName::RandSeed) => Resolved::Func(Builtin::RandSeed),
                 Some(builtins::SystemName::MaxInt) => max_int(),
                 Some(builtins::SystemName::LineBreak) => line_break(),
                 Some(builtins::SystemName::StdFile(f)) => Resolved::StdFile(f),
@@ -7088,7 +7091,7 @@ impl<'a, 's> Sema<'a, 's> {
         }
         let lower = name.to_ascii_lowercase();
         let planned = match lower.as_str() {
-            "unitname" | "qualifiedclassname" => Some("M5"),
+            "unitname" | "qualifiedclassname" => Some("a later release"),
             _ => None,
         };
         if let Some(m) = planned {

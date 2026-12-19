@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use puy_core::bytecode::Module;
 use puy_core::diagnostics::{json, render};
-use puy_core::directives::BuildConfig;
-use puy_core::driver::{CompileOptions, compile};
+use puy_core::driver::compile;
 use puy_core::source::MemorySourceProvider;
 use puy_core::vm::{
     ExitKind, ExitStatus, HashSeed, Isolate, IsolateConfig, RunOutcome, StdoutBuffering,
@@ -114,6 +113,10 @@ struct FixedResolver;
 
 impl Net for FixedResolver {
     fn resolve(&mut self, host: &str) -> HostFuture<Vec<IpAddr>> {
+        // A name whose resolution never answers, for the deadlines that cover resolving.
+        if host == "unanswered.test" {
+            return Box::pin(std::future::pending());
+        }
         ready(match host {
             "example.test" => Ok(vec![
                 Ipv4Addr::new(192, 0, 2, 1).into(),
@@ -331,7 +334,6 @@ fn isolates(
     let time = time.cloned();
     let console = (!cfg.no_console).then(|| console.clone());
     let env = !cfg.no_env;
-    let random = cfg.random;
     let absent = host_absences(cfg);
     let cfg = cfg.clone();
     let make_host = Box::new(move |reactor: Option<&Rc<puy_runtime_native::Reactor>>| {
@@ -343,9 +345,7 @@ fn isolates(
                 .map(|c| Box::new(c) as Box<dyn puy_host::Console>),
             env: env.then(|| Box::new(FixedEnv(test_env(&cfg))) as Box<dyn puy_host::Env>),
             clock: time.as_ref().map(|time| fixed_clock(&cfg, time)),
-            random: random.map(|seed| {
-                Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>
-            }),
+            random: puy_testsuite::random_source(&cfg),
             process: test_process(&cfg, reactor, &loopback),
             net: test_net(&cfg, reactor, &inline, &loopback),
             offload: Some(puy_runtime_native::host_offload(inline.clone())),
@@ -384,10 +384,11 @@ fn fixed_clock(cfg: &CaseConfig, time: &Arc<puy_testsuite::FixedTime>) -> Box<dy
 /// 2026-01-01T00:00:00Z. Examples, `tls` and `test-child` cases get a clock without settings.
 const DEFAULT_CLOCK: i64 = 1_767_225_600_000_000_000;
 
-/// The examples' fixed source of random numbers, equivalent to `random=12345`.
-/// The runner's host has no source unless a case specifies `random=`. This default lets
-/// examples such as `THttpServer.Create` seed a `TRandom` from the host during runner tests.
-/// The fixed source belongs only to the runner. Example programs leave seeding to the OS
+/// The seed of the examples' source of random numbers, a sequence that does not repeat
+/// ([`puy_testsuite::SequenceRandom`]) so that the values an example draws (session IDs, nonces
+/// of tickets) differ. The runner's host has no source unless a case specifies `random=`. This
+/// default lets examples such as `THttpServer.Create` seed a `TRandom` from the host during
+/// runner tests. The source belongs only to the runner. Example programs leave seeding to the OS
 /// when run with `puy run`, as user programs should. A test that needs fixed random numbers
 /// specifies `random=` in its case. The runner does not compare example output, so the
 /// value is arbitrary (`docs/design/testing.md` 3.11).
@@ -567,41 +568,19 @@ fn run_case_inner(case: &Case) -> Result<(), String> {
     }
     let update = std::env::var_os("PUY_UPDATE_GOLDEN").is_some_and(|v| v == "1");
     let mut failures: Vec<String> = Vec::new();
-    let path = format!("{}.pas", case.stem);
-    let mut provider = MemorySourceProvider::new();
-    for (name, bytes) in case.includes() {
-        provider = provider.with_file(name, bytes.to_vec());
-    }
-    let opts = CompileOptions {
-        build: BuildConfig {
-            release: cfg.release,
-            test: false,
-            defines: cfg.defines.clone(),
-            ..Default::default()
-        },
-        extra_diagnostics: Vec::new(),
-        script_name: Some(script_name(case.stem)),
-        extra_files: Vec::new(),
-        // The passed file is `main.pas` at the root, or a test unit under `src/`
-        package: case.package.then(|| puy_core::driver::PackageRoot {
-            levels: path.matches('/').count() as u32,
-            file: Some(path.clone()),
-            // The runner does not read `puy.toml`: E2509 is checked through `puy` (`tests/cli/`)
-            unit_prefix: None,
-            ..Default::default()
-        }),
-        extensions: test_extensions(&cfg),
-        ..Default::default()
-    };
+    let (path, mut provider, opts) =
+        puy_testsuite::compile_options(case, &cfg, test_extensions(&cfg));
     let out = compile(&path, src.to_vec(), &mut provider, &opts);
     if case.group == "examples" {
         // The runner normally has no random source without `random=`. Supply one here so
-        // examples that seed a TRandom from their host (such as THttpServer.Create) can run.
+        // examples that seed a TRandom from their host (such as THttpServer.Create) can run,
+        // one that does not repeat (an example may draw two values that must differ).
         // Both the example and its child isolates get it through the case configuration.
         // This assignment is solely for the test host. Example and user programs run with
         // the OS source under `puy run`; a regular test that needs fixed numbers says `random=`.
         // The runner does not compare example output, so the seed is arbitrary.
         cfg.random = Some(DEFAULT_RANDOM);
+        cfg.random_sequence = true;
         return run_example(case, &cfg, &out, &path);
     }
     let has_errors = out.diagnostics.iter().any(|d| d.is_error());
@@ -821,19 +800,6 @@ fn run_example(
     }
 }
 
-fn script_name(name: &str) -> String {
-    let b = name.as_bytes();
-    let ident = !b.is_empty()
-        && (b[0].is_ascii_alphabetic() || b[0] == b'_')
-        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
-        && puy_core::syntax::SyntaxKind::reserved_word(&name.to_ascii_lowercase()).is_none();
-    if ident {
-        name.to_string()
-    } else {
-        "Script".to_string()
-    }
-}
-
 /// Compares the leak report with `.leak` (`docs/design/lifetime.md` 3.12). Without the file no block may be left.
 /// Only `lifetime/` cases may expect leaks.
 fn compare_leaks(case: &Case, leaks: &[(String, u64)], update: bool, failures: &mut Vec<String>) {
@@ -848,6 +814,95 @@ fn compare_leaks(case: &Case, leaks: &[(String, u64)], update: bool, failures: &
         return;
     }
     compare_text_required(case, "leak", actual.as_bytes(), update, failures);
+}
+
+/// The files a package example reads with `Puy.Resources` (`docs/design/testing.md` 3.11): its
+/// files other than `puy.toml`, `puy.lock`, the Pascal sources and the names with a part that
+/// starts with `.` (which `resources` never names; `docs/spec/build.md` 5.1), from memory
+/// (`build.rs` leaves out `dist/`). The runner does not read the
+/// `resources` of `puy.toml`; `examples_run_cleanly` in `puy-cli` runs the example with
+/// `puy run`, which does.
+fn example_resources(case: &Case) -> Option<Arc<dyn puy_host::Resources>> {
+    if case.group != "examples" || !case.package {
+        return None;
+    }
+    let files: Vec<(&'static str, &'static [u8])> = case
+        .files
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(*name, "puy.toml" | "puy.lock")
+                && !name.ends_with(".pas")
+                && !name.split('/').any(|part| part.starts_with('.'))
+        })
+        .copied()
+        .collect();
+    Some(Arc::new(MemoryResources { files }))
+}
+
+/// The files of the program's package (number 0), held in memory in the order of their names.
+struct MemoryResources {
+    files: Vec<(&'static str, &'static [u8])>,
+}
+
+impl MemoryResources {
+    /// Whether some file is under the directory `dir` (the root `""` always is one).
+    fn is_directory(&self, dir: &str) -> bool {
+        dir.is_empty()
+            || self
+                .files
+                .iter()
+                .any(|(name, _)| puy_host::resource_is_under(name, dir))
+    }
+}
+
+impl puy_host::Resources for MemoryResources {
+    fn package(&self, _name: &str) -> Option<u32> {
+        None
+    }
+
+    fn info(&self, package: u32, name: &str) -> Result<Option<puy_host::ResourceInfo>, HostError> {
+        if package != 0 {
+            return Ok(None);
+        }
+        let size = self
+            .files
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, b)| b.len());
+        let directory = size.is_none() && self.is_directory(name);
+        if size.is_none() && !directory {
+            return Ok(None);
+        }
+        Ok(Some(puy_host::ResourceInfo {
+            directory,
+            size: size.unwrap_or(0) as u64,
+            modified: None,
+            digest: None,
+            gzip: None,
+        }))
+    }
+
+    fn read(&self, package: u32, name: &str) -> Result<Option<Vec<u8>>, HostError> {
+        Ok((package == 0)
+            .then(|| self.files.iter().find(|(n, _)| *n == name))
+            .flatten()
+            .map(|(_, b)| b.to_vec()))
+    }
+
+    fn list(&self, package: u32, dir: &str) -> Result<Vec<String>, HostError> {
+        if package != 0 {
+            return Ok(Vec::new());
+        }
+        let mut names: Vec<String> = self
+            .files
+            .iter()
+            .map(|(n, _)| *n)
+            .filter(|n| puy_host::resource_is_under(n, dir))
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        Ok(names)
+    }
 }
 
 /// Runs with a host that captures the module, including the finishing stage (`Isolate::finish`).
@@ -891,9 +946,7 @@ fn execute(
     let host = HostSet {
         fs: cfg.test_fs.then(|| mem.fs()),
         clock: time.as_ref().map(|time| fixed_clock(cfg, time)),
-        random: cfg
-            .random
-            .map(|seed| Box::new(puy_testsuite::FixedRandom(seed)) as Box<dyn puy_host::Random>),
+        random: puy_testsuite::random_source(cfg),
         os: cfg
             .test_fs
             .then(|| mem.os(cfg.os.as_deref().unwrap_or("linux"))),
@@ -952,9 +1005,9 @@ fn execute(
         },
         shutdown_grace: std::time::Duration::from_secs(3),
         parallel_tests: false,
-        random_seed: Some(0),
+        random_seed: (!cfg.no_random_seed).then(|| cfg.random_seed.unwrap_or(0) as u64),
         settings: Default::default(),
-        resources: None,
+        resources: example_resources(case),
     };
     let mut iso = Isolate::new(module, host, config).expect("isolate");
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,0 +1,25 @@
+http://a.test/ -> [plain.test:3128]
+ws://a.test/chat -> [plain.test:3128]
+https://a.test/ -> [http://secure.test:3129]
+wss://a.test/chat -> [http://secure.test:3129]
+WSS://a.test/ -> [http://secure.test:3129]
+ftp://a.test/ -> []
+ws://skip.test/ -> []
+ws://only80.test/ -> []
+wss://only80.test/ -> [http://secure.test:3129]
+ws://only80.test:8080/ -> [plain.test:3128]
+wss://10.1.2.3/ -> []
+ws://localhost/ -> [plain.test:3128]
+ws://127.0.0.1/ -> [plain.test:3128]
+with BypassLoopback: ws://localhost/ -> []
+blank: wss://a.test/ -> []
+EArgumentException: `a.test/` is not an absolute URI
+tcp://target.test:443 via http://proxy.test:3128 http://user:pw@proxy.test:3128 target.test 443
+tcp://[::1]:8443 via http://proxy.test:3128
+ENetHTTPClientException: the proxy scheme `socks5` is not supported; the proxy must be an http:// URL
+ENetHTTPClientException: the proxy URL `http://proxy.test:x` is not valid: `http://proxy.test:x` is not a valid URI: the port is not valid
+EArgumentException: THttpProxyDialer.Create: the host name is empty
+EArgumentOutOfRangeException: THttpProxyDialer.Create: the port must be a number from 1 to 65535
+EArgumentOutOfRangeException: THttpProxyDialer.Create: the port must be a number from 1 to 65535
+EArgumentOutOfRangeException: THttpProxyDialer.Dial: the timeout must be -1 or more
+EArgumentOutOfRangeException: THttpLimits.MaxHeaderCount must be 1 or more

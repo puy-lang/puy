@@ -510,12 +510,27 @@ pub mod exc {
     pub const INVALID_CAST: u32 = 21;
     pub const ABSTRACT_ERROR: u32 = 22;
     pub const INVALID_OPERATION: u32 = 23;
+    pub const ARGUMENT: u32 = 27;
     pub const CANCELED: u32 = STDLIB_EXC_BASE;
     pub const TIMEOUT: u32 = STDLIB_EXC_BASE + 1;
     pub const INTERRUPTED: u32 = STDLIB_EXC_BASE + 2;
     pub const DEADLOCK: u32 = STDLIB_EXC_BASE + 3;
     pub const ISOLATE_ERROR: u32 = STDLIB_EXC_BASE + 4;
     pub const ISOLATE_INIT_ERROR: u32 = STDLIB_EXC_BASE + 5;
+}
+
+/// What `RandomOp` (`I108`) does: its `rB` (`docs/spec/bytecode.md` 2.29).
+pub mod random_op {
+    /// `Random`: `rA :=` a `Double` from 0 up to 1.
+    pub const DOUBLE: i64 = 0;
+    /// `Random(N)`: `rA :=` an integer from 0 up to `r(B+1)`.
+    pub const BELOW: i64 = 1;
+    /// `Randomize`: a new seed from the source of random numbers.
+    pub const RANDOMIZE: i64 = 2;
+    /// Reading `RandSeed`: `rA :=` the seed of the sequence.
+    pub const SEED: i64 = 3;
+    /// `RandSeed := r(B+1)`.
+    pub const SET_SEED: i64 = 4;
 }
 
 /// The type index of `TArray<Exception>`, the array `Suppressed` returns (`docs/spec/exceptions.md` 6.1).
@@ -1254,7 +1269,7 @@ pub struct ResStrEntry {
     pub text: u32,
 }
 
-/// A test of the test table (3.2, section 13).
+/// A test or a benchmark of the test table (3.2, section 13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestEntry {
     /// The test's name (`MyApp.Calc_test.TCalcTests.Add`).
@@ -1268,6 +1283,8 @@ pub struct TestEntry {
     pub case: Option<u32>,
     /// `[Skip]`, with the reason given (empty when none was).
     pub skip: Option<String>,
+    /// A benchmark that `puy bench` runs (`docs/spec/attributes.md` 5.3), not a test.
+    pub bench: bool,
 }
 
 /// The kind of the runtime settings and build information section (3.1; `docs/spec/build.md` 1.4).
@@ -1413,7 +1430,8 @@ impl Module {
         if !self.types.is_empty() {
             sections.push((6, self.encode_types()));
         }
-        // The embedded files only when there are some (`docs/spec/build.md` 5.4)
+        // The embedded file section (kind 7) is written only when there are files
+        // to embed (`docs/spec/build.md` 5.4).
         if let Some(r) = &self.resources {
             sections.push((SECTION_RESOURCES, r.encode().to_vec()));
         }
@@ -1421,8 +1439,8 @@ impl Module {
         if let Some(b) = &self.build {
             sections.push((SECTION_BUILD, b.encode()));
         }
-        // So is the interface call target section (kind 9; 7 is planned for M5;
-        // `docs/spec/objects.md` 14.7)
+        // Write the interface call target section (kind 9) only when it has entries
+        // (`docs/spec/objects.md` 14.7).
         if !self.intf_calls.is_empty() {
             let mut w = Writer { buf: Vec::new() };
             w.u32(self.intf_calls.len() as u32);
@@ -1499,6 +1517,7 @@ impl Module {
                 w.u32(t.case.unwrap_or(NONE_INDEX));
                 w.u32(u32::from(t.skip.is_some()));
                 w.lp_utf8(t.skip.as_deref().unwrap_or_default());
+                w.u32(u32::from(t.bench));
             }
             sections.push((SECTION_TESTS, w.buf));
         }
@@ -2079,6 +2098,11 @@ impl Module {
                 1 => Some(reason),
                 _ => return Err(LoadError::Invalid(format!("test `{name}`: bad skip"))),
             };
+            let bench = match r.u32()? {
+                0 => false,
+                1 if case == NONE_INDEX => true,
+                _ => return Err(LoadError::Invalid(format!("test `{name}`: bad kind"))),
+            };
             out.push(TestEntry {
                 name,
                 file,
@@ -2086,6 +2110,7 @@ impl Module {
                 func,
                 case: (case != NONE_INDEX).then_some(case),
                 skip,
+                bench,
             });
         }
         Ok(out)
@@ -3878,6 +3903,9 @@ pub fn disassemble(m: &Module) -> String {
         if let Some(r) = &t.skip {
             line.push_str(&format!(" skip={}", debug_str(r)));
         }
+        if t.bench {
+            line.push_str(" bench");
+        }
         out.push_str(&format!("{line} {}\n", t.name));
     }
     for (i, f) in m.funcs.iter().enumerate() {
@@ -4268,6 +4296,7 @@ mod tests {
                 func: 0,
                 case: None,
                 skip: None,
+                bench: false,
             },
             TestEntry {
                 name: "Hello.B(1, 'x y')".into(),
@@ -4276,6 +4305,16 @@ mod tests {
                 func: 0,
                 case: Some(1),
                 skip: Some("slow".into()),
+                bench: false,
+            },
+            TestEntry {
+                name: "Hello.C".into(),
+                file: 0,
+                line: 7,
+                func: 0,
+                case: None,
+                skip: None,
+                bench: true,
             },
         ];
         assert_eq!(
@@ -4286,7 +4325,8 @@ mod tests {
         assert!(
             d.contains(
                 ".test 0 f0 file=0 line=3 Hello.A\n\
-                 .test 1 f0 file=0 line=5 case=1 skip=\"slow\" Hello.B(1, 'x y')\n.func 0 "
+                 .test 1 f0 file=0 line=5 case=1 skip=\"slow\" Hello.B(1, 'x y')\n\
+                 .test 2 f0 file=0 line=7 bench Hello.C\n.func 0 "
             ),
             "{d}"
         );
@@ -4375,6 +4415,7 @@ mod tests {
                 func: 0,
                 case: None,
                 skip: None,
+                bench: false,
             }];
             m
         };

@@ -1,0 +1,59 @@
+client=FALSE
+  wrote op=1 fin=TRUE masked=FALSE len=6 [68 C3 A9 6C 6C 6F]
+  wrote op=1 fin=TRUE masked=FALSE len=0 []
+  wrote op=2 fin=TRUE masked=FALSE len=125 [01 01 01 01 01 01 01 01]
+  wrote op=2 fin=TRUE masked=FALSE len=126 [02 02 02 02 02 02 02 02]
+  wrote op=2 fin=TRUE masked=FALSE len=65535 [03 03 03 03 03 03 03 03]
+  wrote op=2 fin=TRUE masked=FALSE len=65536 [04 04 04 04 04 04 04 04]
+  wrote op=9 fin=TRUE masked=FALSE len=0 []
+  wrote op=9 fin=TRUE masked=FALSE len=125 [05 05 05 05 05 05 05 05]
+  wrote op=8 fin=TRUE masked=FALSE code=4001 reason='done ✓'
+  state=3 code=1006
+client=TRUE
+  wrote op=1 fin=TRUE masked=TRUE len=6 [68 C3 A9 6C 6C 6F]
+  wrote op=1 fin=TRUE masked=TRUE len=0 []
+  wrote op=2 fin=TRUE masked=TRUE len=125 [01 01 01 01 01 01 01 01]
+  wrote op=2 fin=TRUE masked=TRUE len=126 [02 02 02 02 02 02 02 02]
+  wrote op=2 fin=TRUE masked=TRUE len=65535 [03 03 03 03 03 03 03 03]
+  wrote op=2 fin=TRUE masked=TRUE len=65536 [04 04 04 04 04 04 04 04]
+  wrote op=9 fin=TRUE masked=TRUE len=0 []
+  wrote op=9 fin=TRUE masked=TRUE len=125 [05 05 05 05 05 05 05 05]
+  wrote op=8 fin=TRUE masked=TRUE code=4001 reason='done ✓'
+  state=3 code=1006
+close waits for the peer
+  wrote op=8 fin=TRUE masked=FALSE code=1000 reason=''
+  state=3 code=1001 reason=away stream closed=TRUE
+  EWebSocketClosed: the WebSocket is closed 1001 away
+  EWebSocketClosed: the WebSocket is closed 1001 away
+close when the peer ends the stream
+  state=3 code=1006 stream closed=TRUE
+close from the peer without a code
+  EWebSocketClosed: the peer closed the WebSocket without a status code 1005
+  wrote op=8 fin=TRUE masked=FALSE
+  EWebSocketClosed: the WebSocket is closed
+the peer's code is kept when the answer cannot be written
+  EWebSocketClosed: the peer closed the WebSocket with code 1000 1000 bye
+  state=3 code=1000 reason=bye stream closed=TRUE
+a stream not owned stays open
+  state=3 stream closed=FALSE
+the last reference closes the stream without a close frame
+  stream closed=TRUE written=0
+arguments
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 0 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 999 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 1004 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 1005 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 1006 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 1015 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 1016 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 2999 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 5000 cannot be sent
+  EArgumentOutOfRangeException: TWebSocket.Close: the code 65535 cannot be sent
+  EArgumentException: TWebSocket.Close: the reason must be at most 123 bytes in UTF-8
+  EArgumentException: TWebSocket.Close: the reason must be at most 123 bytes in UTF-8
+  EArgumentException: TWebSocket.Ping: the data must be at most 125 bytes
+  state=1
+  default MaxMessageSize=1048576
+  EArgumentOutOfRangeException: TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+  EArgumentException: TWebSocket: the stream is nil
+  EInvalidOperation: TWebSocketMessage.Text: the message is binary

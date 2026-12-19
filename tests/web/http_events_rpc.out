@@ -1,0 +1,6 @@
+text/event-stream
+message: one
+tick: two
+héllo
+ERemoteError EBoom: no nope
+done

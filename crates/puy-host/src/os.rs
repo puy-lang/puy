@@ -5,6 +5,15 @@
 
 use crate::HostError;
 
+/// The language tags of [`Os::preferred_languages`] as it returns them: in the order given,
+/// without empty tags and without a tag equal to an earlier one ignoring ASCII case (the first
+/// spelling stays).
+pub fn distinct_language_tags(mut tags: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tags.retain(|tag| !tag.is_empty() && seen.insert(tag.to_ascii_lowercase()));
+    tags
+}
+
 /// The name and the version of the OS (`TOSVersion`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OsVersion {
@@ -71,5 +80,17 @@ pub trait Os {
     /// (compared ignoring ASCII case). If unavailable, returns an empty list.
     fn preferred_languages(&mut self) -> Result<Vec<String>, HostError> {
         Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Empty tags disappear and the first spelling survives an ASCII case-insensitive match.
+    #[test]
+    fn distinct_tags_keep_the_first_spelling() {
+        let tags = ["", "ja-JP", "ja-jp", "en", ""].map(str::to_owned);
+        assert_eq!(distinct_language_tags(tags.to_vec()), ["ja-JP", "en"]);
     }
 }

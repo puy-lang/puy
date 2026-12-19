@@ -1,0 +1,128 @@
+# Makes the folder of the Playground for the site (puy-lang/puy-lang.github.io, under
+# `playground/`) and uploads it as an artifact of the run, when the workflow `Publish`
+# (publish.yml) of a release tag (v<version>) ended well, or when it is run by hand ("Run
+# workflow", on a tag to make the folder of that release again, for example when crates.io failed
+# and `Publish` failed after the release was published). It does not run on the push of the tag:
+# it needs the release archives that `Publish` uploads. It does not write to the site: the folder
+# is committed there by hand, once it was checked in the browsers (the steps are in the notes of
+# the release).
+#
+# The folder has the page, the glues, `puy_playground.wasm`, the examples, the runtimes
+# (`runtime/`: the browser runtime and the native runtimes of the six targets compressed with
+# Zstandard, and their manifest `runtimes.json`; docs/spec/playground.md 9.1), LICENSE, NOTICE and
+# THIRD-PARTY-NOTICES, and the Playground's zip `puy-playground-<version>.zip`: the same files
+# but the native runtimes, and `playground.html`, the Playground in one page that opens from
+# file://. The runtimes come from the release of the same version: its SHA256SUMS checks the
+# archives, and a Pascal program run with the `puy` built here compresses them and writes the
+# manifest (crates/puy-playground/pascal/runtimes.pas). The zip is made by another
+# (crates/puy-playground/pascal/release.pas). The folder is checked in headless Chromium as CI
+# checks it (crates/puy-testsuite/web/playground.mjs).
+#
+# It is a workflow of its own, apart from publish.yml, so that running it again does not publish
+# the crates or the release archives again. It needs no secret.
+name: Playground
+
+on:
+  workflow_run:
+    workflows: [Publish]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playground-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The targets of the release besides `web` (docs/spec/build.md 8.1)
+  TARGETS: linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64
+
+jobs:
+  site:
+    # A run of `Publish` that failed made no release to take the runtimes from
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # A workflow_run runs the workflow of the default branch: the source is the commit of the tag
+      # that `Publish` ran on
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      # The version is the glue's (`VERSION` of puy.js); `Publish` must have run on its tag
+      - name: The version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          version=$(sed -n 's/^export const VERSION = "\(.*\)";$/\1/p' crates/puy-runtime-web/js/puy.js)
+          if [ -z "$version" ]; then
+            echo "puy.js has no VERSION"
+            exit 1
+          fi
+          if [ "$EVENT" = workflow_run ] && [ "v$version" != "$TAG" ]; then
+            echo "tag $TAG does not match the version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Build
+        run: |
+          cargo build --release --locked --target wasm32-unknown-unknown -p puy-playground
+          cargo build --release --locked -p puy
+      # The archives of the runtimes of the release, checked against its SHA256SUMS
+      - name: Fetch the runtimes of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir=dist/release
+          mkdir -p "$dir"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+            --pattern SHA256SUMS --pattern "puy-runtime-$VERSION-*.tar.gz"
+          cd "$dir"
+          for target in web $TARGETS; do
+            archive="puy-runtime-$VERSION-$target.tar.gz"
+            line=$(awk -v name="$archive" '$2 == name' SHA256SUMS)
+            if [ -z "$line" ]; then
+              echo "SHA256SUMS has no line for $archive"
+              exit 1
+            fi
+            echo "$line" | sha256sum --check --strict -
+            tar -xzf "$archive"
+          done
+      - name: Make the folder and the Playground's zip
+        run: |
+          wasm=target/wasm32-unknown-unknown/release
+          site=dist/playground
+          # shellcheck disable=SC2086 # the targets are words
+          target/release/puy run crates/puy-playground/pascal/runtimes.pas -- "$VERSION" dist/release dist/runtimes $TARGETS
+          node crates/puy-playground/js/assemble.mjs "$wasm/puy_playground.wasm" dist/runtimes "$site"
+          cp LICENSE NOTICE "$site/"
+          python3 .github/scripts/third-party-notices.py wasm32-unknown-unknown puy-playground puy-runtime-web puy-stub-web > "$site/THIRD-PARTY-NOTICES"
+          node crates/puy-playground/js/standalone.mjs "$site" dist/playground.template.html
+          target/release/puy run crates/puy-playground/pascal/release.pas -- "$site" dist/playground.template.html
+          ls -l "$site" "$site/runtime"
+      # release.pas read the version from puy.js too, in the name of the zip it wrote
+      - name: Check the zip
+        run: |
+          if [ ! -f "dist/playground/puy-playground-$VERSION.zip" ]; then
+            echo "no Playground's zip of $VERSION:" dist/playground/puy-playground-*.zip
+            exit 1
+          fi
+      - name: Check the folder in Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          node playground.mjs ../../../dist/playground ../../../target/release/puy
+        working-directory: crates/puy-testsuite/web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: puy-playground-site-${{ env.VERSION }}
+          path: dist/playground
+          retention-days: 90

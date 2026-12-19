@@ -1,0 +1,27 @@
+inserted 1
+2: ESqliteError (10): the transaction was committed in memory, but writing it back to 'app.db' failed: the disk is full
+in memory: '1,2'
+file after the failure: '1', temporary file: FALSE
+inserted 3
+file after the next commit: '1,2,3', temporary file: FALSE
+commit: ESqliteError (10): the transaction was committed in memory, but writing it back to 'app.db' failed: the disk is full
+in memory: '1,2,3,4'
+5: EInvalidOperation: the file system gave up
+file before Close: '1,2,3', temporary file: FALSE
+file after Close: '1,2,3,4,5', temporary file: FALSE
+6: ETimeoutError
+inserted 7
+file after the deadline: '1,2,3,4,5,6,7', temporary file: FALSE
+inserted 8
+file without Rename: '1,2,3,4,5,6,7,8', temporary file: FALSE
+9: ESqliteError (10): the transaction was committed in memory, but writing it back to 'app.db' failed: the rename failed
+file: FALSE, temporary file: TRUE
+inserted 10
+file after the next commit: '1,2,3,4,5,6,7,8,9,10', temporary file: FALSE
+returning: 11
+returning: 12
+next: ESqliteError (10): the transaction was committed in memory, but writing it back to 'app.db' failed: the disk is full
+returning after the failure: 13
+in memory: '1,2,3,4,5,6,7,8,9,10,11,12,13'
+file after Close: '1,2,3,4,5,6,7,8,9,10,11,12,13', temporary file: FALSE
+read: ESqliteError (10): cannot open the database 'app.db': the disk cannot be read

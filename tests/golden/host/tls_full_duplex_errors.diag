@@ -1,0 +1,10 @@
+warning[W0018]: empty statement after `do` (empty-statement)
+    --> tls_full_duplex_errors.pas:110:7
+     |
+ 110 |       ;
+     |       ^
+     |
+     = note: write a statement after `do`, or `begin end` if the body is meant to be empty
+     = note: disable with `{$WARN empty-statement OFF}`
+
+warning: 1 warning emitted

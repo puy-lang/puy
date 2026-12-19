@@ -1,0 +1,7 @@
+select body from f4 where f4 match 'apple' -> 'red apple'
+select body from f5 where f5 match 'plum' -> 'blue plum'
+select count(*) from r -> 0
+select soundex('Robert') -> 'R163'
+select json_extract('{"a": 2}', '$.a') -> 2
+pragma foreign_keys -> 1
+select sin(0) -> ESqliteError: no such function: sin

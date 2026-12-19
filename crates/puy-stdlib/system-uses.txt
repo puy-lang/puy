@@ -5,6 +5,8 @@
 // `PUY_UPDATE_GOLDEN=1 cargo test -p puy-core system_uses_table`.
 //
 // <unit (its own file) or part>: <parts of System>
+Puy.Cbor/TCborSerialReader: TInstant
+Puy.Cbor/TCborSerialWriter: TInstant
 Puy.Collections: TStringHelper
 Puy.CommandLine/TCommandLineDef: TInstant
 Puy.Csv/TCsvSerial: TInstant
@@ -12,16 +14,23 @@ Puy.Data/TDatabase: TGUID TInstant TStringHelper TValue
 Puy.Data/TDbArgs: TValue
 Puy.Data/TDbValue: TGUID TInstant TValue
 Puy.DotEnv/TDotEnvSerialReader: TInstant
+Puy.IO.Rpc: Nullable
 Puy.Json/TJsonDom: TInstant
 Puy.Json/TJsonSerialReader: TInstant
 Puy.Json/TJsonSerialWriter: TInstant
+Puy.Jwt: TInstant TValue
 Puy.Logging/TLogField: TValue
 Puy.Logging/TLogHandler: TInstant TValue
 Puy.Logging/TLogger: TValue
+Puy.Net.AuthTickets/TAuthTickets: TInstant TStringHelper TValue
+Puy.Net.Http/HttpDates: TInstant
 Puy.Net.HttpClient/TCookieManager: TInstant TStringHelper
 Puy.Net.HttpClient/THTTPClient: TStringHelper
-Puy.Net.HttpServer/THttpFileHandler: TInstant
+Puy.Net.HttpRpc/TRpcHttpClient: TInstant
+Puy.Net.HttpServer/HttpServerMessages: TStringHelper
+Puy.Net.HttpServer/THttpFileHandler: TInstant TStringHelper
 Puy.Net.HttpServer/THttpServer: TInstant TStringHelper TTimeSpan TValue
+Puy.Net.WebSocket/TWebSocket: TStringHelper
 Puy.Resources: TStringHelper
 Puy.Serialization/TSerialGen: TGUID TTimeSpan
 Puy.Serialization/TSerialReader: TInstant
@@ -34,7 +43,7 @@ Puy.Testing/TMemoryFileSystem: TInstant TStringHelper
 Puy.Testing/TTestClock: TInstant
 Puy.Time: TInstant TTimeSpan
 Puy.Toml/TTomlSerialReader: TInstant
-Puy.Toml/TTomlSerialWriter: TInstant
+Puy.Toml/TTomlSerialWriter: TInstant TValue
 Puy.Toml/TTomlValue: TInstant TStringHelper
 Puy.Translations/TTranslations: TStringHelper
 Puy.Uuid/TUuid: TGUID TInstant
@@ -55,6 +64,7 @@ System.SysUtils/GUID: TGUID
 System.SysUtils/TDateTimeHelper: TTimeSpan
 System.SysUtils/TStringBuilder: TValue
 System.TimeSpan: TTimeSpan
+System.Zip: TStringHelper
 System/Nullable: TStringHelper
 Xml.XMLDoc/TXMLDocument: TValue
 Xml.XMLDoc/TXMLNode: TValue

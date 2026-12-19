@@ -6,6 +6,7 @@
 pub mod codes;
 #[cfg(feature = "compiler")]
 pub mod explain;
+pub mod fatal;
 pub mod json;
 pub mod render;
 

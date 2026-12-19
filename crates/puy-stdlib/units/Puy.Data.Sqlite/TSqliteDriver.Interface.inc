@@ -4,6 +4,9 @@ type
   // How BeginTransaction starts a transaction that may write (BEGIN DEFERRED / IMMEDIATE /
   // EXCLUSIVE).
   TSqliteTransactionMode = (tmDeferred, tmImmediate, tmExclusive);
+  // Where a database file lives while it is open: SQLite reads and writes the file (ssDirect),
+  // or the file is read whole into memory and written back at each commit (ssInMemory).
+  TSqliteStorage = (ssDirect, ssInMemory);
 
   // How TSqliteDriver opens its connections (docs/spec/stdlib/Puy.Data.Sqlite/README.md 2).
   TSqliteOptions = record
@@ -19,8 +22,11 @@ type
     // A batch of rows ends once its texts and blobs reach this many bytes (1024 to 64MiB;
     // 0: 64KiB).
     FetchBytes: Integer;
+    Storage: TSqliteStorage;
+    // The most bytes a database of ssInMemory may have (64KiB to 1GiB; 0: 64MiB).
+    InMemoryLimit: Integer;
     // 5 seconds, the database's journal, foreign keys on, read and write, created if missing,
-    // IMMEDIATE, 256 rows or 64KiB a batch.
+    // IMMEDIATE, 256 rows or 64KiB a batch, ssDirect, 64MiB for ssInMemory.
     class function Default: TSqliteOptions; static;
   end;
 
@@ -36,7 +42,8 @@ type
     function Connect(const ConnectionString: string): TDbDriverConnection; override;
     // Name in double quotes, the double quotes in it doubled.
     function QuoteIdentifier(const Name: string): string; override;
-    // 1 for an in-memory database (each connection would have a database of its own), else 0.
+    // 1 for an in-memory database or ssInMemory (each connection would have a database of its
+    // own), and for a file of the program's file system; else 0.
     function MaxConnections(const ConnectionString: string): Integer; override;
     property Options: TSqliteOptions read FOptions;
   end;

@@ -1,0 +1,26 @@
+-- Accept: let in
+  hello [alice], client identity []
+  calls: 1
+  hello [alice], client identity []
+  calls: 1
+-- Accept: no Authorize
+  hello [], client identity []
+  calls: 0
+-- Accept: refused with 401
+  EWebSocketHandshakeError 401: the server answered the handshake with 401 Unauthorized
+  calls: 1
+  EWebSocketHandshakeError 401: the server answered the handshake with 401 Unauthorized
+  calls: 1
+-- Accept: Authorize fails (500, reported)
+  OnError: /chat: EInvalidOperation: the store of sessions is down
+  EWebSocketHandshakeError 500: the server answered the handshake with 500 Internal Server Error
+  calls: 1
+-- Accept: Authorize canceled (no answer, not reported)
+  EWebSocketHandshakeError 0: the server closed the connection before answering the handshake
+  calls: 1
+-- Accept: the Origin first
+  EWebSocketHandshakeError 403: the server answered the handshake with 403 Forbidden
+  calls: 0
+-- TWebSocketListener over TCP
+  Authorize: remote 127.0.0.1, local 127.0.0.1, tls FALSE
+  identity: bob

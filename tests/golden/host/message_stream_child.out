@@ -1,0 +1,5 @@
+message (5): 102 116
+message (100000): 1 2
+cat: TRUE
+EMessageStreamError: the peer is not a Puy message stream
+plain: TRUE

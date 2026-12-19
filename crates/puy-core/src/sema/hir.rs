@@ -96,6 +96,8 @@ pub struct TestInfo {
     pub case: Option<u32>,
     /// `[Skip]`: the reason given (empty when none was).
     pub skip: Option<String>,
+    /// A benchmark (`[Benchmark]`; `docs/spec/attributes.md` 5.3) rather than a test.
+    pub bench: bool,
 }
 
 /// Where a routine of an instantiation comes from (`docs/spec/generics.md` 7, 8).
@@ -1505,6 +1507,15 @@ pub enum Builtin {
     /// `IsolateUnretrieved(Body, E)` (2.26; `Puy.Isolates` only): the exception `E` the isolate
     /// of `Body` failed with was never retrieved (W0032; `I201`).
     IsolateUnretrieved,
+    /// `Random` / `Random(N)` of `System` (requirements §8.9): a `Double` from 0 up to 1, or an
+    /// integer from 0 up to `N` (`Integer` or `Int64`, as `N`). `RandomOp` (`I108`; 2.29).
+    Random,
+    /// Reading `RandSeed` of `System`: the seed of the sequence of `Random` (`I108`).
+    RandSeed,
+    /// `RandSeed := X`: made by the assignment, never called by name (`I108`).
+    SetRandSeed,
+    /// `Randomize` of `System`: made by the statement, never called by name (`I108`).
+    Randomize,
     /// `IsolateName` (2.26; `Puy.Isolates` only): the name of the isolate (`''`: none; `I189`).
     IsolateName,
     /// `IsolateSetLimit(Bytes)` (2.26; `Puy.Runtime` only): changes the memory limit of the

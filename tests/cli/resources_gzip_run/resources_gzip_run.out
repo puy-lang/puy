@@ -1,0 +1,6 @@
+hello, gzip
+
+data/a.txt 12 0 12 []
+data/b.bin 1 0 1 []
+0 12
+EInOutError: resource `data` not found

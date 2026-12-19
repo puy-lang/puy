@@ -1,0 +1,2 @@
+http://nil.test/ EInvalidOperation: THTTPClient.Dialer: Dial returned nil
+https://nil.test/ EInvalidOperation: THTTPClient.Dialer: Dial returned nil

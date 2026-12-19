@@ -1,0 +1,10 @@
+running 3 benchmarks (release build)
+bench Interrupt_test.First: <measured>
+
+bench result: ok. 1 measured; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+interrupted by SIGINT: 1 running benchmark not reported
+  Interrupt_test.Second
+
+compared with `base.json` (release build):
+  Interrupt_test.First: <measured>

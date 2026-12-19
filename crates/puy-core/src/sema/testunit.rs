@@ -1,5 +1,6 @@
-//! The tests of a test unit (`docs/spec/attributes.md` 5.2): the checks of the attributes of the
-//! testing framework, the test table, and the routine without parameters made for each test.
+//! The tests and the benchmarks of a test unit (`docs/spec/attributes.md` 5.2, 5.3): the checks of
+//! the attributes of the testing framework, the test table, and the routine without parameters
+//! made for each test and each benchmark.
 //!
 //! The attributes are read where they are written (`attrs.rs`) and checked here, once every
 //! routine of the unit is declared and analyzed. The routine made for a test is analyzed as a
@@ -15,6 +16,7 @@ use super::hir::{
 use super::types::{Const, EXCEPTION, MethodKind, SelfKind, Ty, TypeId, TypeKind};
 use crate::diagnostics::{Code, Diagnostic, Stage};
 use crate::source::TextRange;
+use crate::syntax::ast::ParamMode;
 use crate::syntax::ast::{self, AstNode};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
@@ -27,7 +29,7 @@ struct DeclTests {
     attrs: Vec<(TestAttrKind, ast::Attribute)>,
 }
 
-/// A routine with tests (`[Test]` / `[TestCase]`), checked.
+/// A routine with tests (`[Test]` / `[TestCase]`) or a benchmark (`[Benchmark]`), checked.
 struct TestRoutine {
     routine: RoutineId,
     /// The name of the routine in its declaration.
@@ -36,6 +38,8 @@ struct TestRoutine {
     cases: Vec<ast::Attribute>,
     skip: Option<String>,
     classes: Vec<TypeId>,
+    /// A benchmark: the class `Puy.Testing.TBenchmark` of its parameter.
+    bench: Option<TypeId>,
 }
 
 /// What a test of a class calls around the test (`docs/spec/attributes.md` 5.2).
@@ -46,7 +50,7 @@ struct TestClass {
     teardown: Option<RoutineId>,
 }
 
-/// The `[Setup]` / `[TearDown]` methods and the tests of a class.
+/// The `[Setup]` / `[TearDown]` methods and the tests (and benchmarks) of a class.
 #[derive(Default)]
 struct ClassMarks {
     setup: Vec<(RoutineId, TextRange)>,
@@ -154,12 +158,14 @@ impl Sema<'_, '_> {
                     let d = Diagnostic::error(
                         Code::E(787),
                         format!(
-                            "`[{what}]` is written in class `{class_name}`, which has no tests"
+                            "`[{what}]` is written in class `{class_name}`, which has no tests or benchmarks"
                         ),
                         Stage::Sema,
                     )
                     .with_primary(self.span(*at), "")
-                    .with_note("`[Setup]` and `[TearDown]` run around each test of their class");
+                    .with_note(
+                        "`[Setup]` and `[TearDown]` run around each test or benchmark of their class",
+                    );
                     self.push(d);
                     ok = false;
                 }
@@ -192,6 +198,22 @@ impl Sema<'_, '_> {
                 "{}.{}",
                 self.program_name, self.routines[t.routine.0 as usize].name
             );
+            if t.bench.is_some() {
+                let Some(thunk) = self.test_thunk(&base, &t, class, None) else {
+                    continue;
+                };
+                let unit = self.unit_index;
+                self.tests.push(TestInfo {
+                    name: base,
+                    unit,
+                    span: t.name,
+                    thunk,
+                    case: None,
+                    skip: t.skip.clone(),
+                    bench: true,
+                });
+                continue;
+            }
             let cases: Vec<Option<ast::Attribute>> = if t.cases.is_empty() {
                 vec![None]
             } else {
@@ -235,6 +257,7 @@ impl Sema<'_, '_> {
                     thunk,
                     case: case.as_ref().map(|_| k as u32),
                     skip: t.skip.clone(),
+                    bench: false,
                 });
             }
         }
@@ -262,6 +285,7 @@ impl Sema<'_, '_> {
         };
         let has = |k: TestAttrKind| d.attrs.iter().any(|(x, _)| *x == k);
         let is_test = has(TestAttrKind::Test) || has(TestAttrKind::TestCase);
+        let is_bench = has(TestAttrKind::Benchmark);
         let mut ok = true;
         // Each attribute once: a second one of the same kind (other than `[TestCase]`) is the
         // same as one
@@ -273,13 +297,14 @@ impl Sema<'_, '_> {
                 }
                 seen.push(*kind);
             }
-            if let Some(msg) = self.misplaced_test_attr(*kind, routine, &d.decl, is_test) {
+            if let Some(msg) = self.misplaced_test_attr(*kind, routine, &d.decl, is_test, is_bench)
+            {
                 let (text, range) = attr_name(a);
                 let msg = msg.replace("{}", &text);
                 let d = self.error(Code::E(785), msg, range);
-                if *kind == TestAttrKind::Skip && !is_test {
+                if *kind == TestAttrKind::Skip && !is_test && !is_bench {
                     d.notes
-                        .push("`[Skip]` goes with `[Test]` or `[TestCase]`".into());
+                        .push("`[Skip]` goes with `[Test]`, `[TestCase]` or `[Benchmark]`".into());
                 }
                 ok = false;
             }
@@ -289,7 +314,10 @@ impl Sema<'_, '_> {
         let mut skip: Option<String> = None;
         for (kind, a) in &d.attrs {
             match kind {
-                TestAttrKind::Test | TestAttrKind::Setup | TestAttrKind::TearDown => {
+                TestAttrKind::Test
+                | TestAttrKind::Setup
+                | TestAttrKind::TearDown
+                | TestAttrKind::Benchmark => {
                     if !self.language_attribute_args(a) {
                         ok = false;
                     }
@@ -305,7 +333,9 @@ impl Sema<'_, '_> {
         }
         // A method with a test attribute makes its class a class with tests, even when the test
         // has an error
-        if is_test && let Some(c) = routine.and_then(|r| self.routines[r.0 as usize].method_of) {
+        if (is_test || is_bench)
+            && let Some(c) = routine.and_then(|r| self.routines[r.0 as usize].method_of)
+        {
             class_marks(classes, c).written += 1;
         }
         let Some(routine) = routine.filter(|_| ok) else {
@@ -316,6 +346,27 @@ impl Sema<'_, '_> {
         let needs_args = info.min_args() > 0;
         let name = info.name_span;
         let class = info.method_of;
+        // A benchmark takes the `TBenchmark` that tells it how many times to run
+        let bench = if is_bench {
+            match self.benchmark_param(routine) {
+                Some(c) => Some(c),
+                None => {
+                    self.error(
+                        Code::E(786),
+                        "a benchmark takes one parameter of type `TBenchmark`",
+                        name,
+                    )
+                    .notes
+                    .push(
+                        "declare it as `procedure Name(const B: TBenchmark)`, with `Puy.Testing` in `uses`"
+                            .into(),
+                    );
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         // The parameters: a test without `[TestCase]` is called without arguments, as are
         // `[Setup]` and `[TearDown]`
         if is_test && !has(TestAttrKind::TestCase) && needs_args {
@@ -355,11 +406,11 @@ impl Sema<'_, '_> {
                     _ => {}
                 }
             }
-            if is_test {
+            if is_test || is_bench {
                 marks.tests += 1;
             }
         }
-        if is_test {
+        if is_test || is_bench {
             routines.push(TestRoutine {
                 routine,
                 name,
@@ -371,8 +422,28 @@ impl Sema<'_, '_> {
                     .collect(),
                 skip,
                 classes: d.classes,
+                bench,
             });
         }
+    }
+
+    /// The class `Puy.Testing.TBenchmark` of the one parameter of a benchmark, passed by value or
+    /// `const` (`docs/spec/attributes.md` 5.3); `None` for any other parameters.
+    fn benchmark_param(&self, routine: RoutineId) -> Option<TypeId> {
+        let [p] = self.routines[routine.0 as usize].params.as_slice() else {
+            return None;
+        };
+        let Ty::Class(c) = p.ty else {
+            return None;
+        };
+        let is_bench = self
+            .types
+            .get(c)
+            .full_name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case("Puy.Testing.TBenchmark"));
+        (is_bench && matches!(p.mode, ParamMode::Value | ParamMode::Const) && p.default.is_none())
+            .then_some(c)
     }
 
     /// Why an attribute of the testing framework cannot be written on the declaration (the
@@ -383,6 +454,7 @@ impl Sema<'_, '_> {
         routine: Option<RoutineId>,
         decl: &SyntaxNode,
         is_test: bool,
+        is_bench: bool,
     ) -> Option<&'static str> {
         let method_attr = matches!(kind, TestAttrKind::Setup | TestAttrKind::TearDown);
         let Some(r) = routine else {
@@ -430,10 +502,16 @@ impl Sema<'_, '_> {
             return Some("`[{}]` cannot be written on a method of a local type");
         }
         match kind {
-            TestAttrKind::Skip if !is_test => Some("`[{}]` can only be written on a test"),
+            TestAttrKind::Skip if !is_test && !is_bench => {
+                Some("`[{}]` can only be written on a test or a benchmark")
+            }
             TestAttrKind::Setup | TestAttrKind::TearDown if is_test => {
                 Some("`[{}]` cannot be written on a test")
             }
+            TestAttrKind::Setup | TestAttrKind::TearDown if is_bench => {
+                Some("`[{}]` cannot be written on a benchmark")
+            }
+            TestAttrKind::Benchmark if is_test => Some("`[{}]` cannot be written on a test"),
             _ => None,
         }
     }
@@ -524,9 +602,9 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// The routine without parameters that runs a test (`docs/spec/attributes.md` 5.2), named
-    /// `<test:…>` after the test's name without the unit's; `None` when the arguments of its
-    /// `[TestCase]` have an error.
+    /// The routine without parameters that runs a test (`docs/spec/attributes.md` 5.2) or a
+    /// benchmark (5.3), named `<test:…>` / `<bench:…>` after its name without the unit's; `None`
+    /// when the arguments of its `[TestCase]` have an error.
     fn test_thunk(
         &mut self,
         name: &str,
@@ -539,7 +617,11 @@ impl Sema<'_, '_> {
             .strip_prefix(&self.program_name)
             .and_then(|n| n.strip_prefix('.'))
             .unwrap_or(name);
-        let display = format!("<test:{short}>");
+        let display = if t.bench.is_some() {
+            format!("<bench:{short}>")
+        } else {
+            format!("<test:{short}>")
+        };
         let id = RoutineId(self.routines.len() as u32);
         self.routines.push(super::RoutineInfo {
             name: display.clone(),
@@ -603,6 +685,16 @@ impl Sema<'_, '_> {
     ///   Obj.Free;
     /// end;
     /// ```
+    ///
+    /// For a benchmark, `Obj.Test(…)` stands for the measured call (`docs/spec/attributes.md`
+    /// 5.3), with `B` a local variable:
+    ///
+    /// ```text
+    /// B := TBenchmark.Create;
+    /// B.StartTimer;
+    /// Obj.Bench(B);
+    /// B.StopTimer;
+    /// ```
     fn test_body(
         &mut self,
         t: &TestRoutine,
@@ -612,8 +704,7 @@ impl Sema<'_, '_> {
         let at = t.name;
         let stmt = |kind: StmtKind| Stmt { kind, span: at };
         let Some(tc) = class else {
-            let call = self.test_call(t.routine, None, case, &t.classes)?;
-            return Some(vec![stmt(StmtKind::Expr(call))]);
+            return self.test_run(t, None, case);
         };
         let ty = Ty::Class(tc.class);
         let obj = self.add_var("Obj".into(), ty, VarKind::Local, at);
@@ -641,9 +732,9 @@ impl Sema<'_, '_> {
             let call = self.test_call(s, Some(var(obj, ty)), None, &[])?;
             inner.push(stmt(StmtKind::Expr(call)));
         }
-        let test = self.test_call(t.routine, Some(var(obj, ty)), case, &t.classes)?;
+        let test = self.test_run(t, Some(var(obj, ty)), case)?;
         match tc.teardown {
-            None => inner.push(stmt(StmtKind::Expr(test))),
+            None => inner.extend(test),
             Some(td) => {
                 let exc = Ty::Class(EXCEPTION);
                 let e = self.add_var("E".into(), exc, VarKind::Exception, at);
@@ -674,7 +765,7 @@ impl Sema<'_, '_> {
                 });
                 let on_error = stmt(StmtKind::Block(vec![quiet, stmt(StmtKind::Raise(None))]));
                 inner.push(stmt(StmtKind::Try {
-                    body: vec![stmt(StmtKind::Expr(test))],
+                    body: test,
                     handler: TryHandler::Except {
                         handlers: vec![Handler {
                             var: Some(e),
@@ -708,6 +799,78 @@ impl Sema<'_, '_> {
             body.extend(inner);
         }
         Some(body)
+    }
+
+    /// The statements that run a test (its call), or a benchmark: its call with a new
+    /// `TBenchmark`, between the start and the stop of the timer (`docs/spec/attributes.md` 5.3).
+    /// `None` after an error.
+    fn test_run(
+        &mut self,
+        t: &TestRoutine,
+        recv: Option<Expr>,
+        case: Option<&ast::Attribute>,
+    ) -> Option<Vec<Stmt>> {
+        let at = t.name;
+        let stmt = |kind: StmtKind| Stmt { kind, span: at };
+        let Some(bench) = t.bench else {
+            let call = self.test_call(t.routine, recv, case, &t.classes)?;
+            return Some(vec![stmt(StmtKind::Expr(call))]);
+        };
+        let ty = Ty::Class(bench);
+        let b = self.add_var("B".into(), ty, VarKind::Local, at);
+        let var = Expr {
+            kind: ExprKind::Var(b),
+            ty,
+            value: None,
+            span: at,
+        };
+        let new = self.new_instance(bench, "Create", &[], at, at, None);
+        if new.ty.is_error() {
+            return None;
+        }
+        let timer = |s: &mut Self, name: &str| -> Option<Stmt> {
+            let set = s.method_set(bench, name);
+            let [m] = set.as_slice() else {
+                return None;
+            };
+            let call = s.test_call(*m, Some(var.clone()), None, &[])?;
+            Some(stmt(StmtKind::Expr(call)))
+        };
+        let start = timer(self, "StartTimer")?;
+        let stop = timer(self, "StopTimer")?;
+        let mut args = Vec::new();
+        if let Some(r) = recv {
+            args.push(CallArg::Value(r));
+        }
+        args.push(CallArg::Value(var.clone()));
+        let call = Expr {
+            kind: ExprKind::Call {
+                routine: t.routine,
+                args,
+                dispatch: if self.routines[t.routine.0 as usize].method_of.is_some() {
+                    Dispatch::Method
+                } else {
+                    Dispatch::Routine
+                },
+            },
+            ty: Ty::Error,
+            value: None,
+            span: at,
+        };
+        Some(vec![
+            stmt(StmtKind::Assign {
+                target: Place::Var(b, at),
+                value: new,
+                check: Checks {
+                    overflow: false,
+                    range: false,
+                },
+                is_init: false,
+            }),
+            start,
+            stmt(StmtKind::Expr(call)),
+            stop,
+        ])
     }
 
     /// The call of a test, `[Setup]` or `[TearDown]` routine: of a method on `recv`, with the

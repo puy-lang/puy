@@ -1,0 +1,390 @@
+SOURCE_FILE@0..944
+  PROGRAM@0..944
+    PROGRAM_HEADER@0..41
+      PROGRAM_KW@0..7 "program"
+      WHITESPACE@7..8 " "
+      IDENT@8..40 "InterfaceGenericResolutionSyntax"
+      SEMICOLON@40..41 ";"
+    NEWLINE@41..42 "\n"
+    NEWLINE@42..43 "\n"
+    LINE_COMMENT@43..129 "// A method resolution clause naming an interface with type arguments (objects.md 7.1,"
+    NEWLINE@129..130 "\n"
+    LINE_COMMENT@130..227 "// grammar.md 3): after `procedure` / `function` and a name, a `<` whose matching `>` is followed"
+    NEWLINE@227..228 "\n"
+    LINE_COMMENT@228..320 "// by `.` starts a `METHOD_RESOLUTION` with a `GENERIC_TYPE_REF`; a generic method's heading"
+    NEWLINE@320..321 "\n"
+    LINE_COMMENT@321..418 "// (`function Make<U>(…)`) is a `METHOD_DECL`. Nested type arguments close with two `>` tokens."
+    NEWLINE@418..419 "\n"
+    NEWLINE@419..420 "\n"
+    TYPE_SECTION@420..751
+      TYPE_KW@420..424 "type"
+      NEWLINE@424..425 "\n"
+      WHITESPACE@425..427 "  "
+      TYPE_DECL@427..484
+        IDENT@427..431 "IFoo"
+        TYPE_PARAMS@431..434
+          LT@431..432 "<"
+          TYPE_PARAM_GROUP@432..433
+            IDENT_LIST@432..433
+              IDENT@432..433 "T"
+          GT@433..434 ">"
+        WHITESPACE@434..435 " "
+        EQ@435..436 "="
+        WHITESPACE@436..437 " "
+        INTERFACE_TYPE@437..483
+          INTERFACE_KW@437..446 "interface"
+          NEWLINE@446..447 "\n"
+          WHITESPACE@447..451 "    "
+          INTERFACE_BODY@451..477
+            METHOD_DECL@451..477
+              ROUTINE_HEADER@451..476
+                PROCEDURE_KW@451..460 "procedure"
+                WHITESPACE@460..461 " "
+                QUALIFIED_NAME@461..464
+                  IDENT@461..464 "Run"
+                PARAM_LIST@464..476
+                  L_PAREN@464..465 "("
+                  PARAM_GROUP@465..475
+                    CONST_KW@465..470 "const"
+                    WHITESPACE@470..471 " "
+                    IDENT_LIST@471..472
+                      IDENT@471..472 "X"
+                    COLON@472..473 ":"
+                    WHITESPACE@473..474 " "
+                    TYPE_REF@474..475
+                      QUALIFIED_NAME@474..475
+                        IDENT@474..475 "T"
+                  R_PAREN@475..476 ")"
+              SEMICOLON@476..477 ";"
+          NEWLINE@477..478 "\n"
+          WHITESPACE@478..480 "  "
+          END_KW@480..483 "end"
+        SEMICOLON@483..484 ";"
+      NEWLINE@484..485 "\n"
+      NEWLINE@485..486 "\n"
+      WHITESPACE@486..488 "  "
+      TYPE_DECL@488..751
+        IDENT@488..493 "TImpl"
+        TYPE_PARAMS@493..496
+          LT@493..494 "<"
+          TYPE_PARAM_GROUP@494..495
+            IDENT_LIST@494..495
+              IDENT@494..495 "T"
+          GT@495..496 ">"
+        WHITESPACE@496..497 " "
+        EQ@497..498 "="
+        WHITESPACE@498..499 " "
+        CLASS_TYPE@499..750
+          CLASS_KW@499..504 "class"
+          CLASS_PARENTS@504..549
+            L_PAREN@504..505 "("
+            TYPE_REF@505..522
+              QUALIFIED_NAME@505..522
+                IDENT@505..522 "TInterfacedObject"
+            COMMA@522..523 ","
+            WHITESPACE@523..524 " "
+            GENERIC_TYPE_REF@524..531
+              QUALIFIED_NAME@524..528
+                IDENT@524..528 "IFoo"
+              LT@528..529 "<"
+              TYPE_REF@529..530
+                QUALIFIED_NAME@529..530
+                  IDENT@529..530 "T"
+              GT@530..531 ">"
+            COMMA@531..532 ","
+            WHITESPACE@532..533 " "
+            GENERIC_TYPE_REF@533..548
+              QUALIFIED_NAME@533..537
+                IDENT@533..537 "IFoo"
+              LT@537..538 "<"
+              GENERIC_TYPE_REF@538..547
+                QUALIFIED_NAME@538..544
+                  IDENT@538..544 "TArray"
+                LT@544..545 "<"
+                TYPE_REF@545..546
+                  QUALIFIED_NAME@545..546
+                    IDENT@545..546 "T"
+                GT@546..547 ">"
+              GT@547..548 ">"
+            R_PAREN@548..549 ")"
+          NEWLINE@549..550 "\n"
+          WHITESPACE@550..554 "    "
+          CLASS_BODY@554..744
+            METHOD_RESOLUTION@554..584
+              PROCEDURE_KW@554..563 "procedure"
+              WHITESPACE@563..564 " "
+              GENERIC_TYPE_REF@564..571
+                QUALIFIED_NAME@564..568
+                  IDENT@564..568 "IFoo"
+                LT@568..569 "<"
+                TYPE_REF@569..570
+                  QUALIFIED_NAME@569..570
+                    IDENT@569..570 "T"
+                GT@570..571 ">"
+              DOT@571..572 "."
+              IDENT@572..575 "Run"
+              WHITESPACE@575..576 " "
+              EQ@576..577 "="
+              WHITESPACE@577..578 " "
+              IDENT@578..583 "DoRun"
+              SEMICOLON@583..584 ";"
+            NEWLINE@584..585 "\n"
+            WHITESPACE@585..589 "    "
+            METHOD_RESOLUTION@589..630
+              PROCEDURE_KW@589..598 "procedure"
+              WHITESPACE@598..599 " "
+              GENERIC_TYPE_REF@599..614
+                QUALIFIED_NAME@599..603
+                  IDENT@599..603 "IFoo"
+                LT@603..604 "<"
+                GENERIC_TYPE_REF@604..613
+                  QUALIFIED_NAME@604..610
+                    IDENT@604..610 "TArray"
+                  LT@610..611 "<"
+                  TYPE_REF@611..612
+                    QUALIFIED_NAME@611..612
+                      IDENT@611..612 "T"
+                  GT@612..613 ">"
+                GT@613..614 ">"
+              DOT@614..615 "."
+              IDENT@615..618 "Run"
+              WHITESPACE@618..619 " "
+              EQ@619..620 "="
+              WHITESPACE@620..621 " "
+              IDENT@621..629 "DoRunAll"
+              SEMICOLON@629..630 ";"
+            NEWLINE@630..631 "\n"
+            WHITESPACE@631..635 "    "
+            METHOD_DECL@635..663
+              ROUTINE_HEADER@635..662
+                PROCEDURE_KW@635..644 "procedure"
+                WHITESPACE@644..645 " "
+                QUALIFIED_NAME@645..650
+                  IDENT@645..650 "DoRun"
+                PARAM_LIST@650..662
+                  L_PAREN@650..651 "("
+                  PARAM_GROUP@651..661
+                    CONST_KW@651..656 "const"
+                    WHITESPACE@656..657 " "
+                    IDENT_LIST@657..658
+                      IDENT@657..658 "X"
+                    COLON@658..659 ":"
+                    WHITESPACE@659..660 " "
+                    TYPE_REF@660..661
+                      QUALIFIED_NAME@660..661
+                        IDENT@660..661 "T"
+                  R_PAREN@661..662 ")"
+              SEMICOLON@662..663 ";"
+            NEWLINE@663..664 "\n"
+            WHITESPACE@664..668 "    "
+            METHOD_DECL@668..707
+              ROUTINE_HEADER@668..706
+                PROCEDURE_KW@668..677 "procedure"
+                WHITESPACE@677..678 " "
+                QUALIFIED_NAME@678..686
+                  IDENT@678..686 "DoRunAll"
+                PARAM_LIST@686..706
+                  L_PAREN@686..687 "("
+                  PARAM_GROUP@687..705
+                    CONST_KW@687..692 "const"
+                    WHITESPACE@692..693 " "
+                    IDENT_LIST@693..694
+                      IDENT@693..694 "X"
+                    COLON@694..695 ":"
+                    WHITESPACE@695..696 " "
+                    GENERIC_TYPE_REF@696..705
+                      QUALIFIED_NAME@696..702
+                        IDENT@696..702 "TArray"
+                      LT@702..703 "<"
+                      TYPE_REF@703..704
+                        QUALIFIED_NAME@703..704
+                          IDENT@703..704 "T"
+                      GT@704..705 ">"
+                  R_PAREN@705..706 ")"
+              SEMICOLON@706..707 ";"
+            NEWLINE@707..708 "\n"
+            WHITESPACE@708..712 "    "
+            METHOD_DECL@712..744
+              ROUTINE_HEADER@712..743
+                FUNCTION_KW@712..720 "function"
+                WHITESPACE@720..721 " "
+                QUALIFIED_NAME@721..728
+                  IDENT@721..725 "Make"
+                  TYPE_PARAMS@725..728
+                    LT@725..726 "<"
+                    TYPE_PARAM_GROUP@726..727
+                      IDENT_LIST@726..727
+                        IDENT@726..727 "U"
+                    GT@727..728 ">"
+                PARAM_LIST@728..740
+                  L_PAREN@728..729 "("
+                  PARAM_GROUP@729..739
+                    CONST_KW@729..734 "const"
+                    WHITESPACE@734..735 " "
+                    IDENT_LIST@735..736
+                      IDENT@735..736 "X"
+                    COLON@736..737 ":"
+                    WHITESPACE@737..738 " "
+                    TYPE_REF@738..739
+                      QUALIFIED_NAME@738..739
+                        IDENT@738..739 "U"
+                  R_PAREN@739..740 ")"
+                COLON@740..741 ":"
+                WHITESPACE@741..742 " "
+                RETURN_TYPE@742..743
+                  TYPE_REF@742..743
+                    QUALIFIED_NAME@742..743
+                      IDENT@742..743 "U"
+              SEMICOLON@743..744 ";"
+          NEWLINE@744..745 "\n"
+          WHITESPACE@745..747 "  "
+          END_KW@747..750 "end"
+        SEMICOLON@750..751 ";"
+    NEWLINE@751..752 "\n"
+    NEWLINE@752..753 "\n"
+    ROUTINE_DECL@753..801
+      ROUTINE_HEADER@753..789
+        PROCEDURE_KW@753..762 "procedure"
+        WHITESPACE@762..763 " "
+        QUALIFIED_NAME@763..777
+          IDENT@763..768 "TImpl"
+          TYPE_PARAMS@768..771
+            LT@768..769 "<"
+            TYPE_PARAM_GROUP@769..770
+              IDENT_LIST@769..770
+                IDENT@769..770 "T"
+            GT@770..771 ">"
+          DOT@771..772 "."
+          IDENT@772..777 "DoRun"
+        PARAM_LIST@777..789
+          L_PAREN@777..778 "("
+          PARAM_GROUP@778..788
+            CONST_KW@778..783 "const"
+            WHITESPACE@783..784 " "
+            IDENT_LIST@784..785
+              IDENT@784..785 "X"
+            COLON@785..786 ":"
+            WHITESPACE@786..787 " "
+            TYPE_REF@787..788
+              QUALIFIED_NAME@787..788
+                IDENT@787..788 "T"
+          R_PAREN@788..789 ")"
+      SEMICOLON@789..790 ";"
+      NEWLINE@790..791 "\n"
+      ROUTINE_BODY@791..800
+        COMPOUND_STMT@791..800
+          BEGIN_KW@791..796 "begin"
+          NEWLINE@796..797 "\n"
+          END_KW@797..800 "end"
+      SEMICOLON@800..801 ";"
+    NEWLINE@801..802 "\n"
+    NEWLINE@802..803 "\n"
+    ROUTINE_DECL@803..862
+      ROUTINE_HEADER@803..850
+        PROCEDURE_KW@803..812 "procedure"
+        WHITESPACE@812..813 " "
+        QUALIFIED_NAME@813..830
+          IDENT@813..818 "TImpl"
+          TYPE_PARAMS@818..821
+            LT@818..819 "<"
+            TYPE_PARAM_GROUP@819..820
+              IDENT_LIST@819..820
+                IDENT@819..820 "T"
+            GT@820..821 ">"
+          DOT@821..822 "."
+          IDENT@822..830 "DoRunAll"
+        PARAM_LIST@830..850
+          L_PAREN@830..831 "("
+          PARAM_GROUP@831..849
+            CONST_KW@831..836 "const"
+            WHITESPACE@836..837 " "
+            IDENT_LIST@837..838
+              IDENT@837..838 "X"
+            COLON@838..839 ":"
+            WHITESPACE@839..840 " "
+            GENERIC_TYPE_REF@840..849
+              QUALIFIED_NAME@840..846
+                IDENT@840..846 "TArray"
+              LT@846..847 "<"
+              TYPE_REF@847..848
+                QUALIFIED_NAME@847..848
+                  IDENT@847..848 "T"
+              GT@848..849 ">"
+          R_PAREN@849..850 ")"
+      SEMICOLON@850..851 ";"
+      NEWLINE@851..852 "\n"
+      ROUTINE_BODY@852..861
+        COMPOUND_STMT@852..861
+          BEGIN_KW@852..857 "begin"
+          NEWLINE@857..858 "\n"
+          END_KW@858..861 "end"
+      SEMICOLON@861..862 ";"
+    NEWLINE@862..863 "\n"
+    NEWLINE@863..864 "\n"
+    ROUTINE_DECL@864..931
+      ROUTINE_HEADER@864..904
+        FUNCTION_KW@864..872 "function"
+        WHITESPACE@872..873 " "
+        QUALIFIED_NAME@873..889
+          IDENT@873..878 "TImpl"
+          TYPE_PARAMS@878..881
+            LT@878..879 "<"
+            TYPE_PARAM_GROUP@879..880
+              IDENT_LIST@879..880
+                IDENT@879..880 "T"
+            GT@880..881 ">"
+          DOT@881..882 "."
+          IDENT@882..886 "Make"
+          TYPE_PARAMS@886..889
+            LT@886..887 "<"
+            TYPE_PARAM_GROUP@887..888
+              IDENT_LIST@887..888
+                IDENT@887..888 "U"
+            GT@888..889 ">"
+        PARAM_LIST@889..901
+          L_PAREN@889..890 "("
+          PARAM_GROUP@890..900
+            CONST_KW@890..895 "const"
+            WHITESPACE@895..896 " "
+            IDENT_LIST@896..897
+              IDENT@896..897 "X"
+            COLON@897..898 ":"
+            WHITESPACE@898..899 " "
+            TYPE_REF@899..900
+              QUALIFIED_NAME@899..900
+                IDENT@899..900 "U"
+          R_PAREN@900..901 ")"
+        COLON@901..902 ":"
+        WHITESPACE@902..903 " "
+        RETURN_TYPE@903..904
+          TYPE_REF@903..904
+            QUALIFIED_NAME@903..904
+              IDENT@903..904 "U"
+      SEMICOLON@904..905 ";"
+      NEWLINE@905..906 "\n"
+      ROUTINE_BODY@906..930
+        COMPOUND_STMT@906..930
+          BEGIN_KW@906..911 "begin"
+          NEWLINE@911..912 "\n"
+          WHITESPACE@912..914 "  "
+          ASSIGN_STMT@914..925
+            NAME_REF@914..920
+              IDENT@914..920 "Result"
+            WHITESPACE@920..921 " "
+            ASSIGN@921..923 ":="
+            WHITESPACE@923..924 " "
+            NAME_REF@924..925
+              IDENT@924..925 "X"
+          SEMICOLON@925..926 ";"
+          NEWLINE@926..927 "\n"
+          END_KW@927..930 "end"
+      SEMICOLON@930..931 ";"
+    NEWLINE@931..932 "\n"
+    NEWLINE@932..933 "\n"
+    COMPOUND_STMT@933..942
+      BEGIN_KW@933..938 "begin"
+      NEWLINE@938..939 "\n"
+      END_KW@939..942 "end"
+    DOT@942..943 "."
+    NEWLINE@943..944 "\n"
+    EOF@944..944 ""

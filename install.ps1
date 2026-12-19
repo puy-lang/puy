@@ -31,13 +31,21 @@
     }
 
     # The name of the release target for this computer: the architecture of Windows, not of
-    # this process (an x64 PowerShell runs under emulation on Arm)
+    # this process. Windows PowerShell 5.1 started from an x64 process on Arm runs as x64 under
+    # emulation, and then both .NET and PROCESSOR_ARCHITECTURE say x64. The system's own
+    # PROCESSOR_ARCHITECTURE in the registry is not emulated, and every user can read it
     function Get-Target {
         $arch = $null
         try {
-            $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+            $arch = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
         } catch {
-            $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        }
+        if (-not $arch) {
+            try {
+                $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+            } catch {
+                $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+            }
         }
         switch ($arch) {
             { $_ -in 'X64', 'AMD64' } { return 'windows-x64' }

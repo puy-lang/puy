@@ -20,7 +20,9 @@ fn main() {
     // and must finish cleanly, with no expectation files (`docs/design/testing.md` 3.11)
     let examples_dir = tests_dir.join("../examples");
     println!("cargo:rerun-if-changed={}", examples_dir.display());
-    for group in ["diff", "golden", "lifetime", "examples"] {
+    // `web/` holds the cases of the browser runtime: they are in the table for `check-web`, but get
+    // no test of their own here (`docs/design/testing.md` 3.12)
+    for group in ["diff", "golden", "lifetime", "examples", "web"] {
         let dir = if group == "examples" {
             examples_dir.clone()
         } else {
@@ -31,6 +33,22 @@ fn main() {
         }
         let mut files: Vec<PathBuf> = Vec::new();
         collect(&dir, &mut files);
+        // `examples/web/` holds the browser examples and their native server, which do not run
+        // here: `check-web-build` builds them for `web` and runs them (`docs/design/testing.md`
+        // 3.11). The formatter's checks below still cover them.
+        if group == "examples" {
+            let web = dir.join("web");
+            files.retain(|f| !f.starts_with(&web));
+        }
+        // `dist/` in a package holds what `puy build` wrote there (an example built in place,
+        // as `docs/guide/embedded-site.md` does): not files of the case, and no reason to run
+        // this again when they change
+        let dists: Vec<PathBuf> = files
+            .iter()
+            .filter(|f| f.file_name().is_some_and(|n| n == "puy.toml"))
+            .filter_map(|f| f.parent().map(|p| p.join("dist")))
+            .collect();
+        files.retain(|f| !dists.iter().any(|d| f.starts_with(d)));
         files.sort();
         for f in &files {
             println!("cargo:rerun-if-changed={}", f.display());
@@ -151,10 +169,12 @@ fn main() {
     );
     let mut tests_rs = String::new();
     for (group, name, files) in &cases {
-        let stem = name
-            .strip_prefix("example_")
-            .filter(|_| group == "examples")
-            .unwrap_or(name);
+        let stem = match group.as_str() {
+            "examples" => name.strip_prefix("example_"),
+            "web" => name.strip_prefix("web_"),
+            _ => None,
+        }
+        .unwrap_or(name);
         cases_rs.push_str(&format!(
             "    Case {{ group: {group:?}, name: {name:?}, stem: {stem:?}, package: false, files: &[\n"
         ));
@@ -191,6 +211,9 @@ fn main() {
         .map(|c| (&c.0, &c.1))
         .chain(package_cases.iter().map(|c| (&c.0, &c.1)))
     {
+        if group == "web" {
+            continue;
+        }
         let fn_name = format!("{group}_{}", name.replace('-', "_"));
         tests_rs.push_str(&format!(
             "#[test]\nfn {fn_name}() -> Result<(), String> {{\n    runner::run_case(puy_testsuite::find_case({name:?}).unwrap())\n}}\n\n"
@@ -264,10 +287,10 @@ fn main() {
 /// The examples share names with cases (`hello`), so their names (programs and packages) get a
 /// prefix.
 fn case_name(group: &str, name: &str) -> String {
-    if group == "examples" {
-        format!("example_{name}")
-    } else {
-        name.to_string()
+    match group {
+        "examples" => format!("example_{name}"),
+        "web" => format!("web_{name}"),
+        _ => name.to_string(),
     }
 }
 

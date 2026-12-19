@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use puy_host::{HostError, PackageTranslations, ResourceInfo, Resources, check_resource_name};
+use puy_host::{
+    HostError, PackageTranslations, ResourceGzip, ResourceInfo, Resources, check_resource_name,
+};
 
 use super::{LoadError, Reader, Writer};
 
@@ -17,11 +19,50 @@ pub struct ResourceFile {
     pub package: u32,
     /// Its name from the root of its package, with `/` between the parts.
     pub name: String,
-    /// Where its bytes are, from the start of the section, and how many there are.
+    /// Where the bytes it is kept as are, from the start of the section, and how many there are.
     pub start: u32,
     pub len: u32,
-    /// The SHA-256 of its bytes.
+    /// The SHA-256 of the bytes it is kept as.
     pub digest: [u8; 32],
+    /// How it is kept, and its contents when they are not the bytes it is kept as.
+    pub encoding: ResourceEncoding,
+}
+
+/// How a file of the section is kept (`docs/spec/build.md` 5.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceEncoding {
+    /// Its bytes are its contents.
+    Identity,
+    /// Its bytes are one gzip member of its contents, of `size` bytes whose SHA-256 is `digest`.
+    Gzip { size: u64, digest: [u8; 32] },
+}
+
+impl ResourceEncoding {
+    /// The number the section writes for it.
+    fn code(self) -> u32 {
+        match self {
+            ResourceEncoding::Identity => 0,
+            ResourceEncoding::Gzip { .. } => 1,
+        }
+    }
+}
+
+impl ResourceFile {
+    /// The size of its contents.
+    pub fn size(&self) -> u64 {
+        match self.encoding {
+            ResourceEncoding::Identity => self.len.into(),
+            ResourceEncoding::Gzip { size, .. } => size,
+        }
+    }
+
+    /// The SHA-256 of its contents.
+    pub fn content_digest(&self) -> [u8; 32] {
+        match self.encoding {
+            ResourceEncoding::Identity => self.digest,
+            ResourceEncoding::Gzip { digest, .. } => digest,
+        }
+    }
 }
 
 /// The section of the embedded files: the names of the packages, then the table of the files
@@ -45,9 +86,12 @@ pub struct ResourceSection {
 pub struct NewResource {
     pub package: u32,
     pub name: String,
+    /// The bytes it is kept as.
     pub bytes: Vec<u8>,
     /// The SHA-256 of `bytes` (the compiler has no hash of its own: the caller computes it).
     pub digest: [u8; 32],
+    /// How `bytes` keep its contents.
+    pub encoding: ResourceEncoding,
 }
 
 impl ResourceSection {
@@ -74,10 +118,15 @@ impl ResourceSection {
         for f in &files {
             w.u32(f.package);
             w.lp_utf8(&f.name);
+            w.u32(f.encoding.code());
             places.push(w.buf.len());
             w.u32(0);
             w.u32(f.bytes.len() as u32);
             w.buf.extend_from_slice(&f.digest);
+            if let ResourceEncoding::Gzip { size, digest } = f.encoding {
+                w.buf.extend_from_slice(&size.to_le_bytes());
+                w.buf.extend_from_slice(&digest);
+            }
         }
         let mut out = Vec::with_capacity(files.len());
         for (f, place) in files.into_iter().zip(places) {
@@ -93,6 +142,7 @@ impl ResourceSection {
                 start,
                 len: f.bytes.len() as u32,
                 digest: f.digest,
+                encoding: f.encoding,
             });
         }
         ResourceSection {
@@ -129,9 +179,19 @@ impl ResourceSection {
         for _ in 0..n {
             let package = r.u32()?;
             let name = r.lp_utf8()?;
+            let code = r.u32()?;
             let start = r.u32()?;
             let len = r.u32()?;
             let digest: [u8; 32] = r.bytes(32)?.try_into().expect("32 bytes were read");
+            let encoding = match code {
+                0 => ResourceEncoding::Identity,
+                1 => {
+                    let size = u64::from_le_bytes(r.bytes(8)?.try_into().expect("8 bytes"));
+                    let digest: [u8; 32] = r.bytes(32)?.try_into().expect("32 bytes were read");
+                    ResourceEncoding::Gzip { size, digest }
+                }
+                _ => return Err(bad(format!("`{name}` is kept in the unknown way {code}"))),
+            };
             if package as usize >= packages.len() {
                 return Err(bad(format!("`{name}` has no package {package}")));
             }
@@ -150,6 +210,7 @@ impl ResourceSection {
                 start,
                 len,
                 digest,
+                encoding,
             });
         }
         let mut end = r.pos;
@@ -217,9 +278,16 @@ impl Resources for ResourceSection {
         if let Some(f) = self.file(package, name).filter(|_| !name.is_empty()) {
             return Ok(Some(ResourceInfo {
                 directory: false,
-                size: f.len.into(),
+                size: f.size(),
                 modified: None,
-                digest: Some(f.digest),
+                digest: Some(f.content_digest()),
+                gzip: match f.encoding {
+                    ResourceEncoding::Identity => None,
+                    ResourceEncoding::Gzip { .. } => Some(ResourceGzip {
+                        size: f.len.into(),
+                        digest: f.digest,
+                    }),
+                },
             }));
         }
         let directory = name.is_empty() || !self.under(package, name).is_empty();
@@ -228,6 +296,7 @@ impl Resources for ResourceSection {
             size: 0,
             modified: None,
             digest: None,
+            gzip: None,
         }))
     }
 
@@ -277,21 +346,26 @@ pub(super) fn disassemble(s: &ResourceSection, out: &mut String) {
         }
         out.push('\n');
     }
+    let hex = |d: &[u8; 32]| -> String { d.iter().map(|b| format!("{b:02x}")).collect() };
     for f in &s.files {
-        let digest: String = f.digest.iter().map(|b| format!("{b:02x}")).collect();
-        let _ = writeln!(
+        let _ = write!(
             out,
-            "  {} {} size={} sha256={digest}",
+            "  {} {} size={} sha256={}",
             f.package,
             crate::source::debug_text(f.name.as_bytes()),
-            f.len
+            f.size(),
+            hex(&f.content_digest())
         );
+        if let ResourceEncoding::Gzip { .. } = f.encoding {
+            let _ = write!(out, " gzip={} gzip_sha256={}", f.len, hex(&f.digest));
+        }
+        out.push('\n');
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{NewResource, ResourceSection};
+    use super::{NewResource, ResourceEncoding, ResourceSection};
     use puy_host::Resources;
 
     fn file(package: u32, name: &str, bytes: &[u8]) -> NewResource {
@@ -300,6 +374,18 @@ mod tests {
             name: name.into(),
             bytes: bytes.to_vec(),
             digest: [bytes.len() as u8; 32],
+            encoding: ResourceEncoding::Identity,
+        }
+    }
+
+    /// A file kept as the gzip bytes `bytes` of contents of `size` bytes.
+    fn gzip_file(package: u32, name: &str, bytes: &[u8], size: u64) -> NewResource {
+        NewResource {
+            encoding: ResourceEncoding::Gzip {
+                size,
+                digest: [0xcc; 32],
+            },
+            ..file(package, name, bytes)
         }
     }
 
@@ -398,6 +484,55 @@ mod tests {
         );
     }
 
+    // A file kept as gzip is read back with its contents' size and SHA-256: `info` gives those
+    // and the gzip bytes' own, `read` the gzip bytes, and the dump shows both.
+    #[test]
+    fn gzip_files() {
+        let s = ResourceSection::new(
+            vec![String::new()],
+            Vec::new(),
+            vec![
+                gzip_file(0, "app.js", b"gz", 1000),
+                file(0, "a.txt", b"hello"),
+            ],
+        );
+        let back = ResourceSection::decode(s.encode()).expect("a section that was written");
+        assert_eq!(back, s);
+        let f = s.info(0, "app.js").unwrap().expect("a file");
+        assert_eq!((f.size, f.digest), (1000, Some([0xcc; 32])));
+        let g = f.gzip.expect("kept as gzip");
+        assert_eq!((g.size, g.digest), (2, [2; 32]));
+        assert_eq!(s.info(0, "a.txt").unwrap().expect("a file").gzip, None);
+        assert_eq!(s.read(0, "app.js").unwrap().as_deref(), Some(&b"gz"[..]));
+        let mut out = String::new();
+        super::disassemble(&s, &mut out);
+        assert_eq!(
+            out,
+            format!(
+                ".resources\n  package 0 \"\"\n  0 \"a.txt\" size=5 sha256={}\n  0 \"app.js\" size=1000 sha256={} gzip=2 gzip_sha256={}\n",
+                "05".repeat(32),
+                "cc".repeat(32),
+                "02".repeat(32)
+            )
+        );
+    }
+
+    // A section that keeps a file in a way it does not know is not loaded.
+    #[test]
+    fn unknown_encoding() {
+        let s = ResourceSection::new(
+            vec![String::new()],
+            Vec::new(),
+            vec![file(0, "kept.txt", b"x")],
+        );
+        let mut bytes = s.encode().to_vec();
+        // The way follows the name (8 bytes, no padding)
+        let at = bytes.windows(8).position(|w| w == b"kept.txt").unwrap() + 8;
+        bytes[at] = 7;
+        let e = ResourceSection::decode(&bytes).unwrap_err().to_string();
+        assert!(e.contains("unknown way 7"), "{e}");
+    }
+
     // A section whose folder of translations is not a name of a folder is not loaded.
     #[test]
     fn invalid_translation_folder() {
@@ -423,8 +558,8 @@ mod tests {
         let mut bytes = s.encode().to_vec();
         // The second file starts where the first does
         let name = b"templates/page.html";
-        // The name is padded to 20 bytes, and the start follows it
-        let at = bytes.windows(name.len()).position(|w| w == name).unwrap() + 20;
+        // The name is padded to 20 bytes, and the start follows it and the way it is kept
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap() + 24;
         let first_start = s.files[0].start.to_le_bytes();
         bytes[at..at + 4].copy_from_slice(&first_start);
         let e = ResourceSection::decode(&bytes).unwrap_err().to_string();

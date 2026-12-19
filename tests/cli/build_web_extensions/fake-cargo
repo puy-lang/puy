@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands for Cargo: builds the custom puy (an empty file), and fails for another package
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --manifest-path) manifest=$2; shift ;;
+    --target-dir) target=$2; shift ;;
+    --target) triple=$2; shift ;;
+    -p) package=$2; shift ;;
+  esac
+  shift
+done
+key=$(basename "$(dirname "$manifest")")
+if [ "$package" = puy-custom ]; then
+  mkdir -p "$target/puy-dev" && : > "$target/puy-dev/puy-$key"
+  exit 0
+fi
+echo "fake cargo: cannot build $package for $triple" >&2
+exit 1

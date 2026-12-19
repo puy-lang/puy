@@ -1,0 +1,8 @@
+[package]
+name = "embedded-site"
+edition = "2027"
+# The site travels inside the built executable (docs/spec/build.md 5.1); `puy run` reads it from
+# the disk
+resources = ["site"]
+# Kept only as gzip in the executable, and sent as it is to the browsers that accept gzip
+resources-gzip = ["site/**/*.html", "site/**/*.css", "site/**/*.js"]

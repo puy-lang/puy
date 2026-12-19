@@ -1,3 +1,8 @@
+# Cargo does not read this file for the custom `puy` and runtimes of an application with extension
+# crates (docs/spec/build.md 6.2), so `puy` passes them the same rustflags (except those
+# of wasm32-wasip2) and `[env]`: `RUSTFLAGS` and `ENV` of crates/puy-cli/src/custom.rs, whose unit
+# tests check that they match this file. Change them together.
+
 # Windows binaries link the MSVC C runtime (CRT) statically (requirements §9.5;
 # docs/design/platform-notes.md chapter 5). With the default dynamic linking they would not
 # start where vcruntime140.dll (the VC++ redistributable) is missing; this way they depend only
@@ -51,3 +56,9 @@ rustflags = ["-C", "llvm-args=-align-all-nofallthru-blocks=4", "-C", "llvm-args=
 # the build script of `libsqlite3-sys` (docs/spec/build.md 8.4).
 [env]
 LIBSQLITE3_FLAGS = { value = "-USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION", force = true }
+# The browser's SQLite (docs/design/wasm.md 4.9) is built by `sqlite-wasm-rs` with options of its
+# own; these bring its features to the native ones above (FTS3/4, STAT4, soundex and default
+# foreign keys added; math functions, sessions and the virtual tables that libsqlite3-sys does not
+# enable taken out; the default page and cache sizes and the omitted parts of SQLite's), so that
+# the same SQL runs on both. Loading extensions stays out, as in its own options.
+SQLITE_WASM_RS_FLAGS = { value = "-DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -USQLITE_ENABLE_MATH_FUNCTIONS -USQLITE_ENABLE_SESSION -USQLITE_ENABLE_PREUPDATE_HOOK -USQLITE_ENABLE_BYTECODE_VTAB -USQLITE_ENABLE_DBPAGE_VTAB -USQLITE_ENABLE_STMTVTAB -USQLITE_ENABLE_OFFSET_SQL_FUNC -USQLITE_ENABLE_UNKNOWN_SQL_FUNCTION -USQLITE_ENABLE_UNLOCK_NOTIFY -USQLITE_OMIT_DEPRECATED -USQLITE_OMIT_SHARED_CACHE -USQLITE_DEFAULT_PAGE_SIZE -USQLITE_DEFAULT_CACHE_SIZE -USQLITE_TEMP_STORE", force = true }

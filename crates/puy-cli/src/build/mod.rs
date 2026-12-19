@@ -2,30 +2,44 @@
 //! `--debug`, and writes each as an executable (the runtime with the `.puyc` attached) or, with
 //! `--emit bytecode`, as the `.puyc` itself.
 //!
-//! The writer of each executable format is a file of its own: ELF (`elf.rs`), PE (`pe.rs`, with
-//! the resources in `rsrc.rs` and `winres.rs`) and Mach-O (`macho.rs`); `--compress` attaches
-//! the bundle of `compress.rs` to the stub with the same writers.
+//! Native executable assembly and compression live in `puy-exe`.
 
 mod compress;
-mod elf;
-mod macho;
-mod pe;
-mod rsrc;
-mod winres;
 
 pub use compress::stub_file;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::args::{BuildArgs, Format, Options, TARGETS};
 use crate::{Source, manifest, output};
-use puy_core::bytecode::resources::{NewResource, ResourceSection};
+use puy_core::bytecode::resources::{NewResource, ResourceEncoding, ResourceSection};
 use puy_core::diagnostics::json::{JsonWriter, json_string};
 use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage};
 use puy_core::driver::compile;
 use puy_core::source::{SourceFile, SourceMap};
+use puy_exe::{Target, make_compressed_executable, pe, winres};
 
-/// The target of the computer puy runs on (`docs/spec/build.md` 2.4), the only one it builds for
-/// now. `None` on a computer with no target name.
+/// The custom runtime of `web` with the application's extension crates, under the folder of the
+/// custom `puy` (`docs/spec/build.md` 6.8).
+pub const CUSTOM_WEB_RUNTIME: &str = "web/puy-runtime.wasm";
+
+/// The target of the page of `web` that opens from `file://` (`docs/spec/build.md` 2.10): one
+/// HTML file with the runtime of `web`, the program and the glue in it.
+const STANDALONE: &str = "web-standalone";
+
+/// The target of the runtime the outputs for `target` are made from: `web` for `web-standalone`.
+fn runtime_target(target: &str) -> &str {
+    if target == STANDALONE { "web" } else { target }
+}
+
+/// Whether the outputs for `target` are compressed: with `--compress`, and always for
+/// `web-standalone` (`docs/spec/build.md` 2.10).
+fn compressed(args: &BuildArgs, target: Option<&str>) -> bool {
+    args.compress || target == Some(STANDALONE)
+}
+
+/// The target of the computer puy runs on (`docs/spec/build.md` 2.4), the default of `--target`.
+/// `None` on a computer with no target name.
 pub fn host_target() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("linux-x64"),
@@ -38,12 +52,23 @@ pub fn host_target() -> Option<&'static str> {
     }
 }
 
-/// A program to build: its source, its name (the file's, without the extension) and where it
-/// goes, as shown (relative to the working directory, as the source is).
+/// A program to build: its source, its name (the file's, without the extension), where it
+/// goes, as shown (relative to the working directory, as the source is), and the root of its
+/// package (`None` outside a package), whose `web/` goes in the folder of `web`.
 struct Job {
     source: String,
     name: String,
     output: String,
+    package: Option<String>,
+}
+
+impl Job {
+    fn output_file_name(&self) -> Cow<'_, str> {
+        Path::new(&self.output)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    }
 }
 
 /// What `puy build` builds: the programs, and the root of each package they are of with the
@@ -79,15 +104,16 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
     if let Some(code) = check_executable_names(&plan, opts) {
         return code;
     }
+    let offline = opts.offline || crate::config::offline_by_environment();
     let runtime = match target {
-        Some(target) => match find_runtime(target) {
+        Some(target) => match find_runtime(target, offline) {
             Ok(runtime) => {
                 if runtime.description.debug && !debug_runtime_allowed() {
                     output::emit_standalone_with_notes(&debug_runtime_warning(&runtime.path), opts);
                 }
                 Some(runtime)
             }
-            Err(d) => return fail(&d, opts),
+            Err(d) => return fail_with_notes(&d, opts),
         },
         None => None,
     };
@@ -106,37 +132,76 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
     if failed {
         return 1;
     }
+    let compress = compressed(args, target);
+    // The unpacker of `web` is next to its runtime (`web_files`)
     let stub = match target {
-        Some(target) if args.compress => match compress::find_stub(target) {
-            Ok(found) => Some(found),
-            Err(d) => return fail(&d, opts),
-        },
+        Some(target) if compress && runtime_target(target) != "web" => {
+            match compress::find_stub(target, offline) {
+                Ok(found) => Some(found),
+                Err(d) => return fail_with_notes(&d, opts),
+            }
+        }
+        _ => None,
+    };
+    // The glue and the template of the page of `web`, from the runtime's toolchain
+    let web = match &runtime {
+        Some(runtime) if target.map(runtime_target) == Some("web") => {
+            match web_files(runtime, compress, target == Some(STANDALONE)) {
+                Ok(files) => Some(files),
+                Err(d) => return fail(&d, opts),
+            }
+        }
         _ => None,
     };
     // Every executable is made before any is written: a runtime it cannot be made of writes
     // nothing
-    let mut outputs = Vec::with_capacity(built.len());
+    let mut outputs: Vec<OutFile> = Vec::new();
+    // The files of `web/` of each package, read once
+    let mut page_dirs: Vec<(String, Vec<PageFile>)> = Vec::new();
     for (job, b) in plan.jobs.iter().zip(&built) {
         let Some(runtime) = &runtime else {
-            outputs.push(b.puyc.clone());
+            outputs.push(OutFile::new(&job.output, b.puyc.clone(), false));
             continue;
         };
+        if let Some(web) = &web {
+            // One page: the files of `web/` are not used (`docs/spec/build.md` 2.10)
+            if let Some(template) = &web.standalone {
+                match standalone_output(job, b, web, template) {
+                    Ok(file) => outputs.push(file),
+                    Err(d) => return fail(&d, opts),
+                }
+                continue;
+            }
+            let pages = match &job.package {
+                Some(root) => match page_dir(root, &mut page_dirs) {
+                    Ok(pages) => pages,
+                    Err(d) => return fail_with_notes(&d, opts),
+                },
+                None => &[][..],
+            };
+            // The notes say how to fix a file of `web/`
+            match web_output(job, b, web, pages) {
+                Ok(files) => outputs.extend(files),
+                Err(d) => return fail_with_notes(&d, opts),
+            }
+            continue;
+        }
         match make_executable(
             job,
             b,
-            target,
+            target.expect("a native executable has a build target"),
             (&runtime.path, &runtime.bytes),
             stub.as_ref(),
         ) {
-            Ok(bytes) => outputs.push(bytes),
+            Ok(bytes) => outputs.push(OutFile::new(&job.output, bytes, true)),
             Err(d) => return fail(&d, opts),
         }
     }
-    for (job, bytes) in plan.jobs.iter().zip(&outputs) {
-        if let Err(e) = write_output(&job.output, bytes, runtime.is_some()) {
+    for out in &outputs {
+        if let Err(e) = write_output(out) {
             let d = error(format!(
                 "cannot write `{}`: {}",
-                job.output,
+                out.path,
                 puy_host::HostError::from_io(&e).fixed_text()
             ));
             return fail(&d, opts);
@@ -145,7 +210,8 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
     let extensions = runtime
         .as_ref()
         .map_or(&[][..], |runtime| runtime.description.extensions.as_slice());
-    report(&plan, &built, target, extensions, args, opts);
+    let wasm = web.as_ref().map(|web| web.runtime.len());
+    report(&plan, &built, target, extensions, wasm, args, opts);
     0
 }
 
@@ -155,68 +221,50 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
 fn make_executable(
     job: &Job,
     b: &Built,
-    target: Option<&str>,
+    target: &str,
     (runtime_path, runtime): (&Path, &[u8]),
-    stub: Option<&(std::path::PathBuf, Vec<u8>)>,
+    stub: Option<&(PathBuf, Vec<u8>)>,
 ) -> Result<Vec<u8>, Box<Diagnostic>> {
-    let windows = target.is_some_and(|t| t.starts_with("windows-"));
-    let macos = target.is_some_and(|t| t.starts_with("macos-"));
+    let file_name = job.output_file_name();
+    let target = Target {
+        name: target,
+        file_name: &file_name,
+        windows_resources: b.windows.as_ref(),
+    };
     let cannot = |path: &Path, what: &str, why: &str| {
         Box::new(error(format!(
             "cannot make an executable of the {what} `{}`: {why}",
             path.display()
         )))
     };
-    // What the runtime or the stub carries: the program, or the bundle
-    let (base_path, base, what, attached) = match stub {
-        None => (
-            runtime_path,
-            runtime,
-            "runtime",
-            std::borrow::Cow::Borrowed(&b.puyc[..]),
-        ),
-        Some((stub_path, stub)) => {
-            // The manifest of a Windows executable takes effect from the runtime it unpacks:
-            // the runtime gets the program's when it is not the one it was linked with
-            let inner = match &b.windows {
-                Some(r) if windows && r.manifest != puy_host::windows_manifest(true, false) => {
-                    std::borrow::Cow::Owned(
-                        pe::with_manifest(runtime, &r.manifest)
-                            .map_err(|why| cannot(runtime_path, "runtime", why))?,
-                    )
-                }
-                _ => std::borrow::Cow::Borrowed(runtime),
-            };
-            let bundle = compress::bundle(&inner, &b.puyc).map_err(|why| {
-                Box::new(error(format!(
-                    "cannot compress the runtime `{}`: {why}",
-                    runtime_path.display()
-                )))
-            })?;
-            (
-                stub_path.as_path(),
-                &stub[..],
-                "stub",
-                std::borrow::Cow::Owned(bundle),
-            )
-        }
+    let Some((stub_path, stub)) = stub else {
+        return puy_exe::make_executable(target, runtime, &b.puyc)
+            .map_err(|why| cannot(runtime_path, "runtime", why));
     };
-    if windows {
-        // A job of a Windows target fails without its resources (`compile_job`)
-        let resources = b.windows.as_ref().expect("the resources of a Windows job");
-        return pe::attach(base, &attached, resources).map_err(|why| cannot(base_path, what, why));
-    }
-    if macos {
-        // The identifier of the signature is the name of the executable (`docs/spec/build.md`
-        // 4.3)
-        let identifier = Path::new(&job.output)
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        return macho::attach(base, &attached, &identifier)
-            .map_err(|why| cannot(base_path, what, why));
-    }
-    Ok(elf::attach(base, &attached))
+    // The manifest of a Windows executable takes effect from the runtime it unpacks:
+    // the runtime gets the program's when it is not the one it was linked with.
+    let inner = match &b.windows {
+        Some(r) if r.manifest != puy_host::windows_manifest(true, false) => Cow::Owned(
+            pe::with_manifest(runtime, &r.manifest)
+                .map_err(|why| cannot(runtime_path, "runtime", why))?,
+        ),
+        _ => Cow::Borrowed(runtime),
+    };
+    let packed = puy_exe::compress::pack_runtime(&inner).map_err(|why| {
+        Box::new(error(format!(
+            "cannot compress the runtime `{}`: {why}",
+            runtime_path.display()
+        )))
+    })?;
+    make_compressed_executable(
+        target,
+        stub,
+        &packed.bytes,
+        packed.runtime_len,
+        packed.runtime_sha256,
+        &b.puyc,
+    )
+    .map_err(|why| cannot(stub_path, "stub", why))
 }
 
 /// Why nothing is built: a usage error (exit code 2) or E2515.
@@ -236,13 +284,27 @@ fn fail(d: &Diagnostic, opts: &Options) -> u8 {
     1
 }
 
+/// Reports `d` (E2515) with its notes in the text too, as they say how to get the runtime and the
+/// stub (`docs/spec/build.md` 2.5, 8.6) or how to fix a file of `web/` (2.9), and returns the exit
+/// code 1.
+fn fail_with_notes(d: &Diagnostic, opts: &Options) -> u8 {
+    output::emit_standalone_with_notes(d, opts);
+    1
+}
+
 /// The target of the executables: `given`, or the computer's (`docs/spec/build.md` 2.4).
 fn check_target(given: Option<&str>) -> Result<&'static str, Box<Diagnostic>> {
     let host = host_target();
     let target = match given {
-        Some(t @ ("wasi" | "web")) => {
+        Some(t @ "wasi") => {
             return Err(Box::new(error(format!(
-                "the target `{t}` is not supported yet (planned for M6)"
+                "the target `{t}` is not supported yet"
+            ))));
+        }
+        // The runtimes for glibc come with the GUI (requirements §8.7)
+        Some(t @ ("linux-x64-gnu" | "linux-arm64-gnu")) => {
+            return Err(Box::new(error(format!(
+                "the target `{t}` is not supported yet (planned for M7)"
             ))));
         }
         Some(t) => TARGETS
@@ -258,17 +320,6 @@ fn check_target(given: Option<&str>) -> Result<&'static str, Box<Diagnostic>> {
             ))
         })?,
     };
-    if Some(target) != host {
-        let d = error(format!("cannot build for `{target}` on this computer"));
-        let d = match host {
-            Some(host) => d.with_note(format!(
-                "puy builds for the target of the computer it runs on (`{host}`); \
-                 the other targets are planned for M6"
-            )),
-            None => d,
-        };
-        return Err(Box::new(d));
-    }
     Ok(target)
 }
 
@@ -309,21 +360,31 @@ fn stem(path: &str) -> String {
 
 /// What to build and where (`docs/spec/build.md` 2.1–2.3).
 fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
-    // `dist/<target>/` or `dist/` for the bytecode, `debug/` under it for a debug build
-    let dist = |root: &str| {
-        let mut d = format!("{root}dist/");
-        if let Some(t) = target {
-            d.push_str(t);
-            d.push('/');
-        }
+    // `dist/<target>/` (of `out_root`) or `dist/` for the bytecode, or for `web` `output` of
+    // `[web]` of the package at `root` when it has one; `debug/` under it for a debug build
+    let dist = |root: &str, out_root: &str| {
+        let mut d = match web_output_of(root, target) {
+            Some(folder) => format!("{root}{folder}/"),
+            None => {
+                let mut d = format!("{out_root}dist/");
+                if let Some(t) = target {
+                    d.push_str(t);
+                    d.push('/');
+                }
+                d
+            }
+        };
         if args.debug {
             d.push_str("debug/");
         }
         d
     };
+    // The output of `web` is a folder (`docs/spec/build.md` 2.9)
     let ext = match target {
         _ if args.bytecode => ".puyc",
         Some(t) if t.starts_with("windows-") => ".exe",
+        Some("web") => "/",
+        Some(STANDALONE) => ".html",
         _ => "",
     };
     let mut plan = match args.what.as_deref() {
@@ -336,7 +397,7 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
                     let prefix = prefix.trim_start_matches("./").to_string();
                     // A workspace has one `dist/`, at its root (`docs/spec/packages.md` 8.3)
                     let out_root = workspace_of(&prefix).map_or_else(|| prefix.clone(), |w| w.root);
-                    let output = format!("{}{name}{ext}", dist(&out_root));
+                    let output = format!("{}{name}{ext}", dist(&prefix, &out_root));
                     let same_name = format!("{prefix}bin/{name}.pas");
                     // Only the default outputs can meet: `-o` names another file
                     if args.output.is_none()
@@ -356,6 +417,7 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
                             source: file.to_string(),
                             name,
                             output,
+                            package: Some(prefix.clone()),
                         }],
                         packages: vec![(prefix, programs)],
                     }
@@ -366,6 +428,7 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
                         source: file.to_string(),
                         output: format!("{name}{ext}"),
                         name,
+                        package: None,
                     }],
                     packages: Vec::new(),
                 },
@@ -474,10 +537,18 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
                     }
                 }
             };
-            // Two members' programs of one name would be built to one file (requirements §9.4)
-            for (i, a) in chosen.iter().enumerate() {
-                if let Some(b) = chosen[..i].iter().find(|b| b.2 == a.2) {
-                    let output = format!("{}{}{ext}", dist(&out_root), a.2);
+            // Where each program goes, found once (`dist` reads the member's `puy.toml`)
+            let outputs: Vec<String> = chosen
+                .iter()
+                .map(|(_, root, name)| format!("{}{name}{ext}", dist(root, &out_root)))
+                .collect();
+            // Two members' programs of one name would be built to one file (requirements §9.4);
+            // `output` of `[web]` of a member puts its programs elsewhere
+            for (i, (a, output)) in chosen.iter().zip(&outputs).enumerate() {
+                if let Some(b) = (0..i)
+                    .find(|&j| chosen[j].2 == a.2 && outputs[j] == *output)
+                    .map(|j| &chosen[j])
+                {
                     return Err(Failure::Build(Box::new(
                         error(format!(
                             "`{}bin/{}.pas` and `{}bin/{}.pas` would both be built to `{output}`",
@@ -493,10 +564,12 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
             Plan {
                 jobs: chosen
                     .into_iter()
-                    .map(|(_, root, name)| Job {
+                    .zip(outputs)
+                    .map(|((_, root, name), output)| Job {
                         source: format!("{root}bin/{name}.pas"),
-                        output: format!("{}{name}{ext}", dist(&out_root)),
+                        output,
                         name,
+                        package: Some(root),
                     })
                     .collect(),
                 packages,
@@ -514,6 +587,9 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
             )));
         }
         plan.jobs[0].output = output.clone();
+        if target == Some("web") && !output.ends_with('/') {
+            plan.jobs[0].output.push('/');
+        }
     }
     // An output over its own source (`puy build ./hello` outside a package, or `-o` naming
     // the source) would destroy the source
@@ -526,8 +602,18 @@ fn plan(args: &BuildArgs, target: Option<&str>) -> Result<Plan, Failure> {
     Ok(plan)
 }
 
-/// Whether the paths `a` and `b` are the same file.
+/// `output` of `[web]` of the package at `root` (`docs/spec/build.md` 2.2) when building for
+/// `web`. A `puy.toml` that cannot be read gives none: its compilation reports why.
+fn web_output_of(root: &str, target: Option<&str>) -> Option<String> {
+    if target != Some("web") {
+        return None;
+    }
+    manifest::load_at(root)?.manifest?.web_output
+}
+
+/// Whether the paths `a` and `b` are the same file (the folder of `web` ends with `/`).
 fn same_file(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim_end_matches('/'), b.trim_end_matches('/'));
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
@@ -572,19 +658,55 @@ fn check_executable_names(plan: &Plan, opts: &Options) -> Option<u8> {
     failed.then_some(1)
 }
 
-/// The tool `file` (`puy-runtime`, `puy-stub`) for `target` (`docs/spec/build.md` 2.5, 7.1): next
-/// to `puy`, else in `$PUY_HOME/toolchains/<version>/<target>/`.
-pub fn locate_tool(file: &str, target: &str) -> Option<std::path::PathBuf> {
+/// Where a tool (`puy-runtime`, `puy-stub`) of a target was found.
+pub struct Located {
+    pub path: PathBuf,
+    /// Whether it is for the computer puy runs on, and can be run to describe itself
+    pub runs_here: bool,
+}
+
+/// The tool `name` (`puy-runtime`, `puy-stub`) for `target` where it is already: next to `puy`
+/// for the target of this computer, else in `$PUY_HOME/toolchains/<version>/<target>/`
+/// (`docs/spec/build.md` 2.5, 7.1). Fetches nothing.
+pub fn local_tool(name: &str, target: &str) -> Option<Located> {
+    let file = crate::toolchain::tool_file(name, target);
+    let runs_here = host_target() == Some(target);
     let next_to_puy = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join(file)));
-    let in_home = crate::config::puy_home().map(|home| {
-        home.join("toolchains")
-            .join(puy_core::VERSION)
-            .join(target)
-            .join(file)
-    });
-    next_to_puy.into_iter().chain(in_home).find(|p| p.is_file())
+        .and_then(|exe| exe.parent().map(|d| d.join(&file)))
+        .filter(|_| runs_here);
+    let in_home = crate::toolchain::target_dir(target).map(|(_, dir)| dir.join(&file));
+    let path = next_to_puy
+        .into_iter()
+        .chain(in_home)
+        .find(|p| p.is_file())?;
+    Some(Located { path, runs_here })
+}
+
+/// The tool `name` (`puy-runtime`, `puy-stub`) for `target` (`docs/spec/build.md` 2.5, 7.1):
+/// where [`local_tool`] finds it, else in the toolchains of `PUY_HOME` after the runtime's
+/// archive is fetched (8.6). `missing` is the error when the archive does not give it either.
+pub fn locate_tool(
+    name: &str,
+    target: &str,
+    offline: bool,
+    missing: impl FnOnce(&str) -> Diagnostic,
+) -> Result<Located, Box<Diagnostic>> {
+    if let Some(found) = local_tool(name, target) {
+        return Ok(found);
+    }
+    let dir = match crate::toolchain::ensure(target, offline, true)? {
+        crate::toolchain::Ensured::Present(dir) | crate::toolchain::Ensured::Fetched(dir) => dir,
+    };
+    let file = crate::toolchain::tool_file(name, target);
+    let path = dir.join(&file);
+    if !path.is_file() {
+        return Err(Box::new(missing(&file)));
+    }
+    Ok(Located {
+        path,
+        runs_here: host_target() == Some(target),
+    })
 }
 
 /// `PUY_ALLOW_DEBUG_RUNTIME`: anything but empty and `0` keeps `puy build` from warning about a
@@ -611,6 +733,9 @@ struct Runtime {
     path: PathBuf,
     bytes: Vec<u8>,
     description: RuntimeDescription,
+    /// The folder of the files that go with it (`describe.json`, and for `web` the glue, the
+    /// template of the page and the unpacker; `docs/spec/build.md` 8.5)
+    toolchain: PathBuf,
 }
 
 struct RuntimeDescription {
@@ -619,22 +744,27 @@ struct RuntimeDescription {
 }
 
 /// The runtime to make executables for `target` from (`docs/spec/build.md` 2.5): `puy-runtime`
-/// next to `puy`, else in `$PUY_HOME/toolchains/<version>/<target>/`, with a matching version,
-/// target and set of extensions.
-fn find_runtime(target: &str) -> Result<Runtime, Box<Diagnostic>> {
-    let file = format!("puy-runtime{}", std::env::consts::EXE_SUFFIX);
-    let Some(path) = locate_tool(&file, target) else {
-        return Err(Box::new(
-            error(format!(
-                "cannot find the runtime `{file}` next to `puy` or in the toolchains of `PUY_HOME`"
-            ))
-            .with_note(
-                "a release archive of puy has `puy-runtime` next to `puy`; \
+/// next to `puy`, else in `$PUY_HOME/toolchains/<version>/<target>/` (fetched when it is not
+/// there), with a matching version, target and set of extensions.
+fn find_runtime(target: &str, offline: bool) -> Result<Runtime, Box<Diagnostic>> {
+    let target = runtime_target(target);
+    if target == "web" && crate::runtime::has_extension_crates() {
+        return custom_web_runtime(offline);
+    }
+    let Located { path, runs_here } = locate_tool("puy-runtime", target, offline, |file| {
+        error(format!(
+            "cannot find the runtime `{file}` next to `puy` or in the toolchains of `PUY_HOME`"
+        ))
+        .with_note(
+            "a release archive of puy has `puy-runtime` next to `puy`; \
              `cargo install puy-runtime` installs it next to a `puy` installed with Cargo",
-            ),
-        ));
+        )
+    })?;
+    let description = if runs_here {
+        check_runtime(&path, target)?
+    } else {
+        check_installed_runtime(&path, target)?
     };
-    let description = check_runtime(&path)?;
     let bytes = std::fs::read(&path).map_err(|e| {
         Box::new(error(format!(
             "cannot read the runtime `{}`: {}",
@@ -643,15 +773,100 @@ fn find_runtime(target: &str) -> Result<Runtime, Box<Diagnostic>> {
         )))
     })?;
     Ok(Runtime {
+        toolchain: path
+            .parent()
+            .expect("a runtime is in a directory")
+            .to_path_buf(),
         path,
         bytes,
         description,
     })
 }
 
+/// The runtime of `web` with the application's extension crates, which the `puy` that handed the
+/// command over built next to this custom `puy` (`docs/spec/build.md` 6.8), with the glue, the
+/// template of the page and the unpacker of the toolchain of `web` (fetched when it is not there).
+/// The runtime cannot be run to describe itself: it was built from the same project as this
+/// `puy`, and has the set of extensions this `puy` describes.
+fn custom_web_runtime(offline: bool) -> Result<Runtime, Box<Diagnostic>> {
+    let exe = std::env::current_exe().map_err(|e| {
+        Box::new(error(format!(
+            "cannot read the custom runtime of `web`: {}",
+            puy_host::HostError::from_io(&e).fixed_text()
+        )))
+    })?;
+    let path = exe.with_file_name(CUSTOM_WEB_RUNTIME);
+    let bytes = std::fs::read(&path).map_err(|e| {
+        Box::new(
+            error(format!(
+                "cannot read the custom runtime of `web` `{}`: {}",
+                path.display(),
+                puy_host::HostError::from_io(&e).fixed_text()
+            ))
+            .with_note(
+                "`puy build --target web` builds it with the extension crates of the project \
+                 before it hands the command to the custom puy",
+            ),
+        )
+    })?;
+    let toolchain = match crate::toolchain::ensure("web", offline, true)? {
+        crate::toolchain::Ensured::Present(dir) | crate::toolchain::Ensured::Fetched(dir) => dir,
+    };
+    let mut extensions: Vec<String> = crate::runtime::extensions()
+        .iter()
+        .filter_map(|ext| crate::runtime::extension_crate(ext.unit).map(str::to_owned))
+        .collect();
+    extensions.sort_unstable();
+    extensions.dedup();
+    Ok(Runtime {
+        path,
+        bytes,
+        // Built in Cargo's `release`
+        description: RuntimeDescription {
+            debug: false,
+            extensions,
+        },
+        toolchain,
+    })
+}
+
+/// Checks the runtime of another target with the description its archive put next to it
+/// (`describe.json`; `docs/spec/build.md` 8.6), as [`check_runtime`] does with `--describe`.
+fn check_installed_runtime(
+    path: &Path,
+    target: &str,
+) -> Result<RuntimeDescription, Box<Diagnostic>> {
+    let dir = path.parent().expect("a runtime is in a directory");
+    let text = std::fs::read_to_string(dir.join(crate::toolchain::DESCRIPTION)).ok();
+    // The fields `check_description` needs: without them it is no description, as when the file
+    // is missing
+    let description = text
+        .as_deref()
+        .and_then(|t| crate::json::parse(t.trim()).ok())
+        .filter(|d| {
+            ["version", "target", "fingerprint"]
+                .iter()
+                .all(|name| d.get(name).and_then(|v| v.as_str()).is_some())
+        });
+    let Some(description) = description else {
+        return Err(Box::new(
+            error(format!(
+                "the runtime `{}` has no valid `{}` next to it",
+                path.display(),
+                crate::toolchain::DESCRIPTION
+            ))
+            .with_note(format!(
+                "remove `{}` and install it again with `puy toolchain install --target {target}`",
+                dir.display()
+            )),
+        ));
+    };
+    check_description(path, &description, target)
+}
+
 /// Checks the runtime's version, target and extensions with `--describe`
 /// (`docs/spec/build.md` 1.3, 2.5). Keeps the profile and crate names.
-fn check_runtime(path: &Path) -> Result<RuntimeDescription, Box<Diagnostic>> {
+fn check_runtime(path: &Path, target: &str) -> Result<RuntimeDescription, Box<Diagnostic>> {
     let shown = path.display();
     let out = std::process::Command::new(path)
         .arg("--describe")
@@ -666,17 +881,31 @@ fn check_runtime(path: &Path) -> Result<RuntimeDescription, Box<Diagnostic>> {
     let description = crate::json::parse(text.trim())
         .ok()
         .filter(|_| out.status.success());
-    let field = |name: &str| description.as_ref()?.get(name)?.as_str();
-    let (Some(version), Some(target), Some(fingerprint)) =
+    let Some(description) = description else {
+        return Err(Box::new(error(format!(
+            "cannot run the runtime `{shown}`: it does not describe itself"
+        ))));
+    };
+    check_description(path, &description, target)
+}
+
+/// Checks the description of the runtime at `path` (`docs/spec/build.md` 1.3, 2.5): its version,
+/// target (that of `target`) and set of extensions. Keeps the profile and crate names.
+fn check_description(
+    path: &Path,
+    description: &crate::json::Json,
+    target: &str,
+) -> Result<RuntimeDescription, Box<Diagnostic>> {
+    let shown = path.display();
+    let field = |name: &str| description.get(name)?.as_str();
+    let (Some(version), Some(described), Some(fingerprint)) =
         (field("version"), field("target"), field("fingerprint"))
     else {
         return Err(Box::new(error(format!(
             "cannot run the runtime `{shown}`: it does not describe itself"
         ))));
     };
-    // The host is the build target through M5. When M6 adds other targets, map
-    // the selected `--target` name to the corresponding `--describe` target.
-    check_tool_version_and_target(path, "runtime", version, target)?;
+    check_tool_version_and_target(path, "runtime", version, described, target)?;
     let ours = crate::json::parse(&crate::runtime::launch::describe())
         .ok()
         .and_then(|d| {
@@ -693,9 +922,7 @@ fn check_runtime(path: &Path) -> Result<RuntimeDescription, Box<Diagnostic>> {
         ));
     }
     let mut extensions = Vec::new();
-    if let Some(crate::json::Json::Array(units)) =
-        description.as_ref().and_then(|d| d.get("extensions"))
-    {
+    if let Some(crate::json::Json::Array(units)) = description.get("extensions") {
         extensions.extend(
             units
                 .iter()
@@ -710,11 +937,13 @@ fn check_runtime(path: &Path) -> Result<RuntimeDescription, Box<Diagnostic>> {
     })
 }
 
-/// Checks the version and target reported by a runtime or stub, in that order.
+/// Checks the version and target (`described`) reported by a runtime or stub, in that order,
+/// against those of this puy and of `target` (`docs/spec/build.md` 2.4).
 fn check_tool_version_and_target(
     path: &Path,
     tool: &str,
     version: &str,
+    described: &str,
     target: &str,
 ) -> Result<(), Box<Diagnostic>> {
     let shown = path.display();
@@ -727,11 +956,11 @@ fn check_tool_version_and_target(
             .with_note(format!("use the {tool} of the same release as `puy`")),
         ));
     }
-    let expected = puy_host::runtime_target();
-    if target != expected {
+    let expected = crate::toolchain::described_target(target);
+    if described != expected {
         return Err(Box::new(
             error(format!(
-                "the {tool} `{shown}` is for `{target}`, and this build is for `{expected}`"
+                "the {tool} `{shown}` is for `{described}`, and this build is for `{expected}`"
             ))
             .with_note(format!(
                 "use the {tool} of the same release and target as `puy`"
@@ -760,6 +989,40 @@ struct Embedded {
     size: usize,
     /// Its SHA-256 in lowercase hexadecimal.
     sha256: String,
+    /// The size and SHA-256 of the gzip bytes it is kept as (`docs/spec/build.md` 5.5).
+    gzip: Option<(usize, String)>,
+    /// For a file `resources-gzip` names that is kept as it is because its gzip bytes are not
+    /// small enough: their size.
+    gzip_skipped: Option<usize>,
+}
+
+impl Embedded {
+    /// Its name as the report shows it: a dependency's after `<package>/`.
+    fn shown(&self) -> String {
+        match &self.package {
+            Some(p) => format!("{p}/{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// The size of the bytes it is kept as.
+    fn stored(&self) -> usize {
+        self.gzip.as_ref().map_or(self.size, |(size, _)| *size)
+    }
+}
+
+/// The SHA-256 of `bytes`.
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 has 32 bytes")
+}
+
+/// Whether gzip bytes of `gzip` bytes are small enough to keep a file of `size` bytes as them:
+/// below 90% of it (`docs/spec/build.md` 5.5).
+fn gzip_small_enough(gzip: usize, size: usize) -> bool {
+    (gzip as u128) * 10 < (size as u128) * 9
 }
 
 /// The files of `plan` to embed (section 7; `docs/spec/build.md` 5.4, `docs/spec/packages.md`
@@ -782,23 +1045,51 @@ fn embed(
     }
     let mut files = Vec::with_capacity(contents.len());
     let mut report = Vec::with_capacity(contents.len());
-    for (package, name, bytes) in contents {
-        let digest: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, &bytes)
-            .as_ref()
-            .try_into()
-            .expect("SHA-256 has 32 bytes");
-        report.push(Embedded {
+    for planned in contents {
+        let crate::resources::Planned {
+            package,
+            name,
+            bytes,
+            gzip,
+        } = planned;
+        let digest = sha256(&bytes);
+        let mut embedded = Embedded {
             package: (package > 0).then(|| plan.dependencies[package as usize - 1].name.clone()),
             name: name.clone(),
             size: bytes.len(),
             sha256: puy_host::hex(&digest),
-        });
-        files.push(NewResource {
-            package,
-            name,
-            bytes,
-            digest,
-        });
+            gzip: None,
+            gzip_skipped: None,
+        };
+        let packed = gzip.then(|| puy_stdlib_ext::gzip::compress_max(&bytes));
+        let file = match packed {
+            Some(packed) if gzip_small_enough(packed.len(), bytes.len()) => {
+                let packed_digest = sha256(&packed);
+                embedded.gzip = Some((packed.len(), puy_host::hex(&packed_digest)));
+                NewResource {
+                    package,
+                    name,
+                    encoding: ResourceEncoding::Gzip {
+                        size: bytes.len() as u64,
+                        digest,
+                    },
+                    bytes: packed,
+                    digest: packed_digest,
+                }
+            }
+            packed => {
+                embedded.gzip_skipped = packed.map(|p| p.len());
+                NewResource {
+                    package,
+                    name,
+                    bytes,
+                    digest,
+                    encoding: ResourceEncoding::Identity,
+                }
+            }
+        };
+        report.push(embedded);
+        files.push(file);
     }
     let packages = std::iter::once(plan.package.clone())
         .chain(plan.dependencies.iter().map(|d| d.name.clone()))
@@ -957,85 +1248,305 @@ fn windows_resources(
     };
     let package = m.package.as_ref();
     let version = package.and_then(|p| p.version.as_ref());
-    let numbers = match version {
-        None => [0, 0, 0],
-        Some(v) => {
-            let part = |n: u64| u16::try_from(n).ok();
-            match (part(v.major), part(v.minor), part(v.patch)) {
-                (Some(a), Some(b), Some(c)) => [a, b, c],
-                _ => {
-                    return Err(Box::new(
-                        error(format!(
-                            "the version `{v}` cannot be the version of a Windows executable"
-                        ))
-                        .with_note(
-                            "Windows numbers each of MAJOR, MINOR and PATCH with at most 65535",
-                        ),
-                    ));
-                }
-            }
-        }
-    };
-    let text = version.map_or_else(|| "0.0.0".to_string(), ToString::to_string);
-    let file_name = Path::new(&job.output)
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let product = keys
-        .product_name
-        .as_ref()
-        .map(|key| key.value.clone())
-        .or_else(|| package.map(|p| p.name.clone()))
-        .unwrap_or_else(|| job.name.clone());
-    let strings = [
-        (
-            "CompanyName",
-            keys.company.as_ref().map(|key| key.value.clone()),
+    let version_text = version.map(ToString::to_string);
+    let resources = winres::windows_resources(winres::ResourceOptions {
+        package_name: package.map(|p| p.name.as_str()),
+        description: package.and_then(|p| p.description.as_deref()),
+        version: version.zip(version_text.as_deref()).map(|(v, text)| winres::Version {
+            numbers: [v.major, v.minor, v.patch],
+            text,
+        }),
+        program_name: &job.name,
+        file_name: &job.output_file_name(),
+        product_name: keys.product_name.as_ref().map(|key| key.value.as_str()),
+        company: keys.company.as_ref().map(|key| key.value.as_str()),
+        copyright: keys.copyright.as_ref().map(|key| key.value.as_str()),
+        dpi_aware: keys.dpi_aware.as_ref().map(|key| key.value),
+        require_admin: keys.require_admin.as_ref().map(|key| key.value),
+        icon,
+    })
+    .map_err(|why| match why {
+        winres::ResourceError::VersionOutOfRange => Box::new(
+            error(format!(
+                "the version `{}` cannot be the version of a Windows executable",
+                version_text.as_deref().expect("an out-of-range package version was given")
+            ))
+            .with_note("Windows numbers each of MAJOR, MINOR and PATCH with at most 65535"),
         ),
-        (
-            "FileDescription",
-            package.and_then(|p| p.description.clone()),
-        ),
-        ("FileVersion", Some(text.clone())),
-        ("InternalName", Some(job.name.clone())),
-        (
-            "LegalCopyright",
-            keys.copyright.as_ref().map(|key| key.value.clone()),
-        ),
-        ("OriginalFilename", Some(file_name)),
-        ("ProductName", Some(product)),
-        ("ProductVersion", Some(text)),
-    ]
-    .into_iter()
-    .filter_map(|(name, value)| value.filter(|v| !v.is_empty()).map(|v| (name, v)))
-    .collect();
-    let version = winres::version_info(&winres::VersionInfo { numbers, strings }).ok_or_else(|| {
-        Box::new(error(format!(
+        winres::ResourceError::VersionInfoTooLong => Box::new(error(format!(
             "the version information of `{}` is too long for a Windows executable",
             job.name
-        )).with_note("the strings of the version information (`description`, `company`, `copyright`, `product-name`) make more than 64 KiB"))
+        )).with_note("the strings of the version information (`description`, `company`, `copyright`, `product-name`) make more than 64 KiB")),
     })?;
-    let resources = winres::Resources {
-        icon,
-        version,
-        manifest: puy_host::windows_manifest(
-            keys.dpi_aware.as_ref().is_none_or(|key| key.value),
-            keys.require_admin.as_ref().is_some_and(|key| key.value),
-        ),
-    };
     Ok((resources, diagnostics))
 }
 
-/// Writes `bytes` to `path`, making its directories; an executable can be run by everyone who
-/// can read it.
-fn write_output(path: &str, bytes: &[u8], executable: bool) -> std::io::Result<()> {
+/// A file `puy build` writes.
+struct OutFile {
+    path: String,
+    bytes: Vec<u8>,
+    /// Whether it is an executable, which everyone who can read it can run
+    executable: bool,
+    /// Whether a file already there is kept (the page of `web`; `docs/spec/build.md` 2.9)
+    keep: bool,
+}
+
+impl OutFile {
+    fn new(path: &str, bytes: Vec<u8>, executable: bool) -> OutFile {
+        OutFile {
+            path: path.to_string(),
+            bytes,
+            executable,
+            keep: false,
+        }
+    }
+}
+
+/// What the folders of `web` are made of (`docs/spec/build.md` 2.9, 7.5, 8.5): the runtime, the
+/// glue and the template of the page next to it, and for `--compress` the unpacker next to it;
+/// for `web-standalone` also the template of the page that opens from `file://` (2.10).
+struct WebFiles {
+    /// The runtime as the folders get it: as it is, or compressed with `--compress`
+    runtime: Vec<u8>,
+    glue: Vec<u8>,
+    page: String,
+    /// The unpacker (`puy-stub.wasm`), with `--compress`
+    stub: Option<Vec<u8>>,
+    /// The template `standalone.html`, for `web-standalone`
+    standalone: Option<String>,
+}
+
+/// Reads the glue and the template of the page of the toolchain of the runtime of `web`, with
+/// `compress` the unpacker, and with `standalone` the template of the page that opens from
+/// `file://`, and compresses the runtime. E2515 when one cannot be read or the runtime cannot be
+/// compressed.
+fn web_files(
+    runtime: &Runtime,
+    compress: bool,
+    standalone: bool,
+) -> Result<WebFiles, Box<Diagnostic>> {
+    let dir = &runtime.toolchain;
+    let bytes = &runtime.bytes;
+    let read = |name: &str| {
+        let path = dir.join(name);
+        std::fs::read(&path).map_err(|e| {
+            Box::new(
+                error(format!(
+                    "cannot read `{}` of the runtime: {}",
+                    path.display(),
+                    puy_host::HostError::from_io(&e).fixed_text()
+                ))
+                .with_note(format!(
+                    "remove `{}` and install it again with `puy toolchain install --target web`",
+                    dir.display()
+                )),
+            )
+        })
+    };
+    let glue = read(crate::toolchain::WEB_GLUE)?;
+    let page = String::from_utf8_lossy(&read(crate::toolchain::WEB_PAGE)?).into_owned();
+    let standalone = if standalone {
+        let template = read(crate::toolchain::WEB_STANDALONE)?;
+        Some(String::from_utf8_lossy(&template).into_owned())
+    } else {
+        None
+    };
+    if !compress {
+        return Ok(WebFiles {
+            runtime: bytes.to_vec(),
+            glue,
+            page,
+            stub: None,
+            standalone,
+        });
+    }
+    let stub = read(&crate::toolchain::tool_file("puy-stub", "web"))?;
+    let packed = puy_exe::compress::pack(bytes).map_err(|why| {
+        Box::new(error(format!(
+            "cannot compress the runtime `{}`: {why}",
+            runtime.path.display()
+        )))
+    })?;
+    Ok(WebFiles {
+        runtime: packed,
+        glue,
+        page,
+        stub: Some(stub),
+        standalone,
+    })
+}
+
+/// A file of the package's `web/`: its path under it (with `/`) and its bytes.
+struct PageFile {
+    path: String,
+    bytes: Vec<u8>,
+}
+
+/// The files of `web/` of the package at `root` (`docs/spec/build.md` 2.9), read once into
+/// `read`: none when it has no folder `web/`. E2515 when one cannot be read.
+fn page_dir<'a>(
+    root: &str,
+    read: &'a mut Vec<(String, Vec<PageFile>)>,
+) -> Result<&'a [PageFile], Box<Diagnostic>> {
+    let at = match read.iter().position(|(r, _)| r == root) {
+        Some(at) => at,
+        None => {
+            let mut files = Vec::new();
+            let dir = format!("{root}web");
+            if Path::new(&dir).is_dir() {
+                read_page_dir(&dir, "", &mut files)?;
+            }
+            read.push((root.to_string(), files));
+            read.len() - 1
+        }
+    };
+    Ok(&read[at].1)
+}
+
+/// Adds the files under the folder `dir` to `files`, with their paths after `rel`. Symbolic links
+/// to folders are not followed (a link to a file is copied as the file).
+fn read_page_dir(dir: &str, rel: &str, files: &mut Vec<PageFile>) -> Result<(), Box<Diagnostic>> {
+    let cannot = |path: &str, e: &std::io::Error| {
+        Box::new(error(format!(
+            "cannot read `{path}`: {}",
+            puy_host::HostError::from_io(e).fixed_text()
+        )))
+    };
+    let entries = std::fs::read_dir(dir).map_err(|e| cannot(dir, &e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| cannot(dir, &e))?;
+        let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
+        let Ok(name) = entry.file_name().into_string() else {
+            return Err(Box::new(
+                error(format!("the name of `{path}` is not valid UTF-8"))
+                    .with_note("the files of `web/` are copied by their names: rename it"),
+            ));
+        };
+        let kind = entry.file_type().map_err(|e| cannot(&path, &e))?;
+        let under = format!("{rel}{name}");
+        if kind.is_dir() {
+            read_page_dir(&path, &format!("{under}/"), files)?;
+        } else if kind.is_file() || (kind.is_symlink() && Path::new(&path).is_file()) {
+            let bytes = std::fs::read(&path).map_err(|e| cannot(&path, &e))?;
+            files.push(PageFile { path: under, bytes });
+        }
+    }
+    Ok(())
+}
+
+/// The files of the folder of `job` for `web` (`docs/spec/build.md` 2.9, 7.5): the runtime
+/// (`<name>.wasm`), the program (`<name>.puyc`), the glue, the page, and the unpacker of
+/// `--compress`, which also compresses the program, with the files of the package's `web/`
+/// (`pages`). The page is the `index.html` of `web/`, or else made from the template and kept
+/// when the folder has one. E2515 when the program cannot be compressed or a file of `web/` has
+/// the name of one of puy.
+fn web_output(
+    job: &Job,
+    b: &Built,
+    web: &WebFiles,
+    pages: &[PageFile],
+) -> Result<Vec<OutFile>, Box<Diagnostic>> {
+    let dir = &job.output;
+    let name = &job.name;
+    let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
+    let copied = puy_core::web::page_files(name, &paths)
+        .map_err(|clash| Box::new(error(clash.message()).with_note(clash.note())))?;
+    let program = match web.stub {
+        None => b.puyc.clone(),
+        Some(_) => pack_program(name, &b.puyc)?,
+    };
+    let mut files = vec![
+        OutFile::new(&format!("{dir}{name}.wasm"), web.runtime.clone(), false),
+        OutFile::new(&format!("{dir}{name}.puyc"), program, false),
+        OutFile::new(
+            &format!("{dir}{}", puy_core::web::GLUE),
+            web.glue.clone(),
+            false,
+        ),
+    ];
+    if !copied.has_page {
+        files.push(OutFile {
+            keep: true,
+            ..OutFile::new(
+                &format!("{dir}{}", puy_core::web::PAGE),
+                puy_core::web::page(&web.page, name).into_bytes(),
+                false,
+            )
+        });
+    }
+    if let Some(stub) = &web.stub {
+        files.push(OutFile::new(
+            &format!("{dir}{}", puy_core::web::UNPACKER),
+            stub.clone(),
+            false,
+        ));
+    }
+    files.extend(copied.files.iter().map(|&i| {
+        let page = &pages[i];
+        OutFile::new(&format!("{dir}{}", page.path), page.bytes.clone(), false)
+    }));
+    Ok(files)
+}
+
+/// The program `name` compressed with Zstandard (`docs/spec/build.md` 7.5). E2515 when it cannot
+/// be.
+fn pack_program(name: &str, puyc: &[u8]) -> Result<Vec<u8>, Box<Diagnostic>> {
+    puy_exe::compress::pack(puyc).map_err(|why| {
+        Box::new(error(format!(
+            "cannot compress the program `{name}`: {why}"
+        )))
+    })
+}
+
+/// The page of `job` for `web-standalone` (`docs/spec/build.md` 2.10): the template
+/// `standalone.html` filled with the glue, and the compressed runtime and program and the
+/// unpacker in Base64, as the Playground's Build of `web-standalone` fills it. E2515 when the
+/// program cannot be compressed.
+fn standalone_output(
+    job: &Job,
+    b: &Built,
+    web: &WebFiles,
+    template: &str,
+) -> Result<OutFile, Box<Diagnostic>> {
+    let program = pack_program(&job.name, &b.puyc)?;
+    let page = puy_core::web::standalone_page(
+        template,
+        &job.name,
+        &String::from_utf8_lossy(&web.glue),
+        &web.runtime,
+        &program,
+        web.stub
+            .as_deref()
+            .expect("the runtime of `web-standalone` is compressed"),
+    );
+    Ok(OutFile::new(&job.output, page.into_bytes(), false))
+}
+
+/// Whether the package of `job` has a folder `web/` that the output for `target` does not use:
+/// the page of `web-standalone` cannot load other files (`docs/spec/build.md` 2.7, 2.10).
+fn unused_web_folder(job: &Job, target: Option<&str>) -> bool {
+    target == Some(STANDALONE)
+        && job
+            .package
+            .as_ref()
+            .is_some_and(|root| Path::new(&format!("{root}web")).is_dir())
+}
+
+/// Writes `out`, making its directories; an executable can be run by everyone who can read it.
+/// A file to keep that is there already is left as it is.
+fn write_output(out: &OutFile) -> std::io::Result<()> {
+    let path = out.path.as_str();
+    if out.keep && Path::new(path).exists() {
+        return Ok(());
+    }
     if let Some(dir) = Path::new(path)
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
     {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, bytes)?;
+    std::fs::write(path, &out.bytes)?;
+    let executable = out.executable;
     #[cfg(unix)]
     if executable {
         use std::os::unix::fs::PermissionsExt;
@@ -1052,10 +1563,12 @@ fn report(
     built: &[Built],
     target: Option<&str>,
     extensions: &[String],
+    wasm: Option<usize>,
     args: &BuildArgs,
     opts: &Options,
 ) {
     let kind = if args.debug { "debug" } else { "release" };
+    let compressed = compressed(args, target);
     let applied = target.is_some_and(|t| t.starts_with("windows-"));
     if opts.format == Format::Text {
         let mut heading = match target {
@@ -1063,7 +1576,7 @@ fn report(
             None => format!("building {kind} bytecode"),
         };
         let mut options = Vec::new();
-        if args.compress {
+        if compressed {
             options.push("compressed".to_string());
         }
         if !opts.defines.is_empty() {
@@ -1077,7 +1590,7 @@ fn report(
         }
         eprintln!("{heading}");
         for (job, b) in plan.jobs.iter().zip(built) {
-            report_program(job, b, target.unwrap_or("bytecode"), applied);
+            report_program(job, b, target, applied, wasm);
         }
         return;
     }
@@ -1094,7 +1607,7 @@ fn report(
             "executable"
         },
     );
-    w.field_bool("compressed", args.compress);
+    w.field_bool("compressed", compressed);
     w.field_array("defines");
     for name in &opts.defines {
         w.string(name);
@@ -1140,9 +1653,26 @@ fn report(
             w.field_string("name", &r.name);
             w.field_number("size", r.size);
             w.field_string("sha256", &r.sha256);
+            match &r.gzip {
+                Some((size, sha256)) => {
+                    w.field_object("gzip");
+                    w.field_number("size", *size);
+                    w.field_string("sha256", sha256);
+                    w.end_object().end_field();
+                }
+                None => {
+                    w.field_null("gzip");
+                }
+            }
+            w.field_bool("gzip_skipped", r.gzip_skipped.is_some());
             w.end_object();
         }
         w.end_array().end_field();
+        match wasm {
+            Some(size) => w.field_number("wasm", size),
+            None => w.field_null("wasm"),
+        };
+        w.field_bool("web_unused", unused_web_folder(job, target));
         w.end_object();
     }
     w.end_array().end_field();
@@ -1150,8 +1680,21 @@ fn report(
     println!("{}", w.finish());
 }
 
-fn report_program(job: &Job, built: &Built, target: &str, applied: bool) {
+fn report_program(
+    job: &Job,
+    built: &Built,
+    target: Option<&str>,
+    applied: bool,
+    wasm: Option<usize>,
+) {
     eprintln!("built `{}`", job.output);
+    if let Some(size) = wasm {
+        eprintln!("  wasm: {size} bytes");
+    }
+    if unused_web_folder(job, target) {
+        eprintln!("  web/ not used for {STANDALONE}: the page in one file cannot load its files");
+    }
+    let target = target.unwrap_or("bytecode");
     if applied {
         for key in built.executable.report() {
             let value = if key.quoted {
@@ -1180,7 +1723,26 @@ fn report_program(job: &Job, built: &Built, target: &str, applied: bool) {
     }
     if !built.resources.is_empty() {
         let size = built.resources.iter().map(|r| r.size).sum::<usize>();
-        eprintln!("  resources: {} files, {size} bytes", built.resources.len());
+        let stored = built.resources.iter().map(Embedded::stored).sum::<usize>();
+        if built.resources.iter().all(|r| r.gzip.is_none()) {
+            eprintln!("  resources: {} files, {size} bytes", built.resources.len());
+        } else {
+            eprintln!(
+                "  resources: {} files, {size} bytes (stored: {stored} bytes)",
+                built.resources.len()
+            );
+        }
+        for r in &built.resources {
+            if let Some((packed, _)) = &r.gzip {
+                eprintln!("    gzip {}: {} -> {packed} bytes", r.shown(), r.size);
+            } else if let Some(packed) = r.gzip_skipped {
+                eprintln!(
+                    "    not gzipped {}: {} -> {packed} bytes",
+                    r.shown(),
+                    r.size
+                );
+            }
+        }
     }
 }
 

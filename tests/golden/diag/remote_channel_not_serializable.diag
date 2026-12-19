@@ -1,0 +1,13 @@
+error[E0796]: type `TJob` cannot be serialized
+   --> remote_channel_not_serializable.pas:15:29
+    |
+ 11 |     Callback: TProc;
+    |     -------- declared here
+...
+ 15 |   var Jobs := TRemoteChannel<TJob>.Create(TMemoryStream.Create);
+    |                             ^^^^^^
+    |
+    = note: `Callback` has type `TProc`, which cannot be serialized
+    = note: mark the member with [SerialIgnore] to skip it
+
+error: aborting due to 1 error

@@ -58,6 +58,8 @@ pub enum BuiltinProc {
     ArraySortRange,
     /// Enables leak counting at isolate shutdown. Seen only from standard library units.
     RequestLeakReport,
+    /// `Randomize` (requirements §8.9).
+    Randomize,
 }
 
 /// The special variables `Input`, `Output` and `ErrOutput` of `System` (`docs/spec/semantics.md`
@@ -98,6 +100,9 @@ pub enum SystemName {
     LineBreak,
     /// `Input` / `Output` / `ErrOutput` (`docs/spec/semantics.md` 6.1).
     StdFile(StdFile),
+    /// `RandSeed` (requirements §8.9): read, the seed of the sequence of `Random`; assigned, a
+    /// new sequence from the value.
+    RandSeed,
     /// Reserved for M3 or later (the planned milestone).
     Reserved(&'static str),
     /// A removed name (with its code).
@@ -225,6 +230,9 @@ const SYSTEM_NAMES: &[(&str, SystemName)] = &[
     ("ExitCode", SystemName::ExitCode),
     ("MaxInt", SystemName::MaxInt),
     ("TypeInfo", SystemName::Func(Builtin::TypeInfo)),
+    ("Random", SystemName::Func(Builtin::Random)),
+    ("Randomize", SystemName::Proc(BuiltinProc::Randomize)),
+    ("RandSeed", SystemName::RandSeed),
 ];
 
 pub fn lookup_system(lower: &str) -> Option<SystemName> {
@@ -491,8 +499,9 @@ fn lookup_sysutils_func(lower: &str) -> Option<Builtin> {
 
 /// Names reserved for M3 or later (the table in chapter 5).
 fn reserved_milestone(lower: &str) -> Option<&'static str> {
-    const M5: &[&str] = &["random", "randomize", "randseed"];
-    M5.contains(&lower).then_some("M5")
+    // The names and their milestones; none is reserved now
+    const RESERVED: &[(&str, &str)] = &[];
+    RESERVED.iter().find(|(n, _)| *n == lower).map(|(_, m)| *m)
 }
 
 /// Removed names (the table in chapter 8).
@@ -663,6 +672,11 @@ pub fn builtin_signature(func: Builtin) -> (&'static [(&'static str, Ty)], Ty) {
         Builtin::IsolateRethrowTrace => (&[("E", Ty::Class(super::types::EXCEPTION))], Ty::Boolean),
         Builtin::IsolateInfo => (&[("Kind", Ty::Integer)], Ty::Int64),
         Builtin::IsolateCancel => (&[("Body", Ty::Frozen)], Ty::Boolean),
+        // `Random(N)` is checked apart (`random_call`): `N` of `Integer` or `Int64`
+        Builtin::Random => (&[("MaxValue", Ty::Error)], Ty::Error),
+        Builtin::RandSeed => (&[], Ty::Int64),
+        Builtin::SetRandSeed => (&[("Seed", Ty::Int64)], Ty::Integer),
+        Builtin::Randomize => (&[], Ty::Integer),
         Builtin::IsolateName => (&[], Ty::String),
         Builtin::IsolateSetLimit | Builtin::ProcessSetLimit => {
             (&[("Bytes", Ty::Int64)], Ty::Integer)
@@ -1207,6 +1221,10 @@ pub fn builtin_name(func: Builtin) -> &'static str {
         Builtin::IsolateInfo => "IsolateInfo",
         Builtin::IsolateCancel => "IsolateCancel",
         Builtin::IsolateUnretrieved => "IsolateUnretrieved",
+        Builtin::Random => "Random",
+        Builtin::RandSeed => "RandSeed",
+        Builtin::SetRandSeed => "SetRandSeed",
+        Builtin::Randomize => "Randomize",
         Builtin::IsolateName => "IsolateName",
         Builtin::IsolateSetLimit => "IsolateSetLimit",
         Builtin::ProcessSetLimit => "ProcessSetLimit",
@@ -1359,6 +1377,7 @@ pub fn proc_name(p: BuiltinProc) -> &'static str {
         BuiltinProc::HashRelink => "HashRelink",
         BuiltinProc::ArraySortRange => "ArraySortRange",
         BuiltinProc::RequestLeakReport => "RequestLeakReport",
+        BuiltinProc::Randomize => "Randomize",
         BuiltinProc::FreeIfClass => "FreeIfClass",
         BuiltinProc::CheckDefaultOrder => "CheckDefaultOrder",
         BuiltinProc::CheckClassType => "CheckClassType",

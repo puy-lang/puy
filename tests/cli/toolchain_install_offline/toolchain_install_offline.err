@@ -1,0 +1,2 @@
+error[E2515]: cannot fetch the runtime for `windows-arm64` from `https://example.invalid/releases`: the network is not used (`--offline`)
+  = note: `PUY_TOOLCHAIN_MIRROR` names where the runtimes are fetched from (a URL or a directory)

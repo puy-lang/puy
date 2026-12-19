@@ -1,0 +1,21 @@
+memory: 'alpha,beta'
+localtime: '1970-01-01 09:00:00'
+randomblob: 16
+random differs: 1
+now is set: 1
+none.db: ENotSupportedException: the file system is not available on this target
+max open: 1
+journal mode: 'memory'
+after open: none
+after insert: TRUE
+after rollback: TRUE
+header: SQLite format 3
+ssInMemory:
+  1 'ALPHA'
+  2 'beta'
+  3 'delta'
+ssDirect:
+  1 'ALPHA'
+  3 'delta'
+app.db: EDbError: the journal mode jmWal cannot be used with ssInMemory
+file:app.db: ENotSupportedException: a URI is not supported with ssInMemory: give the name of the file

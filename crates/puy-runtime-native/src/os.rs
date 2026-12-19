@@ -91,14 +91,8 @@ impl Os for StdOs {
     }
 
     fn preferred_languages(&mut self) -> Result<Vec<String>, HostError> {
-        Ok(distinct_language_tags(preferred_languages()))
+        Ok(puy_host::distinct_language_tags(preferred_languages()))
     }
-}
-
-fn distinct_language_tags(mut tags: Vec<String>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    tags.retain(|tag| !tag.is_empty() && seen.insert(tag.to_ascii_lowercase()));
-    tags
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -714,13 +708,6 @@ mod tests {
             (name == "LANGUAGE").then(|| "sr_RS@latin:en_US.ISO8859-1@euro".to_owned())
         });
         assert_eq!(tags, ["sr-RS", "en-US"]);
-    }
-
-    // Empty tags disappear and the first spelling survives an ASCII case-insensitive match.
-    #[test]
-    fn distinct_tags_keep_the_first_spelling() {
-        let tags = ["", "ja-JP", "ja-jp", "en", ""].map(str::to_owned);
-        assert_eq!(distinct_language_tags(tags.to_vec()), ["ja-JP", "en"]);
     }
 
     // Windows lists end at the first empty element or at the buffer boundary.

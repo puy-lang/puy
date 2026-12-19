@@ -9,6 +9,7 @@ type
     HandleSignals: Boolean;
     ShutdownTimeout: Integer;
     TrustRequestIdHeader: Boolean;
+    EventStreamHeartbeat: Integer;
     class function Default: THttpServerOptions; static;
   end;
 

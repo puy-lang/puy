@@ -428,62 +428,19 @@ pub fn set_running() {
 /// allocator wrapper; `docs/spec/diagnostics.md` 4.9) as one line in the text or JSON form,
 /// without allocating.
 pub fn write_fatal(w: &mut impl std::fmt::Write, code: &str, message: &str) -> std::fmt::Result {
-    use puy_core::diagnostics::json::{write_json_escaped, write_json_string};
-    if !FATAL_JSON.load(Ordering::Relaxed) {
-        return writeln!(w, "fatal[{code}]: {message}");
-    }
-    write!(
-        w,
-        "{{\"schema\":\"puy.diagnostics/1\",\"diagnostics\":[{{\"code\":\"{code}\",\"severity\":\"fatal\",\"name\":null,\"message\":"
-    )?;
-    write_json_string(w, message)?;
-    write!(
-        w,
-        ",\"primary\":null,\"secondary\":[],\"notes\":[],\"fixes\":[],\"rendered\":\"fatal[{code}]: "
-    )?;
-    write_json_escaped(w, message)?;
-    w.write_str("\"}],\"summary\":{\"errors\":1,\"warnings\":0,\"notes\":0}}\n")
-}
-
-/// A fixed buffer on the stack (the allocator cannot allocate to report its own failure). Text
-/// past its end is cut.
-struct StackText {
-    buf: [u8; 512],
-    len: usize,
-}
-
-impl std::fmt::Write for StackText {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let n = s.len().min(self.buf.len() - self.len);
-        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
-        self.len += n;
-        Ok(())
-    }
+    puy_core::diagnostics::fatal::write_fatal(w, code, message, FATAL_JSON.load(Ordering::Relaxed))
 }
 
 /// F0003 for an allocation inside Rust that the system refused: written to standard error, then
 /// exit code 101 like the panic hook (`docs/spec/diagnostics.md` 4.9).
 fn out_of_memory(size: usize) -> ! {
-    let mut text = StackText {
-        buf: [0; 512],
-        len: 0,
-    };
-    let mut message = StackText {
-        buf: [0; 512],
-        len: 0,
-    };
-    let _ = if RUNNING.load(Ordering::Relaxed) {
-        std::fmt::Write::write_fmt(
-            &mut message,
-            format_args!("out of memory: allocation of {size} bytes failed"),
-        )
-    } else {
-        std::fmt::Write::write_str(&mut message, "out of memory while compiling")
-    };
-    let message = std::str::from_utf8(&message.buf[..message.len]).unwrap_or("out of memory");
-    let _ = write_fatal(&mut text, "F0003", message);
+    let text = puy_core::diagnostics::fatal::out_of_memory(
+        size,
+        RUNNING.load(Ordering::Relaxed),
+        FATAL_JSON.load(Ordering::Relaxed),
+    );
     let mut err = std::io::stderr().lock();
-    let _ = err.write_all(&text.buf[..text.len]);
+    let _ = err.write_all(text.as_bytes());
     let _ = err.flush();
     std::process::exit(101)
 }
@@ -528,6 +485,8 @@ fn capabilities(reactor: Option<&Rc<Reactor>>) -> HostSet {
         os: Some(Box::new(StdOs)),
         process: host_process(reactor),
         net: host_net(reactor, inline.clone()),
+        // `Puy.Net.WebSocket` speaks the protocol itself over `net`
+        websocket: None,
         log: Some(Box::new(ProcessLog)),
         absent: AbsentSet::unsupported(),
         test: None,
@@ -536,6 +495,7 @@ fn capabilities(reactor: Option<&Rc<Reactor>>) -> HostSet {
         inline,
         io_backend: reactor.map_or(puy_host::IoBackend::Unavailable, |r| r.io_backend()),
         poll_sets: host_poll_sets(reactor),
+        extras: puy_host::HostExtras::default(),
     }
 }
 
@@ -804,12 +764,7 @@ pub fn extensions() -> puy_core::ext::ExtensionSet {
     }
 }
 
-/// An extension crate of the application, as a custom `puy` or runtime registers it
-/// (`docs/spec/build.md` 6.3): its name in `[extensions]` and what its `extensions()` returns.
-pub struct NativeCrate {
-    pub name: &'static str,
-    pub extensions: Vec<&'static puy_core::ext::Extension>,
-}
+pub use puy_core::ext::NativeCrate;
 
 /// The extensions this process registers besides the standard library's.
 struct Custom {
@@ -826,41 +781,19 @@ static CUSTOM: std::sync::OnceLock<Custom> = std::sync::OnceLock::new();
 /// is the message of the error.
 pub fn install_extensions(crates: Vec<NativeCrate>) -> Result<(), String> {
     let mut set = puy_stdlib_ext::extensions();
-    let mut owners: Vec<(&'static str, &'static str)> = Vec::new();
-    for c in &crates {
-        if c.extensions.is_empty() {
-            return Err(format!(
-                "the extension crate `{}` registers no extensions",
-                c.name
-            ));
-        }
-        for ext in &c.extensions {
-            if set.find(ext.unit).is_some() {
-                let other = match owners
-                    .iter()
-                    .find(|(unit, _)| unit.eq_ignore_ascii_case(ext.unit))
-                {
-                    Some((_, owner)) if *owner == c.name => {
-                        format!("the extension crate `{owner}` registers it twice")
-                    }
-                    Some((_, owner)) => format!("the extension crate `{owner}` registers it too"),
-                    None => "the standard library has a unit of that name".to_string(),
-                };
-                return Err(format!(
-                    "the extension crate `{}` registers the unit `{}`, and {other}",
-                    c.name, ext.unit
-                ));
-            }
-            set.add(ext);
-            owners.push((ext.unit, c.name));
-        }
-    }
+    let owners = set.add_crates(&crates)?;
     CUSTOM
         .set(Custom {
             set,
             crates: owners,
         })
         .map_err(|_| "the extensions are installed once".to_string())
+}
+
+/// Whether this process registers units of the application's extension crates: it is a custom
+/// `puy` or runtime (`docs/spec/build.md` 6).
+pub fn has_extension_crates() -> bool {
+    CUSTOM.get().is_some_and(|custom| !custom.crates.is_empty())
 }
 
 /// The extension crate whose unit `unit` is (`None` for the standard library's).

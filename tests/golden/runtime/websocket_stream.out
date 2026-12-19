@@ -1,0 +1,88 @@
+-- the bytes of binary messages, without their boundaries
+Socket: TRUE
+abcde fg
+message of 125 bytes
+message of 125 bytes
+message of 50 bytes
+over
+end
+Read at the end: 0, again: 0
+server CloseCode 1000 bye
+-- Close of the stream is the closing handshake with 1000
+EWebSocketClosed: the peer closed the WebSocket with code 1000 (code 1000)
+client CloseCode 1000
+EStreamError: the stream is closed
+-- a text message is refused with 1003
+EStreamError: the WebSocket stream received a text message
+EWebSocketClosed: the peer closed the WebSocket with code 1003 (code 1003)
+-- the dialer and the listener make the opening handshakes
+listener: ws://mem:80/chat
+dialer: ws://mem/chat?room=1
+accepted: TWebSocketStream, socket before the handshake: TRUE
+dialed: TWebSocketStream, subprotocol v2
+server subprotocol: v2
+pong ping
+after the server closed: 0
+-- the listener refuses a request that is not a handshake for its path
+listener: ws+unix:/run/app.sock/ws
+EWebSocketHandshakeError: refused the WebSocket handshake with 404: no WebSocket is served at `/other` (status 404)
+  answer 404
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: refused the WebSocket handshake with 400: the WebSocket handshake must be a GET request (status 400)
+  answer 400
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: refused the WebSocket handshake with 426: the WebSocket version must be 13 (status 426)
+  answer 426 Sec-WebSocket-Version: 13
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: refused the WebSocket handshake with 400: the WebSocket handshake must not have a body (status 400)
+  answer 400
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: refused the WebSocket handshake with 403: the origin `https://evil.test` is not allowed (status 403)
+  answer 403
+EStreamError: the stream is broken: an operation on it was abandoned
+EHttpProtocolError: the HTTP request line is malformed
+  answer 400
+EStreamError: the stream is broken: an operation on it was abandoned
+EWebSocketHandshakeError: the client closed the connection before the handshake (status 0)
+EStreamError: the stream is broken: an operation on it was abandoned
+answer 101 s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+server read ok
+-- the dialer: a refused handshake, and its time limits
+EWebSocketHandshakeError: refused the WebSocket handshake with 404: no WebSocket is served at `/b` (status 404)
+EWebSocketHandshakeError: the server answered the handshake with 404 Not Found (status 404)
+ETimeoutError: the time limit of 100 ms was exceeded
+ETimeoutError: the time limit of 300 ms was exceeded
+-- TWebSocket as IMessageConnection
+TRUE one
+TRUE 0
+end: FALSE FALSE
+TRUE reply
+EMessageStreamError: the sending side of the WebSocket is closed
+EMessageStreamError: the sending side of the WebSocket is closed
+EArgumentException: TWebSocket.SendMessage: the message is 201 bytes, more than MaxMessageSize (200)
+client end: FALSE 0
+client CloseCode 1000
+server CloseCode 1000
+EWebSocketClosed: the peer closed the WebSocket with code 1000 (code 1000)
+EWebSocketClosed: the WebSocket is closed (code 1000)
+EWebSocketClosed: the WebSocket is closed (code 1000)
+EMessageStreamError: the WebSocket received a text message; the messages of a connection are binary
+EWebSocketClosed: the peer closed the WebSocket with code 1003 (code 1003)
+-- TRemoteChannel over a WebSocket
+10,1
+20,4
+30,9
+-1,-1
+states: 3 3
+-- arguments
+EArgumentNilException: TWebSocketStream.Create: the WebSocket is nil
+EArgumentNilException: TWebSocketDialer.Create: the inner dialer is nil
+EArgumentException: TWebSocketDialer.Create: the URL scheme `http` is not supported; the URL must be ws:// or wss://
+EArgumentException: TWebSocketDialer.Create: the URL `ws://a/#x` has a fragment
+EArgumentOutOfRangeException: TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+EArgumentOutOfRangeException: TWebSocketDialer.Dial: the timeout must be -1 or more
+EArgumentNilException: TWebSocketListener.Create: the inner listener is nil
+EArgumentException: TWebSocketListener.Create: the path `chat` must start with /
+EArgumentException: TWebSocketListener.Create: the path `/chat?x` must not have a query or a fragment
+EArgumentOutOfRangeException: TWebSocketOptions.MaxMessageSize: the size must be 125 or more
+wss://mem:443/secure

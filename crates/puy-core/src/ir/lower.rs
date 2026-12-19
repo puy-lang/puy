@@ -17,7 +17,7 @@ mod frozen;
 mod tvalue;
 
 use super::*;
-use crate::bytecode::{self, op};
+use crate::bytecode::{self, op, random_op};
 use crate::directives::DirectiveOutput;
 use crate::sema::hir::*;
 use crate::sema::types::{
@@ -191,6 +191,7 @@ pub fn lower(
                 func: ml.func_index[t.thunk.0 as usize],
                 case: t.case,
                 skip: t.skip.clone(),
+                bench: t.bench,
             }
         })
         .collect();
@@ -8426,6 +8427,24 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.bind(skip);
             }
             Builtin::ParamCount => self.intrinsic(op::intr::ARG_COUNT, &[dst]),
+            // `RandomOp`: what to do, and its argument (0 when there is none)
+            Builtin::Random | Builtin::RandSeed | Builtin::SetRandSeed | Builtin::Randomize => {
+                let what = self.alloc_arg(Some(Ty::Integer));
+                let x = self.alloc_arg(Some(Ty::Int64));
+                let kind = match (func, args.is_empty()) {
+                    (Builtin::Random, true) => random_op::DOUBLE,
+                    (Builtin::Random, false) => random_op::BELOW,
+                    (Builtin::RandSeed, _) => random_op::SEED,
+                    (Builtin::SetRandSeed, _) => random_op::SET_SEED,
+                    _ => random_op::RANDOMIZE,
+                };
+                self.load_int(what, kind);
+                match args.first() {
+                    Some(a) => self.borrowed_into(a, x),
+                    None => self.load_int(x, 0),
+                }
+                self.intrinsic(op::intr::RANDOM_OP, &[dst, what, x]);
+            }
             Builtin::ExceptObject => self.intrinsic(op::intr::EXCEPT_OBJECT, &[dst]),
             Builtin::Eof => self.intrinsic(op::intr::IN_EOF, &[dst]),
             Builtin::Eoln => self.intrinsic(op::intr::IN_EOLN, &[dst]),

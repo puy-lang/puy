@@ -1,0 +1,7 @@
+one -> ONE
+two -> TWO
+three -> THREE
+server got: one;two;three;
+end: FALSE
+TRUE last
+EMessageStreamError: the stream ended without the end of messages

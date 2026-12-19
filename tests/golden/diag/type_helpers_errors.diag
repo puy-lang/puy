@@ -61,7 +61,7 @@ error[E0700]: `string` has no member `Empty`
  28 |   WriteLn(string.Empty);             // E0700
     |                  ^^^^^
 
-error[E3200]: type helpers for built-in types are not supported yet (planned for M5)
+error[E3200]: type helpers for built-in types are not supported yet (planned for a later release)
    --> type_helpers_errors.pas:29:11
     |
  29 |   WriteLn(UTF8String.Foo);           // E3200
@@ -106,13 +106,13 @@ error[E0700]: undeclared identifier `SingleToBits`
  34 |   WriteLn(SingleToBits(1.5));        // E0700
     |           ^^^^^^^^^^^^
 
-error[E3200]: type helpers for built-in types are not supported yet (planned for M5)
+error[E3200]: type helpers for built-in types are not supported yet (planned for a later release)
    --> type_helpers_errors.pas:35:11
     |
  35 |   WriteLn(M.ToHexString);            // E3200
     |           ^^^^^^^^^^^^^
 
-error[E3200]: type helpers for built-in types are not supported yet (planned for M5)
+error[E3200]: type helpers for built-in types are not supported yet (planned for a later release)
    --> type_helpers_errors.pas:36:11
     |
  36 |   WriteLn(Currency.Parse('1'));      // E3200

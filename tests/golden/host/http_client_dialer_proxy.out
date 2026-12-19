@@ -1,0 +1,4 @@
+proxy configured: TRUE
+GET /start Host=origin.test proxy credentials: FALSE
+GET /final Host=redirect.test proxy credentials: FALSE
+origin

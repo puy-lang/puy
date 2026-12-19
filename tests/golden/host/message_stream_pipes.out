@@ -1,0 +1,9 @@
+TRUE echo 5
+TRUE echo 307200
+echo 140000, echo 210000, echo 280000, echo 70000
+ETimeoutError
+TRUE echo 0
+end: FALSE, echoed: 7
+TRUE left behind
+end: FALSE
+EMessageStreamError: the message stream is broken: an earlier send failed

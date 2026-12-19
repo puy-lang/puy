@@ -1,0 +1,24 @@
+defaults: MaxEvents=1000 MaxClients=10000 MaxClientsPerIdentity=100 ClientTimeout=600000
+ERpcQueueFull: the event queue has no room for a new client
+clients of 'bob': 3
+clients of 'alice': 1 2 3
+clients of 'alice': 1 3 5
+clients of 'bob': 4
+push to the dropped client: FALSE
+clients of 'alice': 1 5 6
+clients of 'alice': 5 6 7
+clients of '': 8 9 10 11 12
+clients of '': 1 2
+clients of '': 2
+push to the timed out client: FALSE
+take of 2: 2 events=1
+push to 2: TRUE
+push to 2 after its time: FALSE
+take of the timed out ID: 3 missed=TRUE
+first number: 1
+take of 4 after its time: 5 missed=TRUE events=0
+EArgumentOutOfRangeException: TRpcMemoryEventQueue.Create: MaxEvents 0 is less than 1
+EArgumentOutOfRangeException: TRpcMemoryEventQueue.Create: MaxClients -1 is less than 1
+EArgumentOutOfRangeException: TRpcMemoryEventQueue.Create: MaxClientsPerIdentity 0 is less than 1
+EArgumentOutOfRangeException: TRpcMemoryEventQueue.Create: ClientTimeout 0 is less than 1
+EArgumentOutOfRangeException: TRpcMemoryEventQueue.Create: MaxEvents 0 is less than 1

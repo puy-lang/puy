@@ -1,0 +1,21 @@
+all: all/dir/ all/dir/sub/ all/dir/sub/three.txt=three all/dir/two.txt=two all/one.txt=again
+byname: byname/dir/ byname/dir/two.txt=two
+flat: flat/three.txt=three
+flat: flat/three.txt=three
+dirs: dirs/dir/
+dirs2: (missing)
+current: one
+over: over/one.txt=again
+missing name: EZipException
+index -1: EZipException
+closed: EZipException
+dated: dated/dated.txt=dated
+time kept: FALSE
+a/x.txt method=8
+b.txt method=8
+c.txt method=8
+sub/deep/y.txt method=8
+deep/y.txt method=0
+dcout: dcout/a/ dcout/a/x.txt=x dcout/b.txt=b dcout/c.txt=c dcout/sub/ dcout/sub/deep/ dcout/sub/deep/y.txt=y
+missing directory: EDirectoryNotFoundException
+missing zip: EFOpenError

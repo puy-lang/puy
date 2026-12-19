@@ -174,6 +174,9 @@ impl<'a, 's> Sema<'a, 's> {
         if let Some(s) = self.assign_property(&target, value_ast.clone(), span) {
             return s;
         }
+        if let Some(s) = self.assign_rand_seed(&target, value_ast.as_ref(), span) {
+            return s;
+        }
         // Type the right-hand side first (the target variable is read after the right-hand side),
         // except an array constructor and `nil`, which take their type from the target
         // A class's name too, which is a value where a class reference is expected
@@ -220,6 +223,52 @@ impl<'a, 's> Sema<'a, 's> {
             check: checks,
             is_init: false,
         })
+    }
+
+    /// `RandSeed := X` (requirements §8.9): not a store but a new sequence of `Random` from `X`,
+    /// even when it is the seed already. `None` when the target is not `RandSeed` of `System`.
+    fn assign_rand_seed(
+        &mut self,
+        target: &ast::Expr,
+        value: Option<&ast::Expr>,
+        span: TextRange,
+    ) -> Option<Option<StmtKind>> {
+        let name = match target {
+            ast::Expr::NameRef(n) => n.text(),
+            ast::Expr::Field(f) => crate::syntax::TokenName::name(&f.field()?).to_string(),
+            _ => return None,
+        };
+        if !name.eq_ignore_ascii_case("RandSeed") {
+            return None;
+        }
+        // The name may be the user's own: only `RandSeed` of `System` reads as this built-in
+        let is_seed = self.dry_run(|s| {
+            matches!(
+                s.lower_expr(target).kind,
+                ExprKind::Builtin {
+                    func: Builtin::RandSeed,
+                    ..
+                }
+            )
+        });
+        if !is_seed {
+            return None;
+        }
+        let value = self.lower_expr(value?);
+        if value.ty.is_error() {
+            return Some(None);
+        }
+        let checks = self.checks_at(span.start());
+        let value = self.coerce(value, Ty::Int64, checks.range, None);
+        Some(Some(StmtKind::Expr(Expr {
+            kind: ExprKind::Builtin {
+                func: Builtin::SetRandSeed,
+                args: vec![value],
+            },
+            ty: Ty::Integer,
+            value: None,
+            span,
+        })))
     }
 
     fn lower_inline_var(&mut self, v: &ast::InlineVarDecl, span: TextRange) -> Option<Stmt> {
@@ -752,6 +801,15 @@ impl<'a, 's> Sema<'a, 's> {
                         LoopVar::Failed
                     }
                     Some(super::GSym::Routine(_)) | Some(super::GSym::Type { .. }) => {
+                        self.cannot_assign(range, "not a variable", None);
+                        LoopVar::Failed
+                    }
+                    // `RandSeed` of `System` is assigned like a variable but is not one
+                    None if matches!(
+                        super::builtins::lookup_system(&lower),
+                        Some(super::builtins::SystemName::RandSeed)
+                    ) =>
+                    {
                         self.cannot_assign(range, "not a variable", None);
                         LoopVar::Failed
                     }
@@ -1630,6 +1688,28 @@ impl<'a, 's> Sema<'a, 's> {
                     return None;
                 }
                 Some(StmtKind::RequestLeakReport)
+            }
+            BuiltinProc::Randomize => {
+                if !args.is_empty() {
+                    self.error(
+                        Code::E(705),
+                        format!(
+                            "wrong number of arguments: expected 0, found {}",
+                            args.len()
+                        ),
+                        span,
+                    );
+                    return None;
+                }
+                Some(StmtKind::Expr(Expr {
+                    kind: ExprKind::Builtin {
+                        func: Builtin::Randomize,
+                        args: Vec::new(),
+                    },
+                    ty: Ty::Integer,
+                    value: None,
+                    span,
+                }))
             }
             BuiltinProc::Inc | BuiltinProc::Dec => {
                 self.check_no_width_pub(args);

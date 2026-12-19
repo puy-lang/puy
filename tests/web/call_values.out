@@ -1,0 +1,19 @@
+run
+add: 3
+echo: ["é😀",true,null,1.5,[1,{"a":[2]}],null]
+nothing
+print returns: undefined
+reverse: true 255,2,1
+reverse Buffer: true 5,4
+describe: TJSONBytes "AAc=" TJSONBytes 0
+describe bytes: true 0,7
+fail: true PuyCallError EConvertError bad value
+missing: true PuyCallError EArgumentException TBrowser: no function is exposed as "missing"
+name: TypeError puy: the name of the function is not a string
+view: TypeError puy: a byte array is passed as a Uint8Array
+buffer: TypeError puy: a byte array is passed as a Uint8Array
+key: TypeError puy: the key "\u0000" of an object cannot be passed
+release: true
+wait: released by go
+stop
+run returned

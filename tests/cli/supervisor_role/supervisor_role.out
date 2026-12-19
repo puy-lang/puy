@@ -1,0 +1,7 @@
+counter-1: counter: sum 10 (role counter, args 1, parent nil TRUE)
+sender-1: sender: counted 10 (role sender, args 1, parent nil TRUE)
+counter-1 exit code 0
+sender-1 exit code 0
+plain TRUE
+EArgumentException: TSupervisedChild.CreateRole: the role is empty
+EArgumentException: TSupervisedChild.CreateRole: the role contains an invalid character

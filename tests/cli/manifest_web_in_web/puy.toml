@@ -1,0 +1,8 @@
+# `output` of `[web]` cannot be in `web/`, whose files are copied to the output
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[web]
+output = "web/dist/"

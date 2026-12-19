@@ -4,8 +4,10 @@
 //! extension mechanism, `TestExtBad`, a registration table written by hand whose
 //! declarations break the rules of `native` (for the diagnostics E0771–E0773; the attributes
 //! cannot write such declarations), `TestExt.OSHandle`, which uses the OS handles that
-//! streams lend and hand over (`docs/design/net.md` 10), and `TestExt.Nullable`, which passes
-//! `Option` of value types as `Nullable<T>`.
+//! streams lend and hand over (`docs/design/net.md` 10), `TestExt.Nullable`, which passes
+//! `Option` of value types as `Nullable<T>`, and `TestExt.Receiver`, a receiver of requests in
+//! memory that sends whole requests to `THttpServer` the way the Playground's page does
+//! (`docs/spec/stdlib/Puy.Net.HttpServer/README.md` 3.3).
 
 use puy_core::ext::{Extension, ExtensionSet, fingerprint};
 
@@ -20,6 +22,7 @@ pub fn extensions() -> ExtensionSet {
         .with(test_ext_offload::extension())
         .with(test_ext_os_handle::extension())
         .with(test_ext_nullable::extension())
+        .with(test_ext_receiver::extension())
 }
 
 #[puy_ext::pascal_module(unit = "TestExt.Offload")]
@@ -1252,6 +1255,394 @@ mod test_ext_nullable {
         /// `X` clamped to the limit (unchanged without one).
         pub fn clamp(&self, x: i32) -> i32 {
             self.max.map_or(x, |m| x.min(m))
+        }
+    }
+}
+
+/// A receiver of requests in memory (`docs/spec/stdlib/Puy.Net.HttpServer/README.md` 3.3, 7):
+/// `Install` adds it to the isolate's host, and `Send` hands a request to the server that
+/// listens on a port, or answers 503 itself when none does (as the Playground's page does).
+#[puy_ext::pascal_module(unit = "TestExt.Receiver")]
+mod test_ext_receiver {
+    use std::cell::RefCell;
+    use std::collections::{HashMap, VecDeque};
+    use std::future::{Future, poll_fn};
+    use std::rc::Rc;
+    use std::task::{Context, Poll, Waker};
+
+    use puy_ext::prelude::*;
+    use puy_ext::{HostError, HostErrorKind, HostFuture};
+    use puy_stdlib_ext::puy_net_http_server::{
+        HttpReceiver, ReceivedRequest, RequestBody, RequestQueue, RequestReceiver, Responder,
+        ResponseSink,
+    };
+
+    /// The open queues by port, shared by the receiver and `Send`.
+    #[derive(Default)]
+    struct Board {
+        lanes: HashMap<u16, Rc<RefCell<Lane>>>,
+        /// Who waits for a queue to open (`WaitOpen`)
+        wakers: Vec<Waker>,
+    }
+
+    /// The board of the isolate, as `Install` adds it to the host's extras.
+    struct SharedBoard(Rc<RefCell<Board>>);
+
+    /// The requests sent to one port that the server has not taken yet.
+    #[derive(Default)]
+    struct Lane {
+        pending: VecDeque<ReceivedRequest>,
+        /// The next take fails (`FailQueue`)
+        failing: bool,
+        wakers: Vec<Waker>,
+    }
+
+    fn wake_all(wakers: &mut Vec<Waker>) {
+        for waker in wakers.drain(..) {
+            waker.wake();
+        }
+    }
+
+    struct Receiver(Rc<RefCell<Board>>);
+
+    impl RequestReceiver for Receiver {
+        fn open(&mut self, port: u16) -> Option<Box<dyn RequestQueue>> {
+            let lane = Rc::new(RefCell::new(Lane::default()));
+            let mut board = self.0.borrow_mut();
+            board.lanes.insert(port, Rc::clone(&lane));
+            wake_all(&mut board.wakers);
+            Some(Box::new(Queue {
+                board: Rc::clone(&self.0),
+                port,
+                lane,
+            }))
+        }
+    }
+
+    struct Queue {
+        board: Rc<RefCell<Board>>,
+        port: u16,
+        lane: Rc<RefCell<Lane>>,
+    }
+
+    impl RequestQueue for Queue {
+        fn next(&mut self) -> HostFuture<Option<ReceivedRequest>> {
+            let lane = Rc::clone(&self.lane);
+            Box::pin(poll_fn(move |cx: &mut Context<'_>| {
+                let mut lane = lane.borrow_mut();
+                if lane.failing {
+                    return Poll::Ready(Err(HostError::new(
+                        HostErrorKind::Other,
+                        "the test receiver failed",
+                    )));
+                }
+                match lane.pending.pop_front() {
+                    Some(request) => Poll::Ready(Ok(Some(request))),
+                    None => {
+                        lane.wakers.push(cx.waker().clone());
+                        Poll::Pending
+                    }
+                }
+            }))
+        }
+    }
+
+    // The server takes no more requests: the ones it did not take are answered as a request to a
+    // port without a server.
+    impl Drop for Queue {
+        fn drop(&mut self) {
+            let mut board = self.board.borrow_mut();
+            if board
+                .lanes
+                .get(&self.port)
+                .is_some_and(|l| Rc::ptr_eq(l, &self.lane))
+            {
+                board.lanes.remove(&self.port);
+            }
+            drop(board);
+            let pending: Vec<_> = self.lane.borrow_mut().pending.drain(..).collect();
+            for request in pending {
+                answer_unserved(request.responder, self.port);
+            }
+        }
+    }
+
+    /// The answer of the receiver itself to a request no server takes.
+    fn answer_unserved(responder: Box<dyn Responder>, port: u16) {
+        let mut sink = responder.respond(503, vec![("Content-Type".into(), "text/plain".into())]);
+        drop(sink.write(format!("No server listens on port {port}").into_bytes()));
+        sink.finish();
+    }
+
+    /// The body of a sent request: its pieces in order. A piece `!fail` fails the read and a
+    /// piece `!hang` never arrives.
+    struct Body(VecDeque<String>);
+
+    impl RequestBody for Body {
+        fn read(&mut self) -> HostFuture<Vec<u8>> {
+            match self.0.pop_front() {
+                None => Box::pin(std::future::ready(Ok(Vec::new()))),
+                Some(piece) if piece == "!fail" => {
+                    Box::pin(std::future::ready(Err(HostError::new(
+                        HostErrorKind::ConnectionReset,
+                        "the client reset the request",
+                    ))))
+                }
+                Some(piece) if piece == "!hang" => Box::pin(std::future::pending()),
+                Some(piece) => Box::pin(std::future::ready(Ok(piece.into_bytes()))),
+            }
+        }
+    }
+
+    /// What the client of one request sees.
+    #[derive(Default)]
+    struct Seen {
+        status: Option<u16>,
+        headers: Vec<String>,
+        pieces: VecDeque<Vec<u8>>,
+        /// How the response ended: `finished`, `cut` (the sink was dropped) or `unanswered`
+        outcome: Option<&'static str>,
+        gone: bool,
+        wakers: Vec<Waker>,
+    }
+
+    impl Seen {
+        fn end(&mut self, outcome: &'static str) {
+            if self.outcome.is_none() {
+                self.outcome = Some(outcome);
+            }
+            wake_all(&mut self.wakers);
+        }
+    }
+
+    struct FakeResponder(Rc<RefCell<Seen>>);
+
+    impl Responder for FakeResponder {
+        fn respond(
+            self: Box<Self>,
+            status: u16,
+            headers: Vec<(String, String)>,
+        ) -> Box<dyn ResponseSink> {
+            {
+                let mut seen = self.0.borrow_mut();
+                seen.status = Some(status);
+                seen.headers = headers
+                    .into_iter()
+                    .map(|(n, v)| format!("{n}: {v}"))
+                    .collect();
+                wake_all(&mut seen.wakers);
+            }
+            Box::new(FakeSink(Rc::clone(&self.0)))
+        }
+    }
+
+    impl Drop for FakeResponder {
+        fn drop(&mut self) {
+            let mut seen = self.0.borrow_mut();
+            if seen.status.is_none() {
+                seen.end("unanswered");
+            }
+        }
+    }
+
+    struct FakeSink(Rc<RefCell<Seen>>);
+
+    impl ResponseSink for FakeSink {
+        fn write(&mut self, piece: Vec<u8>) -> HostFuture<()> {
+            let mut seen = self.0.borrow_mut();
+            if seen.gone {
+                return Box::pin(std::future::ready(Err(HostError::new(
+                    HostErrorKind::BrokenPipe,
+                    "the client went away",
+                ))));
+            }
+            seen.pieces.push_back(piece);
+            wake_all(&mut seen.wakers);
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn finish(self: Box<Self>) {
+            self.0.borrow_mut().end("finished");
+        }
+
+        fn closed(&mut self) -> HostFuture<()> {
+            let seen = Rc::clone(&self.0);
+            Box::pin(poll_fn(move |cx: &mut Context<'_>| {
+                let mut seen = seen.borrow_mut();
+                if seen.gone {
+                    Poll::Ready(Ok(()))
+                } else {
+                    seen.wakers.push(cx.waker().clone());
+                    Poll::Pending
+                }
+            }))
+        }
+    }
+
+    impl Drop for FakeSink {
+        fn drop(&mut self) {
+            self.0.borrow_mut().end("cut");
+        }
+    }
+
+    /// A request sent with `Send`, as its client sees the answer.
+    #[pascal_class(name = "TTestExchange")]
+    pub struct TestExchange {
+        seen: Rc<RefCell<Seen>>,
+    }
+
+    fn port_of(port: i32) -> Result<u16, PasError> {
+        u16::try_from(port).map_err(|_| PasError::range_error("the port is not in 0..65535"))
+    }
+
+    fn board(ctx: &mut CallCtx<'_>) -> Result<Rc<RefCell<Board>>, PasError> {
+        match ctx.host().extras.get::<SharedBoard>() {
+            Some(b) => Ok(Rc::clone(&b.0)),
+            None => Err(PasError::new(
+                "EInvalidOperation",
+                "the test receiver is not installed",
+            )),
+        }
+    }
+
+    /// Adds the receiver to the isolate's host: `THttpServer.Run` takes its requests from then on.
+    #[pascal_function]
+    pub fn install(ctx: &mut CallCtx<'_>) {
+        let board = Rc::new(RefCell::new(Board::default()));
+        ctx.host().extras.insert(SharedBoard(Rc::clone(&board)));
+        ctx.host()
+            .extras
+            .insert(HttpReceiver(Box::new(Receiver(board))));
+    }
+
+    /// Returns once a server takes the requests of `Port`.
+    #[pascal_function(cancel = "drop")]
+    pub fn wait_open(
+        ctx: &mut CallCtx<'_>,
+        port: i32,
+    ) -> impl Future<Output = Result<(), PasError>> + 'static {
+        let board = board(ctx).and_then(|b| Ok((b, port_of(port)?)));
+        async move {
+            let (board, port) = board?;
+            poll_fn(move |cx: &mut Context<'_>| {
+                let mut board = board.borrow_mut();
+                if board.lanes.contains_key(&port) {
+                    Poll::Ready(Ok(()))
+                } else {
+                    board.wakers.push(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+            .await
+        }
+    }
+
+    /// Sends a request to the server of `Port`: the headers as two arrays, the body in pieces.
+    #[allow(clippy::too_many_arguments)]
+    #[pascal_function]
+    pub fn send(
+        ctx: &mut CallCtx<'_>,
+        port: i32,
+        method: String,
+        path_with_query: String,
+        authority: String,
+        names: Vec<String>,
+        values: Vec<String>,
+        pieces: Vec<String>,
+    ) -> Result<TestExchange, PasError> {
+        let board = board(ctx)?;
+        let port = port_of(port)?;
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        let request = ReceivedRequest {
+            method,
+            scheme: "http".into(),
+            authority,
+            path_with_query,
+            headers: names.into_iter().zip(values).collect(),
+            body: (!pieces.is_empty())
+                .then(|| Box::new(Body(pieces.into())) as Box<dyn RequestBody>),
+            responder: Box::new(FakeResponder(Rc::clone(&seen))),
+        };
+        let lane = board.borrow().lanes.get(&port).cloned();
+        match lane {
+            Some(lane) => {
+                let mut lane = lane.borrow_mut();
+                lane.pending.push_back(request);
+                wake_all(&mut lane.wakers);
+            }
+            None => answer_unserved(request.responder, port),
+        }
+        Ok(TestExchange { seen })
+    }
+
+    /// Makes the next take of the requests of `Port` fail, as a broken receiver does.
+    #[pascal_function]
+    pub fn fail_queue(ctx: &mut CallCtx<'_>, port: i32) -> Result<(), PasError> {
+        let board = board(ctx)?;
+        let port = port_of(port)?;
+        let lane = board.borrow().lanes.get(&port).cloned();
+        if let Some(lane) = lane {
+            let mut lane = lane.borrow_mut();
+            lane.failing = true;
+            wake_all(&mut lane.wakers);
+        }
+        Ok(())
+    }
+
+    #[pascal_methods]
+    impl TestExchange {
+        /// The status of the answer, once its head arrived; -1 for a request left unanswered.
+        #[pascal_function(cancel = "drop")]
+        pub fn status(&mut self) -> impl Future<Output = Result<i32, PasError>> + 'static {
+            let seen = Rc::clone(&self.seen);
+            poll_fn(move |cx: &mut Context<'_>| {
+                let mut seen = seen.borrow_mut();
+                if let Some(status) = seen.status {
+                    Poll::Ready(Ok(i32::from(status)))
+                } else if seen.outcome.is_some() {
+                    Poll::Ready(Ok(-1))
+                } else {
+                    seen.wakers.push(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+        }
+
+        /// The headers of the answer, as `Name: Value`.
+        #[pascal_function]
+        pub fn headers(&self) -> Vec<String> {
+            self.seen.borrow().headers.clone()
+        }
+
+        /// The next piece of the body as text; empty once it ended.
+        #[pascal_function(cancel = "drop")]
+        pub fn read_piece(&mut self) -> impl Future<Output = Result<String, PasError>> + 'static {
+            let seen = Rc::clone(&self.seen);
+            poll_fn(move |cx: &mut Context<'_>| {
+                let mut seen = seen.borrow_mut();
+                if let Some(piece) = seen.pieces.pop_front() {
+                    Poll::Ready(Ok(String::from_utf8_lossy(&piece).into_owned()))
+                } else if seen.outcome.is_some() {
+                    Poll::Ready(Ok(String::new()))
+                } else {
+                    seen.wakers.push(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+        }
+
+        /// How the answer ended (`finished`, `cut`, `unanswered`), or '' while it goes on.
+        #[pascal_function]
+        pub fn outcome(&self) -> String {
+            self.seen.borrow().outcome.unwrap_or("").to_string()
+        }
+
+        /// The client goes away: later pieces fail, and the server learns it.
+        #[pascal_function]
+        pub fn leave(&mut self) {
+            let mut seen = self.seen.borrow_mut();
+            seen.gone = true;
+            wake_all(&mut seen.wakers);
         }
     }
 }

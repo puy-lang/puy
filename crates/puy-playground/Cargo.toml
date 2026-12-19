@@ -1,0 +1,27 @@
+[package]
+name = "puy-playground"
+description = "The Playground of Puy: the compiler, the formatter and the browser runtime in one module (wasm32-unknown-unknown; not published)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+# The Playground is put on the site, not on crates.io (`docs/design/wasm.md` 5.7)
+publish = false
+
+# Not `puy-cli`: the Playground has neither packages, builds nor toolchains (`docs/design/wasm.md`
+# 5.1)
+[dependencies]
+puy-core = { workspace = true, features = ["compiler"] }
+# Assembles the executables of the Build (`docs/design/wasm.md` 5.11.1)
+puy-exe.workspace = true
+puy-fmt.workspace = true
+puy-host.workspace = true
+puy-runtime-web = { path = "../puy-runtime-web" }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+serde_json.workspace = true
+shiguredo_zstd.workspace = true

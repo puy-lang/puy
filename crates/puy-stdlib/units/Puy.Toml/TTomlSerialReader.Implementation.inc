@@ -273,24 +273,21 @@ begin
     end;
     TTomlKind.tkFloat:
     begin
-      // Exact when the float is the nearest Double to a number of at most four decimals
       var D := TTomlFloat(FCurrent).Value;
-      var Text := TomlFloatText(D);
-      if IsNan(D) or IsInfinite(D) or (Abs(D) >= 922337203685477.5807) then
-        Exit(OutOfRange(Text, 'Currency'));
-      var C: Currency := D;
-      if Double(C) <> D then
+      var InRange: Boolean;
+      if not TSerialRules.TryFloatToCurrency(D, V, InRange) then
       begin
+        var Text := TomlFloatText(D);
+        if not InRange then
+          Exit(OutOfRange(Text, 'Currency'));
         AddError(
           TSerialErrorKind.sekOutOfRange,
           Path,
-          ShownValue(Text) +
-              ' cannot be represented as `Currency`'
+          ShownValue(Text) + ' cannot be represented as `Currency`'
         );
         Skip;
         Exit(False);
       end;
-      V := C;
     end;
   else
     Exit(Mismatch('a float'));

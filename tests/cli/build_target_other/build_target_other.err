@@ -1,1 +1,3 @@
-error[E2515]: cannot build for `windows-x64` on this computer
+error[E2515]: cannot fetch the runtime for `windows-x64` from `mirror`: cannot read `mirror/download/v<version>/SHA256SUMS`: file not found
+  = note: the runtime for `windows-x64` is not in the toolchains of `PUY_HOME`; `puy toolchain install --target windows-x64` installs it
+  = note: `PUY_TOOLCHAIN_MIRROR` names where the runtimes are fetched from (a URL or a directory)

@@ -1,0 +1,24 @@
+events: 200
+  Content-Type: text/event-stream
+  Cache-Control: no-cache
+  Date: Fri, 20 Nov 2026 12:34:56 GMT
+  OnResponse /events 200 34
+events: [data: one\n\n][event: tick\ndata: two\n\n] finished
+left: 200 left
+  piece data: start\n\n
+  stream left canceled
+  last event of left: EHttpReceiverError
+  OnResponse /endless?left 200 13
+left:  cut
+entered slow
+entered stream
+shutdown returned
+  stream stream canceled
+  OnResponse /endless?stream 200 24
+stream: [data: start\n\n][data: bye\n\n] finished
+late: 503
+late: [No server listens on port 8080] finished
+  OnResponse /slow 200 33
+slow: 200
+slow: [answered after the shutdown began] finished
+run returned

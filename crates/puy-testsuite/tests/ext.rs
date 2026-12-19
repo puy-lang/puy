@@ -649,6 +649,28 @@ fn failing_random_source_is_fatal_in_trandom_create() {
     assert_eq!(out, "");
 }
 
+// A failure of the source of random numbers when `Random` takes its first seed, or when
+// `Randomize` takes a new one, ends the isolate with F0001 (`docs/spec/stdlib/System/Random.md`
+// 3): no `except` or `finally` runs, and the message is not an internal error's.
+#[test]
+fn failing_random_source_is_fatal_in_system_random() {
+    for (idx, stmt) in ["WriteLn(Random(10));", "Randomize;", "WriteLn(RandSeed);"]
+        .iter()
+        .enumerate()
+    {
+        let src = format!(
+            "program P;\nbegin\n  try\n    try\n      {stmt}\n      WriteLn('after');\n    \
+             except\n      WriteLn('caught');\n    end;\n  finally\n    WriteLn('finally');\n  \
+             end;\nend.\n"
+        );
+        let (fatal, out) = run_program(&src, Some(Box::new(FailingRandom)));
+        let fatal = fatal.unwrap_or_else(|| panic!("{idx}: the run ends with a fatal error"));
+        assert_eq!(fatal.text(), "random source failed: device gone", "{idx}");
+        assert!(!fatal.internal, "{idx}");
+        assert_eq!(out, "", "{idx}");
+    }
+}
+
 // Without a source, `TRandom.Create` raises `ENotSupportedException`, which the program can
 // catch (`docs/spec/stdlib/Puy.Random/README.md` 2): only a failing source is fatal.
 #[test]

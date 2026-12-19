@@ -1,0 +1,39 @@
+empty: sekSyntax (root): unexpected end of CBOR data (byte 0)
+short integer: sekSyntax (root): unexpected end of CBOR data (byte 1)
+short float: sekSyntax (root): unexpected end of CBOR data (byte 1)
+reserved 28: sekSyntax (root): reserved CBOR additional information (byte 1)
+reserved 29: sekSyntax (root): reserved CBOR additional information (byte 1)
+reserved 30: sekSyntax (root): reserved CBOR additional information (byte 1)
+indefinite integer: sekSyntax (root): invalid indefinite-length CBOR item (byte 1)
+indefinite tag: sekSyntax (root): invalid indefinite-length CBOR item (byte 1)
+break: sekSyntax (root): unexpected CBOR break (byte 1)
+tagged integer: sekInvalidValue (root): unsupported CBOR tag 0
+unknown tag: sekInvalidValue (root): unsupported CBOR tag 256
+undefined: sekInvalidValue (root): unsupported CBOR simple value 23
+unknown simple: sekInvalidValue (root): unsupported CBOR simple value 255
+invalid two-byte simple: sekSyntax (root): invalid two-byte CBOR simple value (byte 2)
+extra item: sekSyntax (root): unexpected data after the top-level value (byte 1)
+invalid UTF-8: sekSyntax (root): invalid UTF-8 text (byte 3)
+chunk splits code point: sekSyntax (root): invalid UTF-8 text (byte 3)
+nested indefinite text: sekSyntax (root): invalid CBOR string chunk (byte 2)
+mixed string chunks: sekSyntax (root): invalid CBOR string chunk (byte 2)
+unterminated bytes: sekSyntax (root): unexpected end of CBOR data (byte 2)
+oversized bytes: sekSyntax (root): unexpected end of CBOR data (byte 9)
+oversized text: sekSyntax (root): unexpected end of CBOR data (byte 5)
+oversized array: sekSyntax (root): unexpected end of CBOR data (byte 5)
+oversized map: sekSyntax (root): unexpected end of CBOR data (byte 5)
+short map: sekSyntax /a: unexpected end of CBOR data (byte 3)
+leftover map key: sekSyntax /a: unexpected CBOR break (byte 4)
+nontext map key: sekInvalidValue (root): expected a string as a CBOR map key
+duplicate map key: sekSyntax /a: duplicate object key 'a' (byte 6)
+duplicate in skipped map: sekSyntax /x/a: duplicate object key 'a' (byte 9)
+invalid skipped value: sekInvalidValue /x: unsupported CBOR tag 0
+typed error: sekTypeMismatch /a: expected an integer but found a byte string
+below Int64: sekOutOfRange (root): -9223372036854775809 is out of range for `Int64`
+above Int64: sekOutOfRange (root): 9223372036854775808 is out of range for `Int64`
+negative UInt64: sekOutOfRange (root): -1 is out of range for `UInt64`
+above Single: sekOutOfRange (root): 1.7976931348623157E308 is out of range for `Single`
+duplicate last wins: 7
+depth 512: 0
+depth 513: sekDepth maximum nesting depth of 512 exceeded path length 1024
+custom depth: /x: maximum nesting depth of 1 exceeded

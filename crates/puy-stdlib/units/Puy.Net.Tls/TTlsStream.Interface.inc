@@ -29,11 +29,21 @@ type
     FPeerName: string;
     FSession: TTlsSession;
     FHandshakeComplete: Boolean;
-    FBusy: Boolean;
-    procedure BeginOperation;
+    // One read and one write may run at once, in different tasks.
+    FReading: Boolean;
+    FWriting: Boolean;
+    // Serializes the handshake: a second implicit handshake waits for the first.
+    FHandshakeLock: TMutex;
+    // Serializes ciphertext writes to the inner stream, so records leave in order.
+    FFlushLock: TMutex;
+    // The tasks that hold or wait for FFlushLock: each sends whatever the session has queued
+    // once it holds the lock.
+    FFlushers: Integer;
+    procedure BeginRead;
+    procedure BeginWrite;
     procedure CheckHandshakeComplete;
     procedure HandshakeCore;
-    procedure FlushCiphertext;
+    procedure FlushCiphertext(Wait: Boolean = True);
     procedure ReceiveCiphertext;
     procedure RaiseTlsError(Reason: TTlsErrorReason; const Fingerprint, Detail: string);
     function GetProtocolVersion: TTlsVersion;

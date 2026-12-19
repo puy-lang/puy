@@ -1,0 +1,40 @@
+Zip64:
+count 3, comment "z64"
+  plain.txt (9 bytes) [] flag=0 sizes=FFFFFFFF/FFFFFFFF offset=FFFFFFFF: stored text
+  packed.txt (10 bytes) [] flag=0 sizes=FFFFFFFF/FFFFFFFF offset=FFFFFFFF: deflated text, deflated text, deflated text
+  empty.txt (9 bytes) [] flag=0 sizes=FFFFFFFF/FFFFFFFF offset=FFFFFFFF: 
+data descriptors:
+count 2, comment ""
+  packed.txt (10 bytes) [] flag=8 sizes=00000013/0000002B offset=00000000: deflated text, deflated text, deflated text
+  nosig.txt (9 bytes) [] flag=8 sizes=0000000C/0000000C offset=0000004B: no signature
+count 2, comment ""
+  packed.txt (10 bytes) [] flag=8 sizes=FFFFFFFF/FFFFFFFF offset=FFFFFFFF: deflated text, deflated text, deflated text
+  nosig.txt (9 bytes) [] flag=8 sizes=FFFFFFFF/FFFFFFFF offset=FFFFFFFF: no signature
+descriptor mismatch: EZipException: the data descriptor of the entry "packed.txt" does not match the central directory
+encodings:
+count 3, comment "äÄ"
+  日本語.txt (13 bytes) [コメント] flag=2048 sizes=0000000C/0000000C offset=00000000: marked UTF-8
+  naïve.txt (10 bytes) [ünmarked] flag=0 sizes=0000000E/0000000E offset=00000037: unmarked UTF-8
+  üß░.txt (7 bytes) [£1] flag=0 sizes=0000000D/0000000D offset=0000006D: code page 437
+IndexOf: 0 -1 1 2
+marked name not UTF-8: EZipException: invalid UTF-8 in the name of an entry
+marked comment not UTF-8: EZipException: invalid UTF-8 in the comment of an entry
+empty archive:
+count 0, comment "nothing"
+names 0, infos 0, IndexOf -1
+streams:
+stored: FALSE, local name raw.txt, position 0
+seek to 4
+read 456, position 7
+seek back: EStreamError: the entry stream can only seek forward
+write: EStreamError: the entry stream is read-only
+deflated: TRUE
+seek to 39998
+read 5, then 0
+earlier stream: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
+read to the end: 10, then 0
+small: 5
+read to the end, after Close 1: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
+deflated, after Close 1: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
+read to the end, after Close 2: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
+deflated, after Close 2: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to

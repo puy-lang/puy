@@ -1,0 +1,8 @@
+accepted from 127.0.0.1:32768 at 127.0.0.1:7100
+read: hi
+told: [7100] [7100, 8080] [7100, 8080 http]
+answer: answer to hi
+fetch: 200 served /x
+connect 7101: Error: puy: no listener of the page is on port 7101
+connect 0: RangeError: puy: invalid port: 0
+end

@@ -228,12 +228,20 @@ pub mod native {
         /// Adds a duplicate of the handle a listener lends (`TTcpListener.OSHandle`).
         pub fn add(&mut self, handle: PasObj<OsHandle>) -> Result<(), PasError> {
             let handle = handle.borrow()?;
-            let duplicate = handle.raw()?.get().try_clone_to_owned().map_err(|error| {
-                let error = HostError::from_io(&error);
-                PasError::host(&error, format!("cannot pass the listener: {}", error.fixed_text()))
-            })?;
-            self.handles.push(Arc::new(duplicate));
-            Ok(())
+            #[cfg(not(any(unix, windows)))]
+            {
+                let _ = handle.raw()?;
+                Err(PasError::in_out("cannot pass the listener: this target has no OS handles", 0))
+            }
+            #[cfg(any(unix, windows))]
+            {
+                let duplicate = handle.raw()?.get().try_clone_to_owned().map_err(|error| {
+                    let error = HostError::from_io(&error);
+                    PasError::host(&error, format!("cannot pass the listener: {}", error.fixed_text()))
+                })?;
+                self.handles.push(Arc::new(duplicate));
+                Ok(())
+            }
         }
     }
 

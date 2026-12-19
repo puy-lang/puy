@@ -1,0 +1,51 @@
+mode before open: 0
+mode: 1 count: 4
+comment: sample archive, first entry: first entry
+0 a.txt
+  made=20 method=0 crc=484566940 sizes=10/10 offset=0 time=1389318799
+  name=5:a.txt comment=11 same=TRUE
+  read 10: hello, zip
+1 dir/b.txt
+  made=20 method=8 crc=712975355 sizes=19/224 offset=45 time=1389318799
+  name=9:dir/b.txt comment=0 same=TRUE
+  read 224: Object Pascal Object
+2 dir/
+  made=20 method=0 crc=0 sizes=0/0 offset=103 time=1389318799
+  name=4:dir/ comment=0 same=TRUE
+  read 0: 
+3 empty.txt
+  made=20 method=8 crc=0 sizes=2/0 offset=137 time=1389318799
+  name=9:empty.txt comment=0 same=TRUE
+  read 0: 
+by name: 224
+IndexOf: 0 1 -1 -1 2
+stream: TRUE
+  required=20 flag=0 method=8 time=1389318799 crc=712975355 sizes=19/224 name=9:dir/b.txt extra=0
+  stream read 224: Object Pascal Object Pascal 
+  required=20 flag=0 method=0 time=1389318799 crc=484566940 sizes=10/10 name=5:a.txt extra=0
+  stored stream: hell
+missing name: EZipException
+index -1: EZipException
+closed: 0
+FileCount when closed: EZipException
+FileNames when closed: EZipException
+FileInfos when closed: EZipException
+Read when closed: EZipException
+again: 4
+0 Stored
+1 Shrunk
+2 Reduced1
+3 Reduced2
+4 Reduced3
+5 Reduced4
+6 Imploded
+7 Tokenized
+8 Deflated
+9 Deflated64
+10 Imploded(TERSE)
+12 BZIP2
+14 LZMA
+18 TERSE
+19 LZ77
+97 WavPack
+98 PPMd version I, Rev 1

@@ -168,10 +168,23 @@ begin
     WriteDouble(StrToFloat(FloatToStr(V)));
 end;
 
+// The Double of V, when the reader turns it back into V; a Double tells four decimal places
+// apart only below 2^39 in magnitude, so larger values may not come back. Whether the value is
+// in range does not change the error.
+{$WARN unused-variable OFF}
 procedure TTomlSerialWriter.WriteCurrency(V: Currency);
 begin
-  WriteDouble(V);
+  var D: Double := V;
+  var Back: Currency := 0;
+  var InRange: Boolean;
+  if not TSerialRules.TryFloatToCurrency(D, Back, InRange) or (Back <> V) then
+    Fail(
+      TSerialErrorKind.sekOutOfRange,
+      TValue.From<Currency>(V).ToString + ' cannot be represented exactly as a TOML float'
+    );
+  WriteDouble(D);
 end;
+{$WARN unused-variable DEFAULT}
 
 procedure TTomlSerialWriter.WriteString(const V: string);
 begin

@@ -23,11 +23,23 @@ begin
 end;
 
 begin
-  var Dir := TPath.Combine(TPath.GetTempPath, 'puy-sqlite-' + IntToStr(GetProcessId));
-  Assert(CreateDir(Dir));
+  Randomize;
+  var Dir := '';
+  var Created := False;
+  for var Attempt := 1 to 10 do
+  begin
+    Dir := TPath.Combine(TPath.GetTempPath, 'puy-sqlite-' + IntToStr(GetProcessId) + '-' +
+      IntToStr(Random(1000000000)));
+    Created := CreateDir(Dir);
+    if Created then
+      Break;
+  end;
+  Assert(Created);
   var Path := TPath.Combine(Dir, 'app.db');
+  var Db: TDatabase := nil;
+  var Other: TDatabase := nil;
   try
-    var Db := TDatabase.Open(TSqliteDriver.Create, Path);
+    Db := TDatabase.Open(TSqliteDriver.Create, Path);
     Db.Exec('create table t(x integer)');
     Db.Exec('insert into t values (?)', [1]);
     Db.Close;
@@ -52,7 +64,7 @@ begin
     Tx.Exec('insert into t values (3)');
     Options := TSqliteOptions.Default;
     Options.BusyTimeout := TTimeSpan.FromMilliseconds(50);
-    var Other := TDatabase.Open(TSqliteDriver.Create(Options), Path);
+    Other := TDatabase.Open(TSqliteDriver.Create(Options), Path);
     try
       Other.Exec('insert into t values (4)');
     except
@@ -86,8 +98,17 @@ begin
       'so that SQLite reads a header and finds it is not one of its own files.');
     Fails(Text, TSqliteOptions.Default, 'select 1');
   finally
-    for var F in TDirectory.GetFiles(Dir) do
-      TFile.Delete(F);
-    RemoveDir(Dir);
+    if Other <> nil then Other.Close;
+    if Db <> nil then Db.Close;
+    try
+      for var F in TDirectory.GetFiles(Dir) do
+        TFile.Delete(F);
+      RemoveDir(Dir);
+    except
+      on EInOutError do
+      begin
+        // A later run uses a different directory name.
+      end;
+    end;
   end;
 end.

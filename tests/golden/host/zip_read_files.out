@@ -1,0 +1,5 @@
+1 note.txt: a note in a file
+again: 1
+missing: EFOpenError (mode 0)
+broken: invalid zip file: no end of central directory record (mode 0)
+IsValid: TRUE FALSE FALSE FALSE

@@ -3,3 +3,4 @@ name = "@acme/ui"
 version = "0.1.0"
 edition = "2027"
 resources = ["templates/**"]
+resources-gzip = ["templates/*"]

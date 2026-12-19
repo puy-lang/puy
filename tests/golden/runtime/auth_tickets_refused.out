@@ -1,0 +1,86 @@
+-- shape
+  FALSE [] puy.auth 1: ticket refused: the ticket does not have six fields audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the ticket does not have six fields audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the ticket does not have six fields audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the identity is not UTF-8 audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  FALSE [] puy.auth 1: ticket refused: a field of the ticket is malformed audience=/chat
+  TRUE [user-1]
+-- audience
+  FALSE [] puy.auth 1: ticket refused: the signature does not match audience=/admin
+  FALSE [] puy.auth 1: ticket refused: the signature does not match audience=/chat 
+  TRUE [user-2]
+-- pairs of algorithm and key id
+  FALSE [] puy.auth 1: ticket refused: no signer has the algorithm 'hs384' and the key id 'k' audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the signature does not match audience=/chat
+  TRUE [user-4]
+  FALSE [] puy.auth 1: ticket refused: no signer has the algorithm 'hs256' and the key id 'ed' audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the signature does not match audience=/chat
+  TRUE [user-5]
+  issued under new
+  x-reverse
+  TRUE [user-6]
+-- expiry (lifetime 30 s, clock skew 5 s)
+  expires 2027-01-01T00:00:30Z
+  TRUE [user-7]
+  FALSE [] puy.auth 1: ticket refused: the ticket expired audience=/chat
+  TRUE [user-9]
+  FALSE [] puy.auth 1: ticket refused: the ticket expires later than the lifetime allows audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the ticket expires later than the lifetime allows audience=/chat
+-- the replay table
+  FALSE [] puy.auth 1: ticket refused: the signature does not match audience=/admin
+  TRUE [user-10]
+  FALSE [] puy.auth 1: ticket refused: the replay table refused the nonce (used before, or the table is full) audience=/chat
+  FALSE [] puy.auth 1: ticket refused: the replay table refused the nonce (used before, or the table is full) audience=/chat
+  TRUE [user-11]
+  store: nonce of 22 characters until 2027-01-01T00:00:35Z
+  TRUE [user-12]
+  store: nonce of 22 characters until 2027-01-01T00:00:35Z
+  TRUE [user-12]
+  TRUE [long]
+  TRUE [short-1]
+  FALSE [] puy.auth 1: ticket refused: the replay table refused the nonce (used before, or the table is full) audience=/chat
+  TRUE [short-3]
+  FALSE [] puy.auth 1: ticket refused: the replay table refused the nonce (used before, or the table is full) audience=/chat
+  TRUE [short-5]
+  TRUE [a]
+  TRUE [b]
+  FALSE [] puy.auth 1: ticket refused: the replay table refused the nonce (used before, or the table is full) audience=/chat
+  TRUE [d]
+-- arguments
+  Hmac with 31 bytes: EArgumentException: TAuthTicketSigners.Hmac: the key has 31 bytes, fewer than 32
+  Hmac with an empty key id: EArgumentException: TAuthTicketSigners.Hmac: the key id '' is not 1 to 32 of letters, digits, '_' and '-'
+  Hmac with a key id with .: EArgumentException: TAuthTicketSigners.Hmac: the key id 'a.b' is not 1 to 32 of letters, digits, '_' and '-'
+  Ed25519 with a P-256 key: EArgumentException: TAuthTicketSigners.Ed25519: the key is not an Ed25519 key
+  Ed25519 with a P-256 public key: EArgumentException: TAuthTicketSigners.Ed25519: the key is not an Ed25519 key
+  Sign with a public key: EInvalidOperation: the ed25519 signer 'k' has only a public key and cannot sign
+  Create with no signers: EArgumentException: TAuthTickets.Create: the list of signers is empty
+  Create with nil: EArgumentException: TAuthTickets.Create: the signer 0 is nil
+  Create with the algorithm HS256: EArgumentException: TAuthTickets.Create: the algorithm name 'HS256' is not 1 to 16 of a-z, 0-9 and '-'
+  Create with two (hs256, k): EArgumentException: TAuthTickets.Create: two signers have the algorithm 'hs256' and the key id 'k'
+  Lifetime 999: EArgumentOutOfRangeException: TAuthTickets.Create: the lifetime 999 is not between 1000 and 300000 milliseconds
+  Lifetime 1000: no exception
+  Lifetime 300000: no exception
+  Lifetime 300001: EArgumentOutOfRangeException: TAuthTickets.Create: the lifetime 300001 is not between 1000 and 300000 milliseconds
+  ClockSkew -1: EArgumentOutOfRangeException: TAuthTickets.Create: the clock skew -1 is not between 0 and 300000 milliseconds
+  ClockSkew 0: no exception
+  ClockSkew 300000: no exception
+  ClockSkew 300001: EArgumentOutOfRangeException: TAuthTickets.Create: the clock skew 300001 is not between 0 and 300000 milliseconds
+  MaxReplayEntries 0: EArgumentOutOfRangeException: TAuthTickets.Create: the size of the replay table 0 is less than 1
+  Issue with a public key first: EInvalidOperation: TAuthTickets.Issue: the first signer (ed25519, ed) cannot sign
+  Issue 256 bytes of identity: no exception
+  Issue 257 bytes of identity: EArgumentException: TAuthTickets.Issue: the identity has 257 bytes in UTF-8, more than 256
+  Issue an unpaired surrogate: EEncodingError: the unpaired surrogate $D800 at position 2 cannot be encoded as UTF-8
+  Issue with an empty signature: EInvalidOperation: TAuthTickets.Issue: the signer (x-empty, k) made a signature of 0 bytes, not 1 to 512

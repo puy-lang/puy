@@ -13,7 +13,7 @@ use crate::manifest::ExecutableSource;
 
 /// A command of `puy`, or a command of a command (`i18n extract`).
 pub struct CommandSpec {
-    /// The name: one word, or two for a command of `i18n` or `cache`
+    /// The name: one word, or two for a command of `i18n`, `cache` or `toolchain`
     pub name: &'static str,
     /// What follows the name in the usage line of its help
     pub operands: &'static str,
@@ -76,6 +76,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "[options] [paths...]",
         "Run the tests",
         "Run the tests of the package (or the test files and folders given).",
+    ),
+    command(
+        "bench",
+        "[options] [paths...]",
+        "Run the benchmarks",
+        "Run the benchmarks of the package (or of the test files and folders given) in a release\n\
+         build.",
     ),
     command(
         "serve",
@@ -184,6 +191,24 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Show the size of each kind of thing in the cache.",
     ),
     command(
+        "toolchain",
+        "<command> [options]",
+        "Install or list the runtimes of the targets",
+        "Install the runtimes of the targets of `puy build`, or list those installed.",
+    ),
+    command(
+        "toolchain install",
+        "--target <target|all> [options]",
+        "Fetch the runtime of a target",
+        "Fetch the runtime of a target (`all`: of every target) into the toolchains of `PUY_HOME`.",
+    ),
+    command(
+        "toolchain list",
+        "[options]",
+        "List the runtimes installed",
+        "List the versions and targets of the runtimes in the toolchains of `PUY_HOME`.",
+    ),
+    command(
         "licenses",
         "[options]",
         "List the licenses of the package and its dependencies",
@@ -204,7 +229,7 @@ pub const COMMANDS: &[CommandSpec] = &[
 ];
 
 /// The commands planned for later releases: known, but not available.
-const UNAVAILABLE: &[&str] = &["toolchain", "bench"];
+const UNAVAILABLE: &[&str] = &[];
 
 /// Which commands an option belongs to.
 #[derive(Clone, Copy)]
@@ -213,7 +238,7 @@ pub enum Scope {
     Common,
     /// Only without a command (`--version`)
     Alone,
-    /// The commands named (a command of `i18n` or `cache` with its two words)
+    /// The commands named (a command of `i18n`, `cache` or `toolchain` with its two words)
     Only(&'static [&'static str]),
 }
 
@@ -250,9 +275,10 @@ const fn short(s: &'static str, o: OptionSpec) -> OptionSpec {
     }
 }
 
-const COMPILE: &[&str] = &["run", "check", "fix", "test", "build"];
+const COMPILE: &[&str] = &["run", "check", "fix", "test", "bench", "build"];
 const BUILD: &[&str] = &["build"];
 const TEST: &[&str] = &["test"];
+const BENCH: &[&str] = &["bench"];
 const SERVE: &[&str] = &["serve"];
 const ADD: &[&str] = &["add"];
 const INIT: &[&str] = &["init"];
@@ -324,7 +350,7 @@ pub const OPTIONS: &[OptionSpec] = &[
         "--debug",
         "",
         "A debug build (default: release)",
-        Scope::Only(BUILD),
+        Scope::Only(&["build", "bench"]),
     ),
     opt(
         "--emit",
@@ -337,6 +363,12 @@ pub const OPTIONS: &[OptionSpec] = &[
         "TARGET",
         "The target of the executable (default: this computer's)",
         Scope::Only(BUILD),
+    ),
+    opt(
+        "--target",
+        "TARGET|all",
+        "The target whose runtime to install (`all`: every target)",
+        Scope::Only(&["toolchain install"]),
     ),
     opt(
         "--compress",
@@ -414,10 +446,34 @@ pub const OPTIONS: &[OptionSpec] = &[
         Scope::Only(TEST),
     ),
     opt(
+        "--filter",
+        "TEXT",
+        "Run the benchmarks whose names contain TEXT (repeatable)",
+        Scope::Only(BENCH),
+    ),
+    opt(
         "--exact",
         "",
         "`--filter` matches whole names",
-        Scope::Only(TEST),
+        Scope::Only(&["test", "bench"]),
+    ),
+    opt(
+        "--bench-time",
+        "SECONDS",
+        "How long each measurement of a benchmark runs (default 1)",
+        Scope::Only(BENCH),
+    ),
+    opt(
+        "--count",
+        "N",
+        "How many times each benchmark is measured (default 5)",
+        Scope::Only(BENCH),
+    ),
+    opt(
+        "--compare",
+        "FILE",
+        "Compare with the results of `puy bench --format json` saved in FILE",
+        Scope::Only(BENCH),
     ),
     opt(
         "--seed",
@@ -480,6 +536,12 @@ pub const OPTIONS: &[OptionSpec] = &[
         "--no-listing",
         "",
         "Answer 404 for a directory without index.html",
+        Scope::Only(SERVE),
+    ),
+    opt(
+        "--serve-index-for-missing",
+        "",
+        "Answer index.html for a missing path without an extension",
         Scope::Only(SERVE),
     ),
     opt(
@@ -615,6 +677,7 @@ pub const OPTIONS: &[OptionSpec] = &[
             "check",
             "fix",
             "test",
+            "bench",
             "build",
             "sync",
             "lock",
@@ -631,6 +694,7 @@ pub const OPTIONS: &[OptionSpec] = &[
             "check",
             "fix",
             "test",
+            "bench",
             "build",
             "sync",
             "lock",
@@ -639,6 +703,12 @@ pub const OPTIONS: &[OptionSpec] = &[
             "licenses",
             "extensions",
         ]),
+    ),
+    opt(
+        "--offline",
+        "",
+        "Never use the network to fetch the runtime (also `PUY_OFFLINE=1`)",
+        Scope::Only(&["toolchain install"]),
     ),
     opt(
         "--dependency-warnings",
@@ -650,13 +720,21 @@ pub const OPTIONS: &[OptionSpec] = &[
         "--no-cache",
         "",
         "Compile even when the cache holds the module, and keep nothing",
-        Scope::Only(&["run", "test"]),
+        Scope::Only(&["run", "test", "bench"]),
     ),
     opt(
         "--rebuild-extensions",
         "",
         "Build the custom puy of `[extensions]` with Cargo even when it is up to date",
-        Scope::Only(&["run", "check", "fix", "test", "build", "extensions"]),
+        Scope::Only(&[
+            "run",
+            "check",
+            "fix",
+            "test",
+            "bench",
+            "build",
+            "extensions",
+        ]),
     ),
     short(
         "-V",
@@ -672,7 +750,7 @@ fn command_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|c| c.name == name)
 }
 
-/// The commands of a command with commands (`i18n`, `cache`).
+/// The commands of a command with commands (`i18n`, `cache`, `toolchain`).
 fn subcommands(family: &str) -> impl Iterator<Item = &'static CommandSpec> + '_ {
     COMMANDS.iter().filter(move |c| {
         c.name
@@ -689,7 +767,7 @@ fn option_spec(arg: &str) -> Option<&'static OptionSpec> {
         .find(|o| o.long == long || o.short == Some(arg))
 }
 
-/// Whether the option belongs to `command` (a command of `i18n` or `cache` with its two words; a
+/// Whether the option belongs to `command` (a command of `i18n`, `cache` or `toolchain` with its two words; a
 /// command with commands takes the options of each of them).
 fn belongs(o: &OptionSpec, command: &str) -> bool {
     match o.scope {
@@ -946,7 +1024,9 @@ pub enum Command {
     /// `puy task` (`docs/spec/packages.md` 8.4): the task to run (`None`: list them) and the
     /// arguments after `--`.
     Task {
+        #[cfg(not(target_os = "wasi"))]
         name: Option<String>,
+        #[cfg(not(target_os = "wasi"))]
         args: Vec<String>,
     },
     /// `puy init` (`docs/spec/packages.md` 9.6).
@@ -955,6 +1035,8 @@ pub enum Command {
     Publish(PublishArgs),
     /// `puy cache` (`docs/spec/packages.md` 9.9).
     Cache(CacheCommand),
+    /// `puy toolchain` (`docs/spec/build.md` 8.7).
+    Toolchain(ToolchainCommand),
     /// `puy licenses [--with-text]` (`docs/spec/packages.md` 11.3).
     Licenses {
         with_text: bool,
@@ -970,7 +1052,8 @@ pub enum Command {
     Fetch(Vec<String>),
 }
 
-/// The target names of `--target` (requirements §9.5; `docs/spec/build.md` 2.4).
+/// The target names of `--target` (requirements §9.5; `docs/spec/build.md` 2.4). `web-standalone`
+/// is the page of `web` that opens from `file://` (`docs/spec/build.md` 2.10).
 pub const TARGETS: &[&str] = &[
     "linux-x64",
     "linux-arm64",
@@ -982,6 +1065,7 @@ pub const TARGETS: &[&str] = &[
     "windows-arm64",
     "wasi",
     "web",
+    "web-standalone",
 ];
 
 /// The arguments of `puy build` (`docs/spec/build.md` 2.1).
@@ -1025,6 +1109,15 @@ pub enum CacheCommand {
     Prune { max_age: Option<u64> },
     /// Shows the size of each kind
     Info,
+}
+
+/// What `puy toolchain` does (`docs/spec/build.md` 8.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolchainCommand {
+    /// Fetches the runtime of the target (`all`: of every target of the releases)
+    Install { target: String },
+    /// Lists the runtimes installed
+    List,
 }
 
 /// The arguments of `puy add` (`docs/spec/packages.md` 9.5).
@@ -1098,6 +1191,43 @@ pub struct TestArgs {
     pub junit: Option<String>,
     /// `--update`: the snapshots that differ or are missing are written (`docs/spec/test.md` 12).
     pub update: bool,
+    /// `puy bench` (`docs/spec/test.md` 15): the tests are its benchmarks.
+    pub bench: Option<BenchArgs>,
+}
+
+impl TestArgs {
+    /// The command: `test` or `bench`.
+    pub fn command(&self) -> &'static str {
+        if self.bench.is_some() {
+            "bench"
+        } else {
+            "test"
+        }
+    }
+}
+
+/// The options of `puy bench` (`docs/spec/test.md` 15.1).
+#[derive(Debug, Clone)]
+pub struct BenchArgs {
+    /// `--bench-time`: how long one measurement runs at least.
+    pub time: std::time::Duration,
+    /// `--count`: how many times each benchmark is measured.
+    pub count: u32,
+    /// `--debug`
+    pub debug: bool,
+    /// `--compare`: the file of the results to compare with.
+    pub compare: Option<String>,
+}
+
+impl Default for BenchArgs {
+    fn default() -> Self {
+        Self {
+            time: std::time::Duration::from_secs(1),
+            count: 5,
+            debug: false,
+            compare: None,
+        }
+    }
 }
 
 /// The arguments of `puy serve` (`docs/spec/serve.md` 1).
@@ -1107,6 +1237,8 @@ pub struct ServeArgs {
     pub bind: std::net::IpAddr,
     pub port: u16,
     pub listing: bool,
+    /// `--serve-index-for-missing`: `index.html` for a missing path without an extension.
+    pub index_for_missing: bool,
     /// `--tls-cert` and `--tls-key`: the PEM files of HTTPS, both or neither.
     pub tls: Option<(String, String)>,
 }
@@ -1164,12 +1296,12 @@ fn to_str(a: &OsString) -> Result<String, String> {
 
 /// Parses the arguments. An error is the text of a usage error ([`usage_text`]).
 pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
-    // The command a usage error is about (two words for a command of `i18n` or `cache`)
+    // The command a usage error is about (two words for a command of `i18n`, `cache` or `toolchain`)
     let mut topic: Option<String> = None;
     parse_with(argv, &mut topic).map_err(|message| usage_text(topic.as_deref(), &message))
 }
 
-/// The usage error for an unknown command of `family` (`i18n`, `cache`), listing the commands of
+/// The usage error for an unknown command of `family` (`i18n`, `cache`, `toolchain`), listing the commands of
 /// the table.
 fn unknown_subcommand(family: &str, sub: &str) -> String {
     let names: Vec<String> = subcommands(family)
@@ -1213,7 +1345,8 @@ fn help_for(names: &[String], topic: &mut Option<String>) -> Result<Command, Str
     };
     if names.len() > 2 {
         return Err(
-            "`help` takes a command and, for `i18n` and `cache`, one of its commands".into(),
+            "`help` takes a command and, for `i18n`, `cache` and `toolchain`, one of its commands"
+                .into(),
         );
     }
     Ok(Command::Help(help(Some(spec))))
@@ -1239,6 +1372,7 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
         timeout: 60,
         ..Default::default()
     };
+    let mut bench = BenchArgs::default();
     // The options given (long names), to refuse those of another command
     let mut given: Vec<&'static str> = Vec::new();
     let mut serve = ServeArgs {
@@ -1246,6 +1380,7 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
         bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         port: 8000,
         listing: true,
+        index_for_missing: false,
         tls: None,
     };
     let mut tls_cert: Option<String> = None;
@@ -1417,15 +1552,10 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             }
             "--target" => {
                 let v = next_value(argv, &mut i, "--target")?;
-                if !TARGETS.contains(&v.as_str()) {
-                    return Err(usage_error(&format!(
-                        "invalid value `{v}` for `--target`: expected {}",
-                        TARGETS
-                            .iter()
-                            .map(|t| format!("`{t}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )));
+                // `all` is for `toolchain install` only: refused for `build` once the command
+                // is known
+                if v != "all" && !TARGETS.contains(&v.as_str()) {
+                    return Err(invalid_target(&v));
                 }
                 build.target = Some(v);
             }
@@ -1558,6 +1688,38 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             "--exact" => {
                 test.exact = true;
             }
+            "--bench-time" => {
+                let v = next_value(argv, &mut i, "--bench-time")?;
+                bench.time = v
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|s| s.is_finite() && *s > 0.0 && *s <= 3600.0)
+                    .map(std::time::Duration::from_secs_f64)
+                    .ok_or_else(|| {
+                        usage_error(&format!(
+                            "invalid value `{v}` for `--bench-time`: expected a number of seconds above 0 and up to 3600"
+                        ))
+                    })?;
+            }
+            "--count" => {
+                let v = next_value(argv, &mut i, "--count")?;
+                bench.count = v
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&n| (1..=1000).contains(&n))
+                    .ok_or_else(|| {
+                        usage_error(&format!(
+                            "invalid value `{v}` for `--count`: expected an integer from 1 to 1000"
+                        ))
+                    })?;
+            }
+            "--compare" => {
+                let path = next_value(argv, &mut i, "--compare")?;
+                if path.is_empty() || path.starts_with("--") {
+                    return Err(usage_error("`--compare` needs a file name"));
+                }
+                bench.compare = Some(path);
+            }
             "--show-output" => {
                 test.show_output = true;
             }
@@ -1616,6 +1778,9 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             }
             "--no-listing" => {
                 serve.listing = false;
+            }
+            "--serve-index-for-missing" => {
+                serve.index_for_missing = true;
             }
             "--tls-cert" => {
                 tls_cert = Some(next_value(argv, &mut i, "--tls-cert")?);
@@ -1701,6 +1866,9 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
     }
     if cmd == "build" {
         build.output = i18n_output.take();
+        if let Some(t) = build.target.as_deref().filter(|t| *t == "all") {
+            return Err(invalid_target(t));
+        }
     }
     if let Some(stmts) = eval {
         if command.is_some() || !positional.is_empty() {
@@ -1871,6 +2039,15 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                 options: opts,
             })
         }
+        "bench" => {
+            test.paths = positional.into_iter().chain(rest).collect();
+            bench.debug = build.debug;
+            test.bench = Some(bench);
+            Ok(Parsed {
+                command: Command::Test(test),
+                options: opts,
+            })
+        }
         "serve" => {
             let mut dirs = positional.into_iter().chain(rest);
             if let Some(dir) = dirs.next() {
@@ -2021,7 +2198,12 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                 return Err(usage_error("the arguments after `--` need a task"));
             }
             Ok(Parsed {
-                command: Command::Task { name, args: rest },
+                command: Command::Task {
+                    #[cfg(not(target_os = "wasi"))]
+                    name,
+                    #[cfg(not(target_os = "wasi"))]
+                    args: rest,
+                },
                 options: opts,
             })
         }
@@ -2029,6 +2211,18 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             let operands: Vec<String> = positional.into_iter().chain(rest).collect();
             Ok(Parsed {
                 command: Command::Cache(cache_command(&operands, max_age, &given, topic)?),
+                options: opts,
+            })
+        }
+        "toolchain" => {
+            let operands: Vec<String> = positional.into_iter().chain(rest).collect();
+            Ok(Parsed {
+                command: Command::Toolchain(toolchain_command(
+                    &operands,
+                    build.target,
+                    &given,
+                    topic,
+                )?),
                 options: opts,
             })
         }
@@ -2158,6 +2352,50 @@ fn package_command(cmd: &str, operands: Vec<String>, o: PackageOptions) -> Resul
                 yank: o.yank,
             }))
         }
+    }
+}
+
+/// The usage error of a value of `--target` that names no target.
+fn invalid_target(v: &str) -> String {
+    usage_error(&format!(
+        "invalid value `{v}` for `--target`: expected {}",
+        TARGETS
+            .iter()
+            .map(|t| format!("`{t}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+/// `puy toolchain install --target <target|all>` / `list` (`docs/spec/build.md` 8.7).
+fn toolchain_command(
+    operands: &[String],
+    target: Option<String>,
+    given: &[&str],
+    topic: &mut Option<String>,
+) -> Result<ToolchainCommand, String> {
+    let (name, rest) = match operands {
+        [] => return Err(usage_error("`toolchain` needs `install` or `list`")),
+        [name, rest @ ..] => (name.as_str(), rest),
+    };
+    if !matches!(name, "install" | "list") {
+        return Err(unknown_subcommand("toolchain", name));
+    }
+    *topic = Some(format!("toolchain {name}"));
+    check_options(given, &format!("toolchain {name}"))?;
+    if !rest.is_empty() {
+        return Err(usage_error(&format!(
+            "`toolchain {name}` takes no arguments"
+        )));
+    }
+    if name == "list" {
+        return Ok(ToolchainCommand::List);
+    }
+    match target {
+        Some(target) => Ok(ToolchainCommand::Install { target }),
+        None => Err(usage_error(
+            "`toolchain install` needs `--target <target>` (`all` for every target)",
+        )),
     }
 }
 

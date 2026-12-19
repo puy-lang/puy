@@ -1,0 +1,17 @@
+error[E0400]: expected `=`, found `DoRun`
+   --> interface_generic_resolution_recovery.pas:12:32
+    |
+ 12 |     procedure IFoo<Integer>.Run DoRun;
+    |                                ^
+    |                                 ----- found here
+    |
+    = fix: insert `=`
+
+error[E0405]: expected an identifier
+   --> interface_generic_resolution_recovery.pas:13:29
+    |
+ 13 |     procedure IFoo<Integer>. = DoRun;
+    |                             ^
+    |                              - found here
+
+error: aborting due to 2 errors

@@ -1,0 +1,5 @@
+WARN  puy.http: receiver failed; it takes no more requests error="EHttpReceiverError: the test receiver failed" port=8080 task=4
+  at Puy.Net.HttpServer.TServerRun.StartReceiver.<anon1> (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:2375)
+  at Puy.Tasks.TProcTask.Execute (<stdlib>/Puy.Tasks.pas:460)
+  at Puy.Tasks.TTaskCore.Run (<stdlib>/Puy.Tasks.pas:348)
+  at Puy.Tasks.TTaskCore.Start.<anon1> (<stdlib>/Puy.Tasks.pas:378)

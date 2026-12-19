@@ -1,0 +1,14 @@
+201 Made, X-Fake: yes
+POST http://fake.test/post?q=1
+accept: text/plain
+x-custom: é
+redirect follow, credentials same-origin
+body body of the post
+201 Made
+GET http://fake.test/get
+accept: text/plain
+x-custom: é
+redirect manual, credentials same-origin
+body 
+http://fake.test/not-a-response: ENetHTTPClientException: the request to `http://fake.test/not-a-response` failed: network.fetch did not give a Response
+http://fake.test/reject: ENetHTTPClientException: the request to `http://fake.test/reject` failed: refused by the runner

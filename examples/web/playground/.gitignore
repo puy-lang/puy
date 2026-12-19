@@ -1,0 +1,4 @@
+# The Playground's site, copied here before `puy build` (not kept in the repository)
+/site/
+# What `puy build` writes
+/dist/

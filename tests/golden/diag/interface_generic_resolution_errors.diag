@@ -1,0 +1,49 @@
+error[E0749]: `TOne` does not implement `IFoo<Integer>.Run`
+   --> interface_generic_resolution_errors.pas:22:3
+    |
+ 12 |     procedure Run(const X: T);
+    |               --- declared here
+...
+ 22 |   TOne = class(TInterfacedObject, IFoo<Integer>)
+    |   ^^^^
+
+error[E0750]: `IFoo<string>` is not an interface implemented by `TOne`
+   --> interface_generic_resolution_errors.pas:24:15
+    |
+ 24 |     procedure IFoo<string>.Run = DoRun;
+    |               ^^^^^^^^^^^^^^^^
+
+error[E0750]: `TGen<Integer>` is not an interface
+   --> interface_generic_resolution_errors.pas:25:15
+    |
+ 25 |     procedure TGen<Integer>.Run = DoRun;
+    |               ^^^^^^^^^^^^^^^^^
+
+error[E0700]: `IFoo<Integer>` has no member `Walk`
+   --> interface_generic_resolution_errors.pas:26:15
+    |
+ 26 |     procedure IFoo<Integer>.Walk = DoRun;
+    |               ^^^^^^^^^^^^^^^^^^
+
+error[E0749]: `TBox<T>` does not implement `IGetter<T>.Get`
+   --> interface_generic_resolution_errors.pas:30:3
+    |
+ 16 |     function Get: T;
+    |              --- declared here
+...
+ 30 |   TBox<T> = class(TInterfacedObject, IGetter<T>)
+    |   ^^^^
+
+error[E0750]: `IGetter<Integer>` is not an interface implemented by `TBox<T>`
+   --> interface_generic_resolution_errors.pas:32:14
+    |
+ 32 |     function IGetter<Integer>.Get = GetValue;
+    |              ^^^^^^^^^^^^^^^^^^^^
+
+error[E0750]: `IFoo<Integer>` is not an interface implemented by `TRec`
+   --> interface_generic_resolution_errors.pas:37:15
+    |
+ 37 |     procedure IFoo< Integer >.Run = DoRun;
+    |               ^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 7 errors

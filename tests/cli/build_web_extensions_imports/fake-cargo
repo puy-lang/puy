@@ -1,0 +1,23 @@
+#!/bin/sh
+# Stands for Cargo: builds the custom puy (an empty file), and a runtime of `web` that imports
+# the function `now` of the module `env`
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --manifest-path) manifest=$2; shift ;;
+    --target-dir) target=$2; shift ;;
+    -p) package=$2; shift ;;
+  esac
+  shift
+done
+key=$(basename "$(dirname "$manifest")")
+case "$package" in
+  puy-custom)
+    mkdir -p "$target/puy-dev" && : > "$target/puy-dev/puy-$key" ;;
+  puy-runtime-web-custom)
+    out="$target/wasm32-unknown-unknown/release"
+    mkdir -p "$out"
+    # The header, a type `() -> ()`, and the import `env.now` of that type
+    printf '\000asm\001\000\000\000\001\004\001\140\000\000\002\013\001\003env\003now\000\000' \
+      > "$out/puy_runtime_web_$key.wasm" ;;
+esac
+exit 0

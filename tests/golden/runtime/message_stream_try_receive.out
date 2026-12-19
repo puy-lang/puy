@@ -1,0 +1,14 @@
+before reading: FALSE
+TRUE one
+buffered: two
+buffered: three
+after the end: FALSE 0
+receive after the end: FALSE
+receive abcdef, try gh, receive ijklmnop
+TRUE x FALSE
+TRUE A
+EMessageStreamError: unknown frame kind 7 in the message stream
+EMessageStreamError: the message stream is broken: an earlier receive failed
+while another task receives: FALSE
+the other task: first
+TRUE second

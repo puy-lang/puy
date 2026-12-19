@@ -35,6 +35,10 @@ mod native {
         ("xml_dom_api", "no Xml.XMLIntf or Xml.XMLDoc"),
         // FPC 3.2.2 has no Delphi-style System.ZLib unit
         ("zlib_api", "no System.ZLib"),
+        // FPC 3.2.2 has no Delphi-style System.Zip unit
+        ("zip_extract_api", "no System.Zip"),
+        ("zip_read_api", "no System.Zip"),
+        ("zip_write_api", "no System.Zip"),
         // FPC 3.2.2's `TStream` has no `TBytes` forms of `Read` / `Write`
         ("memory_stream", "no TStream.Read / Write of TBytes"),
         // FPC 3.2.2 has no `TStreamReader` / `TStreamWriter` / `TBinaryReader` / `TBinaryWriter`
@@ -52,6 +56,7 @@ mod native {
         ("rtti_invoke", "Rtti has another Invoke"),
         // FPC 3.2.2 does not resolve System.Rtti directly
         ("rtti_published_no_m", "no System.Rtti"),
+        ("rtti_sized_alias_names", "no System.Rtti"),
         // FPC 3.2.2's `TGUID` has no `=` / `<>` and its helper has no `Empty`
         ("tguid_methods", "no TGUID = or TGUID.Empty"),
         // FPC 3.2.2 does not resolve `TStringBuilder.Append` for Unicode `Char`.

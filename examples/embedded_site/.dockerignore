@@ -1,0 +1,4 @@
+# The image needs only the built executables
+*
+!dist/linux-x64/site
+!dist/linux-arm64/site

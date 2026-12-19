@@ -1,0 +1,2 @@
+error: invalid value `0` for `--count`: expected an integer from 1 to 1000
+Try `puy bench --help` for more information.

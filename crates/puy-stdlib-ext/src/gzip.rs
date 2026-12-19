@@ -6,8 +6,19 @@ use crate::system_zlib::codec::{self, CHUNK, Deflater, InflateError, Inflater};
 /// Compresses `data` as one gzip member with a fixed header (no name, no time, OS "unknown"), so
 /// that the same bytes always give the same archive.
 pub fn compress(data: &[u8]) -> Vec<u8> {
+    compress_with(data, 2)
+}
+
+/// Compresses `data` as [`compress`] does, at the highest level of System.ZLib (`zcMax`): for the
+/// embedded files a build keeps as gzip (`docs/spec/build.md` 5.5).
+pub fn compress_max(data: &[u8]) -> Vec<u8> {
+    compress_with(data, 3)
+}
+
+/// Compresses `data` at `level` (0 to 3, as `TZCompressionLevel`).
+fn compress_with(data: &[u8], level: u8) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
-    let mut deflater = Deflater::new(32 * 1024, 2);
+    let mut deflater = Deflater::new(32 * 1024, level);
     let mut chunks = data.chunks(CHUNK).peekable();
     if chunks.peek().is_none() {
         out.extend(deflater.block(&[], true));
@@ -81,7 +92,7 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compress, decompress};
+    use super::{compress, compress_max, decompress};
 
     // What `compress` writes, `decompress` reads back, for an empty buffer and for data across
     // several DEFLATE blocks.
@@ -89,13 +100,14 @@ mod tests {
     fn round_trip() {
         let long: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
         for data in [&b""[..], b"hello", &long] {
-            let packed = compress(data);
-            assert_eq!(
-                decompress(&packed, 1 << 20).as_deref(),
-                Ok(data),
-                "{}",
-                data.len()
-            );
+            for packed in [compress(data), compress_max(data)] {
+                assert_eq!(
+                    decompress(&packed, 1 << 20).as_deref(),
+                    Ok(data),
+                    "{}",
+                    data.len()
+                );
+            }
         }
     }
 

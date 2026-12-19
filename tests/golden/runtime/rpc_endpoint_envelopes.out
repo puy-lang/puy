@@ -1,0 +1,16 @@
+peer receives kind 1 id 1 method remote
+call: answer
+peer receives kind 1 id 2 method remote
+call: ERemoteError Exception [EPeerError] it went wrong / at Peer.Work
+peer receives kind 1 id 3 method remote
+call: ERemoteError Exception try later
+  handler: 250 ms left
+peer receives kind 1 id 4 method remote
+peer receives kind 3 id 7 body slept 10
+  handler: no deadline
+  handler: stopped by ECanceledError
+peer receives kind 4 id 9 error MethodNotFound [] no method 'missing' is registered
+  server closed
+Serve returned
+call: ERemoteError Disconnected the peer sent a message that is not of TRpcEndpoint: (root): unexpected data after the top-level value (byte 1)
+done

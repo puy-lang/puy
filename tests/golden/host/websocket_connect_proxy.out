@@ -1,0 +1,31 @@
+echo ws://good.test/plain
+echo ws://good.test:8080/port
+echo ws://good.test/credentials
+echo ws://good.test/caller
+echo ws://127.0.0.1:<port>/direct
+echo ws://127.0.0.1:<port>/no-proxy
+ws://refuse.test/: ENetHTTPClientException: the proxy `<proxy>` refused CONNECT to `refuse.test:80`: 403 Forbidden
+ws://locked.test/: ENetHTTPClientException: the proxy `<proxy>` requires a user name and password: 407 Proxy Authentication Required
+ws://silent.test/: EHttpProtocolError: the proxy closed the connection before answering CONNECT
+with credentials: ENetHTTPClientException: the proxy `<proxy>` did not accept the user name and password: 407 Proxy Authentication Required
+socks5: ENetHTTPClientException: the proxy scheme `socks5` is not supported; the proxy must be an http:// URL
+echo through TTransport
+echo direct
+-- what the proxy and the server saw
+proxy: CONNECT good.test:80 Host=good.test:80
+server: GET /plain Host=good.test Upgrade=websocket Connection=Upgrade
+proxy: CONNECT good.test:8080 Host=good.test:8080
+server: GET /port Host=good.test:8080 Upgrade=websocket Connection=Upgrade
+proxy: CONNECT good.test:80 Host=good.test:80 Proxy-Authorization=Basic dXNlcjpwQHNz
+server: GET /credentials Host=good.test Upgrade=websocket Connection=Upgrade
+proxy: CONNECT good.test:80 Host=good.test:80 User-Agent=test-agent/1 Proxy-Authorization=Basic Y2FsbGVyOmtleQ==
+server: GET /caller Host=good.test Upgrade=websocket Connection=Upgrade User-Agent=test-agent/1
+server: GET /direct Host=127.0.0.1:<port> Upgrade=websocket Connection=Upgrade
+server: GET /no-proxy Host=127.0.0.1:<port> Upgrade=websocket Connection=Upgrade
+proxy: CONNECT refuse.test:80 Host=refuse.test:80
+proxy: CONNECT locked.test:80 Host=locked.test:80
+proxy: CONNECT silent.test:80 Host=silent.test:80
+proxy: CONNECT locked.test:80 Host=locked.test:80 Proxy-Authorization=Basic dXNlcjpwdw==
+proxy: CONNECT good.test:80 Host=good.test:80
+server: GET /transport Host=good.test Upgrade=websocket Connection=Upgrade
+server: GET /transport-direct Host=127.0.0.1:<port> Upgrade=websocket Connection=Upgrade

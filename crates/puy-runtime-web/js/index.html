@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!--
+  The page of a program built by `puy build --target web`. `puy build` writes it once and keeps
+  it afterwards: edit it as you like. It runs the program with the glue (puy.js) and shows its
+  output; serve the folder from any static file server.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+  body { margin: 1rem; font-family: system-ui, sans-serif; }
+  #output { margin: 0; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+  #output .stderr { color: #b3261e; }
+</style>
+</head>
+<body>
+<pre id="output"></pre>
+<!--
+  The options of the program, as JSON: "args" (a list of strings), "env" (an object of strings),
+  "stdin" (a string), "memoryLimit" (bytes) and "unpackLimit" (bytes; for a folder built with
+  `puy build --compress`), for example
+  {"args": ["a", "b"], "memoryLimit": 268435456}
+-->
+<script type="application/json" id="puy-options">{}</script>
+<script type="module">
+  import { start, PuyFatalError } from "./puy.js";
+
+  const output = document.getElementById("output");
+  // Each call gets one line (or the rest of one) of standard output or standard error
+  const sink = (kind) => (text) => {
+    const span = document.createElement("span");
+    span.className = kind;
+    span.textContent = text;
+    output.append(span);
+  };
+  const options = JSON.parse(document.getElementById("puy-options").textContent);
+  try {
+    const { exitCode } = await start({
+      ...options,
+      wasm: new URL("{{file}}.wasm", import.meta.url),
+      payload: new URL("{{file}}.puyc", import.meta.url),
+      onStdout: sink("stdout"),
+      onStderr: sink("stderr"),
+    });
+    output.dataset.exitCode = String(exitCode);
+  } catch (e) {
+    // A fatal error of the runtime (F0001, F0003) was written to standard error already
+    if (!(e instanceof PuyFatalError)) {
+      sink("stderr")(`${e}\n`);
+    }
+    output.dataset.exitCode = String(e?.exitCode ?? 101);
+  }
+</script>
+</body>
+</html>

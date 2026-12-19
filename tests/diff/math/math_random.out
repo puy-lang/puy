@@ -1,0 +1,15 @@
+RandomRange(5, 10): TRUE 5..9
+RandomRange(10, 5): TRUE 5..9
+RandomRange(-3, 3): TRUE -3..2
+RandomRange(3, -3): TRUE -3..2
+RandomRange(0, 1): TRUE 0..0
+RandomRange(1, 0): TRUE 0..0
+RandomRange(-2147483647, 2147483647): TRUE
+RandomRange(2147483647, -2147483647): TRUE
+RandomRange(-2147483648, 2147483647): TRUE
+RandG(10, 0): 10.000
+RandG(0, -1): TRUE
+Integer: TRUE 3..7
+Int64: TRUE
+Double: TRUE
+one element: 42

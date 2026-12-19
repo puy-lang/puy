@@ -1,0 +1,8 @@
+server: /direct Host=localhost:<port> alpn=http/1.1
+client: echo over TLS
+through a proxy, with the name given in the options
+proxy: CONNECT good.test:443
+server: /tunnel Host=good.test alpn=http/1.1
+client: echo over TLS
+a certificate that does not name the server
+client: ETlsError

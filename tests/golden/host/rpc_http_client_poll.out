@@ -1,0 +1,95 @@
+-- against TRpcHttpServer
+  server at 0 ms: client [FALSE]
+  server at 0 ms: client [TRUE]
+client known: True
+  server at 0 ms: client [TRUE]
+  server: log after the first poll, client known: TRUE
+the ID: 32 digits
+  server at 1000 ms: client [TRUE]
+tick 1 at 1000 ms
+tick 2 at 1000 ms
+  server at 1000 ms: client [TRUE]
+tick 3 at 1000 ms
+tick 4 at 1000 ms
+  server at 1000 ms: client [TRUE]
+tick 5 at 1000 ms
+Poll returned at 1000 ms
+-- against a script
+  server at 0 ms: rpc.poll after 0 client []
+tick 1 at 0 ms
+Poll again: EInvalidOperation: TRpcHttpClient.Poll: Poll is already running
+tick 2 at 0 ms
+  server at 1000 ms: rpc.poll after 2 client [c1]
+tick 3 at 1000 ms
+tick 4 at 1000 ms
+poll error at 1000 ms: ESerializationError: (root): expected an integer but found a string
+tick 7 at 1000 ms
+poll error at 1000 ms: EInvalidOperation: seven fails
+  server at 2000 ms: rpc.poll after 7 client [c1]
+missed at 2000 ms
+tick 10 at 2000 ms
+  server at 3000 ms: rpc.poll after 1 client [c2]
+poll error at 3000 ms: ERemoteError [Disconnected]: the server answered with HTTP 503
+  server at 6000 ms: rpc.poll after 1 client [c2]
+poll error at 6000 ms: ERemoteError [Disconnected]: the server answered with HTTP 500
+  server at 9000 ms: rpc.poll after 1 client [c2]
+poll error at 9000 ms: ERemoteError [Disconnected]: the server answered with HTTP 500
+  server at 10000 ms: rpc.poll after 1 client [c2]
+poll error at 10000 ms: ERemoteError [Disconnected]: the server answered with HTTP 500
+  server at 11000 ms: rpc.poll after 1 client [c2]
+poll error at 11000 ms: ERemoteError [Disconnected]: the server sent a response that is not of TRpcEndpoint: (root): unexpected end of CBOR data (byte 1)
+  server at 12000 ms: rpc.poll after 1 client [c2]
+poll error at 12000 ms: ERemoteError [BadRequest]: the request of 'rpc.poll' cannot be read
+  server at 13000 ms: rpc.poll after 1 client [c2]
+poll error at 13000 ms: ERemoteError [Disconnected]: the server sent a response that is not of TRpcEndpoint: the answer to a request has no body (HTTP 204)
+  server at 14000 ms: rpc.poll after 1 client [c2]
+Poll raised at 14000 ms: ERemoteError [Unauthorized]: the server answered with HTTP 401
+the ID: c2
+  server at 0 ms: rpc.poll after 1 client [c2]
+Poll raised at 0 ms: ERemoteError [Unauthorized]: the server answered with HTTP 403
+-- the checks
+Interval 0: EArgumentOutOfRangeException: TRpcHttpClient.Poll: Interval 0 is less than 1
+Jitter -1: EArgumentOutOfRangeException: TRpcHttpClient.Poll: Jitter -1 is less than 0
+OnEvent a bad name: EArgumentException: TRpcHttpClient.OnEvent: 'a b' is not a method name
+OnEvent a reserved name: EArgumentException: TRpcHttpClient.OnEvent: the method name 'rpc.tick' is reserved
+OnEvent nil: EArgumentNilException: TRpcHttpClient.OnEvent: the handler is nil
+OnEvent again: EArgumentException: TRpcHttpClient.OnEvent: the method 'tick' is already registered
+after Close: OnMissed FALSE, OnPollError FALSE
+OnEvent after Close: EInvalidOperation: TRpcHttpClient.OnEvent: the client is closed
+-- OnPollError raises
+  server at 0 ms: rpc.poll after 0 client []
+Poll raised at 0 ms: EArgumentException: stopped by OnPollError: tick fails
+  server at 0 ms: rpc.poll after 1 client [r]
+Poll raised at 0 ms: ERemoteError [Unauthorized]: the server answered with HTTP 401
+-- a connection that fails
+poll error 1 at 0 ms, ERemoteError: FALSE
+Call from OnPollError ended, ERemoteError: FALSE
+poll error 2 at 1000 ms, ERemoteError: FALSE
+Poll returned at 1000 ms
+-- the jitter
+  server at 0 ms: rpc.poll after 0 client []
+  server at 1180 ms: rpc.poll after 0 client [j]
+  server at 2478 ms: rpc.poll after 0 client [j]
+  server at 3702 ms: rpc.poll after 0 client [j]
+  server at 5002 ms: rpc.poll after 0 client [j]
+  server at 6091 ms: rpc.poll after 0 client [j]
+Poll returned at 6100 ms
+waits between 1000 and 1500 ms: TRUE, some longer than 1000 ms: TRUE, 5 waits
+-- the task of Poll canceled
+  server at 0 ms: rpc.poll after 0 client []
+tick 1 at 0 ms
+canceled in a handler: ECanceledError: the task was canceled
+  server at 500 ms: rpc.poll after 0 client [k]
+tick 1 at 500 ms
+  server at 1500 ms: rpc.poll after 1 client [k]
+Poll raised at 1500 ms: ERemoteError [Unauthorized]: the server answered with HTTP 401
+  server at 0 ms: a poll that is not answered
+canceled in a poll: ECanceledError: the task was canceled
+-- Close
+  server at 0 ms: rpc.poll after 0 client []
+Close in the wait at 500 ms
+Poll returned at 500 ms
+  server at 0 ms: a poll that is not answered
+Close in a poll at 500 ms
+Poll returned at 500 ms
+server stopped

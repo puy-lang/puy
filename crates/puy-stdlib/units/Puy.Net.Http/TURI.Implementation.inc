@@ -368,3 +368,49 @@ begin
   end;
   Result := TEncoding.UTF8.GetString(Output, 0, N);
 end;
+
+function HttpHostText(const Host: string): string;
+begin
+  Result := Host;
+  if Pos(':', Result) > 0 then
+    Result := '[' + Result + ']';
+end;
+
+// Base64 without line breaks.
+function Base64(const Bytes: TBytes): string;
+const
+  Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+begin
+  Result := '';
+  var I := 0;
+  while I < Length(Bytes) do
+  begin
+    var Count := Min(3, Length(Bytes) - I);
+    var Group := Bytes[I] shl 16;
+    if Count > 1 then
+      Group := Group or (Bytes[I + 1] shl 8);
+    if Count > 2 then
+      Group := Group or Bytes[I + 2];
+    Result := Result + Alphabet[(Group shr 18) and 63 + 1] + Alphabet[(Group shr 12) and 63 + 1];
+    if Count > 1 then
+      Result := Result + Alphabet[(Group shr 6) and 63 + 1]
+    else
+      Result := Result + '=';
+    if Count > 2 then
+      Result := Result + Alphabet[Group and 63 + 1]
+    else
+      Result := Result + '=';
+    Inc(I, 3);
+  end;
+end;
+
+function HttpBasicCredentials(const URI: TURI): string;
+begin
+  Result := 'Basic ' +
+      Base64(
+        TEncoding.UTF8.GetBytes(
+          TURI.URLDecode(URI.UserName) + ':' +
+              TURI.URLDecode(URI.Password)
+        )
+      );
+end;

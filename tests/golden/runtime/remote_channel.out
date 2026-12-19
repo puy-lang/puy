@@ -1,0 +1,39 @@
+local: a.png 10
+local: b.png 20
+local: end
+send after close: EChannelClosed: the channel is closed
+wire bytes: 57
+try before reading: FALSE
+receive: a.png 10
+try after reading: TRUE b.png
+try at the end: FALSE
+remote: end
+receive after the end: the channel is closed
+wire closed
+reply closed
+polling: a.png
+polling: b.png
+wire 2 closed
+polling reply closed
+polling: end
+strict: ESerializationError
+strict: ESerializationError
+strict: c.png 30
+mixed closed
+strict reply closed
+strict: end
+direct: 7
+direct: 8
+direct: end, again FALSE
+countdown: 3
+countdown: 2
+countdown: 1
+TRemoteChannel.Create: the connection is nil
+TRemoteChannel.Create: the stream is nil
+TReceiverEnumerator.Create: the receiver is nil
+unused input closed
+wire closed
+unused input 2 closed
+wire 2 closed
+unused closed
+mixed closed

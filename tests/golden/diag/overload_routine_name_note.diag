@@ -1,0 +1,43 @@
+error[E0735]: no overload of `Two` matches these arguments
+   --> overload_routine_name_note.pas:45:3
+    |
+ 28 | procedure Two(const H: TH); overload;
+    |           --- candidate
+...
+ 32 | procedure Two(const H: TH; N: Integer); overload;
+    |           --- candidate
+...
+ 45 |   Two(Make);
+    |   ^^^^^^^^^
+    |
+    = note: the arguments have types `function: TH`
+
+error[E0735]: no overload of `Two` matches these arguments
+   --> overload_routine_name_note.pas:46:3
+    |
+ 28 | procedure Two(const H: TH); overload;
+    |           --- candidate
+...
+ 32 | procedure Two(const H: TH; N: Integer); overload;
+    |           --- candidate
+...
+ 46 |   Two(Pick);
+    |   ^^^^^^^^^
+    |
+    = note: the arguments have types `function: TH`
+
+error[E0735]: no overload of `One` matches these arguments
+   --> overload_routine_name_note.pas:47:3
+    |
+ 36 | procedure One(const H: TH); overload;
+    |           --- candidate
+...
+ 40 | procedure One(const S: string); overload;
+    |           --- candidate
+...
+ 47 |   One(Num);
+    |   ^^^^^^^^
+    |
+    = note: the arguments have types `Integer`
+
+error: aborting due to 3 errors

@@ -1,0 +1,9 @@
+running 2 benchmarks (release build)
+bench Timer_test.Stopped: <measured>
+bench Timer_test.Reset: <measured>
+
+bench result: ok. 2 measured; 0 failed; 0 errors; 0 skipped; 2 filtered out
+
+compared with `base.json` (debug build):
+  Timer_test.Stopped: <measured>
+  Timer_test.Reset: not in `base.json`

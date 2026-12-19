@@ -1,0 +1,2 @@
+error: invalid value `all` for `--target`: expected `linux-x64`, `linux-arm64`, `linux-x64-gnu`, `linux-arm64-gnu`, `macos-x64`, `macos-arm64`, `windows-x64`, `windows-arm64`, `wasi`, `web`, `web-standalone`
+Try `puy build --help` for more information.

@@ -1,0 +1,33 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+
+header {
+  padding: 0.75rem 1.5rem;
+  background: #24292f;
+}
+
+nav a {
+  margin-right: 1rem;
+  color: #f6f8fa;
+  text-decoration: none;
+}
+
+nav a[aria-current="page"] {
+  text-decoration: underline;
+}
+
+main {
+  max-width: 40rem;
+  margin: 2rem auto;
+  padding: 0 1.5rem;
+  line-height: 1.6;
+}
+
+button {
+  font: inherit;
+  padding: 0.25rem 0.75rem;
+}

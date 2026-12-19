@@ -1,0 +1,24 @@
+../a.txt (read 3): cannot extract the entry "../a.txt": the name contains an empty, "." or ".." part / Extract: EZipException
+/etc/x (read 3): cannot extract the entry "/etc/x": the name is an absolute path / Extract: EZipException
+C:\x (read 3): cannot extract the entry "C:\x": the name contains ":" / Extract: EZipException
+C:x (read 3): cannot extract the entry "C:x": the name contains ":" / Extract: EZipException
+a/../../b (read 3): cannot extract the entry "a/../../b": the name contains an empty, "." or ".." part / Extract: EZipException
+a\b (read 3): cannot extract the entry "a\b": the name contains "\" / Extract: EZipException
+./c (read 3): cannot extract the entry "./c": the name contains an empty, "." or ".." part / Extract: EZipException
+a/./c (read 3): cannot extract the entry "a/./c": the name contains an empty, "." or ".." part / Extract: EZipException
+a//b (read 3): cannot extract the entry "a//b": the name contains an empty, "." or ".." part / Extract: EZipException
+ (read 3): cannot extract the entry "": the name is empty / Extract: EZipException
+a<NUL>b (read 3): cannot extract the entry "a<NUL>b": the name contains a NUL character / Extract: EZipException
+/ (read 3): cannot extract the entry "/": the name is an absolute path / Extract: EZipException
+up/../ (read 3): cannot extract the entry "up/../": the name contains an empty, "." or ".." part / Extract: EZipException
+.. (read 3): cannot extract the entry "..": the name contains an empty, "." or ".." part / Extract: EZipException
+CON (read 3): cannot extract the entry "CON": the name contains a device name of Windows / Extract: EZipException
+a/nul.txt (read 3): cannot extract the entry "a/nul.txt": the name contains a device name of Windows / Extract: EZipException
+Com1/x (read 3): cannot extract the entry "Com1/x": the name contains a device name of Windows / Extract: EZipException
+lpt9 .log (read 3): cannot extract the entry "lpt9 .log": the name contains a device name of Windows / Extract: EZipException
+a./b (read 3): cannot extract the entry "a./b": the name contains a part that ends with "." or a space / Extract: EZipException
+b  (read 3): cannot extract the entry "b ": the name contains a part that ends with "." or a space / Extract: EZipException
+dir. / (read 3): cannot extract the entry "dir. /": the name contains a part that ends with "." or a space / Extract: EZipException
+/work:
+cannot extract the entry "../../../escape.txt": the name contains an empty, "." or ".." part
+/: /home /tmp /work /home/puy /work/bad.zip /work/out /work/out/safe.txt

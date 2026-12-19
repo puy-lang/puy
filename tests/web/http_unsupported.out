@@ -1,0 +1,16 @@
+default: 200
+proxy: ENotSupportedException: THTTPClient.ProxySettings is not available in the browser: the browser chooses the proxy
+no proxy for it: 200
+tls: ENotSupportedException: THTTPClient.TlsOptions is not available in the browser: the browser makes the TLS connections
+dialer: ENotSupportedException: THTTPClient.Dialer is not available in the browser
+max redirects: ENotSupportedException: THTTPClient.MaxRedirects is not available in the browser: the browser follows the redirects
+insecure redirects: ENotSupportedException: THTTPClient.AllowInsecureRedirects is not available in the browser: the browser follows the redirects
+cookie: ENotSupportedException: sending the cookies of THTTPClient.CookieManager is not available in the browser: the browser sends those of its own store
+cookie of another host: 200
+cookies off: 200
+trace: ENotSupportedException: the method `TRACE` is not available in the browser
+get with a body: ENotSupportedException: a body in a `GET` request is not available in the browser
+redirect not followed: ENetHTTPClientException: the server answered with a redirect, which the browser does not show; set HandleRedirects to True to follow it
+redirect without Location: 302
+not a redirect: 200
+send timeout ignored: 200
