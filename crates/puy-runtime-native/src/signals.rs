@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 
-use puy_host::{HostError, HostFuture, Signal, SignalWatch, signal_watch_closed};
+use puy_host::{HostError, HostFuture, Signal, SignalWatch, Signals, signal_watch_closed};
 
 mod shutdown;
 #[cfg(unix)]
@@ -161,6 +161,15 @@ impl SignalWatch for NativeSignalWatch {
 impl Drop for NativeSignalWatch {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// The process's signals (`HostSet::signals`).
+pub(crate) struct NativeSignals;
+
+impl Signals for NativeSignals {
+    fn watch(&mut self, signals: &[Signal]) -> Result<Box<dyn SignalWatch>, HostError> {
+        watch(signals)
     }
 }
 

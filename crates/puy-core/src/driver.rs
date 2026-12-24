@@ -9,6 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::coverage::CoverageMap;
 use crate::diagnostics::{Code, Diagnostic, DiagnosticSink, Fix, Severity, Stage, TextEdit, codes};
 use crate::directives::{self, BuildConfig, DirectiveOutput, WarnState};
 use crate::lexer;
@@ -44,6 +45,14 @@ pub struct CompileOptions {
     /// The embedded files to put in the module (section 7 of `.puyc`; `docs/spec/build.md`
     /// 5.4). `None` writes no such section.
     pub resources: Option<std::sync::Arc<crate::bytecode::resources::ResourceSection>>,
+    /// Compile for showing the arguments and local variables of the frames in the report of an
+    /// uncaught exception (`docs/spec/exceptions.md` 7.3; [`crate::vm::IsolateConfig`] turns it
+    /// on when the program runs). The code is slower and larger. Not in a release build.
+    pub variable_dump: bool,
+    /// Compile for the coverage of the lines of the package's own units (`docs/spec/test.md` 16):
+    /// their routines all go in the module, neither inlined nor optimized, and
+    /// [`CompileOutput::coverage`] tells where their lines are.
+    pub coverage: bool,
 }
 
 /// Where the package root is, as seen from the file passed to `puy`.
@@ -140,6 +149,9 @@ pub struct CompileOutput {
     /// the units (not the included files, nor the units of the standard library, which
     /// `puy fix` does not rewrite).
     pub files: Vec<FileId>,
+    /// With [`CompileOptions::coverage`], where the lines of the measured units are in the
+    /// module.
+    pub coverage: Option<CoverageMap>,
 }
 
 /// Per-stage results (for dumps).
@@ -448,6 +460,17 @@ struct Units<'p> {
 }
 
 impl Units<'_> {
+    /// The files whose lines are measured for coverage (`docs/spec/test.md` 16.1): the package's
+    /// own units read, the programs next to tests among them, without those under `tests/`.
+    fn measured_files(&self) -> HashSet<FileId> {
+        self.entries
+            .iter()
+            .filter(|e| e.stdlib.is_none() && e.ext.is_none() && e.package.is_none() && !e.in_tests)
+            .filter_map(|e| e.front.as_ref())
+            .map(|f| f.file)
+            .collect()
+    }
+
     fn list(&mut self) {
         // A script's root has no units of its own, only its dependencies'
         let bases: &[&str] = if self.prefix.is_some() {
@@ -973,7 +996,12 @@ impl Units<'_> {
         } else {
             &self.build
         };
-        let mut fr = if provisional {
+        // The source of an extension is whole: it includes no file of the computer it is compiled on
+        // (`docs/spec/build.md` 6.9)
+        let mut none = crate::source::MemorySourceProvider::new();
+        let mut fr = if ext.is_some() {
+            front(file, sources, &mut none, build, sink)
+        } else if provisional {
             front(
                 file,
                 sources,
@@ -1093,7 +1121,7 @@ impl Units<'_> {
             let id = *self.included.entry(f.path).or_insert_with(|| {
                 sources.add(SourceFile::new(
                     stdlib_path(f.path),
-                    f.text.as_bytes().to_vec(),
+                    f.text().as_bytes().to_vec(),
                 ))
             });
             let start = at;
@@ -1239,6 +1267,30 @@ impl Units<'_> {
                 written[m].extend(unit.parts[k].refs.iter().map(|r| r.to_string()));
             }
         }
+    }
+
+    /// Whether a part of the unit `idx` that was not read ([`Units::read_parts`]) declares the
+    /// type `written`, with or without the name of the unit.
+    fn unread_part_declares(&self, idx: usize, written: &str) -> bool {
+        let e = &self.entries[idx];
+        let Some(unit) = e.stdlib else {
+            return false;
+        };
+        let name = written.to_ascii_lowercase();
+        let name = name
+            .strip_prefix(&unit.name.to_ascii_lowercase())
+            .and_then(|n| n.strip_prefix('.'))
+            .unwrap_or(&name);
+        let mut parts = unit.parts.iter().zip(&e.parts);
+        parts.any(|(part, &read)| !read && part.names.contains(&name))
+    }
+
+    /// Whether a part of `System` that was not read declares the type `name`.
+    fn unread_system_type(&self, name: &str) -> bool {
+        puy_stdlib::system_type_part(&name.to_ascii_lowercase()).is_some_and(|part| {
+            let read = |&idx: &usize| self.entries[idx].parts[part as usize];
+            !self.stdlib_by_name.get("system").is_some_and(read)
+        })
     }
 
     /// Whether the unit `j` names the unit `idx` in a `uses` clause.
@@ -1839,6 +1891,76 @@ pub fn compile_tests(
     ))
 }
 
+/// Compiles the units under `src/` whose paths from the root are not among `used` into a module,
+/// which is not to be run: only for [`CompileOutput::coverage`], the lines of the units no test
+/// uses (`docs/spec/test.md` 16.1). `prefix` is the path from the working directory to the
+/// package root. A file that is not a unit is left out; `None` when no unit is left.
+pub fn compile_unused_units(
+    used: &[String],
+    prefix: &str,
+    provider: &mut dyn SourceProvider,
+    opts: &CompileOptions,
+) -> Option<CompileOutput> {
+    let mut names: Vec<String> = Vec::new();
+    let mut listed = provider.list(&format!("{prefix}src")).unwrap_or_default();
+    listed.sort();
+    for f in listed {
+        let f = f.replace('\\', "/");
+        let Some(name) = unit_name_of(&f) else {
+            continue;
+        };
+        let rel = format!("src/{f}");
+        if used.contains(&rel) || names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        let path = format!("{prefix}{rel}");
+        // A file that cannot be read or decoded is kept, to report it
+        if let Ok(bytes) = provider.read(&path) {
+            let mut scratch = SourceMap::new();
+            let file = scratch.add(SourceFile::new(path, bytes));
+            let fr = front(
+                file,
+                &mut scratch,
+                provider,
+                &opts.build,
+                &mut DiagnosticSink::new(),
+            );
+            if !fr.invalid_utf8 && !fr.root.children().any(|n| n.kind() == SyntaxKind::UNIT) {
+                continue;
+            }
+        }
+        names.push(name);
+    }
+    if names.is_empty() {
+        return None;
+    }
+    // A name no unit has: a program cannot use a unit of its own name (E0701)
+    let mut program = "Coverage".to_string();
+    while names.iter().any(|n| n.eq_ignore_ascii_case(&program)) {
+        program.push('_');
+    }
+    let source = format!(
+        "program {program};\nuses {};\nbegin\nend.\n",
+        names.join(", ")
+    );
+    let mut opts = opts.clone();
+    if let Some(p) = &mut opts.package {
+        p.file = None;
+    }
+    let set = TestSet {
+        prefix: Some(prefix.to_string()),
+        ..TestSet::default()
+    };
+    Some(compile_inner(
+        "<coverage>",
+        source.into_bytes(),
+        provider,
+        &opts,
+        &[],
+        &set,
+    ))
+}
+
 /// [`compile`], with `extra_stdlib` read as units of the standard library ahead of the table of
 /// `puy-stdlib`: the tests compile sources that see the built-ins only the standard library uses
 /// (`docs/spec/collections.md` 12.1) without adding them to the table.
@@ -2157,6 +2279,9 @@ fn compile_inner(
     let state = loop {
         let mut state = sema::ModuleState::with_plan(std::mem::take(&mut plan));
         state.set_system_helpers(system_helpers.clone());
+        if opts.coverage {
+            state.set_measured_files(units.measured_files());
+        }
         if test_set.system_uses.is_some() {
             state.record_system_asks();
             state.analyze_all_put_off();
@@ -2291,6 +2416,16 @@ fn compile_inner(
     if let Some(table) = test_set.system_uses {
         add_system_uses(&units, state.system_asks(), &mut table.borrow_mut());
     }
+    let fronts: Vec<&Front> = std::iter::once(&main)
+        .chain(others.iter().map(|o| &o.front))
+        .chain(units.entries.iter().filter_map(|e| {
+            let own = e.stdlib.is_none()
+                && e.ext.is_none()
+                && e.package.is_none_or(|p| units.packages[p].show_warnings);
+            e.front.as_ref().filter(|_| own)
+        }))
+        .collect();
+    check_doc_comments(&fronts, &units, &state, &sources, &mut sink);
     let program = if main.invalid_utf8 {
         None
     } else {
@@ -2382,6 +2517,7 @@ fn compile_inner(
                 &files,
                 &sources,
                 &paths,
+                opts.variable_dump && !opts.build.release,
             ))
         }
         _ => None,
@@ -2398,6 +2534,10 @@ fn compile_inner(
             u.package = package;
         }
     }
+    let coverage = match (&program, &ir, &module) {
+        (Some(p), Some(ir), Some(m)) if opts.coverage => Some(CoverageMap::new(p, ir, m)),
+        _ => None,
+    };
     let bytes_out = module
         .as_ref()
         .and_then(|m| match m.encode(crate::VERSION) {
@@ -2438,6 +2578,7 @@ fn compile_inner(
         stages,
         is_unit,
         is_test,
+        coverage,
         files: units
             .files
             .iter()
@@ -2450,6 +2591,68 @@ fn compile_inner(
                     .is_none_or(|&p| units.packages[p].editable)
             })
             .collect(),
+    }
+}
+
+/// The warnings on the documentation comments of the units `fronts` (`docs/spec/doc-comments.md`
+/// 7).
+fn check_doc_comments(
+    fronts: &[&Front],
+    units: &Units<'_>,
+    state: &sema::ModuleState,
+    sources: &SourceMap,
+    sink: &mut DiagnosticSink,
+) {
+    // A name may be missing because of an error
+    let has_errors = sink.has_errors();
+    for front in fronts {
+        let bytes = &sources.get(front.file).bytes;
+        let broken = front.invalid_utf8
+            || sink.iter().any(|d| {
+                d.is_error()
+                    && matches!(d.stage, Stage::Lexer | Stage::Directives | Stage::Parser)
+                    && d.primary
+                        .as_ref()
+                        .is_some_and(|p| p.span.file == front.file)
+            });
+        if broken || !bytes.windows(3).any(|w| w == b"///") {
+            continue;
+        }
+        let Some(unit) = crate::doc::unit_of(front.file, &front.root, sources) else {
+            continue;
+        };
+        // The units it uses, directly or through others
+        let mut seen: Vec<usize> = Vec::new();
+        let used = |file: FileId| {
+            let found = units.found.get(&file).into_iter().flatten();
+            found.filter_map(|(_, f)| match f {
+                Found::Unit(i) => Some(*i),
+                Found::Broken => None,
+            })
+        };
+        let mut next: Vec<usize> = used(front.file).collect();
+        // Every file sees `System` without a `uses`
+        next.extend(units.stdlib_by_name.get("system"));
+        while let Some(i) = next.pop() {
+            if !seen.contains(&i) {
+                seen.push(i);
+                next.extend(units.unit_dependencies(i));
+            }
+        }
+        let analyzed: Vec<usize> = (0..state.units.len())
+            .filter(|&k| {
+                state.units[k].file == front.file
+                    || seen.iter().any(|&i| units.entries[i].iface == Some(k))
+            })
+            .collect();
+        let is_exception = |name: &str| {
+            has_errors
+                || state.declares_exception(front.file, &analyzed, name)
+                // A type of the standard library in a part no code asks for was not analyzed
+                || seen.iter().any(|&i| units.unread_part_declares(i, name))
+                || units.unread_system_type(name)
+        };
+        crate::doc::check::check(&unit, front.file, bytes, &is_exception, sink);
     }
 }
 
@@ -2847,28 +3050,28 @@ mod tests {
         let files = Box::leak(Box::new([
             puy_stdlib::File {
                 path: "S.pas",
-                text: own,
+                text: puy_stdlib::Text::Plain(own),
             },
             puy_stdlib::File {
                 path: "S/A.inc",
-                text: a,
+                text: puy_stdlib::Text::Plain(a),
             },
             puy_stdlib::File {
                 path: "S/B.inc",
-                text: Box::leak(
+                text: puy_stdlib::Text::Plain(Box::leak(
                     format!("  TB = class\n  {vis}\n    constructor Create;\n  end;\n")
                         .into_boxed_str(),
-                ),
+                )),
             },
             puy_stdlib::File {
                 path: "S/BI.inc",
-                text: "constructor TB.Create;\nbegin\nend;\n",
+                text: puy_stdlib::Text::Plain("constructor TB.Create;\nbegin\nend;\n"),
             },
         ]));
         let whole = |file: u32| puy_stdlib::Piece {
             file,
             start: 0,
-            end: files[file as usize].text.len() as u32,
+            end: files[file as usize].text().len() as u32,
             part: puy_stdlib::NO_PART,
         };
         // The own file without its `{$I}` lines
@@ -3000,7 +3203,8 @@ mod tests {
         name: "D",
         files: &[puy_stdlib::File {
             path: "D.pas",
-            text: "unit D;
+            text: puy_stdlib::Text::Plain(
+                "unit D;
 interface
 type
   TR = record
@@ -3046,6 +3250,7 @@ begin
 end;
 end.
 ",
+            ),
         }],
         pieces: &[],
         parts: &[],
@@ -3151,7 +3356,8 @@ end.
             name: "O",
             files: &[puy_stdlib::File {
                 path: "O.pas",
-                text: "unit O;
+                text: puy_stdlib::Text::Plain(
+                    "unit O;
 interface
 type
   TA = class(TRefObject)
@@ -3165,6 +3371,7 @@ begin
 end;
 end.
 ",
+                ),
             }],
             pieces: &[],
             parts: &[],

@@ -12,14 +12,20 @@ puy-host.workspace = true
 puy-ext.workspace = true
 puy-po.workspace = true
 puy-stdlib = { workspace = true, optional = true }
+puy-markdown = { workspace = true, optional = true }
 rowan.workspace = true
 libm.workspace = true
 
 [features]
 default = ["compiler"]
 # The lexer, parser, semantic analysis, IR, code generation and the Pascal sources of the standard
-# library (`docs/design/build.md` 3.1). Without it, the crate reads, verifies and runs `.puyc`.
-compiler = ["dep:puy-stdlib"]
+# library (`docs/design/build.md` 3.1), and the Markdown of the documentation comments. Without
+# it, the crate reads, verifies and runs `.puyc`.
+compiler = ["dep:puy-stdlib", "dep:puy-markdown"]
+# The second copy of the execution loop, which runs an isolate with a probe
+# (`docs/design/instrumentation.md` 3.1). `puy-runtime-native` asks for it (and so the WASI
+# runtime, which depends on it), those of the browser do not (3.8)
+instrument = []
 
 [dev-dependencies]
 # The standard library's extensions, which the units of `puy-stdlib` use (tests only;

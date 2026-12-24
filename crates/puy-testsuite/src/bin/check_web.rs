@@ -8,7 +8,7 @@
 //! the runtime's list (`puy_runtime_web::imports::NAMES`; the `.wasm` imports only names of the
 //! list), the exports it calls, and the default sinks of the output (one call of `console.log` /
 //! `console.error` per line), that the option `files` is refused (the runtime has no file
-//! system), and that a `network` that is not one is refused.
+//! system), and that a `network`, a `clock` or a `process` that is not one is refused.
 //!
 //! The cases of the browser's WebSocket client talk to a native WebSocket server
 //! (`web/websocket_server.pas`), which runs on a thread here for the whole run; its URL is in
@@ -356,6 +356,82 @@ mod native {
             errors.push(format!(
                 "the glue took a `network` that is not one: {}",
                 v["networkRefused"]
+            ));
+        }
+        // `clock` that is not one refuses the start, and `run.clock` gives its error; with an
+        // option that is not one, the move waits for nothing (`docs/spec/web.md` 4.11)
+        let expected = [
+            "TypeError: puy: `clock` is not an object / advance: TypeError: puy: `clock` is not an object / now: TypeError: puy: `clock` is not an object",
+            "RangeError: puy: invalid clock.wall: x / advance: RangeError: puy: invalid clock.wall: x / now: RangeError: puy: invalid clock.wall: x",
+            "RangeError: puy: invalid memoryLimit: -1 / advance: resolved / now: read",
+        ];
+        let got: Vec<&str> = v["clockRefused"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str()).collect())
+            .unwrap_or_default();
+        if got != expected {
+            errors.push(format!(
+                "the glue took a `clock` that is not one: {}",
+                v["clockRefused"]
+            ));
+        }
+        // A `stdin` that is not a string, bytes or a pipe refuses the start, and `run.stdin`
+        // gives its error; with an option that is not one, a write waits for nothing
+        // (`docs/spec/web.md` 4.2)
+        let expected = [
+            "TypeError: puy: `stdin` is not a string, bytes or { pipe: true } / write: TypeError: puy: `stdin` is not a string, bytes or { pipe: true }",
+            "TypeError: puy: unknown item of `stdin`: size / write: TypeError: puy: unknown item of `stdin`: size",
+            "RangeError: puy: invalid stdin.limit: 0 / write: RangeError: puy: invalid stdin.limit: 0",
+            "RangeError: puy: invalid stdin.limit: 1.5 / write: RangeError: puy: invalid stdin.limit: 1.5",
+            "RangeError: puy: invalid memoryLimit: -1 / write: Error: puy: the program has ended",
+        ];
+        let got: Vec<&str> = v["stdinRefused"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str()).collect())
+            .unwrap_or_default();
+        if got != expected {
+            errors.push(format!(
+                "the glue took a `stdin` that is not one: {}",
+                v["stdinRefused"]
+            ));
+        }
+        // `run.signal` refuses a name that is not one of a signal it sends (`docs/spec/web.md` 4.8)
+        let expected = ["SIGSTOP", "sigTerm", "15", "toString", "undefined"]
+            .map(|name| format!("TypeError: puy: not a signal that can be sent: {name}"));
+        let got: Vec<&str> = v["signalsRefused"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str()).collect())
+            .unwrap_or_default();
+        if got != expected {
+            errors.push(format!(
+                "`run.signal` took a name that is not one: {}",
+                v["signalsRefused"]
+            ));
+        }
+        // Options of the processes that are not ones refuse the start (`docs/spec/web.md` 4.1, 4.12)
+        let expected = [
+            "TypeError: puy: `process` is not an object",
+            "TypeError: puy: `process.spawn` is not a function",
+            "RangeError: puy: invalid process.limit: 0",
+            "TypeError: puy: `process.table` and `process.pid` are not those of a request",
+            "TypeError: puy: `process.unavailable` is not a text alone",
+            "TypeError: puy: `process.unavailable` is not a text alone",
+            "TypeError: puy: `stdout` is not a WritableStream",
+            "TypeError: puy: `stdout` and `onStdout` cannot be given together",
+            "TypeError: puy: `stdoutBuffering` is not \"line\" or \"full\"",
+            "TypeError: puy: the options of the processes are not an object",
+            "TypeError: puy: `programs` is not an object",
+            r#"{"unavailable":"there are no Web Workers to run a child process here"}"#,
+            "imported true",
+        ];
+        let got: Vec<&str> = v["processRefused"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str()).collect())
+            .unwrap_or_default();
+        if got != expected {
+            errors.push(format!(
+                "the glue took options of the processes that are not ones: {}",
+                v["processRefused"]
             ));
         }
         if errors.is_empty() {

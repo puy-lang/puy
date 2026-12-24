@@ -1,0 +1,4 @@
+error: 1 task did not finish within the 1000 s grace period
+  task 0 waiting in Sleep
+    at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:397)
+    at SignalsInterruptEnding.<main> (signals_interrupt_ending.pas:17)

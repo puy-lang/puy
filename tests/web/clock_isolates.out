@@ -1,0 +1,6 @@
+frozen isolate slept 300 ms
+waiting
+[js] now {"wall":1767225600000,"monotonic":0}, next timer 500
+[js] advanceTo(nextTimer())
+child woke at 2026-01-01T00:00:00.500Z
+[js] now {"wall":1767225600500,"monotonic":500}, next timer null

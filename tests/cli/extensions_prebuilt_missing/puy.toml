@@ -1,0 +1,7 @@
+# A prebuilt extension that is not there is an error even when no program uses it
+[package]
+name = "app"
+edition = "2027"
+
+[extensions]
+sensor = { prebuilt = "ext/sensor.puyext" }

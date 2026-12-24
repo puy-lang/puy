@@ -1,0 +1,19 @@
+error[E2513]: unknown key `profile` in `[runtime]`
+  --> puy.toml:8:1
+   |
+ 8 | profile = "1"
+   | ^^^^^^^
+
+error[E2513]: unknown key `profile-out` in `[runtime]`
+  --> puy.toml:9:1
+   |
+ 9 | profile-out = "profile.txt"
+   | ^^^^^^^^^^^
+
+error[E2513]: unknown key `profile-waits-out` in `[runtime]`
+   --> puy.toml:10:1
+    |
+ 10 | profile-waits-out = "waits.txt"
+    | ^^^^^^^^^^^^^^^^^
+
+error: aborting due to 3 errors

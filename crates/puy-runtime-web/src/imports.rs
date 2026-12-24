@@ -44,7 +44,9 @@ macro_rules! imports {
 
 /// The names of every import, by section: what the glue's object of imports has
 /// (`check-web` compares them). The runtime's `.wasm` imports only those it calls.
-pub const NAMES: &[&[&str]] = &[CORE, FETCH, WEBSOCKET, CALL, SQLITE, SERVE, SOCKETS];
+pub const NAMES: &[&[&str]] = &[
+    CORE, FETCH, WEBSOCKET, CALL, SQLITE, SERVE, SOCKETS, CLOCK, STDIN, PROCESS, LISTENERS, PIPES,
+];
 
 // ---- core ----
 imports! {
@@ -53,9 +55,9 @@ imports! {
     /// (`stream` 2). The glue hands them on line by line (`docs/spec/web.md` 4.1).
     fn puy_write(stream: u32, ptr: *const u8, len: usize);
     /// The program ended with the exit code `code`; `len` bytes at `ptr` are the reports of the
-    /// end (the text also written to standard error). Called once, before `puy_run` returns
-    /// `DONE`.
-    fn puy_exit(code: u32, ptr: *const u8, len: usize);
+    /// end (the text also written to standard error), and `signal` the number (Linux's) of the
+    /// signal that ended it (0: none). Called once, before `puy_run` returns `DONE`.
+    fn puy_exit(code: u32, signal: u32, ptr: *const u8, len: usize);
     /// A fatal error of the runtime (F0001 of a panic, F0003 of a refused allocation): the text
     /// of the diagnostic. The runtime traps right after; the glue rejects the run with exit code
     /// 101 (`docs/design/wasm.md` 4.10).
@@ -228,6 +230,55 @@ imports! {
     fn puy_sock_close(stream: u32);
 }
 // ---- end sockets ----
+
+// ---- clock (M7-8) ----
+imports! {
+    section CLOCK;
+    // None: the glue calls the section's exports (`crate::clock`)
+}
+// ---- end clock ----
+
+// ---- stdin (M7-9) ----
+imports! {
+    section STDIN;
+    /// The pipe of the standard input can take more of what the glue keeps, or it takes nothing
+    /// any more (`crate::stdin`): the glue writes on from a task of its own (`puy_stdin_write`).
+    fn puy_stdin_space();
+}
+// ---- end stdin ----
+
+// ---- process (M7-78) ----
+imports! {
+    section PROCESS;
+    /// Starts a child with `process.spawn` as the operation `op`: the request in `len` bytes at
+    /// `ptr` (`crate::process::encode`). `crate::process::child_of` reads the completion.
+    fn puy_proc_spawn(op: u32, ptr: *const u8, len: usize);
+    /// Completes the operation `op` once the child of the number `child` has ended: status 0 and
+    /// its exit code (4 bytes, little-endian), 1 and the number of the signal that ended it, or 2
+    /// and the text of why its end is not known.
+    fn puy_proc_wait(op: u32, child: u32);
+    /// Sends the signal `number` (Linux's) to the child, or with `group` 1 to its process group.
+    /// Returns 0, or 1 when it cannot be sent.
+    fn puy_proc_kill(child: u32, number: i32, group: u32) -> u32;
+    /// Writes to the stream of the option `stdout` (1) or `stderr` (2) as the operation `op`:
+    /// status 0 once the stream has taken the bytes, or 1 when it takes none any more.
+    fn puy_proc_output(op: u32, stream: u32, ptr: *const u8, len: usize);
+    /// The number of processors (`navigator.hardwareConcurrency`), at least 1.
+    fn puy_proc_cpus() -> u32;
+}
+// ---- end process ----
+
+// ---- listeners (M7-80) ----
+imports! {
+    section LISTENERS;
+}
+// ---- end listeners ----
+
+// ---- pipes (M7-81) ----
+imports! {
+    section PIPES;
+}
+// ---- end pipes ----
 
 /// Text the glue writes into a buffer of the runtime ([`puy_time_zone`], [`puy_languages`]):
 /// asked again with room for the whole when the first buffer is too small.

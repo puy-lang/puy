@@ -1,0 +1,32 @@
+error: uncaught exception ERangeError: array index 3 is out of range 0..2
+  at vars_kinds.TFoo.Fail (vars_kinds.pas:37)
+      Self = TFoo@10
+      Items = [1, 2, 3]
+      Count = 3
+      Late = <not assigned>
+      LateText = <not assigned>
+  at vars_kinds.Build (vars_kinds.pas:86)
+      Limit = 3
+      Ch = 'x'
+      Text = 'text'
+      Result = <not assigned>
+      Color = Green
+      Colors = [Red, Blue]
+      P = (X: 1; Y: -2)
+      W = (Name: 'it''s'#10; At: (X: 1; Y: -2); Cells: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, … 10 more])
+      Dyn = [1, 2, 3]
+      Points = [(X: 1; Y: -2), (X: 7; Y: 0)]
+      Many = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, … 2 more]
+      D = 0.5
+      C = 1.2500
+      U = 18446744073709551615
+      Yes = True
+      Foo = TFoo@10
+      Gone = <destroyed>
+      None = nil
+      Thing = TThing@9
+      Kind = TFoo
+      Proc = nil
+  at vars_kinds.<main> (vars_kinds.pas:95)
+      Started = 3
+      P = <not assigned>

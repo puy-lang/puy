@@ -10,6 +10,9 @@ EZDecompressionError: invalid zlib header
 EZDecompressionError: invalid gzip header
 EZDecompressionError: gzip member size mismatch
 EZDecompressionError: unexpected end of compressed data
+EZDecompressionError: invalid DEFLATE Huffman code
+EZDecompressionError: invalid DEFLATE Huffman code
+EZDecompressionError: DEFLATE distance is outside the window
 0 EArgumentException: invalid WindowBits
 7 EArgumentException: invalid WindowBits
 16 EArgumentException: invalid WindowBits

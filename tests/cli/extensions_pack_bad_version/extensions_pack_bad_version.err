@@ -1,0 +1,2 @@
+error: invalid value `1` for `--version`: expected a version such as `1.2.0`
+Try `puy extensions pack --help` for more information.

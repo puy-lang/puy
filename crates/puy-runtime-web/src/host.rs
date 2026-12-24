@@ -6,10 +6,10 @@
 //! started), `Clock` (`Date.now()`, `performance.now()`, the time zone of `Intl`), `Random`
 //! (`crypto.getRandomValues`), the language tags of `Os` (`navigator.languages`) and the writer of
 //! the log (standard error). `Env` has the variables the glue passed (none by default; Q62).
-//! The browser has no file system or processes (`None` as `Unsupported`), and its `Os`
-//! gives the fixed values of requirements §5.8. An embedder can hand it a file system
-//! ([`host_set_with_fs`], such as the one in memory of [`crate::memory_fs`]); the glue's option
-//! `network` gives it a `Net` (the section `sockets`; `docs/spec/web.md` 6.2).
+//! The browser has no file system (`None` as `Unsupported`), and its `Os` gives the fixed values
+//! of requirements §5.8. The glue's option `process` gives it a `Process` (the section `process`).
+//! An embedder can hand it a file system ([`host_set_with_fs`], such as the one in memory of
+//! [`crate::memory_fs`]); the glue's option `network` gives it a `Net` (the section `sockets`; `docs/spec/web.md` 6.2).
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -97,6 +97,12 @@ fn capabilities() -> HostSet {
     crate::sqlite::install(&mut host);
     crate::serve::install(&mut host);
     crate::sockets::install(&mut host);
+    crate::clock::install(&mut host);
+    crate::stdin::install(&mut host);
+    crate::signals::install(&mut host);
+    crate::process::install(&mut host);
+    crate::listeners::install(&mut host);
+    crate::pipes::install(&mut host);
     host
 }
 
@@ -246,17 +252,22 @@ impl Random for JsRandom {
     }
 }
 
-/// The OS information of the browser: no process, one processor, no home or temporary
-/// directory, `/` as the working directory, which cannot be changed.
+/// The OS information of the browser: no process and one processor unless the run may start
+/// processes (`crate::process`), no home or temporary directory, `/` as the working directory,
+/// which cannot be changed.
 pub struct BrowserOs;
 
 impl Os for BrowserOs {
     fn process_id(&mut self) -> Result<u32, HostError> {
-        Ok(0)
+        Ok(crate::process::own_pid())
     }
 
     fn cpu_count(&mut self) -> Result<u32, HostError> {
-        Ok(1)
+        Ok(crate::process::cpu_count())
+    }
+
+    fn self_command(&mut self) -> Result<Vec<String>, HostError> {
+        Ok(crate::process::self_command())
     }
 
     fn temp_dir(&mut self) -> Result<String, HostError> {

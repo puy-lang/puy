@@ -1,0 +1,29 @@
+# Puy.IO.OSHandle.TOSHandle
+
+```pascal
+type TOSHandle = class sealed(TRefObject)
+  function IsClosed: Boolean; native;
+  function IsDetached: Boolean; native;
+  property Closed: Boolean read IsClosed;
+  property Detached: Boolean read IsDetached;
+end;
+```
+
+The OS handle of a stream, a listener or a socket, for a Rust extension.
+
+## TOSHandle.IsClosed
+
+```pascal
+function IsClosed: Boolean; native;
+```
+
+Whether the handle can no longer be used: the stream that lent it is closed, or the
+extension took the handle that was handed over.
+
+## TOSHandle.IsDetached
+
+```pascal
+function IsDetached: Boolean; native;
+```
+
+Whether the handle was handed over (`DetachOSHandle`) rather than lent (`OSHandle`).

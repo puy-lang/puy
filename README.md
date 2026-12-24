@@ -49,11 +49,11 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 > runtime with your own Rust extensions built in, the formatter (`puy fmt`), a cache of
 > compiled units, and prebuilt executables with install scripts.
 >
-> This release adds WebSocket clients and servers, Server-Sent Events (SSE),
+> For communication there are WebSocket clients and servers, Server-Sent Events (SSE),
 > CBOR, typed channels between processes, and request/response messaging and RPC
-> (including RPC over HTTP). WebSocket and SSE connections support authentication
-> with tickets and JWT verification. You can work with ZIP archives using
-> `System.Zip` and start another part of your application with `TAppWorker`.
+> (including RPC over HTTP), with authentication by tickets and JWTs.
+> `System.Zip` handles ZIP archives, and `TAppWorker` starts another part of your
+> application.
 >
 > Build for the browser with `puy build --target web` or produce a single HTML
 > file you can open via `file://` with `--target web-standalone`. Browser programs
@@ -61,8 +61,17 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 > Pascal functions to JavaScript. You can also build for another OS or CPU
 > (`puy toolchain install` downloads the runtime), embed a gzip-compressed site
 > in an executable and preview client-side routes with `puy serve --serve-index-for-missing`.
-> Mark benchmarks with `[Benchmark]` and run them with `puy bench`.
-> The new Playground brings the compiler and formatter to the browser.
+> The [Playground](https://puy-lang.org/playground/) runs the compiler and formatter in the browser.
+>
+> This release adds tools for understanding your programs: `puy doc` and `puy api-dump`
+> for documentation, line coverage (`puy test --coverage`), a profiler (`--profile`), and
+> variable values in reports of unhandled exceptions (`--variable-dump`). The standard
+> library gains templates with a Django-like syntax (`Puy.Templates`) and PNG images
+> (`Puy.Imaging`). Programs built with `--target web` can start child processes as Web
+> Workers, and JavaScript can send a running program standard input and signals and
+> advance its clock. Support for prebuilt extensions (`.puyext`) has started: they can be
+> packaged (with a `puy` built from source or by Cargo on glibc-based Linux) and
+> type-checked, but programs that use them cannot run yet.
 >
 > `puy build --target wasi` is not supported yet. WASI still lacks sockets, TLS,
 > child processes and SQLite. Using an unimplemented language feature reports
@@ -192,6 +201,8 @@ More samples are in [`examples/`](examples/):
 | `web/chat_client.pas`, `web/fetch_members.pas` | Build with `--target web` to chat over WebSocket or fetch the member list with `THTTPClient` |
 | `web/chat_server.pas` | Native chat server that also serves the built pages with `--root <dir>` |
 | `web/call_from_js.pas` | Call Pascal from JavaScript. Build with `--target web`, then copy `call_from_js.html` as `index.html` and `call_from_js.mjs` into the output folder |
+| `web/share_work.pas` | Share a count among child processes, which are Web Workers in the browser, to use several cores. Build with `--target web` or use `puy run` |
+| `web/notify.pas` | Send standard input to a running program and advance its clock from JavaScript. Build with `--target web`, then copy `notify.html` as `index.html` into the output folder |
 | `web/text_stats/` | A text statistics package. Run `puy build --target web main.pas` here and serve `dist/web/main/` |
 | `web/guestbook.pas` | A guestbook served by `THttpServer`. Use `puy run` or run it in the Playground |
 | `processes.pas` | Child processes of Puy itself (`GetExecutablePath`): output and exit status, standard input, `ECommandFailed`, a pipe between two children, stopping a child, and a `TSupervisor` restarting a failing child |
@@ -205,6 +216,7 @@ More samples are in [`examples/`](examples/):
 | `release_manifest.pas` | Release files compressed with `System.ZLib`, packed into a Base64 manifest and checked with SHA-256 digests from `System.Hash` |
 | `api_tokens.pas` | Password hashes, HMAC-signed tokens and an AEAD-encrypted secret with `Puy.Crypto`, and token IDs from `Puy.Uuid` |
 | `task_store.pas` | A task tracker in an in-memory SQLite database with `Puy.Data`: placeholders, transactions, rows read into records, a structured log with `Puy.Logging` and runtime figures from `Puy.Runtime` |
+| `order_mail.pas` | An order confirmation rendered as an HTML page and a plain text mail from `Puy.Templates` templates, with inheritance, inclusion, filters and a filter written in Pascal |
 | `greetings_i18n.pas` | `resourcestring` and `TrN` translated through Japanese and English PO catalogs, with the language picked from an `Accept-Language` header |
 | `meeting_planner.pas` | A command-line tool with `Puy.CommandLine` that shows a weekly meeting in each attendee's time zone with `Puy.Time` and renders the agenda with `Puy.Markdown` |
 | `test_report/` | A package with a paired test unit, parameterized tests, exception checks and a committed output snapshot |
@@ -237,7 +249,7 @@ The `puy` command:
 
 | Command | Description |
 |---|---|
-| `puy run <file\|->` | Compile and run a program (`puy <file>` is the same; `-` reads the source from stdin) |
+| `puy run <file\|->` | Compile and run a program (`puy <file>` is the same; `-` reads the source from stdin). `--profile` shows where the time goes |
 | `puy build [name\|file]` | Build the programs of `bin/` (or the one named, or a file) with `--compress`, `--emit bytecode`, `--debug` and more. Use `--target` for `web`, `web-standalone` or another OS or CPU |
 | `puy toolchain install --target <target>` | Install a runtime for cross-compilation or the browser (`all` installs every available runtime) |
 | `puy toolchain list` | List installed runtimes by version and target |
@@ -245,7 +257,7 @@ The `puy` command:
 | `puy check <file\|->` | Type-check only; `--dump tokens\|cst\|hir\|ir\|bytecode` prints a compiler stage |
 | `puy fix <file>` | Apply the safe fixes suggested by diagnostics |
 | `puy fmt [paths...]` | Format the sources of the package, or the files and folders given (`-` formats stdin) |
-| `puy test [paths...]` | Run the tests of the package, or of the test files given (`--filter`, `--junit`, `--update` and more) |
+| `puy test [paths...]` | Run the tests of the package, or of the test files given (`--filter`, `--junit`, `--update`, `--coverage` and more) |
 | `puy serve [directory]` | Serve a directory over HTTP or HTTPS for development (`127.0.0.1:8000` by default; `--port`, `--bind`, `--no-listing`, `--serve-index-for-missing`, `--tls-cert` / `--tls-key`) |
 | `puy i18n extract\|update\|init\|check` | Extract, merge, create and check the translations of an application (gettext PO files under `locales/` by default) |
 | `puy init [directory]` | Make a package |
@@ -256,6 +268,9 @@ The `puy` command:
 | `puy cache` | Clean up the cache or show its size |
 | `puy licenses` | List the licenses of the package and its dependencies |
 | `puy extensions` | List the extension units of this `puy` (with `[extensions]`, of the custom `puy`) |
+| `puy extensions pack` | Make the package (`.puyext`) of a prebuilt extension from a shared library (needs a `puy` built from source or by Cargo on glibc-based Linux; programs that use one cannot run yet) |
+| `puy doc <name>` | Show the declarations and documentation comments of a unit, a type, a routine or a member (`puy doc TStringList.Add`) |
+| `puy api-dump` | Write the declarations and documentation comments of every unit of the package as Markdown |
 | `puy explain <code>` | Explain an error code (explanations are not included in this release yet) |
 | `puy -e '<statements>'` | Run statements given on the command line |
 
@@ -308,6 +323,7 @@ crates/
                        (no I/O; builds for WASM)
   puy-host/            Host interface traits
   puy-ext/             API for extensions written in Rust (no I/O)
+  puy-ext-abi/         The C ABI of prebuilt extensions: the C header and its Rust definitions
   puy-ext-macros/      Attribute macros that declare and register extensions
   puy-fmt/             Formatter
   puy-runtime-native/  Native runtime
@@ -326,6 +342,7 @@ crates/
   puy-markdown/        CommonMark parser and HTML renderer (no I/O; builds for WASM)
   puy-toml/            TOML 1.0 parser shared by Puy.Toml and the puy command (no I/O)
   puy-testsuite/       Test runner for the cases under tests/ (not published)
+  puy-test-extension/  The test extensions as a shared library (not published)
 tests/                 Differential, lifetime, golden, CLI and fuzzing test cases
 examples/              Sample programs
 ```

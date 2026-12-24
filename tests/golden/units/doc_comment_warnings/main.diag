@@ -1,0 +1,111 @@
+warning[W0047]: no exception class named `ENoShape` was found (unknown-doc-exception)
+  --> src/Shapes.pas:4:8
+   |
+ 4 | /// - `ENoShape`: never.
+   |        ^^^^^^^^
+   |
+   = note: the units this unit uses, directly or through other units, are searched
+   = note: disable with `{$WARN unknown-doc-exception OFF}`
+
+warning[W0049]: the comment of the forward declaration of `TNode` is not used (unused-doc-comment)
+   --> src/Shapes.pas:13:3
+    |
+ 13 |   /// Lost: only the forward declaration has it.
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+ 19 |   TNode = class
+    |   ----- declared here
+    |
+    = note: move the comment above the full declaration of `TNode`
+    = note: disable with `{$WARN unused-doc-comment OFF}`
+
+warning[W0046]: `Find` has no parameter named `Name` (unknown-doc-parameter)
+   --> src/Shapes.pas:24:12
+    |
+ 24 |     /// - `Name`: the name.
+    |            ^^^^
+    |
+    = note: it takes `AName, Index`
+    = note: disable with `{$WARN unknown-doc-parameter OFF}`
+
+warning[W0047]: no exception class named `TLeaf` was found (unknown-doc-exception)
+   --> src/Shapes.pas:28:12
+    |
+ 28 |     /// - `TLeaf`: a class, but not an exception.
+    |            ^^^^^
+    |
+    = note: the units this unit uses, directly or through other units, are searched
+    = note: disable with `{$WARN unknown-doc-exception OFF}`
+
+warning[W0047]: no exception class named `Shapes.EMissing` was found (unknown-doc-exception)
+   --> src/Shapes.pas:29:12
+    |
+ 29 |     /// - `Shapes.EMissing`: the same with the unit.
+    |            ^^^^^^^^^^^^^^^
+    |
+    = note: the units this unit uses, directly or through other units, are searched
+    = note: disable with `{$WARN unknown-doc-exception OFF}`
+
+warning[W0046]: `Items` has no parameter named `Position` (unknown-doc-parameter)
+   --> src/Shapes.pas:34:12
+    |
+ 34 |     /// - `Position`: the place.
+    |            ^^^^^^^^
+    |
+    = note: it takes `Index`
+    = note: disable with `{$WARN unknown-doc-parameter OFF}`
+
+warning[W0046]: `TPair` has no parameter named `U` (unknown-doc-parameter)
+   --> src/Shapes.pas:47:10
+    |
+ 47 |   /// - `U`: not a type parameter.
+    |          ^
+    |
+    = note: it takes `K, V`
+    = note: disable with `{$WARN unknown-doc-parameter OFF}`
+
+warning[W0046]: `TVisit` has no parameter named `Shape` (unknown-doc-parameter)
+   --> src/Shapes.pas:56:10
+    |
+ 56 |   /// - `Shape`: the shape.
+    |          ^^^^^
+    |
+    = note: it takes `AShape`
+    = note: disable with `{$WARN unknown-doc-parameter OFF}`
+
+warning[W0046]: `Area` has no parameter named `Height` (unknown-doc-parameter)
+   --> src/Shapes.pas:64:8
+    |
+ 64 | /// - `Height`: the height.
+    |        ^^^^^^
+    |
+    = note: it takes `W, H`
+    = note: disable with `{$WARN unknown-doc-parameter OFF}`
+
+warning[W0047]: no exception class named `TInstant` was found (unknown-doc-exception)
+   --> src/Shapes.pas:73:8
+    |
+ 73 | /// - `TInstant`: a type of `System` that the unit uses.
+    |        ^^^^^^^^
+    |
+    = note: the units this unit uses, directly or through other units, are searched
+    = note: disable with `{$WARN unknown-doc-exception OFF}`
+
+warning[W0047]: no exception class named `EPen` was found (unknown-doc-exception)
+   --> src/Shapes.pas:74:8
+    |
+ 74 | /// - `EPen`: only in the `implementation` of `Drawing`.
+    |        ^^^^
+    |
+    = note: the units this unit uses, directly or through other units, are searched
+    = note: disable with `{$WARN unknown-doc-exception OFF}`
+
+warning[W0046]: `Clear` has no parameter named `X` (unknown-doc-parameter)
+   --> src/Shapes.pas:80:8
+    |
+ 80 | /// - `X`: there is none.
+    |        ^
+    |
+    = note: disable with `{$WARN unknown-doc-parameter OFF}`
+
+warning: 12 warnings emitted

@@ -1,0 +1,8 @@
+the other task ran while ReadLn waited
+[js] write "first\n"
+read: first
+waiting again
+[js] close
+[js] write after the close: Error: puy: the standard input is closed
+[js] close again: resolved
+after the close: [] Eof=TRUE

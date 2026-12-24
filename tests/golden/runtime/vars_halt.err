@@ -1,0 +1,13 @@
+warning: exception during Halt: EIntOverflow: integer overflow in Integer arithmetic
+  at vars_halt.Overflow (vars_halt.pas:19)
+      N = 100
+      Sum = 2147483642
+  at vars_halt.Stop (vars_halt.pas:46)
+      Code = 3
+      Thing = TNoisy@1
+  at vars_halt.<main> (vars_halt.pas:52)
+warning: exception during Halt: EDivByZero: division by zero
+  at vars_halt.TNoisy.Destroy (vars_halt.pas:34)
+      Self = TNoisy@1
+      Zero = 0
+  at vars_halt.<main> (vars_halt.pas:52)

@@ -1,0 +1,17 @@
+bare: exit code 7, 0 and 0 bytes
+number: signal SIGHUP
+name: signal SIGUSR2
+crashed: signal SIGSEGV
+{"program":"request","self":false,"args":["a",""],"cwd":"/tmp","stdin":"null","stdout":"pipe","stderr":"pipe","newProcessGroup":true,"killOnParentExit":true,"memoryLimit":null,"listeners":[],"pid":7,"HELLO":"w","image":["wasm","payload"],"table":"function"}
+lost: EInOutError FALSE: cannot wait for child: the server went away
+unknown: EInOutError FALSE: cannot wait for child: process.spawn: `exited` gave neither an exit code nor a known signal
+refused: ENotSupportedException: cannot start `refused`: not in this page
+unsupported: ENotSupportedException: cannot start `unsupported`: not with this
+missing: EInOutError TRUE: cannot start `missing`: no such program
+broken: EInOutError FALSE: cannot start `broken`: the script did not load
+nothing: EInOutError FALSE: cannot start `nothing`: process.spawn did not give a child with `exited`
+streamless: EInOutError FALSE: cannot start `streamless`: process.spawn gave a `stdout` that is not a stream
+rejected: EInOutError FALSE: cannot start `rejected`: process.spawn gave a `stdout` that is not a stream
+open: signal SIGKILL
+write: EInOutError FALSE: cannot write to pipe: broken pipe
+open said: said before

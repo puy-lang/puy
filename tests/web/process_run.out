@@ -1,0 +1,21 @@
+process 2, can start: TRUE, processors: TRUE
+hello あ b, 2 arguments, process 3
+GREETING=x=y
+exit code 3, error: and an error
+ONE
+TWO 日本
+exit code 1, reported: TRUE
+big: 262893 and 262893 bytes
+both: 525786 and 0 bytes
+hello all, 2 arguments, process 8
+GREETING=
+inherited: exit code 3
+one inherited: exit code 3
+hello grandchild, 2 arguments, process 11
+GREETING=deep
+nested: exit code 4
+ignored its input: exit code 3
+ended: FALSE, exit code 0
+still runs
+exit code 0, TRUE, exit code 0
+EInOutError: cannot start `other`: the page has no program of this name TRUE

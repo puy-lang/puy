@@ -130,6 +130,7 @@ pub fn compile_options(
             ..Default::default()
         }),
         extensions,
+        variable_dump: cfg.variable_dump,
         ..Default::default()
     };
     (path, provider, opts)
@@ -165,6 +166,9 @@ pub struct CaseConfig {
     /// `docs/design/testing.md` 3.12). The other runners ignore it.
     pub skip_web: bool,
     pub release: bool,
+    /// `variable-dump`: the reports of uncaught exceptions show the arguments and local variables
+    /// (`CompileOptions::variable_dump` and `IsolateConfig::variable_dump`).
+    pub variable_dump: bool,
     pub defines: Vec<String>,
     pub no_console: bool,
     pub no_env: bool,
@@ -321,6 +325,7 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
             "native-only" => cfg.native_only = true,
             "skip-web" => cfg.skip_web = true,
             "release" => cfg.release = true,
+            "variable-dump" => cfg.variable_dump = true,
             "no-console" => cfg.no_console = true,
             "no-env" => cfg.no_env = true,
             "merge-stderr" => cfg.merge_stderr = true,

@@ -20,6 +20,7 @@ use crate::source::{FileId, Span};
 mod debug;
 mod rtti;
 mod share;
+mod vars;
 
 /// Where a function loads function indexes as values (`ir::Operand::FuncValue`): (word position
 /// of the instruction, the amount added to the index). `share` renumbers them.
@@ -38,12 +39,26 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
     let mut failed = false;
     let mut funcs = Vec::with_capacity(m.funcs.len());
     let mut func_values = Vec::with_capacity(m.funcs.len());
-    for f in inline_and_optimize(m, &rtti_numbers) {
+    let mut func_vars = Vec::new();
+    let mut var_types = Vec::new();
+    // The variables shown in reports are read where the source has them: the functions as they
+    // are (`docs/spec/exceptions.md` 7.3)
+    let lowered = if m.variable_dump {
+        m.funcs.clone()
+    } else {
+        inline_and_optimize(m, &rtti_numbers)
+    };
+    for f in lowered {
         let mut g = FuncGen::new(&f, &mut consts);
+        g.tracker = m.variable_dump.then(|| vars::VarTracker::new(&f));
         match g.generate() {
             Ok((func, values)) => {
                 funcs.push(func);
                 func_values.push(values);
+                if let Some((vars, types)) = g.vars.take() {
+                    func_vars.push(vars);
+                    var_types.push(types);
+                }
             }
             Err(d) => {
                 sink.push(*d);
@@ -97,6 +112,7 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
         rtti: None,
         tests: m.tests.clone(),
         debug: None,
+        vars: None,
         res_strs: std::mem::take(&mut consts.res_strs),
         build: None,
         resources: None,
@@ -140,11 +156,17 @@ pub fn generate(m: &ir::Module, sink: &mut DiagnosticSink) -> Option<Module> {
     for t in &m.raised {
         consts.ty(*t);
     }
-    module.types = consts.types;
+    if m.variable_dump {
+        vars::number(&mut func_vars, &var_types, &mut consts);
+        module.vars = Some(bytecode::vars::VarsSection { funcs: func_vars });
+    }
     module.intf_calls = consts.intf_calls;
+    module.types = consts.types;
     module.debug = consts.debug.section();
     let origins: Vec<Option<&GenericOrigin>> = m.funcs.iter().map(|f| f.origin.as_ref()).collect();
-    share::share(&mut module, &origins, &func_values);
+    // The coverage tells the functions by their indexes in the function table of the IR
+    let keep = m.variable_dump || m.funcs.iter().any(|f| f.measured);
+    share::share(&mut module, &origins, &func_values, keep);
     Some(module)
 }
 
@@ -168,6 +190,11 @@ fn inline_and_optimize(
     let mut inlinable: Vec<Option<ir::Function>> = vec![None; n];
     let mut optimized: Vec<Option<ir::Function>> = vec![None; n];
     for i in order {
+        // As written, with a line of its own for each statement (`docs/spec/test.md` 16.2)
+        if m.funcs[i].measured {
+            optimized[i] = Some(m.funcs[i].clone());
+            continue;
+        }
         let optimize = |f: &ir::Function| {
             let temp_regs = temp_registers(f);
             let phys = |r: Reg| register(f, &temp_regs, r);
@@ -637,6 +664,10 @@ struct FuncGen<'a, 't> {
     /// The instructions loading a function index as a value (`ir::Operand::FuncValue`): (index
     /// into `instrs`, the amount added to the index).
     func_values: Vec<(usize, i64)>,
+    /// Follows the variables for the variable information section, when the module has it.
+    tracker: Option<vars::VarTracker>,
+    /// The entry of the function in that section, and the types of its variables.
+    vars: Option<(bytecode::vars::FuncVars, Vec<Ty>)>,
 }
 
 impl<'a, 't> FuncGen<'a, 't> {
@@ -652,6 +683,8 @@ impl<'a, 't> FuncGen<'a, 't> {
             line: 1,
             oversize: None,
             func_values: Vec::new(),
+            tracker: None,
+            vars: None,
         }
     }
 
@@ -778,6 +811,11 @@ impl<'a, 't> FuncGen<'a, 't> {
             })
             .map(|(i, v)| (self.reg(Reg::Var(i as u32)) as u16, v.name.clone()))
             .collect();
+        if let Some(t) = self.tracker.take() {
+            let (f, temp_regs) = (self.f, &self.temp_regs);
+            let reg = |r| register(f, temp_regs, r);
+            self.vars = Some(t.finish(f, &positions, &locals, reg, self.consts));
+        }
         Ok((
             Function {
                 name: self.f.name.clone(),
@@ -891,54 +929,67 @@ impl<'a, 't> FuncGen<'a, 't> {
             .collect()
     }
 
-    fn block(&mut self, index: BlockId, block: &ir::Block) {
-        for inst in &block.insts {
-            self.line = inst.line;
-            match &inst.kind {
-                InstKind::Plain(operands) => self.plain(inst.op, operands),
-                InstKind::Call {
-                    dst,
-                    callee,
-                    args,
-                    frame,
-                } => {
-                    let base = self.reg(*frame);
-                    // `CallClosure` has its arguments after the frame (`docs/spec/objects.md`
-                    // 14.9)
-                    let first = base + u32::from(inst.op == op::CALL_CLOSURE);
-                    for (i, a) in args.iter().enumerate() {
-                        assert_eq!(
-                            self.reg(*a),
-                            first + i as u32,
-                            "lower lays out call arguments contiguously"
-                        );
-                    }
-                    if let Operand::Reg(value) = callee {
-                        // `CallIndirect` / `CallClosure A B`: the value is a register
-                        let v = self.reg(*value);
-                        self.emit(inst.op, base, v, 0);
-                        if let Some(d) = dst {
-                            let d = self.reg(*d);
-                            if d != base {
-                                self.emit(op::MOVE, d, base, 0);
-                            }
-                        }
-                        continue;
-                    }
-                    let x = match callee {
-                        Operand::Func(f) | Operand::Host(f) | Operand::Ext(f) => *f,
-                        Operand::Virtual { index, .. } => *index,
-                        Operand::Intf { intf, method, .. } => self.consts.intf_call(*intf, *method),
-                        _ => unreachable!("a call names a function or a host function"),
-                    };
-                    self.emit_bx(inst.op, base, x);
+    fn inst(&mut self, inst: &ir::Inst) {
+        self.line = inst.line;
+        match &inst.kind {
+            InstKind::Plain(operands) => self.plain(inst.op, operands),
+            InstKind::Call {
+                dst,
+                callee,
+                args,
+                frame,
+            } => {
+                let base = self.reg(*frame);
+                // `CallClosure` has its arguments after the frame (`docs/spec/objects.md`
+                // 14.9)
+                let first = base + u32::from(inst.op == op::CALL_CLOSURE);
+                for (i, a) in args.iter().enumerate() {
+                    assert_eq!(
+                        self.reg(*a),
+                        first + i as u32,
+                        "lower lays out call arguments contiguously"
+                    );
+                }
+                if let Operand::Reg(value) = callee {
+                    // `CallIndirect` / `CallClosure A B`: the value is a register
+                    let v = self.reg(*value);
+                    self.emit(inst.op, base, v, 0);
                     if let Some(d) = dst {
                         let d = self.reg(*d);
                         if d != base {
                             self.emit(op::MOVE, d, base, 0);
                         }
                     }
+                    return;
                 }
+                let x = match callee {
+                    Operand::Func(f) | Operand::Host(f) | Operand::Ext(f) => *f,
+                    Operand::Virtual { index, .. } => *index,
+                    Operand::Intf { intf, method, .. } => self.consts.intf_call(*intf, *method),
+                    _ => unreachable!("a call names a function or a host function"),
+                };
+                self.emit_bx(inst.op, base, x);
+                if let Some(d) = dst {
+                    let d = self.reg(*d);
+                    if d != base {
+                        self.emit(op::MOVE, d, base, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, index: BlockId, block: &ir::Block) {
+        if let Some(t) = &mut self.tracker {
+            t.block(index, self.instrs.len());
+        }
+        for inst in &block.insts {
+            if let Some(t) = &mut self.tracker {
+                t.before(self.f, inst, self.instrs.len());
+            }
+            self.inst(inst);
+            if let Some(t) = &mut self.tracker {
+                t.after(self.f, inst, self.instrs.len());
             }
         }
         self.line = block.term_line;
@@ -1958,6 +2009,7 @@ end.
             finally: Vec::new(),
             tries: Vec::new(),
             lifecycle: false,
+            measured: false,
             inlines: Vec::new(),
         };
         let table = TypeTable::default();

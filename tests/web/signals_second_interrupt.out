@@ -1,0 +1,5 @@
+ready
+ignored SIGINT
+ignored SIGINT again
+the task was interrupted by signal SIGINT
+cleaned up

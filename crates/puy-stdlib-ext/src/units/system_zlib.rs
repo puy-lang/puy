@@ -71,7 +71,9 @@ pub mod native {
             if count as usize > CHUNK {
                 return Err(PasError::argument("DEFLATE block exceeds the input chunk"));
             }
-            Ok(self.state.block(range(input, 0, count)?, final_block))
+            let mut output = Vec::new();
+            self.state.write(range(input, 0, count)?, final_block, &mut output);
+            Ok(output)
         }
     }
 

@@ -781,6 +781,14 @@ pub trait SignalWatch {
     fn close(&mut self);
 }
 
+/// Receiving signals (`TSignals.Watch`). Apart from [`Process`]: a host may deliver signals
+/// without being able to start children (the browser; `docs/design/web-processes.md` 4.2).
+pub trait Signals {
+    /// Starts watching `signals`. While any watcher of a signal lives in the process, the
+    /// signal's default action is not taken.
+    fn watch(&mut self, signals: &[Signal]) -> Result<Box<dyn SignalWatch>, HostError>;
+}
+
 /// A watcher that nothing reaches: where the host cannot deliver signals, watching succeeds
 /// and waits for good (`docs/design/process.md` 6.1).
 #[derive(Default)]
@@ -832,14 +840,6 @@ pub trait Process {
 
     /// Opens the two ends of an anonymous pipe.
     fn pipe(&mut self) -> Result<PipeEnds, HostError>;
-
-    /// Starts watching `signals`. While any watcher of a signal lives in the process, the
-    /// signal's default action is not taken. A host that cannot deliver signals returns a
-    /// watcher that nothing reaches.
-    fn watch_signals(&mut self, signals: &[Signal]) -> Result<Box<dyn SignalWatch>, HostError> {
-        let _ = signals;
-        Ok(Box::new(SilentSignalWatch::default()))
-    }
 
     /// Turns the reaping of orphans on or off for the whole process: while on, the host also
     /// collects the exit status of children it did not start (and discards it), so none stays a

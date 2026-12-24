@@ -1,0 +1,1 @@
+{"schema":"puy.exception/1","class":"EDivByZero","message":"division by zero","stack":[{"function":"Main.Fail","file":"main.pas","line":7,"variables":[{"name":"Code","value":"3"}],"omitted_variables":0},{"function":"Main.<main>","file":"main.pas","line":11,"variables":[],"omitted_variables":0}],"omitted":0,"properties":{},"suppressed":[],"inner":null}

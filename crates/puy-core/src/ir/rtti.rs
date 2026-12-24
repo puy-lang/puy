@@ -732,7 +732,8 @@ mod tests {
         name: "MembersStd",
         files: &[puy_stdlib::File {
             path: "MembersStd.pas",
-            text: "unit MembersStd;
+            text: puy_stdlib::Text::Plain(
+                "unit MembersStd;
 interface
 function Member(I: Integer): Int64;
 function Find(const Name: string): PTypeInfo;
@@ -756,6 +757,7 @@ begin
 end;
 end.
 ",
+            ),
         }],
         pieces: &[],
         parts: &[],
@@ -768,7 +770,8 @@ end.
         name: "InvokeStd",
         files: &[puy_stdlib::File {
             path: "InvokeStd.pas",
-            text: "unit InvokeStd;
+            text: puy_stdlib::Text::Plain(
+                "unit InvokeStd;
 interface
 function Member(I: Integer): Int64;
 function Target(I: Integer; const V: TValue): TProc;
@@ -795,6 +798,7 @@ begin
 end;
 end.
 ",
+            ),
         }],
         pieces: &[],
         parts: &[],

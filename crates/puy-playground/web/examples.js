@@ -34,6 +34,7 @@ export const EXAMPLE_GROUPS = [
       { file: "vectors.pas", title: "Vectors" },
       { file: "tree.pas", title: "A tree" },
       { file: "collections.pas", title: "Collections" },
+      { file: "reflection.pas", title: "Reflection" },
     ],
   },
   {

@@ -1,0 +1,4 @@
+FromFile: ENotSupportedException: cannot start `puy:self`: a file as a standard stream of a child is not supported in the browser
+User: ENotSupportedException: cannot start `puy:self`: running the child as another user is not supported in the browser
+TPipe: ENotSupportedException: cannot create pipe: not supported
+PassListener: ENotSupportedException: the TCP listener has no OS handle on this host

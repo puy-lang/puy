@@ -9,9 +9,15 @@
 //! so it stays real.
 //!
 //! A wait on time is a timer of the isolate: the task waits until the program's monotonic clock
-//! reaches it. On the real clock the runtime waits until then ([`Isolate::next_timer`]); on the
-//! virtual clock nothing waits: when no task can run and none waits for the host, the clock moves
-//! on to the first timer.
+//! reaches it. On the real clock the runtime waits until then ([`Isolate::next_timer`]), unless
+//! the host's clock does not move on by itself (`Clock::advances_by_itself`; a clock the host
+//! moves on by hand): the host is then told the time ([`Isolate::next_program_timer`]) and runs
+//! the isolate again when it moves the clock. On the virtual clock nothing waits: when no task
+//! can run and none waits for the host, the clock moves on to the first timer.
+//!
+//! The VM's own watches (W0029, the grace period at the end, the report of a canceled isolate)
+//! read the host's watch clock ([`watch_now`]; `Clock::watch_nanos`), real time whatever the
+//! program's clock.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -107,6 +113,26 @@ fn host_mono(host: &mut HostSet) -> Result<u64, RtError> {
     match host.clock.as_mut() {
         Some(clock) => clock.monotonic_nanos().map_err(|e| host_rt_error(&e)),
         None => Err(host_rt_error(&absent.error("the clock"))),
+    }
+}
+
+/// The host's watch clock now, in nanoseconds (`Clock::watch_nanos`): the real time the VM
+/// watches with. `None` without a clock, or when it cannot be read.
+pub(super) fn watch_now(host: &mut HostSet) -> Option<u64> {
+    host.clock.as_mut()?.watch_nanos().ok()
+}
+
+/// Whether the host's monotonic clock moves on by itself (`Clock::advances_by_itself`). Without
+/// a clock, it does: there are then no times to wait for.
+fn host_advances(host: &HostSet) -> bool {
+    host.clock.as_ref().is_none_or(|c| c.advances_by_itself())
+}
+
+/// The earlier of two times, either of which may be absent.
+fn earlier(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
     }
 }
 
@@ -362,56 +388,90 @@ impl Isolate {
         true
     }
 
-    /// The time the runtime has to run the isolate again at, on the host's monotonic clock in
-    /// nanoseconds (`Clock::monotonic_nanos`; `docs/spec/tasks.md` 12.2): the first timer of the
-    /// program, unless the clock is virtual (its timers move on without waiting), or the time to
-    /// warn of a long call of the host at (`warn.rs`), whichever comes first. `None`: no time;
-    /// only a `Waker` wakes the isolate. A root that runs isolates in turns with itself also
-    /// counts their times (`local.rs`; the same monotonic clock).
+    /// The time the runtime has to run the isolate again at, in nanoseconds
+    /// (`docs/spec/tasks.md` 12.2): the first timer of the program, unless the clock is virtual
+    /// (its timers move on without waiting) or the host's clock does not move on by itself (the
+    /// host moves it: [`Isolate::next_program_timer`]), or the time of a watch (the long call of
+    /// the host, `warn.rs`; the grace period, `shutdown.rs`), whichever comes first. The times are
+    /// on the host's watch clock (`Clock::watch_nanos`), which is its monotonic clock unless the
+    /// clock is moved on by hand. `None`: no time; only a `Waker` wakes the isolate. A root that
+    /// runs isolates in turns with itself also counts their times (`local.rs`).
     pub fn next_timer(&mut self) -> Option<u64> {
         let own = self.own_next_timer();
-        match (own, self.turns_next_timer()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
+        earlier(own, self.turns_next_timer())
+    }
+
+    /// The first timer of the program, on the host's monotonic clock in nanoseconds
+    /// (`Clock::monotonic_nanos`), of this isolate and of those it runs in turns with itself,
+    /// whose clocks are real and do not move on by themselves (`docs/spec/tasks.md` 12.2): the
+    /// time a host that moves its clock on by hand has to move it to, to wake a task. `None`: no
+    /// such task waits on time (the timers of a virtual clock move on by themselves, and those
+    /// of a clock that moves on by itself are in [`Isolate::next_timer`]).
+    pub fn next_program_timer(&mut self) -> Option<u64> {
+        let own = self.own_manual_timer();
+        earlier(own, self.turns_next_program_timer())
+    }
+
+    /// [`Isolate::next_program_timer`] of this isolate alone.
+    pub(super) fn own_manual_timer(&mut self) -> Option<u64> {
+        if host_advances(&self.host) {
+            return None;
         }
+        self.own_program_timer()
     }
 
     /// [`Isolate::next_timer`] of this isolate alone.
     pub(super) fn own_next_timer(&mut self) -> Option<u64> {
+        let watch = self.own_watch_due();
+        if !host_advances(&self.host) {
+            return watch;
+        }
+        earlier(self.own_program_timer(), watch)
+    }
+
+    /// The first timer of this isolate's program on the real clock.
+    fn own_program_timer(&mut self) -> Option<u64> {
+        if self.clock != ClockLayer::Real || self.sched.timers.is_empty() {
+            return None;
+        }
+        self.first_timer()
+    }
+
+    /// The first time of this isolate's watches, on the host's watch clock.
+    fn own_watch_due(&self) -> Option<u64> {
         let watch = self.sched.watch_due.filter(|_| self.sched.hosts > 0);
         // The grace period of the tasks canceled at the end (`shutdown.rs`)
-        let watch = match (watch, self.sched.grace_due) {
-            (Some(w), Some(g)) => Some(w.min(g)),
-            (w, g) => w.or(g),
-        };
-        let timer = if self.clock != ClockLayer::Real || self.sched.timers.is_empty() {
-            None
-        } else {
-            self.first_timer()
-        };
-        match (timer, watch) {
-            (Some(t), Some(w)) => Some(t.min(w)),
-            (t, w) => t.or(w),
-        }
+        earlier(watch, self.sched.grace_due)
     }
 
     /// How long the runtime may wait before running the isolate again: the nanoseconds from the
-    /// host's monotonic clock now until [`Isolate::next_timer`] (0 if it has passed). `None`: no
+    /// host's watch clock now until [`Isolate::next_timer`] (0 if it has passed). `None`: no
     /// time.
     pub fn until_next_timer(&mut self) -> Option<u64> {
         let at = self.next_timer()?;
-        let now = host_mono(&mut self.host).ok()?;
+        let now = watch_now(&mut self.host)?;
         Some(at.saturating_sub(now))
     }
 
-    /// Whether this isolate's own next time ([`Isolate::own_next_timer`]) has come. Without a
-    /// clock to tell, it has not: only a wake brings the isolate back (its times are read on the
-    /// clock, so one without a clock has none to wait for).
+    /// Whether one of this isolate's own times has come: a watch on the host's watch clock, a
+    /// timer of the program on its monotonic clock. When the clock moves on by itself, both are
+    /// one time line read once ([`Isolate::own_next_timer`]). Without a clock to tell, none has:
+    /// only a wake brings the isolate back (its times are read on the clock, so one without a
+    /// clock has none to wait for).
     pub(super) fn own_timer_due(&mut self) -> bool {
-        let Some(at) = self.own_next_timer() else {
-            return false;
-        };
-        host_mono(&mut self.host).is_ok_and(|now| at <= now)
+        if host_advances(&self.host) {
+            let Some(at) = self.own_next_timer() else {
+                return false;
+            };
+            return watch_now(&mut self.host).is_some_and(|now| at <= now);
+        }
+        let watch_due = self
+            .own_watch_due()
+            .is_some_and(|at| watch_now(&mut self.host).is_some_and(|now| at <= now));
+        watch_due
+            || self
+                .own_program_timer()
+                .is_some_and(|at| host_mono(&mut self.host).is_ok_and(|now| at <= now))
     }
 }
 

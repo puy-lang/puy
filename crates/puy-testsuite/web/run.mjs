@@ -14,8 +14,8 @@
 //
 // `--self-test` checks the glue itself: the names of its imports against those of the runtime,
 // the exports it calls, the default sinks (`console.log` / `console.error`), that the option
-// `files` is refused by a runtime without a file system, and that a `network` that is not one is
-// refused.
+// `files` is refused by a runtime without a file system, that a `network`, a `clock` or a `stdin`
+// that is not one is refused, and that `run.signal` refuses a name that is not one.
 //
 // The runner is split into the same sections as the glue (docs/spec/web.md 2). A section is an
 // object with `setup(ctx)`, which may start what its cases talk to (a server) and returns options
@@ -38,6 +38,17 @@ function caseName(ctx) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Resolves once the program has written the line `line` (without its "\n"); fails if the
+// program ends without it, so that the case fails at once instead of timing out.
+async function untilLine(ctx, line) {
+  while (!ctx.stdout.includes(`${line}\n`)) {
+    if (ctx.ended) {
+      throw new Error(`the program ended without writing the line ${JSON.stringify(line)}`);
+    }
+    await sleep(5);
+  }
+}
 
 // Adds the items `items` to the option `network` of the case.
 function addNetwork(ctx, items) {
@@ -790,7 +801,577 @@ const socketsSection = {
 };
 // ---- end sockets ----
 
-const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection];
+// ---- clock (M7-8) ----
+// The cases of the clock moved by hand (tests/web/clock_*.pas; docs/spec/web.md 4.11) start with
+// the option `clock` (the wall clock at 2026-01-01T00:00:00Z), except `clock_not_manual`, and are
+// driven by the script of the same name below. A script writes what it does and sees as lines
+// `[js] …` of standard output, among the program's, so that the case's `.out` shows the order.
+
+const CLOCK_WALL = Date.parse("2026-01-01T00:00:00Z");
+
+// Writes a line of the driver to the case's standard output.
+function clockNote(ctx, text) {
+  ctx.stdout.push(`[js] ${text}\n`);
+}
+
+// What the clock tells now: its times and the program's next timer.
+function clockState(run) {
+  return `now ${JSON.stringify(run.clock.now())}, next timer ${run.clock.nextTimer()}`;
+}
+
+// How a promise (or a function that throws) came out: "resolved", or the error's name and text.
+async function clockOutcome(f) {
+  try {
+    await f();
+    return "resolved";
+  } catch (e) {
+    return `${e?.name}: ${e?.message}`;
+  }
+}
+
+const CLOCK_SCRIPTS = {
+  // 999 ms do not wake a task sleeping 1 s; 1 ms more wakes it once. The first advance is asked
+  // right after `start`: it waits until the program waits, so that the sleep starts at 0
+  async clock_notify(run, ctx) {
+    clockNote(ctx, "advance(999)");
+    await run.clock.advance(999);
+    clockNote(ctx, clockState(run));
+    clockNote(ctx, "advance(1)");
+    await run.clock.advance(1);
+    clockNote(ctx, clockState(run));
+    await run;
+    // After the end, a move does nothing
+    await run.clock.advance(5);
+    clockNote(ctx, `after the end: ${clockState(run)}`);
+  },
+
+  // Setting the wall clock wakes no timer, in either direction; the advance after it does, and
+  // the program reads the wall clock set. Times that are not ones are refused.
+  async clock_set_wall(run, ctx) {
+    await run.clock.setWall(new Date("2030-06-01T00:00:00Z"));
+    clockNote(ctx, `setWall(2030-06-01): ${clockState(run)}`);
+    await run.clock.setWall(Date.parse("2020-01-01T00:00:00Z"));
+    clockNote(ctx, `setWall(2020-01-01): ${clockState(run)}`);
+    // Real time passes: nothing wakes
+    await sleep(50);
+    for (const [what, f] of [
+      ["advance(-1)", () => run.clock.advance(-1)],
+      ["advance(NaN)", () => run.clock.advance(NaN)],
+      ["advance('1')", () => run.clock.advance("1")],
+      ["advanceTo(-1)", () => run.clock.advanceTo(-1)],
+      ["advance(1e300)", () => run.clock.advance(1e300)],
+      ["setWall('x')", () => run.clock.setWall("x")],
+      ["setWall(1e300)", () => run.clock.setWall(1e300)],
+    ]) {
+      clockNote(ctx, `${what}: ${await clockOutcome(f)}`);
+    }
+    clockNote(ctx, `refused: ${clockState(run)}`);
+    clockNote(ctx, "advanceTo(nextTimer())");
+    await run.clock.advanceTo(run.clock.nextTimer());
+    clockNote(ctx, clockState(run));
+  },
+
+  // The grace period after `interrupt` is real time: the task left sleeping in its `finally` is
+  // reported when it ends, though the clock never moves.
+  async clock_interrupt(run, ctx) {
+    // Runs the program until it waits, without moving the clock
+    await run.clock.advance(0);
+    clockNote(ctx, `waiting: ${clockState(run)}`);
+    const from = performance.now();
+    run.interrupt();
+    await run.catch(() => {});
+    clockNote(ctx, `ended after the grace period: ${performance.now() - from >= 190}`);
+    clockNote(ctx, clockState(run));
+  },
+
+  // The timer of an isolate the root runs in turns is the run's next timer.
+  async clock_isolates(run, ctx) {
+    await run.clock.advance(0);
+    clockNote(ctx, clockState(run));
+    clockNote(ctx, "advanceTo(nextTimer())");
+    await run.clock.advanceTo(run.clock.nextTimer());
+    clockNote(ctx, clockState(run));
+  },
+
+  // Without the option `clock`, `run.clock` refuses every method.
+  async clock_not_manual(run, ctx) {
+    for (const [what, f] of [
+      ["advance(1)", () => run.clock.advance(1)],
+      ["advanceTo(1)", () => run.clock.advanceTo(1)],
+      ["setWall(0)", () => run.clock.setWall(0)],
+      ["now()", () => run.clock.now()],
+      ["nextTimer()", () => run.clock.nextTimer()],
+    ]) {
+      clockNote(ctx, `${what}: ${await clockOutcome(f)}`);
+    }
+  },
+};
+
+const clockSection = {
+  async setup(ctx) {
+    const name = caseName(ctx);
+    if (!name.startsWith("clock_") || name === "clock_not_manual") {
+      return {};
+    }
+    return { clock: { wall: CLOCK_WALL } };
+  },
+  started(run, ctx) {
+    return CLOCK_SCRIPTS[caseName(ctx)]?.(run, ctx);
+  },
+  async teardown() {},
+};
+// ---- end clock ----
+
+// ---- stdin (M7-9) ----
+// The cases of the pipe of standard input (tests/web/stdin_*.pas; docs/spec/web.md 4.2) start
+// with the option `stdin: { pipe: true }` (`stdin_limit` with `limit: 4`), except
+// `stdin_fixed_*`, and are driven by the script of the same name below. A script writes what it
+// does and sees as lines `[js] …` of standard output, among the program's (as the section
+// clock's do), and waits for a line of the program before it writes what depends on it.
+
+// Writes a line of the driver to the case's standard output.
+function stdinNote(ctx, text) {
+  ctx.stdout.push(`[js] ${text}\n`);
+}
+
+// How a promise (or a function that throws) came out: "resolved", or the error's name and text.
+async function stdinOutcome(f) {
+  try {
+    await f();
+    return "resolved";
+  } catch (e) {
+    return `${e?.name}: ${e?.message}`;
+  }
+}
+
+const STDIN_SCRIPTS = {
+  // Pieces split in the middle of a line and of a character read as whole lines.
+  async stdin_lines(run, ctx) {
+    await untilLine(ctx, "ready");
+    stdinNote(ctx, 'write "hel"');
+    await run.stdin.write("hel");
+    // Real time passes: no line without its "\n"
+    await sleep(20);
+    stdinNote(ctx, 'write "lo\\nwor"');
+    await run.stdin.write("lo\nwor");
+    await untilLine(ctx, "line: hello (5 chars)");
+    const bytes = new TextEncoder().encode("ld \u65e5\u672c\n");
+    const cut = bytes.length - 3;
+    stdinNote(ctx, 'write the bytes of "ld \u65e5" and the first byte of "\u672c"');
+    await run.stdin.write(bytes.subarray(0, cut));
+    await sleep(20);
+    stdinNote(ctx, 'write the rest of "\u672c" and "\\n"');
+    await run.stdin.write(bytes.subarray(cut));
+    await untilLine(ctx, "line: world \u65e5\u672c (8 chars)");
+    stdinNote(ctx, "close");
+    await run.stdin.close();
+    await run;
+    stdinNote(ctx, `after the end: ${await stdinOutcome(() => run.stdin.write("x"))}`);
+  },
+
+  // The other task runs while ReadLn waits; after the close, the program reads the end, and a
+  // write is refused.
+  async stdin_wait(run, ctx) {
+    await untilLine(ctx, "the other task ran while ReadLn waited");
+    stdinNote(ctx, 'write "first\\n"');
+    await run.stdin.write("first\n");
+    await untilLine(ctx, "waiting again");
+    stdinNote(ctx, "close");
+    await run.stdin.close();
+    stdinNote(ctx, `write after the close: ${await stdinOutcome(() => run.stdin.write("x\n"))}`);
+    stdinNote(ctx, `close again: ${await stdinOutcome(() => run.stdin.close())}`);
+  },
+
+  // A write past the limit waits for the program to read; `write` and `writable` go in order.
+  async stdin_limit(run, ctx) {
+    await untilLine(ctx, "ready");
+    stdinNote(ctx, 'write 26 letters and "\\n" with the limit 4');
+    let resolved = false;
+    const write = run.stdin.write("abcdefghijklmnopqrstuvwxyz\n").then(() => {
+      resolved = true;
+    });
+    // The program sleeps 1 s before it reads
+    await sleep(30);
+    stdinNote(ctx, `resolved before the program read: ${resolved}`);
+    await untilLine(ctx, "read: abcdefghijklmnopqrstuvwxyz");
+    await write;
+    stdinNote(ctx, `the write resolved: ${resolved}`);
+    stdinNote(ctx, 'pipe "one\\n" and "two\\n" through writable, then write "three\\n" and close');
+    const source = new ReadableStream({
+      start(controller) {
+        controller.enqueue("one\n");
+        controller.enqueue(new TextEncoder().encode("two\n"));
+        controller.close();
+      },
+    });
+    await source.pipeTo(run.stdin.writable, { preventClose: true });
+    await run.stdin.write("three\n");
+    await run.stdin.close();
+  },
+
+  // The stream TConsole.Input reads the bytes as they come.
+  async stdin_bytes(run, ctx) {
+    await untilLine(ctx, "ready");
+    stdinNote(ctx, "write the bytes 00 01 FF");
+    await run.stdin.write(new Uint8Array([0x00, 0x01, 0xff]));
+    await untilLine(ctx, "read 3 bytes: 00 01 FF ");
+    stdinNote(ctx, 'write the bytes 80 7F and "rest\\n"');
+    await run.stdin.write(new Uint8Array([0x80, 0x7f, ...new TextEncoder().encode("rest\n")]));
+    await untilLine(ctx, "read 7 bytes: 80 7F 72 65 73 74 0A ");
+    stdinNote(ctx, 'write "line\\n" and close');
+    await run.stdin.write("line\n");
+    await run.stdin.close();
+  },
+
+  // The fixed input: `run.stdin` is not a pipe.
+  async stdin_fixed_text(run, ctx) {
+    stdinNote(ctx, `write: ${await stdinOutcome(() => run.stdin.write("x\n"))}`);
+    stdinNote(ctx, `close: ${await stdinOutcome(() => run.stdin.close())}`);
+    const writer = run.stdin.writable.getWriter();
+    stdinNote(ctx, `writable: ${await stdinOutcome(() => writer.write("x\n"))}`);
+  },
+};
+
+const stdinSection = {
+  async setup(ctx) {
+    const name = caseName(ctx);
+    if (name === "stdin_fixed_text") {
+      return { stdin: "fixed\ntext \u65e5\u672c" };
+    }
+    if (!name.startsWith("stdin_") || name.startsWith("stdin_fixed_")) {
+      return {};
+    }
+    return { stdin: name === "stdin_limit" ? { pipe: true, limit: 4 } : { pipe: true } };
+  },
+  started(run, ctx) {
+    return STDIN_SCRIPTS[caseName(ctx)]?.(run, ctx);
+  },
+  async teardown() {},
+};
+// ---- end stdin ----
+
+// ---- signals (M7-43) ----
+// The cases of the signals the page sends (tests/web/signals_*.pas; docs/spec/web.md 4.8) are
+// driven by the script of the same name. A script sends a signal once the program has written the
+// line that tells it is ready for it.
+const SIGNALS_SCRIPTS = {
+  async signals_watch(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.signal("SIGUSR1");
+    await untilLine(ctx, "received SIGUSR1");
+    // Sent before the program reads any: the second SIGHUP is not queued again
+    for (const name of ["SIGWINCH", "SIGHUP", "SIGHUP", "SIGCHLD", "SIGQUIT", "SIGUSR2"]) {
+      run.signal(name);
+    }
+    await untilLine(ctx, "selecting");
+    run.signal("SIGTERM");
+    await untilLine(ctx, "serving");
+    run.interrupt();
+    await run;
+    // Nothing happens after the end
+    run.signal("SIGKILL");
+    run.interrupt();
+  },
+
+  // The first interrupt goes to the watcher, which goes on; the second ends the program.
+  async signals_second_interrupt(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.interrupt();
+    await untilLine(ctx, "ignored SIGINT");
+    // Not an interrupt: the watcher takes every SIGINT sent as a signal
+    run.signal("SIGINT");
+    await untilLine(ctx, "ignored SIGINT again");
+    run.interrupt();
+  },
+
+  // The third interrupt ends a program that does not end by the second.
+  async signals_third_interrupt(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.interrupt();
+    run.interrupt();
+    await untilLine(ctx, "cleaning up");
+    run.interrupt();
+  },
+
+  // The first interrupt of a program that SIGTERM already ends is not for the watcher of SIGINT.
+  async signals_interrupt_ending(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.signal("SIGTERM");
+    await untilLine(ctx, "cleaning up");
+    run.interrupt();
+  },
+
+  // Without a watcher (the program closed it), SIGCHLD and SIGWINCH do nothing.
+  async signals_term_unwatched(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.signal("SIGCHLD");
+    run.signal("SIGWINCH");
+    await untilLine(ctx, "still running");
+    run.signal("SIGTERM");
+  },
+
+  async signals_hup_unwatched(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.signal("SIGHUP");
+  },
+
+  async signals_kill(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.signal("SIGKILL");
+  },
+
+  // Sent while the runtime is loaded: it comes when the program starts, before it can watch.
+  async signals_before_start(run) {
+    run.signal("SIGTERM");
+  },
+
+  async signals_isolates(run, ctx) {
+    await untilLine(ctx, "ready");
+    run.signal("SIGTERM");
+  },
+};
+
+const signalsSection = {
+  async setup() {
+    return {};
+  },
+  started(run, ctx) {
+    return SIGNALS_SCRIPTS[caseName(ctx)]?.(run, ctx);
+  },
+  async teardown() {},
+};
+// ---- end signals ----
+
+// ---- process (M7-78) ----
+// The cases of the child processes (tests/web/process_*.pas; docs/spec/web.md 4.12) give the option
+// `process` of the script of the same name. The children are runs of the same program in this
+// thread (`threadProcesses`) or fakes. A script writes what it sees as lines `[js] …` of standard
+// output, among the program's.
+const PROCESS_BUFFER = 65536;
+
+const bytePipe = () => {
+  const strategy = () => new ByteLengthQueuingStrategy({ highWaterMark: PROCESS_BUFFER });
+  return new TransformStream({}, strategy(), strategy());
+};
+
+function processNote(ctx, text) {
+  ctx.stdout.push(`[js] ${text}\n`);
+}
+
+// Starts each child as a run of its own in this thread, which starts its children the same way.
+// `runs` gets every run started.
+function threadProcesses(runs = []) {
+  const spawn = async (request) => {
+    if (!request.self) {
+      throw new DOMException("the page has no program of this name", "NotFoundError");
+    }
+    const { start } = await import(pathToFileURL(ctx.glue).href);
+    const [stdout, stderr] = [bytePipe(), bytePipe()];
+    const run = start({
+      ...request.image,
+      args: request.args,
+      env: request.env,
+      memoryLimit: request.memoryLimit,
+      stdin: { pipe: true },
+      stdout: stdout.writable,
+      stderr: stderr.writable,
+      stdoutBuffering: request.stdout === "inherit" ? "line" : "full",
+      process: { spawn, table: request.table, pid: request.pid },
+    });
+    runs.push(run);
+    return {
+      stdin: run.stdin.writable,
+      stdout: stdout.readable,
+      stderr: stderr.readable,
+      exited: run.then(
+        ({ exitCode, signal }) => (signal === null ? { code: exitCode } : { signal }),
+        (e) => ({ code: e.exitCode }),
+      ),
+      kill: (name) => run.signal(name),
+    };
+  };
+  return { spawn };
+}
+
+const textStream = (text) =>
+  new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text));
+      controller.close();
+    },
+  });
+
+// The fakes of `process_fake`, by the name of the program.
+const FAKES = {
+  // Only what a child must have
+  bare: () => ({ exited: Promise.resolve({ code: 7 }) }),
+  // By its number and by its name
+  number: () => ({ exited: Promise.resolve({ signal: 1 }) }),
+  name: () => ({ exited: Promise.resolve({ signal: "SIGUSR2" }) }),
+  request: (r) => {
+    const { image, table, env, ...rest } = r;
+    const text = JSON.stringify({ ...rest, HELLO: env.HELLO, image: Object.keys(image), table: typeof table.register });
+    return { stdout: textStream(`${text}\n`), exited: Promise.resolve({ code: 0 }) };
+  },
+  lost: () => ({ exited: Promise.reject(new Error("the server went away")) }),
+  unknown: () => ({ exited: Promise.resolve({}) }),
+  crashed: () => ({ exited: Promise.resolve({ code: null, signal: "SIGSEGV" }) }),
+  // Closes none of its streams, as a Worker that is cut off
+  open() {
+    const stdout = new TransformStream();
+    const exited = Promise.withResolvers();
+    stdout.writable.getWriter().write(new TextEncoder().encode("said before\n"));
+    return {
+      stdin: new WritableStream({ write: () => new Promise(() => {}) }),
+      stdout: stdout.readable,
+      exited: exited.promise,
+      kill: (signal) => exited.resolve({ signal }),
+    };
+  },
+  // The errors of `spawn`
+  refused() {
+    throw new DOMException("not in this page", "NotAllowedError");
+  },
+  unsupported: () => Promise.reject(new DOMException("not with this", "NotSupportedError")),
+  missing: () => Promise.reject(new DOMException("no such program", "NotFoundError")),
+  broken: () => Promise.reject(new Error("the script did not load")),
+  nothing: () => undefined,
+  streamless: () => ({ exited: new Promise(() => {}), stdout: "text" }),
+  // Refused, with an end that fails: nobody waits for it
+  rejected: () => ({ exited: Promise.reject(new Error("load failed")), stdout: "text" }),
+};
+
+const PROCESS_SCRIPTS = {
+  process_run: { options: () => ({ process: threadProcesses() }) },
+  process_signals: { options: () => ({ process: threadProcesses() }) },
+  // As a child itself, with a table that fails to forget a process
+  process_fake: {
+    options() {
+      let next = 3;
+      const table = { register: () => next++, remove: () => Promise.reject(new Error("no relay")) };
+      return { process: { spawn: (request) => FAKES[request.program](request), table, pid: 2 } };
+    },
+  },
+  process_unsupported: {
+    options: (ctx) => ({ process: threadProcesses(), ...addNetwork(ctx, { loopback: true }) }),
+  },
+  // The page says why it starts none
+  process_unavailable: {
+    options: () => ({ process: { unavailable: "this page starts no processes" } }),
+    async started(run, ctx) {
+      const table = JSON.stringify(run.processes.list());
+      await run;
+      processNote(ctx, `the table: ${table}`);
+    },
+  },
+  process_clock: { options: () => ({ process: threadProcesses(), clock: {} }) },
+
+  process_limit: {
+    options: () => ({ process: { ...threadProcesses(), limit: 2 } }),
+    async started(run, ctx) {
+      await untilLine(ctx, "two run");
+      processNote(ctx, JSON.stringify(run.processes.list()));
+      processNote(ctx, `SIGTERM to 3: ${run.processes.kill(3)}, to 9: ${run.processes.kill(9)}`);
+      await run;
+      processNote(ctx, `after the end: ${JSON.stringify(run.processes.list())}`);
+    },
+  },
+
+  // The parent ends while a child and its child run: both are stopped.
+  process_parent_end: {
+    options(ctx) {
+      ctx.runs = [];
+      return { process: threadProcesses(ctx.runs) };
+    },
+    async started(run, ctx) {
+      await run;
+      const ends = await Promise.all(ctx.runs);
+      processNote(ctx, `${ends.length} runs ended: ${ends.map((e) => e.signal).join(" ")}`);
+      processNote(ctx, `left: ${run.processes.list().length}`);
+    },
+  },
+
+  // The output goes to a stream read only once the program has nothing else to do: what it writes
+  // at its end is all there, though the stream was full.
+  process_full_output: {
+    options(ctx) {
+      ctx.pipe = bytePipe();
+      return { onStdout: undefined, stdout: ctx.pipe.writable };
+    },
+    async started(run, ctx) {
+      await sleep(200);
+      const text = await new Response(ctx.pipe.readable).text();
+      const lines = text.split("\n");
+      processNote(ctx, `${text.length} characters, ${lines.length} lines, the last ${JSON.stringify(lines.at(-2))}`);
+    },
+  },
+
+  // The reader went away: the write fails in the program, and the last one at its end too.
+  process_closed_output: {
+    options(ctx) {
+      ctx.pipe = bytePipe();
+      return { onStdout: undefined, stdout: ctx.pipe.writable };
+    },
+    started: (run, ctx) => ctx.pipe.readable.cancel(),
+  },
+
+  // Nobody reads: a fatal error rejects the run all the same.
+  process_stuck_fatal: {
+    options(ctx) {
+      ctx.pipe = bytePipe();
+      return { onStdout: undefined, stdout: ctx.pipe.writable };
+    },
+  },
+
+  // Nobody reads: a signal still ends a program whose last output waits.
+  process_stuck_output: {
+    options(ctx) {
+      ctx.pipe = bytePipe();
+      return { onStdout: undefined, stdout: ctx.pipe.writable };
+    },
+    async started(run, ctx) {
+      let ended = false;
+      run.then(() => (ended = true));
+      await sleep(200);
+      processNote(ctx, `ended: ${ended}`);
+      run.signal("SIGCHLD");
+      run.signal("SIGTERM");
+      const { exitCode, signal, report } = await run;
+      processNote(ctx, JSON.stringify({ exitCode, signal, report }));
+    },
+  },
+};
+
+const processSection = {
+  async setup(ctx) {
+    return PROCESS_SCRIPTS[caseName(ctx)]?.options(ctx) ?? {};
+  },
+  started(run, ctx) {
+    return PROCESS_SCRIPTS[caseName(ctx)]?.started?.(run, ctx);
+  },
+  async teardown() {},
+};
+// ---- end process ----
+
+// ---- listeners (M7-80) ----
+const listenersSection = {
+  async setup() {
+    return {};
+  },
+  async teardown() {},
+};
+// ---- end listeners ----
+
+// ---- pipes (M7-81) ----
+const pipesSection = {
+  async setup() {
+    return {};
+  },
+  async teardown() {},
+};
+// ---- end pipes ----
+
+const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection, clockSection, stdinSection, signalsSection, processSection, listenersSection, pipesSection];
 
 // The exports the glue calls (crates/puy-runtime-web/src/entry.rs).
 const EXPORTS = [
@@ -803,7 +1384,17 @@ const EXPORTS = [
   "puy_complete",
   "puy_describe",
   "puy_interrupt",
+  "puy_signal",
   "puy_network",
+  "puy_clock_manual",
+  "puy_clock_advance_to",
+  "puy_clock_set_wall",
+  "puy_clock_next_timer",
+  "puy_stdin_pipe",
+  "puy_stdin_write",
+  "puy_stdin_close",
+  "puy_process",
+  "puy_process_unavailable",
 ];
 
 function parseArgs(argv) {
@@ -840,12 +1431,18 @@ async function runCase(glue, ctx) {
     onStdout: (t) => stdout.push(t),
     onStderr: (t) => stderr.push(t),
   };
+  // A driver may write lines of its own among the program's (the section clock)
+  ctx.stdout = stdout;
   for (const section of SECTIONS) {
     Object.assign(options, await section.setup(ctx));
   }
   let result;
   try {
     const run = glue.start(options);
+    const ended = () => {
+      ctx.ended = true;
+    };
+    run.then(ended, ended);
     // What the sections do with the program while it runs (`started(run, ctx)`). A failure is
     // written at once (the program may then wait forever) and fails the case.
     let driverError = null;
@@ -915,7 +1512,104 @@ async function selfTest(glue, ctx) {
       networkRefused.push(`${e?.name}: ${e?.message ?? e}`);
     }
   }
+  // A `clock` that is not one refuses the start, and `run.clock` gives the same error; an
+  // option that is not one with a good `clock` leaves no move waiting (docs/spec/web.md 4.11)
+  const clockRefused = [];
+  for (const options of [{ clock: 1 }, { clock: { wall: "x" } }, { clock: {}, memoryLimit: -1 }]) {
+    const run = glue.start({ wasm: module, payload: await readFile(ctx.payload), ...options });
+    const outcome = (p) =>
+      p.then(
+        () => "resolved",
+        (e) => `${e?.name}: ${e?.message ?? e}`,
+      );
+    const read = () => {
+      try {
+        run.clock.now();
+        return "read";
+      } catch (e) {
+        return `${e?.name}: ${e?.message ?? e}`;
+      }
+    };
+    const advance = outcome(run.clock.advance(1));
+    clockRefused.push(`${await outcome(run)} / advance: ${await advance} / now: ${read()}`);
+  }
+  // A `stdin` that is not a string, bytes or a pipe refuses the start, and `run.stdin.write`
+  // gives the same error; with an option that is not one, a write waits for nothing
+  // (docs/spec/web.md 4.2)
+  const stdinRefused = [];
+  for (const options of [
+    { stdin: { pipe: false } },
+    { stdin: { pipe: true, size: 1 } },
+    { stdin: { pipe: true, limit: 0 } },
+    { stdin: { pipe: true, limit: 1.5 } },
+    { stdin: { pipe: true }, memoryLimit: -1 },
+  ]) {
+    const run = glue.start({ wasm: module, payload: await readFile(ctx.payload), ...options });
+    const outcome = (p) =>
+      p.then(
+        () => "resolved",
+        (e) => `${e?.name}: ${e?.message ?? e}`,
+      );
+    const write = outcome(run.stdin.write("x"));
+    stdinRefused.push(`${await outcome(run)} / write: ${await write}`);
+  }
+  // `run.signal` refuses at once a name that is not one of a signal it sends (docs/spec/web.md 4.8)
+  const signalsRefused = [];
+  {
+    const run = glue.start({ wasm: module, payload: await readFile(ctx.payload), onStdout() {} });
+    for (const name of ["SIGSTOP", "sigTerm", 15, "toString", undefined]) {
+      try {
+        run.signal(name);
+        signalsRefused.push("sent");
+      } catch (e) {
+        signalsRefused.push(`${e?.name}: ${e?.message ?? e}`);
+      }
+    }
+    await run;
+  }
+  // Options of the processes that are not ones refuse the start (docs/spec/web.md 4.1, 4.12)
+  const processRefused = [];
+  const spawn = () => {};
+  for (const options of [
+    { process: 1 },
+    { process: {} },
+    { process: { spawn, limit: 0 } },
+    { process: { spawn, table: {} } },
+    { process: { unavailable: "" } },
+    { process: { spawn, unavailable: "both" } },
+    { stdout: 1 },
+    { stdout: new WritableStream(), onStdout() {} },
+    { stdoutBuffering: "none" },
+  ]) {
+    try {
+      await glue.start({ wasm: module, payload: await readFile(ctx.payload), ...options });
+      processRefused.push("started");
+    } catch (e) {
+      processRefused.push(`${e?.name}: ${e?.message ?? e}`);
+    }
+  }
+  // `workerProcesses` (4.13): options that are not ones, and here, where there are no Web Workers
+  for (const options of [false, { programs: "app.puyc" }, undefined]) {
+    try {
+      processRefused.push(JSON.stringify(glue.workerProcesses(options)));
+    } catch (e) {
+      processRefused.push(`${e?.name}: ${e?.message ?? e}`);
+    }
+  }
+  // A worker without a name (a Service Worker) can import the glue
+  globalThis.self = globalThis;
+  globalThis.WorkerGlobalScope = Object;
+  try {
+    const { VERSION } = await import(`${pathToFileURL(ctx.glue).href}?unnamed`);
+    processRefused.push(`imported ${VERSION === glue.VERSION}`);
+  } catch (e) {
+    processRefused.push(`${e?.name}: ${e?.message ?? e}`);
+  }
   return {
+    clockRefused,
+    processRefused,
+    stdinRefused,
+    signalsRefused,
     glueImports: glue.importNames(),
     filesRefused,
     networkRefused,

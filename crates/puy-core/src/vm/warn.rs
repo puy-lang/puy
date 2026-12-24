@@ -2,15 +2,16 @@
 //! standard error at once (after standard output is written out), never changing the exit code.
 //!
 //! W0029 (`long-host-operation`, 5.5): a call of the host is watched from the time it is found
-//! not done; past `IsolateConfig::long_host_operation` on the host's monotonic clock (real time,
-//! whatever the program's clock), the VM warns of it once. The time to warn at is one of the times
-//! the runtime wakes the isolate at ([`Isolate::next_timer`]).
+//! not done; past `IsolateConfig::long_host_operation` on the host's watch clock (real time,
+//! whatever the program's clock; `clock::watch_now`), the VM warns of it once. The time to warn at
+//! is one of the times the runtime wakes the isolate at ([`Isolate::next_timer`]).
 
 use std::task::Context;
 use std::time::Duration;
 
 use puy_host::OutStream;
 
+use super::clock::watch_now;
 use super::heap::BadRef;
 use super::report::{RuntimeWarning, StackFrame, WarningField};
 use super::task::{PROGRAM_TASK, Start, TaskId, Watch, tasks_unit_function};
@@ -53,17 +54,31 @@ impl Isolate {
         ));
     }
 
-    /// The time on the host's monotonic clock to warn of a call starting to wait now at (`None`:
-    /// the warning is off, or the host has no clock).
+    /// The time on the host's watch clock to warn of a call starting to wait now at (`None`: the
+    /// warning is off, or the host has no clock).
     pub(super) fn watch_due(&mut self) -> Option<u64> {
         let limit = self.sched.long_host_operation;
         if limit.is_zero() || !self.runtime_warning_on(Code::W(29)) {
             return None;
         }
-        let now = self.host.clock.as_mut()?.monotonic_nanos().ok()?;
+        let now = watch_now(&mut self.host)?;
         let due = now.saturating_add(u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX));
         self.sched.watch_due = Some(self.sched.watch_due.map_or(due, |d| d.min(due)));
         Some(due)
+    }
+
+    /// The running task waits again for a call that was held (`ext_log.rs`): its time to warn at is
+    /// one to wake at again.
+    pub(super) fn watch_again(&mut self) {
+        let watch = self
+            .task
+            .cold
+            .host_wait
+            .as_ref()
+            .and_then(|w| w.watch.as_ref());
+        if let Some(due) = watch.map(|w| w.due) {
+            self.sched.watch_due = Some(self.sched.watch_due.map_or(due, |d| d.min(due)));
+        }
     }
 
     /// Warns of the calls of the host waited for past their time (W0029), once each.
@@ -71,12 +86,7 @@ impl Isolate {
         let Some(first) = self.sched.watch_due else {
             return;
         };
-        let Some(now) = self
-            .host
-            .clock
-            .as_mut()
-            .and_then(|c| c.monotonic_nanos().ok())
-        else {
+        let Some(now) = watch_now(&mut self.host) else {
             return;
         };
         if now < first {
@@ -247,6 +257,7 @@ impl Isolate {
                     file: String::new(),
                     line: 0,
                     boundary: None,
+                    vars: None,
                 })
                 .collect();
         }
@@ -356,7 +367,7 @@ impl Isolate {
         // No task runs while it waits here (and the loop below would spin for a thread)
         let fut = self.inline_now(|iso| {
             let console = iso.host.console.as_mut()?;
-            Some(console.write(OutStream::Stderr, bytes))
+            Some(console.write_in_place(OutStream::Stderr, bytes))
         });
         let Some(mut fut) = fut else {
             return;
@@ -463,6 +474,7 @@ mod tests {
                 file: "src/Hello.pas".into(),
                 line: 20,
                 boundary: None,
+                vars: None,
             }],
             omitted: 0,
             exception: None,
@@ -496,6 +508,7 @@ mod tests {
             file: file.into(),
             line,
             boundary: None,
+            vars: None,
         }
     }
 

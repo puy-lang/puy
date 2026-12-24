@@ -1,0 +1,2 @@
+error: `--units` is only available with `extensions pack`
+Try `puy extensions --help` for more information.

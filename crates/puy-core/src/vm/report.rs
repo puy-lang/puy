@@ -11,6 +11,30 @@ pub struct StackFrame {
     /// The line between the frames of a task and those of the place that waited for it
     /// (`"task"`; `docs/spec/tasks.md` 4): not a frame, and not counted by the 32 frames rule.
     pub boundary: Option<&'static str>,
+    /// Its arguments and local variables, in the report of an uncaught exception only
+    /// (`docs/spec/exceptions.md` 7.3).
+    pub vars: Option<FrameVars>,
+}
+
+/// The arguments and local variables of a frame, as shown (`docs/spec/exceptions.md` 7.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrameVars {
+    /// The names and values, in declaration order.
+    pub vars: Vec<(String, String)>,
+    /// The number of variables left out after them.
+    pub omitted: usize,
+}
+
+impl FrameVars {
+    /// Bytes counted toward usage.
+    pub(super) fn size(&self) -> usize {
+        std::mem::size_of::<Option<FrameVars>>()
+            + self
+                .vars
+                .iter()
+                .map(|(n, v)| n.len() + v.len() + std::mem::size_of::<(String, String)>())
+                .sum::<usize>()
+    }
 }
 
 impl StackFrame {
@@ -21,6 +45,7 @@ impl StackFrame {
             file: String::new(),
             line: 0,
             boundary: Some(kind),
+            vars: None,
         }
     }
 }
@@ -89,7 +114,7 @@ impl ExceptionReport {
                 }
             }
         }
-        for line in trace_lines(&self.stack, self.omitted) {
+        for line in report_lines(&self.stack, self.omitted) {
             out.push_str(indent);
             out.push_str(&line);
             out.push('\n');
@@ -187,6 +212,15 @@ impl ExceptionReport {
 /// The `  at …` lines of a stack trace, with the `  ... N more frames` line between the 16
 /// innermost and the 16 outermost when frames were omitted (`docs/spec/diagnostics.md` 8).
 pub fn trace_lines(stack: &[StackFrame], omitted: usize) -> Vec<String> {
+    lines_of(stack, omitted, false)
+}
+
+/// [`trace_lines`], the variables of a frame below its line (`docs/spec/exceptions.md` 7.3).
+fn report_lines(stack: &[StackFrame], omitted: usize) -> Vec<String> {
+    lines_of(stack, omitted, true)
+}
+
+fn lines_of(stack: &[StackFrame], omitted: usize, with_vars: bool) -> Vec<String> {
     let mut lines = Vec::with_capacity(stack.len() + 1);
     // The frames before the omitted ones (a boundary line is not a frame)
     let mut inner = if omitted > 0 { 16 } else { usize::MAX };
@@ -203,6 +237,16 @@ pub fn trace_lines(stack: &[StackFrame], omitted: usize) -> Vec<String> {
         }
         inner = inner.wrapping_sub(1);
         lines.push(format!("  at {} ({}:{})", f.function, f.file, f.line));
+        if let Some(v) = f.vars.as_ref().filter(|_| with_vars) {
+            for (name, value) in &v.vars {
+                lines.push(format!("      {name} = {value}"));
+            }
+            match v.omitted {
+                0 => {}
+                1 => lines.push("      ... 1 more variable".into()),
+                n => lines.push(format!("      ... {n} more variables")),
+            }
+        }
     }
     lines
 }
@@ -372,12 +416,14 @@ mod tests {
                     file: "src/Hello.pas".into(),
                     line: 9,
                     boundary: None,
+                    vars: None,
                 },
                 StackFrame {
                     function: "Hello.<main>".into(),
                     file: "src/Hello.pas".into(),
                     line: 14,
                     boundary: None,
+                    vars: None,
                 },
             ],
             omitted: 0,
@@ -436,6 +482,7 @@ mod tests {
             file: "app.pas".into(),
             line,
             boundary: None,
+            vars: None,
         }
     }
 
@@ -838,6 +885,17 @@ fn stack_array(w: &mut JsonWriter, stack: &[StackFrame]) {
         w.field_string("function", &f.function);
         w.field_string("file", &f.file);
         w.field_number("line", f.line);
+        if let Some(v) = &f.vars {
+            w.field_array("variables");
+            for (name, value) in &v.vars {
+                w.begin_object();
+                w.field_string("name", name);
+                w.field_string("value", value);
+                w.end_object();
+            }
+            w.end_array().end_field();
+            w.field_number("omitted_variables", v.omitted);
+        }
         w.end_object();
     }
     w.end_array();

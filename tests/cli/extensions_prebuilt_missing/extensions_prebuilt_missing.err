@@ -1,0 +1,7 @@
+error[E2517]: cannot read the extension `ext/sensor.puyext`: file not found
+  --> puy.toml:7:1
+   |
+ 7 | sensor = { prebuilt = "ext/sensor.puyext" }
+   | ^^^^^^
+
+error: aborting due to 1 error

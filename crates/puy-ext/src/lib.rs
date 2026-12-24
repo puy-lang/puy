@@ -41,7 +41,7 @@ extern crate self as puy_ext;
 
 use std::any::{Any, TypeId};
 use std::borrow::Cow;
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
@@ -59,10 +59,10 @@ pub use puy_host::{
     ClientVerification, Clock, ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind,
     HostFuture, HostSet, IoBackend, KillHow, LocalZone, MAX_UNIX_SOCKET_PATH, MemoryStats,
     NamedPipeListener, OpenOptions, OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace,
-    PollHandle, PollSets, PollSource, Readiness, SeekFrom, ServerVerification, Signal, SignalWatch,
-    SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec,
-    TcpListener, TcpStream, TestRunner, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace,
-    TlsTrustSettings, TlsVerifyError, UdpSocket, UnixListener, UnixStream,
+    PollHandle, PollSets, PollSource, ProcessUnavailable, Readiness, SeekFrom, ServerVerification,
+    Signal, SignalWatch, SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser,
+    StdioSpec, TcpListener, TcpStream, TestRunner, TlsFailure, TlsHost, TlsTrustInfo,
+    TlsTrustReplace, TlsTrustSettings, TlsVerifyError, UdpSocket, UnixListener, UnixStream,
 };
 pub use puy_host::{
     IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo,
@@ -76,16 +76,24 @@ pub use puy_host::{WebSocketClient, WebSocketConnection, WebSocketEvent};
 mod env;
 pub use env::{EnvTable, check_env_var, is_env_name, same_env_name};
 
+mod log;
+pub use log::{LogField, LogFields, LogLevel, LogRecord, LogValue};
+
 pub mod os_handle;
 pub use os_handle::{OsHandle, OsHandleRef};
+
+mod export;
+#[doc(hidden)]
+#[cfg(feature = "shared")]
+pub mod shared;
 
 /// What an extension module uses: `use puy_ext::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        AbandonToken, CallCtx, CancelMode, PasChar, PasError, PasFn, PasObj, PasRef, PasStr,
-        PasString, PascalException, TaskCall, Utf8String, Value, pascal_callback, pascal_class,
-        pascal_const, pascal_constructor, pascal_enum, pascal_exception, pascal_function,
-        pascal_methods, pascal_module, pascal_record,
+        AbandonToken, CallCtx, CancelMode, LogFields, LogLevel, LogRecord, PasChar, PasError,
+        PasFn, PasObj, PasRef, PasStr, PasString, PascalException, TaskCall, Utf8String, Value,
+        pascal_callback, pascal_class, pascal_const, pascal_constructor, pascal_enum,
+        pascal_exception, pascal_function, pascal_methods, pascal_module, pascal_record,
     };
 }
 
@@ -125,6 +133,11 @@ pub struct Function {
     /// `docs/spec/tasks.md` 5.5): `false` for a function that waits for a peer or an event, which
     /// may wait long as it should (`docs/spec/extensions.md` 7.5).
     pub watch: bool,
+    /// The function of the C ABI that calls the body, and whether the body may call back into
+    /// Pascal (`docs/spec/c-abi.md` 3.2): the attributes give it.
+    #[cfg(feature = "shared")]
+    #[doc(hidden)]
+    pub shared: Option<(puy_ext_abi::PuyFunction, bool)>,
 }
 
 impl Function {
@@ -135,6 +148,8 @@ impl Function {
             body: Body::Sync(f),
             cancel: CancelMode::Drop,
             watch: true,
+            #[cfg(feature = "shared")]
+            shared: None,
         }
     }
 
@@ -145,6 +160,8 @@ impl Function {
             body: Body::Async(f),
             cancel,
             watch: true,
+            #[cfg(feature = "shared")]
+            shared: None,
         }
     }
 
@@ -166,6 +183,10 @@ pub enum Body {
     /// Suspendable: reads its arguments in the call and gives back the work to wait for, which
     /// the task waits on when it is not done at once.
     Async(AsyncFn),
+    /// A function of a prebuilt extension, which a runtime loaded from a shared library
+    /// (`docs/spec/c-abi.md`): it carries which function that is. Not for an extension to use.
+    #[doc(hidden)]
+    Foreign(&'static ForeignBody),
 }
 
 impl fmt::Debug for Body {
@@ -173,6 +194,7 @@ impl fmt::Debug for Body {
         f.write_str(match self {
             Body::Sync(_) => "Sync",
             Body::Async(_) => "Async",
+            Body::Foreign(_) => "Foreign",
         })
     }
 }
@@ -185,13 +207,139 @@ pub type AsyncFn = fn(&mut CallCtx<'_>) -> Result<ExtFuture, PasError>;
 /// The work a suspendable function gives back.
 pub type ExtFuture = Pin<Box<dyn Future<Output = Result<Value, PasError>> + 'static>>;
 
+/// The body of a function that is not Rust's ([`Body::Foreign`]). Behind a struct, so that the
+/// reference to it is one word and a [`Body`] stays as small as with a function pointer.
+#[doc(hidden)]
+pub struct ForeignBody(pub Box<dyn ForeignCall>);
+
+/// Calls a function on the other side of an ABI: the runtime that loaded the function implements
+/// it, and the VM knows no more of it.
+#[doc(hidden)]
+pub trait ForeignCall: Send + Sync {
+    fn call(&self, ctx: &mut CallCtx<'_>) -> Result<ForeignOutcome, PasError>;
+}
+
+/// How a foreign function came back, when it did not fail.
+#[doc(hidden)]
+pub enum ForeignOutcome {
+    Done(Value),
+    /// The task waits for this.
+    Waits(Box<dyn ForeignWait>),
+}
+
+/// The work a foreign function waits for. Unlike an [`ExtFuture`], it sees the isolate when it is
+/// polled (its clock, its environment variables); the context has no arguments then. Dropped
+/// when it is done or given up.
+#[doc(hidden)]
+pub trait ForeignWait {
+    fn poll(
+        &mut self,
+        ctx: &mut CallCtx<'_>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<Value, PasError>>;
+    /// The call was abandoned (`docs/spec/tasks.md` 5.4): called once, and it is polled on.
+    fn abandoned(&mut self, ctx: &mut CallCtx<'_>);
+}
+
+/// What the runtime keeps for one isolate of a library it loaded.
+#[doc(hidden)]
+pub trait ForeignState: Any {
+    /// The isolate ends: called once, after the waits of the library were dropped and the
+    /// instances of its classes released (`docs/spec/c-abi.md` 3.3).
+    fn end(self: Rc<Self>, ctx: &mut CallCtx<'_>);
+}
+
+/// The states of the libraries whose functions an isolate called, by the library's number.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct ForeignStates(Vec<(usize, Rc<dyn ForeignState>)>);
+
+impl ForeignStates {
+    pub fn get(&self, library: usize) -> Option<&Rc<dyn ForeignState>> {
+        self.0.iter().find(|(l, _)| *l == library).map(|(_, s)| s)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Rc<dyn ForeignState>> {
+        self.0.iter().map(|(_, s)| s)
+    }
+
+    pub fn insert(&mut self, library: usize, state: Rc<dyn ForeignState>) {
+        debug_assert!(self.get(library).is_none(), "one state for a library");
+        self.0.push((library, state));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// A class of a prebuilt extension: the number of its library, and its number there.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForeignClass {
+    pub library: usize,
+    pub class: u64,
+}
+
+/// What an instance of a class of a prebuilt extension holds, in the place of the `RefCell` of a
+/// static one.
+#[doc(hidden)]
+pub struct ForeignInstance {
+    pub class: ForeignClass,
+    /// The runtime's own; dropped with the last reference to the instance.
+    pub value: Box<dyn Any>,
+}
+
+/// Work that takes the isolate, of something dropped where the isolate could not be reached
+/// ([`ReleaseQueue::push_foreign`]).
+#[doc(hidden)]
+pub type ForeignDrop = Box<dyn FnOnce(&mut CallCtx<'_>)>;
+
+/// An instance or a callable value as a foreign function is given it
+/// ([`CallCtx::arg_reference`]).
+#[doc(hidden)]
+pub struct ReferenceArg {
+    pub reference: PasRef,
+    /// What an instance of an extension class holds.
+    pub value: Option<Rc<dyn Any>>,
+}
+
+/// An argument as a foreign function is given it ([`CallCtx::arg_view`]), by the kind of its
+/// declaration (`docs/spec/extensions.md` 3).
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum ArgView<'a> {
+    Int(i64),
+    Float(f64),
+    Str(PasStr<'a>),
+    /// A `UTF8String`.
+    Utf8(&'a str),
+    Bytes(&'a [u8]),
+    /// A record or a dynamic array, copied.
+    Copied(Value),
+    /// An instance or a callable value that is `nil`.
+    Nil,
+    /// An instance or a callable value ([`CallCtx::arg_reference`]).
+    Reference,
+}
+
 /// A class whose instances hold a Rust value of one type (`docs/design/extensions.md` 3.4).
 #[derive(Debug, Clone, Copy)]
 pub struct Class {
     /// The class's name as the unit declares it (`TZipArchive`).
     pub name: &'static str,
-    /// The type of the value its instances hold.
-    pub type_id: fn() -> TypeId,
+    /// What its instances hold.
+    pub holds: ClassValue,
+}
+
+/// What the instances of a class hold.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub enum ClassValue {
+    /// A Rust value, in the type this gives.
+    Rust(fn() -> TypeId),
+    /// A pointer of a prebuilt extension ([`ForeignInstance`]).
+    Foreign(ForeignClass),
 }
 
 impl Class {
@@ -199,7 +347,18 @@ impl Class {
     pub const fn of<T: 'static>(name: &'static str) -> Class {
         Class {
             name,
-            type_id: cell_type_id::<T>,
+            holds: ClassValue::Rust(cell_type_id::<T>),
+        }
+    }
+
+    /// Whether `value` is what an instance of the class holds.
+    #[doc(hidden)]
+    pub fn takes(&self, value: &dyn Any) -> bool {
+        match self.holds {
+            ClassValue::Rust(type_id) => value.type_id() == type_id(),
+            ClassValue::Foreign(class) => value
+                .downcast_ref::<ForeignInstance>()
+                .is_some_and(|i| i.class == class),
         }
     }
 }
@@ -1010,10 +1169,26 @@ pub enum RefKind {
 /// the tasks an extension started ([`TaskCall`]) are queued here too when dropped, for the VM to
 /// cancel their task or to warn of an exception never read (`docs/spec/extensions.md` 5.7).
 #[doc(hidden)]
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ReleaseQueue {
     refs: RefCell<Vec<(i64, RefKind)>>,
     tasks: RefCell<Vec<DroppedTask>>,
+    foreign: RefCell<Vec<ForeignDrop>>,
+    logs: Cell<bool>,
+    /// Whether anything was queued since it was last found empty: one look for all of the above.
+    marked: Cell<bool>,
+    /// In a shared library there is no queue: the references are the runtime's.
+    #[cfg(feature = "shared")]
+    pub(crate) link: shared::Link,
+}
+
+impl fmt::Debug for ReleaseQueue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReleaseQueue")
+            .field("refs", &self.refs)
+            .field("tasks", &self.tasks)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The future of a task an extension started, dropped ([`ReleaseQueue::take_tasks`]).
@@ -1043,8 +1218,58 @@ impl ReleaseQueue {
         std::mem::take(&mut self.tasks.borrow_mut())
     }
 
+    /// Takes the work of what was dropped without the isolate, in the order it was dropped.
+    pub fn take_foreign(&self) -> Vec<ForeignDrop> {
+        std::mem::take(&mut self.foreign.borrow_mut())
+    }
+
+    /// Queues work that takes the isolate: the release of a pointer or of a wait of a prebuilt
+    /// extension.
+    pub fn push_foreign(&self, f: ForeignDrop) {
+        self.foreign.borrow_mut().push(f);
+        self.mark();
+    }
+
+    fn mark(&self) {
+        self.marked.set(true);
+    }
+
+    /// Whether the VM has records of the log to write when it next can: not empty until told that
+    /// it has none.
+    pub fn set_logs(&self, logs: bool) {
+        self.logs.set(logs);
+        if logs {
+            self.mark();
+        }
+    }
+
+    /// Whether there is nothing for the VM to do.
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.refs.borrow().is_empty() && self.tasks.borrow().is_empty()
+        !self.marked.get() || self.look()
+    }
+
+    /// Whether nothing is queued, the records of the log aside.
+    pub fn is_taken(&self) -> bool {
+        self.refs.borrow().is_empty()
+            && self.tasks.borrow().is_empty()
+            && self.foreign.borrow().is_empty()
+    }
+
+    #[cold]
+    fn look(&self) -> bool {
+        let empty = self.is_taken() && !self.logs.get();
+        self.marked.set(!empty);
+        empty
+    }
+
+    fn release(&self, raw: i64, kind: RefKind) {
+        #[cfg(feature = "shared")]
+        if self.link.release(raw) {
+            return;
+        }
+        self.refs.borrow_mut().push((raw, kind));
+        self.mark();
     }
 }
 
@@ -1080,7 +1305,7 @@ impl PasRef {
 
 impl Drop for PasRef {
     fn drop(&mut self) {
-        self.queue.refs.borrow_mut().push((self.raw, self.kind));
+        self.queue.release(self.raw, self.kind);
     }
 }
 
@@ -1143,7 +1368,8 @@ impl<T: 'static> PasObj<T> {
 }
 
 /// The message of a re-entered instance.
-const REENTERED: &str = "the extension object is in use by a call in progress";
+#[doc(hidden)]
+pub const REENTERED: &str = "the extension object is in use by a call in progress";
 
 // ---- Tasks an extension starts ----
 
@@ -1295,6 +1521,7 @@ impl Drop for TaskCall {
                 done: st.done,
                 unread,
             });
+            shared.queue.mark();
             st.result.take()
         };
         // Its references are queued after the task, so they live until the VM handled it
@@ -1329,21 +1556,27 @@ pub trait Vm {
     fn arg_object(&mut self, i: usize) -> Result<Option<ObjectArg>, PasError>;
     /// A managed argument, counted (`None`: `nil`).
     fn arg_ref(&mut self, i: usize) -> Result<Option<PasRef>, PasError>;
-    fn host(&mut self) -> &mut HostSet;
     /// The reference count of the instance `handle` (a handle Rust holds counted;
     /// [`PasObj::is_unique`]).
     fn object_ref_count(&self, handle: i64) -> u32;
     /// The wall clock of the isolate's clock layer in UNIX nanoseconds (the virtual clock of a
     /// test when frozen), or `None` when the host has no clock ([`CallCtx::wall_clock`]).
     fn wall_clock(&mut self) -> Option<i64>;
-    fn runtime_warning(&mut self, warning: ExtWarning);
-    fn isolate_memory(&self) -> IsolateMemory;
-    fn reset_isolate_peak(&mut self);
-    fn isolate_live_types(&self) -> Vec<IsolateTypeUsage>;
-    fn isolate_live_block_count(&self) -> usize;
-    fn isolate_live_block_bytes(&self) -> usize;
-    /// The isolate's changes to the environment variables, and the host they overlay.
-    fn env(&mut self) -> (&mut EnvTable, &mut HostSet);
+    /// [`CallCtx::random_fill`].
+    fn random_fill(&mut self, buf: &mut [u8]) -> Result<(), PasError>;
+    /// The environment variables as the isolate sees them ([`CallCtx::env_var`] and the two after
+    /// it).
+    fn env_var(&mut self, name: &str) -> Result<Option<String>, PasError>;
+    fn set_env_var(&mut self, name: &str, value: Option<&str>) -> Result<(), PasError>;
+    fn env_vars(&mut self) -> Result<Vec<(String, String)>, PasError>;
+    /// Runs `job` through the host's offload capability, or at once without one.
+    fn offload(&mut self, job: Box<dyn FnOnce() + Send>) -> HostFuture<()>;
+    /// [`CallCtx::lane`].
+    fn lane(&mut self) -> Result<Box<dyn puy_host::Lane>, PasError>;
+    /// Whether a record of `level` of the logger `logger` is written ([`CallCtx::log_enabled`]).
+    fn log_enabled(&mut self, level: LogLevel, logger: &str) -> bool;
+    /// Queues a record, to be written once the function returned ([`CallCtx::log`]).
+    fn log(&mut self, record: LogRecord);
     /// Calls a Pascal callable value with `args` and returns its result: runs the VM until it
     /// returns (`docs/design/extensions.md` 3.9).
     fn call(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError>;
@@ -1351,14 +1584,40 @@ pub trait Vm {
     /// future: the task inherits the deadlines and the cancellation of the running task unless
     /// `detached` (`docs/design/extensions.md` 3.9).
     fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall;
-    /// The Pascal routines running, innermost first.
-    fn frames(&self) -> Vec<Frame>;
     /// The token through which the VM tells the call's future that it was abandoned (made at the
     /// first request; [`CallCtx::abandon_token`]).
     fn abandon_token(&mut self) -> AbandonToken;
     /// What the call's wait works on, for the warning of a long host operation
     /// ([`CallCtx::set_wait_target`]).
     fn set_wait_target(&mut self, target: String);
+    /// What only the VM itself gives: a shared library goes through the C ABI, which has none of
+    /// it.
+    #[cfg(not(feature = "shared"))]
+    fn isolate(&mut self) -> &mut dyn IsolateVm;
+    #[cfg(not(feature = "shared"))]
+    fn isolate_ref(&self) -> &dyn IsolateVm;
+    /// What the runtime takes of the VM for a prebuilt extension.
+    #[cfg(not(feature = "shared"))]
+    fn foreign(&mut self) -> &mut dyn ForeignVm;
+}
+
+/// The part of [`Vm`] a shared library does not have (`docs/design/c-abi.md` 3.5).
+#[cfg(not(feature = "shared"))]
+#[doc(hidden)]
+pub trait IsolateVm {
+    /// The argument by the kind of its declaration ([`CallCtx::arg_view`]).
+    fn arg_view(&self, i: usize) -> Result<ArgView<'_>, PasError>;
+    /// Whether the routine is a function ([`CallCtx::has_result`]).
+    fn has_result(&self) -> bool;
+    fn host(&mut self) -> &mut HostSet;
+    fn runtime_warning(&mut self, warning: ExtWarning);
+    fn isolate_memory(&self) -> IsolateMemory;
+    fn reset_isolate_peak(&mut self);
+    fn isolate_live_types(&self) -> Vec<IsolateTypeUsage>;
+    fn isolate_live_block_count(&self) -> usize;
+    fn isolate_live_block_bytes(&self) -> usize;
+    /// The Pascal routines running, innermost first.
+    fn frames(&self) -> Vec<Frame>;
     /// The grace period of the end of the program (`Duration::MAX`: no limit).
     fn shutdown_grace(&self) -> std::time::Duration;
     /// Sets the grace period of the ends of the program that start from now on; only in the
@@ -1366,7 +1625,7 @@ pub trait Vm {
     fn set_shutdown_grace(&mut self, grace: std::time::Duration);
     /// The runtime information as the isolate sees it now ([`CallCtx::runtime_info`]).
     fn runtime_info(&mut self) -> puy_host::RuntimeInfo;
-    /// [`Vm::runtime_info`] as one line of JSON ([`CallCtx::runtime_info_json`]).
+    /// [`IsolateVm::runtime_info`] as one line of JSON ([`CallCtx::runtime_info_json`]).
     fn runtime_info_json(&mut self) -> String;
     /// How the running program was built ([`CallCtx::build_info`]).
     fn build_info(&self) -> puy_host::BuildInfo;
@@ -1374,6 +1633,21 @@ pub trait Vm {
     fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>>;
     /// The package of the caller ([`CallCtx::caller_package`]).
     fn caller_package(&self) -> u32;
+}
+
+/// What the runtime takes of the VM to serve a prebuilt extension (`docs/spec/c-abi.md`).
+#[doc(hidden)]
+pub trait ForeignVm {
+    fn states(&mut self) -> &mut ForeignStates;
+    fn queue(&self) -> Rc<ReleaseQueue>;
+    /// Argument `i`, an instance or a callable value, counted (`None`: `nil`).
+    fn arg_reference(&mut self, i: usize) -> Result<Option<ReferenceArg>, PasError>;
+    /// Another reference to the value of `r`, counted.
+    fn retain(&mut self, r: &PasRef) -> Result<PasRef, PasError>;
+    /// What the instance `r` of an extension class holds (`None` for any other value).
+    fn instance_value(&self, r: &PasRef) -> Option<Rc<dyn Any>>;
+    /// The text of the fatal error a callback ended with, on its way to end the isolate.
+    fn fatal_of_call(&self) -> Option<String>;
 }
 
 /// Tells the future of a suspendable call that the VM abandoned it (`docs/spec/tasks.md` 5.4):
@@ -1599,12 +1873,6 @@ impl<'a> CallCtx<'a> {
         self.vm.arg_ref(i)
     }
 
-    /// The host of the isolate (`docs/design/extensions.md` 3.6): the capabilities the embedder
-    /// granted.
-    pub fn host(&mut self) -> &mut HostSet {
-        self.vm.host()
-    }
-
     /// The time the program reads (`TInstant.Now`) in UNIX nanoseconds: the wall clock of the
     /// isolate's clock layer, which is the virtual clock of a test once frozen
     /// (`docs/spec/stdlib/Puy.Testing/README.md` 6.1), else the host's `Clock`. `None` when the
@@ -1618,20 +1886,24 @@ impl<'a> CallCtx<'a> {
     /// `ENotSupportedException` when the host has none (with the reason of its absence), and
     /// the fatal error [`PasError::Fatal`] when the source fails (never a weaker substitute).
     pub fn random_fill(&mut self, buf: &mut [u8]) -> Result<(), PasError> {
-        let host = self.host();
-        let absent = host.absent.random;
-        let random = host
-            .random
-            .as_deref_mut()
-            .ok_or_else(|| absent.error("the source of random numbers"))?;
-        random.fill(buf).map_err(|e| PasError::Fatal {
-            message: puy_host::random_failure(&e),
-        })
+        self.vm.random_fill(buf)
     }
 
-    /// Emits a runtime warning with the current task's Pascal stack trace.
-    pub fn runtime_warning(&mut self, warning: ExtWarning) {
-        self.vm.runtime_warning(warning);
+    /// Whether a record of `level` of the logger `logger` (`acme.sensor`) would be written, by the
+    /// settings of the log (`docs/spec/tasks.md` 10.0): to leave out the work of making its fields.
+    /// [`CallCtx::log`] asks it too.
+    pub fn log_enabled(&mut self, level: LogLevel, logger: &str) -> bool {
+        self.vm.log_enabled(level, logger)
+    }
+
+    /// Writes a record of the log (`docs/spec/extensions.md` 5.10), the way `Puy.Logging` does:
+    /// the levels of the settings, the handler of the isolate (`TLog.SetHandler`), the fields of
+    /// the scope (`TLog.WithFields`). It is written once the function returned, before Pascal
+    /// gets the result, or before a callback runs.
+    pub fn log(&mut self, record: LogRecord) {
+        if self.vm.log_enabled(record.level, &record.logger) {
+            self.vm.log(record);
+        }
     }
 
     /// Runs CPU-heavy or blocking Rust work through the host, or immediately without an
@@ -1640,10 +1912,7 @@ impl<'a> CallCtx<'a> {
         &mut self,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> Offloaded<T> {
-        let Some(offload) = &self.host().offload else {
-            return Box::pin(std::future::ready(Ok(f())));
-        };
-        hand_off(|job| offload.run(job), f)
+        hand_off(|job| self.vm.offload(job), f)
     }
 
     /// A new serial worker (`docs/spec/extensions.md` 5.8): a thread of its own that runs the
@@ -1651,99 +1920,27 @@ impl<'a> CallCtx<'a> {
     /// connection). Where there is no thread to start (no offload capability, or a host without
     /// threads), its work runs where it is put. An error when the thread cannot be started.
     pub fn lane(&mut self) -> Result<ExtLane, PasError> {
-        let lane = match &self.host().offload {
-            Some(offload) => offload
-                .lane()
-                .map_err(|e| PasError::host(&e, e.to_string()))?,
-            None => Box::new(puy_host::InlineLane),
-        };
-        Ok(ExtLane { lane })
-    }
-
-    /// The current isolate's usage, peak and optional limit.
-    pub fn isolate_memory(&self) -> IsolateMemory {
-        self.vm.isolate_memory()
-    }
-
-    /// The runtime information (requirements §9.6; `docs/spec/stdlib/Puy.Runtime/README.md` 5):
-    /// the process's sections and the current isolate's, collected now. Collecting it reads the
-    /// whole runtime, so it is not cheap.
-    pub fn runtime_info(&mut self) -> puy_host::RuntimeInfo {
-        self.vm.runtime_info()
-    }
-
-    /// The same values as [`CallCtx::runtime_info`], as one line of JSON (`puy.runtime-info/1`).
-    pub fn runtime_info_json(&mut self) -> String {
-        self.vm.runtime_info_json()
-    }
-
-    /// How the running program was built (`docs/spec/build.md` 1.4): the build information its
-    /// module carries, or the default for a module without it.
-    pub fn build_info(&self) -> puy_host::BuildInfo {
-        self.vm.build_info()
-    }
-
-    /// The files of the packages the program reads with `Puy.Resources`
-    /// (`docs/spec/build.md` 5.2): those embedded in its module, or for `puy run` those on the
-    /// disk. `None` when it has none.
-    pub fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>> {
-        self.vm.resources()
-    }
-
-    /// The number of the package of the innermost running routine that belongs to one
-    /// (`docs/spec/build.md` 5.2): the routines of the standard library and the extensions are
-    /// passed over, as they work for their callers. 0 (the program's package) when none does.
-    pub fn caller_package(&self) -> u32 {
-        self.vm.caller_package()
-    }
-
-    /// Resets the current isolate's peak to its usage at this call.
-    pub fn reset_isolate_peak(&mut self) {
-        self.vm.reset_isolate_peak();
-    }
-
-    /// Scans the current isolate's heap and groups its live blocks by type, in unspecified order.
-    pub fn isolate_live_types(&self) -> Vec<IsolateTypeUsage> {
-        self.vm.isolate_live_types()
-    }
-
-    /// Scans the current isolate's heap and counts the live blocks included in `isolate_live_types`.
-    pub fn isolate_live_block_count(&self) -> usize {
-        self.vm.isolate_live_block_count()
-    }
-
-    /// Sums the accounted bytes of the live blocks included in `isolate_live_types`.
-    pub fn isolate_live_block_bytes(&self) -> usize {
-        self.vm.isolate_live_block_bytes()
+        Ok(ExtLane {
+            lane: self.vm.lane()?,
+        })
     }
 
     /// The environment variable `name` as the isolate sees it: a value the isolate set itself,
     /// else the host's (`None` when unset or without an `Env`; [`EnvTable::get`]).
     pub fn env_var(&mut self, name: &str) -> Result<Option<String>, PasError> {
-        let (table, host) = self.vm.env();
-        table.get(host, name).map_err(PasError::from)
+        self.vm.env_var(name)
     }
 
     /// Sets the environment variable `name` to `value`, or removes it (`None`), for this isolate
     /// only: the process's variables do not change ([`EnvTable::set`]). An invalid name
     /// ([`is_env_name`]) or a value with `#0` is `EArgumentException`.
     pub fn set_env_var(&mut self, name: &str, value: Option<&str>) -> Result<(), PasError> {
-        let (table, host) = self.vm.env();
-        table.set(host, name, value)
+        self.vm.set_env_var(name, value)
     }
 
     /// Every environment variable as the isolate sees it ([`EnvTable::vars`]).
     pub fn env_vars(&mut self) -> Result<Vec<(String, String)>, PasError> {
-        let (table, host) = self.vm.env();
-        table.vars(host).map_err(PasError::from)
-    }
-
-    /// The Pascal routines running at this call, innermost first (the one that called the
-    /// `native` routine, at the line of that call), as the stack trace of an exception raised
-    /// here would show them: the frames of inlined calls are there, those of destructors are not
-    /// (`docs/spec/diagnostics.md` chapter 8).
-    pub fn frames(&self) -> Vec<Frame> {
-        self.vm.frames()
+        self.vm.env_vars()
     }
 
     /// The token through which the VM tells the future this call returns that it abandoned it
@@ -1759,18 +1956,6 @@ impl<'a> CallCtx<'a> {
     /// warning names the function only.
     pub fn set_wait_target(&mut self, target: impl Into<String>) {
         self.vm.set_wait_target(target.into());
-    }
-
-    /// The grace period of the end of the program (`docs/spec/tasks.md` 8.3; `Duration::MAX`:
-    /// no limit), as the root isolate has it.
-    pub fn shutdown_grace(&self) -> std::time::Duration {
-        self.vm.shutdown_grace()
-    }
-
-    /// Sets the grace period of the ends of the program that start from now on
-    /// (`TSignals.ShutdownGrace`). Only the root isolate's counts: elsewhere it does nothing.
-    pub fn set_shutdown_grace(&mut self, grace: std::time::Duration) {
-        self.vm.set_shutdown_grace(grace);
     }
 
     /// Calls the Pascal callable value `f` with `args` and returns its result
@@ -1799,10 +1984,178 @@ impl<'a> CallCtx<'a> {
     }
 }
 
+/// The message of the F0001 of a panic (`internal error: <payload> (<file>:<line>)`): the same for
+/// one of the runtime and one of a shared library, which has a panic hook of its own.
+#[doc(hidden)]
+pub fn panic_message(info: &std::panic::PanicHookInfo<'_>) -> String {
+    let msg = match info.payload().downcast_ref::<&str>() {
+        Some(s) => (*s).to_string(),
+        None => match info.payload().downcast_ref::<String>() {
+            Some(s) => s.clone(),
+            None => "panic".to_string(),
+        },
+    };
+    let location = info
+        .location()
+        .map(|l| format!(" ({}:{})", l.file(), l.line()))
+        .unwrap_or_default();
+    format!("internal error: {msg}{location}")
+}
+
+/// What a shared library cannot use (`docs/design/c-abi.md` 3.5): it goes through the C ABI, which
+/// does not have these.
+#[cfg(not(feature = "shared"))]
+impl CallCtx<'_> {
+    /// The argument by the kind of its declaration, for a caller that does not know it.
+    #[doc(hidden)]
+    pub fn arg_view(&self, i: usize) -> Result<ArgView<'_>, PasError> {
+        self.vm.isolate_ref().arg_view(i)
+    }
+
+    /// Whether the routine is declared to return a value.
+    #[doc(hidden)]
+    pub fn has_result(&self) -> bool {
+        self.vm.isolate_ref().has_result()
+    }
+
+    /// What the runtime takes of the VM for a prebuilt extension.
+    #[doc(hidden)]
+    pub fn foreign(&mut self) -> &mut dyn ForeignVm {
+        self.vm.foreign()
+    }
+
+    /// [`CallCtx::call`] of a value held as a plain reference.
+    #[doc(hidden)]
+    pub fn call_reference(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError> {
+        self.vm.call(f, args)
+    }
+
+    /// The reference count of the instance `r`, 0 for a value of another kind.
+    #[doc(hidden)]
+    pub fn reference_count(&self, r: &PasRef) -> u32 {
+        match r.kind {
+            RefKind::Object => self.vm.object_ref_count(r.raw),
+            RefKind::Block => 0,
+        }
+    }
+
+    /// The host of the isolate (`docs/design/extensions.md` 3.6): the capabilities the embedder
+    /// granted.
+    pub fn host(&mut self) -> &mut HostSet {
+        self.vm.isolate().host()
+    }
+
+    /// Emits a runtime warning with the current task's Pascal stack trace.
+    pub fn runtime_warning(&mut self, warning: ExtWarning) {
+        self.vm.isolate().runtime_warning(warning);
+    }
+
+    /// The current isolate's usage, peak and optional limit.
+    pub fn isolate_memory(&self) -> IsolateMemory {
+        self.vm.isolate_ref().isolate_memory()
+    }
+
+    /// The runtime information (requirements §9.6; `docs/spec/stdlib/Puy.Runtime/README.md` 5):
+    /// the process's sections and the current isolate's, collected now. Collecting it reads the
+    /// whole runtime, so it is not cheap.
+    pub fn runtime_info(&mut self) -> puy_host::RuntimeInfo {
+        self.vm.isolate().runtime_info()
+    }
+
+    /// The same values as [`CallCtx::runtime_info`], as one line of JSON (`puy.runtime-info/1`).
+    pub fn runtime_info_json(&mut self) -> String {
+        self.vm.isolate().runtime_info_json()
+    }
+
+    /// How the running program was built (`docs/spec/build.md` 1.4): the build information its
+    /// module carries, or the default for a module without it.
+    pub fn build_info(&self) -> puy_host::BuildInfo {
+        self.vm.isolate_ref().build_info()
+    }
+
+    /// The files of the packages the program reads with `Puy.Resources`
+    /// (`docs/spec/build.md` 5.2): those embedded in its module, or for `puy run` those on the
+    /// disk. `None` when it has none.
+    pub fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>> {
+        self.vm.isolate_ref().resources()
+    }
+
+    /// The number of the package of the innermost running routine that belongs to one
+    /// (`docs/spec/build.md` 5.2): the routines of the standard library and the extensions are
+    /// passed over, as they work for their callers. 0 (the program's package) when none does.
+    pub fn caller_package(&self) -> u32 {
+        self.vm.isolate_ref().caller_package()
+    }
+
+    /// Resets the current isolate's peak to its usage at this call.
+    pub fn reset_isolate_peak(&mut self) {
+        self.vm.isolate().reset_isolate_peak();
+    }
+
+    /// Scans the current isolate's heap and groups its live blocks by type, in unspecified order.
+    pub fn isolate_live_types(&self) -> Vec<IsolateTypeUsage> {
+        self.vm.isolate_ref().isolate_live_types()
+    }
+
+    /// Scans the current isolate's heap and counts the live blocks included in `isolate_live_types`.
+    pub fn isolate_live_block_count(&self) -> usize {
+        self.vm.isolate_ref().isolate_live_block_count()
+    }
+
+    /// Sums the accounted bytes of the live blocks included in `isolate_live_types`.
+    pub fn isolate_live_block_bytes(&self) -> usize {
+        self.vm.isolate_ref().isolate_live_block_bytes()
+    }
+
+    /// The Pascal routines running at this call, innermost first (the one that called the
+    /// `native` routine, at the line of that call), as the stack trace of an exception raised
+    /// here would show them: the frames of inlined calls are there, those of destructors are not
+    /// (`docs/spec/diagnostics.md` chapter 8).
+    pub fn frames(&self) -> Vec<Frame> {
+        self.vm.isolate_ref().frames()
+    }
+
+    /// The grace period of the end of the program (`docs/spec/tasks.md` 8.3; `Duration::MAX`:
+    /// no limit), as the root isolate has it.
+    pub fn shutdown_grace(&self) -> std::time::Duration {
+        self.vm.isolate_ref().shutdown_grace()
+    }
+
+    /// Sets the grace period of the ends of the program that start from now on
+    /// (`TSignals.ShutdownGrace`). Only the root isolate's counts: elsewhere it does nothing.
+    pub fn set_shutdown_grace(&mut self, grace: std::time::Duration) {
+        self.vm.isolate().set_shutdown_grace(grace);
+    }
+}
+
 /// What the code the attributes generate uses; not a stable API.
 #[doc(hidden)]
 pub mod __private {
     use super::*;
+
+    pub const fn source_len(parts: &[&str]) -> usize {
+        let mut len = 0;
+        let mut i = 0;
+        while i < parts.len() {
+            len += parts[i].len();
+            i += 1;
+        }
+        len
+    }
+
+    pub const fn join_source<const N: usize>(parts: &[&str]) -> [u8; N] {
+        let mut bytes = [0; N];
+        let mut remaining = bytes.as_mut_slice();
+        let mut i = 0;
+        while i < parts.len() {
+            let part = parts[i].as_bytes();
+            let (dest, rest) = remaining.split_at_mut(part.len());
+            dest.copy_from_slice(part);
+            remaining = rest;
+            i += 1;
+        }
+        bytes
+    }
 
     /// An argument read as the Rust type of a `native` routine's parameter.
     pub trait FromArg: Sized {

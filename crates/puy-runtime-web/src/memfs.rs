@@ -5,13 +5,18 @@
 pub use puy_host::MemoryFs;
 
 /// An empty file system in memory (the root alone) whose times come from the wall clock: the
-/// browser's `Date.now()`, the system clock elsewhere (the native build of the unit tests).
+/// run's clock moved by hand (the glue's option `clock`), else the browser's `Date.now()`, the
+/// system clock elsewhere (the native build of the unit tests).
 pub fn memory_fs() -> MemoryFs {
     MemoryFs::with_clock(wall_nanos)
 }
 
-/// The current wall clock in nanoseconds since the UNIX epoch.
+/// The current wall clock in nanoseconds since the UNIX epoch: the run's clock moved by hand, if
+/// the glue's option `clock` gave one (`docs/spec/web.md` 4.11), else the browser's.
 fn wall_nanos() -> i64 {
+    if let Some(wall) = crate::clock::manual_wall() {
+        return wall;
+    }
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         use puy_host::Clock as _;

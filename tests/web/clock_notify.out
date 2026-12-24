@@ -1,0 +1,10 @@
+[js] advance(999)
+start: 2026-01-01T00:00:00Z
+waiting
+[js] now {"wall":1767225600999,"monotonic":999}, next timer 1000
+[js] advance(1)
+reminder: 1 second passed
+elapsed: 1000 ms
+end: 2026-01-01T00:00:01Z
+[js] now {"wall":1767225601000,"monotonic":1000}, next timer null
+[js] after the end: now {"wall":1767225601000,"monotonic":1000}, next timer null

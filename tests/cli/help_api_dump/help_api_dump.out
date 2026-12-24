@@ -1,0 +1,6 @@
+Usage: puy api-dump [options]
+
+Write the declarations and the documentation comments of every unit of the package as one
+Markdown document.
+
+Run `puy --help` for the options common to every command.

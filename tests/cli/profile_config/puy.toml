@@ -1,0 +1,10 @@
+# A distributed program would always be measured: `[runtime]` cannot turn it on
+# (docs/spec/profile.md 1)
+[package]
+name = "profile"
+edition = "2027"
+
+[runtime]
+profile = "1"
+profile-out = "profile.txt"
+profile-waits-out = "waits.txt"

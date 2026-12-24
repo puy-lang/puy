@@ -83,6 +83,14 @@ impl Operation {
     pub fn id(&self) -> u32 {
         self.id
     }
+
+    /// Whether the glue has completed the operation with `status`, without taking the completion.
+    pub fn is_done(&self, status: i32) -> bool {
+        TABLE.with_borrow(|t| {
+            let result = t.slots.get(&self.id).and_then(|slot| slot.result.as_ref());
+            result.is_some_and(|done| done.status == status)
+        })
+    }
 }
 
 impl Future for Operation {

@@ -1,0 +1,5 @@
+# Outer.TOuter.TKind
+
+```pascal
+type TKind = (kA, kB);
+```

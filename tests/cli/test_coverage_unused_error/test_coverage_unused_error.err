@@ -1,0 +1,7 @@
+error[E0700]: undeclared identifier `Missing`
+   --> src/Broken.pas:12:3
+    |
+ 12 |   Missing;
+    |   ^^^^^^^
+
+error: aborting due to 1 error

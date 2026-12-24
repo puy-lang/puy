@@ -147,6 +147,8 @@ pub struct UnitInterface {
 /// numbered across all units (`docs/spec/units.md` 6.1, 6.2).
 #[derive(Default)]
 pub struct ModuleState {
+    /// See [`ModuleState::set_measured_files`].
+    measured_files: std::collections::HashSet<FileId>,
     globals: Vec<Global>,
     exit_code: Option<GlobalId>,
     replace_flags: Option<(Ty, Ty)>,
@@ -225,6 +227,11 @@ impl ModuleState {
         closure_plan(&self.routines)
     }
 
+    /// The files whose units are compiled for the coverage of their lines ([`UnitHir::measured`]).
+    pub fn set_measured_files(&mut self, files: std::collections::HashSet<FileId>) {
+        self.measured_files = files;
+    }
+
     /// Gives the analysis the part of `System` written in Pascal with the files that declare the
     /// members of the built-in helpers `helpers` (lowercase names; the driver analyzes that unit
     /// first).
@@ -252,6 +259,80 @@ impl ModuleState {
         self.deferred.all = true;
     }
 
+    /// Whether `# Raises` can name an exception class `written` (`docs/spec/doc-comments.md` 7.2):
+    /// a built-in one, one the unit of `file` declares, or one that `units` (indices into
+    /// [`ModuleState::units`]) declare in their `interface` section. A class nested in a type is
+    /// found by its own name too.
+    pub(crate) fn declares_exception(&self, file: FileId, units: &[usize], written: &str) -> bool {
+        // What follows `unit.`, for the names written with that of a unit
+        let after = |unit: &str| {
+            let (head, rest) = written.split_at_checked(unit.len())?;
+            head.eq_ignore_ascii_case(unit)
+                .then(|| rest.strip_prefix('.'))?
+        };
+        if ["System", "System.SysUtils"]
+            .into_iter()
+            .filter_map(after)
+            .chain([written])
+            .any(|name| {
+                self.types.defs[..crate::bytecode::BUILTIN_TYPE_END as usize]
+                    .iter()
+                    .zip(0..)
+                    .any(|(d, id)| {
+                        d.name
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                            && self.types.is_exception_class(types::TypeId(id))
+                    })
+            })
+        {
+            return true;
+        }
+        units.iter().any(|&u| {
+            let unit = &self.units[u];
+            let name = after(&unit.name).unwrap_or(written);
+            let own = unit.file == file;
+            let private: &[(String, GSym)] = if own { &unit.private } else { &[] };
+            // The types of the unit by name, aliases among them
+            let declared = unit.exports.iter().chain(private).any(|(n, sym)| {
+                n.eq_ignore_ascii_case(name)
+                    && matches!(sym, GSym::Type { ty: Ty::Class(id), .. }
+                        if self.types.is_exception_class(*id))
+            });
+            declared
+                || self.types.defs.iter().zip(0..).any(|(d, id)| {
+                    let Some(inner) = d.full_name.as_deref().and_then(|full| {
+                        let (head, rest) = full.split_at_checked(unit.name.len())?;
+                        head.eq_ignore_ascii_case(&unit.name)
+                            .then(|| rest.strip_prefix('.'))?
+                    }) else {
+                        return false;
+                    };
+                    let inner = without_type_args(inner);
+                    let outer = inner.split('.').next().unwrap_or(&inner);
+                    if !own
+                        && !unit
+                            .exports
+                            .iter()
+                            .any(|(n, _)| n.eq_ignore_ascii_case(outer))
+                        && !unit
+                            .generics
+                            .iter()
+                            .any(|g| g.lower.eq_ignore_ascii_case(outer))
+                    {
+                        return false;
+                    }
+                    let from = inner.len().checked_sub(name.len());
+                    from.is_some_and(|at| {
+                        inner
+                            .get(at..)
+                            .is_some_and(|tail| tail.eq_ignore_ascii_case(name))
+                            && (at == 0 || inner.as_bytes()[at - 1] == b'.')
+                    }) && self.types.is_exception_class(types::TypeId(id))
+                })
+        })
+    }
+
     /// The helper or exported names (lowercase) whose parts of `System` were requested but
     /// have not been loaded. The driver analyzes all the files again with those parts.
     pub fn wanted_system_helpers(&self) -> impl Iterator<Item = &str> {
@@ -260,6 +341,24 @@ impl ModuleState {
             .filter(|h| !self.system_helpers.contains(h))
             .map(String::as_str)
     }
+}
+
+/// `TBox<T>.EFull` without the type parameters: `TBox.EFull`.
+pub(crate) fn without_type_args(name: &str) -> String {
+    let mut depth = 0;
+    name.chars()
+        .filter(|c| {
+            match c {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    return false;
+                }
+                _ => {}
+            }
+            depth == 0
+        })
+        .collect()
 }
 
 /// A name of the part of `System` written in Pascal a file asked for
@@ -717,6 +816,8 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
             }
         }
     }
+    let late: std::collections::HashSet<RoutineId> =
+        state.instances.order.iter().copied().collect();
     let mut units = std::mem::take(&mut state.parts);
     let last = units.len().saturating_sub(1);
     let (name, init) = match units.last_mut() {
@@ -760,7 +861,29 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
         main.has_syntax_errors = false;
     }
     let tests = state.tests.take();
+    for u in &mut units {
+        u.measured = state.measured_files.contains(&u.file);
+    }
+    let measured: Vec<RoutineId> = (0..routines.len() as u32)
+        .map(RoutineId)
+        .filter(|id| {
+            let r = &routines[id.0 as usize];
+            units[r.unit as usize].measured
+                && !r.is_abstract
+                && !r.native
+                && !r.generic
+                && !r.unreached
+                // Of the routines the analysis made, those copied from a generic one, not the
+                // generated ones
+                && if late.contains(id) {
+                    origins.contains_key(id)
+                } else {
+                    r.instance.is_none()
+                }
+        })
+        .collect();
     mark_unreached(&mut routines, &state.types, |v| {
+        v.0.extend(measured.iter().copied());
         v.0.extend(tests.iter().flatten().map(|t| t.thunk));
         v.0.extend(rtti_roots.iter().copied());
         hirwalk::walk_routine(&mut main, v);
@@ -798,6 +921,7 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
         origins,
         tests,
         texts: state.texts,
+        measured,
     }
 }
 
@@ -2406,6 +2530,7 @@ impl<'a, 's> Sema<'a, 's> {
             uses,
             extension: self.input.extension,
             stdlib: self.input.stdlib,
+            measured: false,
         });
         self.suspend(state);
     }

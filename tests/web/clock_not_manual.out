@@ -1,0 +1,6 @@
+[js] advance(1): Error: puy: the clock is not manual: start with the option clock
+[js] advanceTo(1): Error: puy: the clock is not manual: start with the option clock
+[js] setWall(0): Error: puy: the clock is not manual: start with the option clock
+[js] now(): Error: puy: the clock is not manual: start with the option clock
+[js] nextTimer(): Error: puy: the clock is not manual: start with the option clock
+hello

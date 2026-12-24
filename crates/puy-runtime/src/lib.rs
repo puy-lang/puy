@@ -257,6 +257,8 @@ fn run_module(bytes: &[u8], argv: Vec<String>, reporter: &Reporter) -> u8 {
         line_by_default: false,
         log: runtime::LogArgs::default(),
         runtime_info: runtime::RuntimeInfoArg::Read(None),
+        variable_dump: runtime::VariableDumpArg::Read(false),
+        profile: Some(runtime::ProfileArgs::default()),
     };
     let settings = match runtime::launch::startup_settings(&config, &program, reporter) {
         Ok(settings) => settings,

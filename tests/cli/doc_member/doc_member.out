@@ -1,0 +1,23 @@
+# Acme.Geo.TPoint.Create
+
+```pascal
+constructor Create(X: Double = 0; Y: Double = 0);
+```
+
+Creates a point.
+
+## Parameters
+
+- `X`: the first coordinate,
+  from the west.
+- `Y`: the second.
+
+## Raises
+
+- `EArgumentException`: `X` is not a number.
+
+## Examples
+
+```pascal
+var P := TPoint.Create(1, 2);
+```

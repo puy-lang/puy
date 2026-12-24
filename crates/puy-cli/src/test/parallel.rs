@@ -58,6 +58,7 @@ impl ActiveTest {
         let (outcome, details) = judge(None, None, run.timeout, run.skip_class);
         let mut report = TestReport::new(run.module.module(), self.work.index, outcome, details);
         report.elapsed = elapsed;
+        report.lost = true;
         self.work.console.record(&mut report);
         if let AbortSlot::Ready(handle, _) = previous {
             handle.abort();

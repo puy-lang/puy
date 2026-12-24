@@ -1,0 +1,2 @@
+error: no unit or declaration named `WriteLn` was found
+  = note: `WriteLn` is built into the compiler, which has no declaration of it to show

@@ -1,2 +1,2 @@
-error: `extensions` takes no arguments
+error: unknown `extensions` command `bin`: expected `pack`
 Try `puy extensions --help` for more information.

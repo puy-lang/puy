@@ -1,0 +1,2 @@
+error: the library `libsensor.so` needs `--name` and `--version`
+Try `puy extensions pack --help` for more information.

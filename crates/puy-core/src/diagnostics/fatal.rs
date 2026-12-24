@@ -92,21 +92,7 @@ pub fn out_of_memory(size: usize, running: bool, json: bool) -> StackText {
     text
 }
 
-/// The message of the F0001 of a panic (`internal error: <payload> (<file>:<line>)`).
-pub fn panic_message(info: &std::panic::PanicHookInfo<'_>) -> String {
-    let msg = match info.payload().downcast_ref::<&str>() {
-        Some(s) => (*s).to_string(),
-        None => match info.payload().downcast_ref::<String>() {
-            Some(s) => s.clone(),
-            None => "panic".to_string(),
-        },
-    };
-    let location = info
-        .location()
-        .map(|l| format!(" ({}:{})", l.file(), l.line()))
-        .unwrap_or_default();
-    format!("internal error: {msg}{location}")
-}
+pub use puy_ext::panic_message;
 
 #[cfg(test)]
 mod tests {

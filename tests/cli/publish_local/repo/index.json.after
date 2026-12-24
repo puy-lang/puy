@@ -5,7 +5,7 @@
       {
         "version": "1.0.0",
         "archive": "packages/@acme/kit/1.0.0.tar.gz",
-        "sha256": "a82be9d6e00ba7b11bc1fa1f06fea5dac80918aff6b177fe9640561c2d634b90",
+        "sha256": "80a98df462e6cac6548dc16fe71d3f84933b009d93cd8210653d65454f749fdd",
         "edition": "2027",
         "dependencies": {
           "@acme/text": "^1.0"

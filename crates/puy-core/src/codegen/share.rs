@@ -32,16 +32,33 @@ use crate::sema::hir::GenericOrigin;
 
 /// Shares the functions of `m` (`origins` and `func_values` are per function: where a function
 /// of an instantiation comes from, and where it loads function indexes as values, as (word
-/// position, amount added)).
+/// position, amount added)). `keep`: only names the functions as if they were merged (the
+/// variables of the instantiations have types of their own, `docs/spec/exceptions.md` 7.3; or
+/// the caller needs the function table as it is).
 pub(super) fn share(
     m: &mut Module,
     origins: &[Option<&GenericOrigin>],
     func_values: &[super::FuncValues],
+    keep: bool,
 ) {
     if origins.iter().flatten().count() < 2 {
         return;
     }
     let classes = partition(m, origins, func_values);
+    if keep {
+        // The functions stay apart under the names the merged ones have, which the stack traces
+        // show
+        let mut size: HashMap<usize, u32> = HashMap::new();
+        for c in &classes {
+            *size.entry(*c).or_default() += 1;
+        }
+        for (i, f) in m.funcs.iter_mut().enumerate() {
+            if let Some(o) = origins[i].filter(|_| size[&classes[i]] > 1) {
+                f.name.clone_from(&o.generic_name);
+            }
+        }
+        return;
+    }
     // The first function of each class stands for it
     let n = m.funcs.len();
     let mut first: HashMap<usize, usize> = HashMap::new();

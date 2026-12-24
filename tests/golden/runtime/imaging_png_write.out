@@ -1,0 +1,8 @@
+transparent dot: type 6, depth 8, compressed: FALSE
+opaque dot: type 2, depth 8, compressed: FALSE
+row: type 2, depth 8, compressed: TRUE
+column: type 2, depth 8, compressed: TRUE
+opaque: type 2, depth 8, compressed: TRUE
+one pixel not opaque: type 6, depth 8, compressed: TRUE
+10 20 30 0
+TPixelImage.EncodePng: the image is empty

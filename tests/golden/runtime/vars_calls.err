@@ -1,0 +1,28 @@
+error: uncaught exception ERangeError: too far
+  at vars_calls.TPoint.Check (vars_calls.pas:27)
+      Self = (X: 100; Y: 0)
+      Limit = 50
+  at vars_calls.Move (vars_calls.pas:39)
+      P = (X: 100; Y: 0)
+      Name = 'second!'
+      Done = False
+  at vars_calls.Outer.Inner (vars_calls.pas:53)
+      K = 10
+  at vars_calls.Outer (vars_calls.pas:59)
+      N = 5
+      Lines = [(A: (X: 0; Y: 0); B: (X: 0; Y: 0); Name: ''), (A: (X: 0; Y: 0); B: (X: 100; Y: 0); Name: 'second!')…
+      Done = False
+      Total = 15
+  at vars_calls.Boxed (vars_calls.pas:80)
+      Ints = <destroyed>
+      Texts = <destroyed>
+  at vars_calls.<main> (vars_calls.pas:85)
+  suppressed: ERangeError: array index 4 is out of range 0..-1
+    at vars_calls.TBox<Integer>.Get (vars_calls.pas:32)
+        Self = TBox<Integer>@6
+        Index = 4
+        Result = <not assigned>
+    at vars_calls.Boxed (vars_calls.pas:74)
+        Ints = TBox<Integer>@6
+        Texts = TBox<string>@1
+    at vars_calls.<main> (vars_calls.pas:85)

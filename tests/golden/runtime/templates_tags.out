@@ -1,0 +1,31 @@
+-- text, comments
+ => 
+{ a } {{ x }}} }} %} { => { a } 1} }} %} {
+{{x}}{{  x  }}{# note #} => 11
+{{ x\n }} {# a\nb #} {{ x => {{ x\n }} {# a\nb #} {{ x
+a{% comment "why" %}{% bad %}{{ {% endcomment %}b => ab
+{% verbatim %}{{ x }}{% if %}{# c #}{% endverbatim %}{{ x }} => {{ x }}{% if %}{# c #}1
+{% verbatim v %}{% endverbatim %}{% endverbatim v %} => {% endverbatim %}
+[{% verbatim %}{% endverbatim %}] => []
+-- for
+{% for i in l %}{{ forloop.counter }}{{ forloop.counter0 }}{{ forloop.revcounter }}{{ forloop.revcounter0 }}{{ forloop.first }}{{ forloop.last }}{{ forloop.length }} {% endfor %}[{{ i }}{{ forloop }}] => 1032TrueFalse3 2121FalseFalse3 3210FalseTrue3 []
+{% for i in l reversed %}{{ i }}{% empty %}none{% endfor %} => 321
+{% for i in l %}{{ i }}{% empty %}none{% endfor %} => none
+{% for i in missing %}{{ i }}{% empty %}none{% endfor %} => none
+{% for a in l %}{% for b in l %}{{ forloop.parentloop.counter }}{{ forloop.counter }} {% endfor %}{% endfor %} => 11 12 13 21 22 23 31 32 33 
+{% for c in s %}{{ c }},{% endfor %} => a,😀,b,
+{% for a,b in p %}{{ a }}{{ b }};{% endfor %}{% for a , b in p %}{{ b }}{% endfor %} => 12;34;24
+-- with, autoescape, spaceless
+{% with a=1 b=x|upper %}{{ a }}{{ b }}{% endwith %}[{{ a }}] => 1Q[]
+{% with x|upper as b %}{{ b }}{% endwith %} => Q
+{% with a=2 b=a %}{{ a }}{{ b }}{% endwith %} => 21
+{% autoescape off %}{{ x }}{% autoescape on %}{{ x }}{% endautoescape %}{{ x }}{% endautoescape %}{{ x }} => <&lt;<&lt;
+{% spaceless %} <a> \n <b>x </b> </a> y{% endspaceless %} => <a><b>x </b></a> y
+-- cycle
+{% for i in l %}{% cycle "a" "<b>" x %}{% endfor %} => a<b>&lt;c&gt;
+{% for a in l %}{% for b in l %}{% cycle 1 2 %}{% endfor %} {% endfor %} => 121 212 121 
+{% for i in l %}{% cycle "a" "b" as z %}{{ z }}{% endfor %}[{{ z }}] => aabbaa[]
+{% cycle "a" "b" as z silent %}{{ z }}{% cycle z %}{{ z }}{% cycle z %}{{ z }} => aba
+-- firstof
+{% firstof none x "z" %}{% firstof none "<i>" %}{% firstof none %} => &lt;<i>
+{% firstof none x as v %}[{{ v }}] => [&lt;]

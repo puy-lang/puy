@@ -253,6 +253,8 @@ impl Key {
         }
         self.add(&format!("{:?}", co.package));
         self.add(&format!("{}", co.run));
+        self.add(&format!("{}", co.variable_dump));
+        self.add(&format!("{}", co.coverage));
         self.add(&format!("{:?}", co.build_info));
         self.add(&format!("{:?}", co.resources.is_some()));
         // The extensions the runtime carries (`docs/spec/extensions.md` 4)

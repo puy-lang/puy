@@ -19,13 +19,15 @@
 <pre id="output"></pre>
 <!--
   The options of the program, as JSON: "args" (a list of strings), "env" (an object of strings),
-  "stdin" (a string), "memoryLimit" (bytes) and "unpackLimit" (bytes; for a folder built with
-  `puy build --compress`), for example
-  {"args": ["a", "b"], "memoryLimit": 268435456}
+  "stdin" (a string), "memoryLimit" (bytes), "unpackLimit" (bytes; for a folder built with
+  `puy build --compress`) and "process" (the child processes, each in a Worker: "limit", how many
+  at once, 16 by default, and "programs", an object of the names and the URLs of the programs
+  (.puyc) it may start besides itself; null for none), for example
+  {"args": ["a", "b"], "memoryLimit": 268435456, "process": {"limit": 4}}
 -->
 <script type="application/json" id="puy-options">{}</script>
 <script type="module">
-  import { start, PuyFatalError } from "./puy.js";
+  import { start, workerProcesses, PuyFatalError } from "./puy.js";
 
   const output = document.getElementById("output");
   // Each call gets one line (or the rest of one) of standard output or standard error
@@ -35,10 +37,19 @@
     span.textContent = text;
     output.append(span);
   };
+  // The children: none for null. The page's `unpackLimit` is for their programs too, unless
+  // "process" has its own; what is not an object is refused by `workerProcesses`
+  const processes = ({ process, unpackLimit }) => {
+    if (process === null) {
+      return null;
+    }
+    return workerProcesses(typeof process === "object" ? { unpackLimit, ...process } : process);
+  };
   const options = JSON.parse(document.getElementById("puy-options").textContent);
   try {
     const { exitCode } = await start({
       ...options,
+      process: processes(options),
       wasm: new URL("{{file}}.wasm", import.meta.url),
       payload: new URL("{{file}}.puyc", import.meta.url),
       onStdout: sink("stdout"),

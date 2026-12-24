@@ -1,7 +1,9 @@
 //! `puy extensions` (`docs/spec/build.md` 6.6): the extension units of this `puy`, each with the
 //! crate it comes from and the capabilities it declares. In a project with `[extensions]` the
-//! custom `puy` answers it (`custom::delegate`), so the application's crates are listed.
+//! custom `puy` answers it (`custom::delegate`), so the application's crates are listed. The units
+//! of the prebuilt extensions (6.9) are listed too.
 
+use puy_core::diagnostics::Diagnostic;
 use puy_core::diagnostics::json::JsonWriter;
 
 use crate::args::{Format, Options};
@@ -12,10 +14,24 @@ pub const LOCK_FILE: &str = "puy-extensions.lock";
 
 /// An extension unit as listed.
 struct Listed {
-    unit: &'static str,
-    /// Its crate (`None`: the standard library's), with its version from the lock file
-    origin: Option<(ExtensionCrate, Option<String>)>,
-    capabilities: &'static [&'static str],
+    unit: String,
+    origin: Origin,
+    capabilities: Vec<String>,
+}
+
+/// What an extension unit is of.
+enum Origin {
+    StandardLibrary,
+    /// A crate, with its version from the lock file
+    Crate(ExtensionCrate, Option<String>),
+    /// A prebuilt extension
+    Prebuilt {
+        name: String,
+        version: String,
+        /// As written in `puy.toml`
+        path: String,
+        targets: Vec<String>,
+    },
 }
 
 pub fn list(opts: &Options) -> u8 {
@@ -26,34 +42,87 @@ pub fn list(opts: &Options) -> u8 {
     let mut listed: Vec<Listed> = crate::runtime::extensions()
         .iter()
         .map(|ext| {
-            let origin = crate::runtime::extension_crate(ext.unit).map(|name| {
-                let declared = project
-                    .as_ref()
-                    .and_then(|(_, crates)| crates.iter().find(|c| c.name == name).cloned())
-                    .unwrap_or_else(|| ExtensionCrate {
-                        name: name.to_string(),
-                        version: None,
-                        source: ExtensionSource::Registry,
-                        features: Vec::new(),
-                    });
-                let version = lock.as_deref().and_then(|l| locked_version(l, name));
-                (declared, version)
-            });
+            let origin = match crate::runtime::extension_crate(ext.unit) {
+                None => Origin::StandardLibrary,
+                Some(name) => {
+                    let declared = project
+                        .as_ref()
+                        .and_then(|(_, crates)| crates.iter().find(|c| c.name == name).cloned())
+                        .unwrap_or_else(|| ExtensionCrate {
+                            name: name.to_string(),
+                            version: None,
+                            source: ExtensionSource::Registry,
+                            features: Vec::new(),
+                        });
+                    let version = lock.as_deref().and_then(|l| locked_version(l, name));
+                    Origin::Crate(declared, version)
+                }
+            };
             Listed {
-                unit: ext.unit,
+                unit: ext.unit.to_string(),
                 origin,
-                capabilities: ext.capabilities,
+                capabilities: ext.capabilities.iter().map(|c| c.to_string()).collect(),
             }
         })
         .collect();
-    // The application's crates first, each in the order registered
-    listed.sort_by_key(|l| l.origin.is_none());
+    match prebuilt() {
+        Ok(units) => listed.extend(units),
+        Err((diagnostics, files)) => {
+            let sources = crate::source_map(&files);
+            crate::output::emit_diagnostics(&diagnostics, &sources, opts, false, None);
+            return 1;
+        }
+    }
+    // The application's first (its crates, then the prebuilt ones), each in the order registered
+    listed.sort_by_key(|l| match l.origin {
+        Origin::Crate(..) => 0,
+        Origin::Prebuilt { .. } => 1,
+        Origin::StandardLibrary => 2,
+    });
     if opts.format == Format::Json {
         println!("{}", json(&listed));
     } else {
         print!("{}", text(&listed));
     }
     0
+}
+
+/// Diagnostics, with the files they point into.
+type Errors = (Vec<Diagnostic>, Vec<(String, Vec<u8>)>);
+
+/// The units of the prebuilt extensions of the project of the working directory (none with errors
+/// in `puy.toml`, as the crates).
+fn prebuilt() -> Result<Vec<Listed>, Errors> {
+    let Some(loaded) = crate::manifest::load_package() else {
+        return Ok(Vec::new());
+    };
+    if loaded.diagnostics.iter().any(Diagnostic::is_error) {
+        return Ok(Vec::new());
+    }
+    let (root, declared) = match (&loaded.workspace, &loaded.manifest) {
+        (Some(ws), _) => (ws.root.clone(), &ws.table.prebuilt),
+        (None, Some(m)) => {
+            let levels = crate::manifest::find_package_root("<eval>").map_or(0, |r| r.levels);
+            (puy_core::driver::root_prefix("", levels), &m.prebuilt)
+        }
+        (None, None) => return Ok(Vec::new()),
+    };
+    let found = crate::prebuilt::load(&root, declared).map_err(|d| (d, loaded.files))?;
+    Ok(found
+        .iter()
+        .flat_map(|p| {
+            p.package.units().map(|(unit, capabilities)| Listed {
+                unit: unit.to_string(),
+                origin: Origin::Prebuilt {
+                    name: p.declared.name.clone(),
+                    version: p.package.version.to_string(),
+                    path: p.declared.path.clone(),
+                    targets: p.package.targets().map(str::to_string).collect(),
+                },
+                capabilities: capabilities.to_vec(),
+            })
+        })
+        .collect())
 }
 
 /// The version of the package `name` in the Cargo lock file `lock`: the one the custom `puy`
@@ -121,11 +190,17 @@ fn text(listed: &[Listed]) -> String {
         .iter()
         .map(|l| {
             let origin = match &l.origin {
-                Some((c, version)) => match version {
+                Origin::Crate(c, version) => match version {
                     Some(v) => format!("{} {v} ({})", c.name, source_text(c)),
                     None => format!("{} ({})", c.name, source_text(c)),
                 },
-                None => "standard library (through puy-host)".to_string(),
+                Origin::Prebuilt {
+                    name,
+                    version,
+                    path,
+                    ..
+                } => format!("{name} {version} (prebuilt `{path}`)"),
+                Origin::StandardLibrary => "standard library (through puy-host)".to_string(),
             };
             let capabilities = if l.capabilities.is_empty() {
                 "-".to_string()
@@ -159,12 +234,30 @@ fn json(listed: &[Listed]) -> String {
     w.field_array("extensions");
     for l in listed {
         w.begin_object();
-        w.field_string("unit", l.unit);
+        w.field_string("unit", &l.unit);
         match &l.origin {
-            None => {
+            Origin::StandardLibrary => {
                 w.field_null("crate");
             }
-            Some((c, version)) => {
+            Origin::Prebuilt {
+                name,
+                version,
+                path,
+                targets,
+            } => {
+                w.field_object("crate");
+                w.field_string("name", name);
+                w.field_string("version", version);
+                w.field_string("source", "prebuilt");
+                w.field_string("prebuilt", path);
+                w.field_array("targets");
+                for t in targets {
+                    w.string(t);
+                }
+                w.end_array().end_field();
+                w.end_object().end_field();
+            }
+            Origin::Crate(c, version) => {
                 w.field_object("crate");
                 w.field_string("name", &c.name);
                 w.field_opt_string("version", version.as_deref());
@@ -197,7 +290,7 @@ fn json(listed: &[Listed]) -> String {
             }
         }
         w.field_array("capabilities");
-        for c in l.capabilities {
+        for c in &l.capabilities {
             w.string(c);
         }
         w.end_array().end_field();

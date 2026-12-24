@@ -7,8 +7,8 @@ pub mod native {
 
     use puy_ext::prelude::*;
     use puy_ext::{
-        Child, ExitStatus, HostError, HostErrorKind, KillHow, OwnedOsHandle, SpawnSpec, SpawnUser,
-        StdioSpec,
+        Child, ExitStatus, HostError, HostErrorKind, KillHow, OwnedOsHandle, ProcessUnavailable,
+        SpawnSpec, SpawnUser, StdioSpec,
         same_env_name,
     };
 
@@ -68,8 +68,16 @@ pub mod native {
         libc::SIGCHLD, libc::SIGCONT, libc::SIGSTOP, libc::SIGTSTP, libc::SIGTTIN,
         libc::SIGTTOU, libc::SIGWINCH,
     ];
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     const SIGNAL_NUMBERS: [i32; 0] = [];
+    // The targets without an OS (the browser) have Linux's numbers, which the glue takes
+    // (`docs/spec/web.md` 4.8).
+    #[cfg(not(any(unix, windows)))]
+    const SIGNAL_NUMBERS: [i32; SIG_OTHER_ORDINAL as usize] = LINUX_SIGNAL_NUMBERS;
+    #[cfg(any(all(test, target_os = "linux"), not(any(unix, windows))))]
+    const LINUX_SIGNAL_NUMBERS: [i32; SIG_OTHER_ORDINAL as usize] = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 28,
+    ];
 
     fn signal_index(number: i32) -> i32 {
         SIGNAL_NUMBERS.iter().position(|&signal| signal == number)
@@ -353,6 +361,12 @@ pub mod native {
         }
     }
 
+    /// Why the runtime has no `Process`, when it says so itself (a page of the browser); else empty.
+    #[pascal_function]
+    pub fn process_unavailable(ctx: &mut CallCtx<'_>) -> String {
+        ctx.host().extras.get::<ProcessUnavailable>().map_or_else(String::new, |reason| reason.0.clone())
+    }
+
     /// `TProcesses.ReapOrphans`: false without the host's `Process`.
     #[pascal_function]
     pub fn reaps_orphans(ctx: &mut CallCtx<'_>) -> bool {
@@ -389,6 +403,13 @@ pub mod native {
             for (index, &number) in SIGNAL_NUMBERS.iter().enumerate() {
                 assert_eq!(signal_index(number), index as i32, "{index}: {number}");
             }
+        }
+
+        // The table of the targets without an OS is the one libc gives on Linux.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn targets_without_an_os_have_the_numbers_of_linux() {
+            assert_eq!(LINUX_SIGNAL_NUMBERS, SIGNAL_NUMBERS);
         }
     }
 }

@@ -1,0 +1,2 @@
+error: `--profile-out` needs `--profile`
+Try `puy run --help` for more information.

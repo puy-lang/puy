@@ -1,0 +1,4 @@
+decode: EOutOfMemory: out of memory
+decode with room: no error
+encode: EOutOfMemory: out of memory
+encode with room: no error

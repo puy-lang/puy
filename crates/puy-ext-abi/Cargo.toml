@@ -1,0 +1,11 @@
+[package]
+name = "puy-ext-abi"
+description = "The C ABI between the Puy runtime and prebuilt extensions: the C header and the same definitions in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+cc.workspace = true

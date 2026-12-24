@@ -1,0 +1,14 @@
+running 1 test (seed 1)
+FAIL  Sum_test.AddsTwo (Nms)
+
+---- Sum_test.AddsTwo ----
+error: uncaught exception EAssertionFailed: assertion failed: Got = 5
+    Got = -1
+  at Sum_test.AddsTwo (Sum_test.pas:18)
+      Got = -1
+  at Sum_test.<test:AddsTwo> (Sum_test.pas:15)
+
+test result: FAILED. 0 ok; 1 failed; 0 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Sum_test.AddsTwo' --exact

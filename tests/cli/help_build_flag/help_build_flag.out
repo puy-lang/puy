@@ -4,6 +4,7 @@ Build the programs of `bin/` (or the one named, or a file) into executables.
 
 Options:
   --debug                 A debug build (default: release)
+  --variable-dump         With --debug: let `PUY_VARIABLE_DUMP=1` show the variables
   --emit bytecode         Write the bytecode (`.puyc`) instead of an executable
   --target TARGET         The target of the executable (default: this computer's)
   --compress              Compress the executable, which unpacks itself when it starts
@@ -15,7 +16,7 @@ Options:
   --dpi-aware true|false  Whether a Windows executable is DPI aware
   --require-admin true|false
                           Whether a Windows executable runs as administrator
-  --subsystem console     The subsystem of a Windows executable (`gui` is planned for M7)
+  --subsystem console     The subsystem of a Windows executable (`gui` is planned for M8)
   --locked                Fail instead of changing the lock file
   --offline               Use only the cache, never the network, for the dependencies (also `PUY_OFFLINE=1`)
   --dependency-warnings   Show the warnings of the dependency packages

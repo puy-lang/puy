@@ -58,6 +58,8 @@
   try {
     const { exitCode } = await start({
       ...options,
+      // The script of a Worker cannot be in the page
+      process: { unavailable: "a page of web-standalone cannot start processes (build with --target web)" },
       wasm: bytes("puy-wasm"),
       payload: bytes("puy-payload"),
       unpacker: bytes("puy-unpacker"),

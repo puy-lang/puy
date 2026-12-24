@@ -8,7 +8,7 @@ use std::task::{Poll, ready};
 
 use puy_host::{
     ByteStream, HostError, HostFuture, NamedPipeListener, OsHandleSource, OwnedOsHandle, PipeEnds,
-    PipeNamespace, PollSource, Process, Signal, SignalWatch, SpawnSpec,
+    PipeNamespace, PollSource, Process, SpawnSpec,
 };
 
 use crate::endpoint::{self, Endpoint, wait_after_block};
@@ -36,10 +36,6 @@ impl Process for NativeProcess {
 
     fn pipe(&mut self) -> Result<PipeEnds, HostError> {
         open(&self.0).map_err(|err| HostError::from_io(&err))
-    }
-
-    fn watch_signals(&mut self, signals: &[Signal]) -> Result<Box<dyn SignalWatch>, HostError> {
-        crate::signals::watch(signals)
     }
 
     fn reap_orphans(&mut self, on: bool) -> Result<(), HostError> {

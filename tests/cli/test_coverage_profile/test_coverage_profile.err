@@ -1,0 +1,2 @@
+error: `--profile` and `--coverage` cannot be combined
+Try `puy test --help` for more information.

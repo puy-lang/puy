@@ -276,7 +276,7 @@ fn run(package: &Package, args: &PublishArgs, opts: &Options) -> Result<Done, St
     check_license(package, p)?;
     // A package for others is Pascal only; native extensions are the application's
     // (`docs/spec/build.md` 6.1)
-    if !manifest.extensions.is_empty() {
+    if !manifest.extensions.is_empty() || !manifest.prebuilt.is_empty() {
         return Err(Stopped::in_manifest(
             package,
             vec![
@@ -904,7 +904,8 @@ fn check_units(package: &Package, manifest: &Manifest, opts: &Options) -> Result
     root.packages = prepared.packages;
     root.dependencies = prepared.dependencies;
     let mut provider = prepared.provider;
-    let mut co = crate::compile_options_for_package(Some(root), manifest.warnings.clone(), opts);
+    let mut co =
+        crate::compile_options_for_package(Some(root), manifest.warnings.clone(), &[], opts);
     co.build.test = false;
     let out =
         puy_core::driver::compile_tests(units, Some(package.prefix.clone()), &mut provider, &co)

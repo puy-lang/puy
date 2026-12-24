@@ -10,9 +10,13 @@
 pub mod bytecode;
 #[cfg(feature = "compiler")]
 pub mod codegen;
+#[cfg(feature = "compiler")]
+pub mod coverage;
 pub mod diagnostics;
 #[cfg(feature = "compiler")]
 pub mod directives;
+#[cfg(feature = "compiler")]
+pub mod doc;
 #[cfg(feature = "compiler")]
 pub mod driver;
 #[cfg(feature = "compiler")]

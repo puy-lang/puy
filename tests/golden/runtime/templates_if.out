@@ -1,0 +1,49 @@
+one => yes
+zero => no
+empty => no
+text => yes
+list => yes
+nolist => no
+missing => no
+missing.x => no
+state => yes
+not one => no
+not not one => yes
+one and zero or two => yes
+zero and one or two => yes
+two or one and zero => yes
+not zero and one => yes
+not one == two => yes
+one == 1.0 => yes
+one == "1" => no
+one != two => yes
+one < two => yes
+two > one => yes
+one <= 1 => yes
+one >= 1 => yes
+one >= 2 => no
+one < text => no
+one >= text => no
+"abc" < "abd" => yes
+text|length == 3 => yes
+text|upper == "ABC" => yes
+one in list => yes
+two not in list => no
+9 in list => no
+9 not in list => yes
+one not in text => no
+"b" in text => yes
+not one in list => no
+one in missing => no
+one not in missing => no
+missing is None => yes
+one is not None => yes
+missing == None => yes
+empty == None => no
+yes is True => yes
+yes == True => yes
+one == True => no
+state == "open" => yes
+"Closed" == state => no
+state != "closed" => yes
+one;two;three;;

@@ -5,6 +5,7 @@ use std::fmt::Write;
 use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage, json::JsonWriter};
 use puy_core::vm::{ExitKind, leaks_json};
 
+use super::coverage::Coverage;
 use super::snapshot::SnapshotCounts;
 use super::{Outcome, RunSummary, TestReport, repro_command};
 use crate::{args::Options, output};
@@ -40,6 +41,7 @@ pub(super) fn print_json(
     summary: &RunSummary,
     diagnostics: Option<&str>,
     snapshots: Option<&SnapshotCounts>,
+    coverage: Option<&Coverage>,
 ) {
     let mut w = JsonWriter::new();
     let counts = Counts::of(reports);
@@ -63,6 +65,9 @@ pub(super) fn print_json(
             .field_number("unused", c.unused)
             .end_object()
             .end_field();
+    }
+    if let Some(c) = coverage {
+        c.write_json(&mut w);
     }
     w.field_array("tests");
     for r in reports {
@@ -289,8 +294,9 @@ fn xml_escape(text: &str, attribute: bool) -> String {
     escaped
 }
 
-pub(super) fn write_junit(path: &str, xml: &str, opts: &Options) -> bool {
-    if let Err(e) = std::fs::write(path, xml) {
+/// Writes the text of a report to the file `path`, or reports why not (F0002).
+pub(super) fn write_file(path: &str, text: &str, opts: &Options) -> bool {
+    if let Err(e) = std::fs::write(path, text) {
         let e = puy_host::HostError::from_io(&e);
         let diagnostic = Diagnostic::new(
             Code::F(2),

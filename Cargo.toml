@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/puy-lang/puy"
@@ -15,20 +15,21 @@ license = "MIT"
 # (`cargo publish` drops such dev-dependencies).
 # Without the compiler by default, so that the runtimes do not carry it (`docs/design/build.md` 3.1):
 # the crates that compile ask for `features = ["compiler"]`.
-puy-core = { path = "crates/puy-core", version = "0.2.0", default-features = false }
-puy-host = { path = "crates/puy-host", version = "0.2.0" }
-puy-exe = { path = "crates/puy-exe", version = "0.2.0" }
-puy-ext = { path = "crates/puy-ext", version = "0.2.0" }
-puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.2.0" }
-puy-stdlib = { path = "crates/puy-stdlib", version = "0.2.0" }
-puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.2.0" }
-puy-fmt = { path = "crates/puy-fmt", version = "0.2.0" }
-puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.2.0" }
-puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.2.0" }
-puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.2.0" }
-puy-po = { path = "crates/puy-po", version = "0.2.0" }
-puy-markdown = { path = "crates/puy-markdown", version = "0.2.0" }
-puy-toml = { path = "crates/puy-toml", version = "0.2.0" }
+puy-core = { path = "crates/puy-core", version = "0.3.0", default-features = false }
+puy-host = { path = "crates/puy-host", version = "0.3.0" }
+puy-exe = { path = "crates/puy-exe", version = "0.3.0" }
+puy-ext = { path = "crates/puy-ext", version = "0.3.0" }
+puy-ext-abi = { path = "crates/puy-ext-abi", version = "0.3.0" }
+puy-ext-macros = { path = "crates/puy-ext-macros", version = "0.3.0" }
+puy-stdlib = { path = "crates/puy-stdlib", version = "0.3.0" }
+puy-stdlib-ext = { path = "crates/puy-stdlib-ext", version = "0.3.0" }
+puy-fmt = { path = "crates/puy-fmt", version = "0.3.0" }
+puy-runtime-native = { path = "crates/puy-runtime-native", version = "0.3.0" }
+puy-runtime-wasi = { path = "crates/puy-runtime-wasi", version = "0.3.0" }
+puy-tls-roots = { path = "crates/puy-tls-roots", version = "0.3.0" }
+puy-po = { path = "crates/puy-po", version = "0.3.0" }
+puy-markdown = { path = "crates/puy-markdown", version = "0.3.0" }
+puy-toml = { path = "crates/puy-toml", version = "0.3.0" }
 puy-testsuite = { path = "crates/puy-testsuite" }
 
 # The CST of puy-core (docs/design/compiler-pipeline.md 3.1). MIT / Apache-2.0. Works on WASM
@@ -91,6 +92,9 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"
 # docs/spec/build.md 7): `puy` compresses the runtime and `puy-stub` unpacks it. No dependencies,
 # no `unsafe`. Apache-2.0
 shiguredo_zstd = "2026.1.0"
+# Compiles the C header of puy-ext-abi in its test (dev-dependency; ring and SQLite already build
+# with it). MIT / Apache-2.0
+cc = "1.12.0"
 # Generates short-lived certificates for TLS tests (dev-dependency). MIT / Apache-2.0
 rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem", "crypto"] }
 
@@ -111,6 +115,27 @@ strip = "symbols"
 [profile.release-size]
 inherits = "release"
 strip = "none"
+
+# The release build for development: built quickly again after a change, and up to about 20% slower
+# than the release (docs/design/build.md 12.1): `cargo build --profile release-dev`. Its code
+# differs from that of the release: neither distribute nor benchmark it.
+# Tests unwind, and with `abort` the `cdylib` puy-runtime-web would not link into them.
+[profile.release-dev]
+inherits = "release"
+panic = "unwind"
+lto = false
+codegen-units = 256
+incremental = true
+strip = "none"
+
+# The debug build with light optimization, for the long test jobs of the CI (`wasi`, `linux-arm64`):
+# it keeps the debug assertions and the overflow checks. Those jobs build from nothing each time,
+# so nothing is kept for the next build (docs/design/testing.md 3.9): `cargo test --profile test-opt`
+[profile.test-opt]
+inherits = "dev"
+opt-level = 1
+debug = false
+incremental = false
 
 # Build the C sources of SQLite with -O2 instead of the release default -O3: as fast within the
 # noise and about 0.4MB smaller (docs/design/data.md 6.2). `cc` takes the level from `OPT_LEVEL`,

@@ -1,0 +1,33 @@
+# app 0.3.0
+
+## Good
+
+```pascal
+procedure Fine;
+```
+
+### Fine
+
+```pascal
+procedure Fine;
+```
+
+Fine.
+
+## Shapes.Area
+
+Areas.
+
+```pascal
+type TSquare = record
+  Side: Double;
+end;
+```
+
+### TSquare.Side
+
+```pascal
+Side: Double;
+```
+
+The side.

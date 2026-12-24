@@ -193,6 +193,17 @@ impl Isolate {
             .filter_map(|m| m.iso.own_next_timer())
             .min()
     }
+
+    /// The first timer of the programs of the isolates it runs in turns
+    /// ([`Isolate::next_program_timer`]).
+    pub(super) fn turns_next_program_timer(&mut self) -> Option<u64> {
+        let turns = self.turns.as_mut()?;
+        turns
+            .members
+            .values_mut()
+            .filter_map(|m| m.iso.own_manual_timer())
+            .min()
+    }
 }
 
 impl Turns {

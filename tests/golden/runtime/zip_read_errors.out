@@ -46,7 +46,7 @@ DEFLATE data cut short (stream): EZipException
 descriptor missing: EZipException: invalid zip file: the data descriptor is outside the archive
 descriptor missing (stream): EZipException
 limits:
-bomb: 6708 bytes for 1048576
+bomb: 1119 bytes for 1048576
 defaults: 67108864 10000
 the archive exceeds the size limit of 1048575 bytes (mode 0)
 at the limit: 1

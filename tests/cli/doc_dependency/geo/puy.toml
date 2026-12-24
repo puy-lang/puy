@@ -1,0 +1,6 @@
+[package]
+name = "@acme/geo"
+edition = "2027"
+
+[dependencies]
+"@acme/text" = { path = "../text" }

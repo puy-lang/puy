@@ -42,6 +42,9 @@ pub struct Options {
     pub dependency_warnings: bool,
     /// Say what is fetched on the standard error (not with `--format json`)
     pub report: bool,
+    /// Record the SHA-256 of a package of a prebuilt extension that is another than the lock file
+    /// says (`puy lock`; `docs/spec/packages.md` 7.4)
+    pub record_extensions: bool,
     /// Leave the lock file to the caller: `Prepared::lock` has the text to write when it
     /// changes (`puy add` / `remove` write `puy.toml` first; `docs/spec/packages.md` 9.5)
     pub defer_lock: bool,
@@ -69,6 +72,16 @@ pub struct LockedPackage {
     pub dependencies: Vec<String>,
 }
 
+/// The package of a prebuilt extension, as the lock file writes it (`docs/spec/packages.md` 7.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedExtension {
+    pub name: String,
+    pub version: Version,
+    /// `path+<path>`
+    pub source: String,
+    pub sha256: String,
+}
+
 /// The dependencies, ready for the compiler.
 #[derive(Default)]
 pub struct Prepared {
@@ -78,6 +91,10 @@ pub struct Prepared {
     /// Reads the units of the archives from memory, the rest from the files
     pub provider: PackageProvider,
     pub locked: Vec<LockedPackage>,
+    /// The prebuilt extensions of the root (`docs/spec/build.md` 6.9)
+    pub prebuilt: Vec<crate::prebuilt::Prebuilt>,
+    /// Those of them the lock file records: not the unpacked folders
+    pub locked_extensions: Vec<LockedExtension>,
     /// The packages fetched into the cache now
     pub fetched: Vec<String>,
     /// The packages of the lock file before (empty without one)
@@ -708,10 +725,14 @@ fn shown(v: &Json) -> String {
     }
 }
 
-/// Reads the lock file (`docs/spec/packages.md` 7.1): `None` when there is none.
-/// A lock file as read: its bytes and its packages.
-type Lock = (Vec<u8>, Vec<LockedPackage>);
+/// A lock file as read.
+struct Lock {
+    bytes: Vec<u8>,
+    packages: Vec<LockedPackage>,
+    extensions: Vec<LockedExtension>,
+}
 
+/// Reads the lock file (`docs/spec/packages.md` 7.1): `None` when there is none.
 fn read_lock(path: &str, name: &str) -> Result<Option<Lock>, Box<Diagnostic>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -740,52 +761,83 @@ fn read_lock(path: &str, name: &str) -> Result<Option<Lock>, Box<Diagnostic>> {
         Some(Value::Integer(1)) => {}
         _ => return Err(invalid("unknown `version`")),
     }
-    let mut out = Vec::new();
-    if let Some(item) = root.get("package") {
-        let Value::Array(list) = &item.value else {
-            return Err(invalid("`package` must be an array of tables"));
-        };
-        for item in list.items() {
-            let Value::Table(t) = &item.value else {
-                return Err(invalid("`package` must be an array of tables"));
-            };
-            let s = |key: &str| match t.get(key).map(|i| &i.value) {
-                Some(Value::String(s)) => Some(s.clone()),
-                _ => None,
-            };
-            let (Some(name), Some(version), Some(source)) = (s("name"), s("version"), s("source"))
-            else {
-                return Err(invalid("a package needs `name`, `version` and `source`"));
-            };
-            let version = Version::parse(&version).ok_or_else(|| invalid("invalid `version`"))?;
-            let dependencies = match t.get("dependencies").map(|i| &i.value) {
-                None => Vec::new(),
-                Some(Value::Array(a)) => a
-                    .items()
-                    .iter()
-                    .map(|i| match &i.value {
-                        Value::String(s) => Ok(s.clone()),
-                        _ => Err(invalid("`dependencies` must be strings")),
-                    })
-                    .collect::<Result<_, _>>()?,
-                Some(_) => return Err(invalid("`dependencies` must be an array")),
-            };
-            out.push(LockedPackage {
-                name,
-                version,
-                source,
-                sha256: s("sha256"),
-                commit: s("commit"),
-                dependencies,
-            });
+    let tables = |key: &str| -> Result<Vec<&puy_toml::Table>, Box<Diagnostic>> {
+        let wrong = || invalid(&format!("`{key}` must be an array of tables"));
+        match root.get(key).map(|i| &i.value) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(list)) => list
+                .items()
+                .iter()
+                .map(|item| match &item.value {
+                    Value::Table(t) => Ok(t),
+                    _ => Err(wrong()),
+                })
+                .collect(),
+            Some(_) => Err(wrong()),
         }
+    };
+    let string = |t: &puy_toml::Table, key: &str| match t.get(key).map(|i| &i.value) {
+        Some(Value::String(s)) => Some(s.clone()),
+        _ => None,
+    };
+    let mut extensions = Vec::new();
+    for t in tables("extension")? {
+        let (Some(name), Some(version), Some(source), Some(sha256)) = (
+            string(t, "name"),
+            string(t, "version"),
+            string(t, "source"),
+            string(t, "sha256"),
+        ) else {
+            return Err(invalid(
+                "an extension needs `name`, `version`, `source` and `sha256`",
+            ));
+        };
+        extensions.push(LockedExtension {
+            name,
+            version: Version::parse(&version).ok_or_else(|| invalid("invalid `version`"))?,
+            source,
+            sha256,
+        });
     }
-    Ok(Some((bytes, out)))
+    let mut out = Vec::new();
+    for t in tables("package")? {
+        let s = |key: &str| string(t, key);
+        let (Some(name), Some(version), Some(source)) = (s("name"), s("version"), s("source"))
+        else {
+            return Err(invalid("a package needs `name`, `version` and `source`"));
+        };
+        let version = Version::parse(&version).ok_or_else(|| invalid("invalid `version`"))?;
+        let dependencies = match t.get("dependencies").map(|i| &i.value) {
+            None => Vec::new(),
+            Some(Value::Array(a)) => a
+                .items()
+                .iter()
+                .map(|i| match &i.value {
+                    Value::String(s) => Ok(s.clone()),
+                    _ => Err(invalid("`dependencies` must be strings")),
+                })
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(invalid("`dependencies` must be an array")),
+        };
+        out.push(LockedPackage {
+            name,
+            version,
+            source,
+            sha256: s("sha256"),
+            commit: s("commit"),
+            dependencies,
+        });
+    }
+    Ok(Some(Lock {
+        bytes,
+        packages: out,
+        extensions,
+    }))
 }
 
 /// The lock file's text: the same resolution always gives the same bytes
 /// (`docs/spec/packages.md` 7.1).
-fn lock_text(packages: &[LockedPackage]) -> String {
+fn lock_text(packages: &[LockedPackage], extensions: &[LockedExtension]) -> String {
     let mut out =
         String::from("# This file is generated by `puy`. Do not edit it by hand.\nversion = 1\n");
     out.push_str(&format!(
@@ -809,6 +861,17 @@ fn lock_text(packages: &[LockedPackage]) -> String {
         if !p.dependencies.is_empty() {
             let names: Vec<String> = p.dependencies.iter().map(|n| json_string(n)).collect();
             out.push_str(&format!("dependencies = [{}]\n", names.join(", ")));
+        }
+    }
+    for e in extensions {
+        out.push_str("\n[[extension]]\n");
+        for (key, value) in [
+            ("name", &e.name),
+            ("version", &e.version.to_string()),
+            ("source", &e.source),
+            ("sha256", &e.sha256),
+        ] {
+            out.push_str(&format!("{key} = {}\n", json_string(value)));
         }
     }
     out
@@ -1005,11 +1068,23 @@ fn workspace_manifest(ws: &manifest::Workspace) -> Manifest {
             .collect(),
         sources: ws.table.sources.clone(),
         default_source: ws.table.default_source.clone(),
+        prebuilt: ws.table.prebuilt.clone(),
         ..Manifest::default()
     }
 }
 
 impl Prepared {
+    /// The line that says what is in the lock file `lock` (`docs/spec/packages.md` 9.2).
+    pub fn resolved(&self, lock: &str) -> String {
+        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let mut resolved = count(self.locked.len(), "package");
+        if !self.locked_extensions.is_empty() {
+            let extensions = count(self.locked_extensions.len(), "extension");
+            resolved.push_str(&format!(" and {extensions}"));
+        }
+        format!("resolved {resolved} in `{lock}`")
+    }
+
     /// What the package `member` of a prepared workspace sees, or a file of the root (`None`):
     /// the packages it reaches (without itself) and those it depends on directly. A member
     /// depends on what its `puy.toml` names; a file of the root on every member and every
@@ -1146,8 +1221,22 @@ fn prepare_dependencies(
             Err(d) => return Err(Failure::one(*d)),
         },
     };
-    if manifest.dependencies.is_empty() && lock.is_none() && !opts.always_write {
-        return Ok(Prepared::default());
+    let prebuilt =
+        crate::prebuilt::load(root, &manifest.prebuilt).map_err(|diagnostics| Failure {
+            diagnostics,
+            conflict: None,
+        })?;
+    let recorded = lock.as_ref().map_or(&[][..], |l| &l.extensions);
+    let locked_extensions = lock_extensions(&prebuilt, recorded, root_info, opts)?;
+    if manifest.dependencies.is_empty()
+        && locked_extensions.is_empty()
+        && lock.is_none()
+        && !opts.always_write
+    {
+        return Ok(Prepared {
+            prebuilt,
+            ..Prepared::default()
+        });
     }
     let mut provider = Provider {
         root,
@@ -1176,7 +1265,10 @@ fn prepare_dependencies(
         gits: BTreeMap::new(),
         lock: lock
             .as_ref()
-            .map(|(_, l)| l.iter().map(|p| (p.name.clone(), p.clone())).collect())
+            .map(|l| {
+                let packages = l.packages.iter();
+                packages.map(|p| (p.name.clone(), p.clone())).collect()
+            })
             .unwrap_or_default(),
         upgrade: opts.upgrade.clone(),
         warnings: Vec::new(),
@@ -1184,7 +1276,7 @@ fn prepare_dependencies(
     };
     let old = lock
         .as_ref()
-        .map(|(b, _)| String::from_utf8_lossy(b).into_owned());
+        .map(|l| String::from_utf8_lossy(&l.bytes).into_owned());
     let same_as_lock = |text: &str| {
         old.as_deref()
             .is_some_and(|o| without_toolchain(o) == without_toolchain(text))
@@ -1194,7 +1286,7 @@ fn prepare_dependencies(
     let mut solved = solve(&mut provider, root_info, lock.as_ref());
     if provider.stale
         && provider.mode == IndexMode::Cached
-        && !matches!(&solved, Ok(l) if same_as_lock(&lock_text(l)))
+        && !matches!(&solved, Ok(l) if same_as_lock(&lock_text(l, &locked_extensions)))
     {
         provider.mode = IndexMode::Refresh;
         provider.stale = false;
@@ -1204,7 +1296,7 @@ fn prepare_dependencies(
     let locked = solved?;
     check_prefixes(root_info, &locked).map_err(|d| Failure::one(*d))?;
     // The lock file (`docs/spec/packages.md` 7.2)
-    let text = lock_text(&locked);
+    let text = lock_text(&locked, &locked_extensions);
     let same = same_as_lock(&text);
     if opts.locked && !same {
         let name = &root_info.lock_name;
@@ -1222,7 +1314,9 @@ fn prepare_dependencies(
     }
     let mut prepared = Prepared {
         locked: locked.clone(),
-        previous: lock.map(|(_, l)| l).unwrap_or_default(),
+        prebuilt,
+        locked_extensions,
+        previous: lock.map(|l| l.packages).unwrap_or_default(),
         warnings: std::mem::take(&mut provider.warnings),
         ..Prepared::default()
     };
@@ -1385,6 +1479,58 @@ fn prepare_dependencies(
     Ok(prepared)
 }
 
+/// What the lock file records of the prebuilt extensions, in name order: those whose package is a
+/// file. A package other than the `recorded` one of the same path is E2517, unless it is to be
+/// recorded anew (`docs/spec/packages.md` 7.4).
+fn lock_extensions(
+    prebuilt: &[crate::prebuilt::Prebuilt],
+    recorded: &[LockedExtension],
+    root_info: &Root<'_>,
+    opts: &Options,
+) -> Result<Vec<LockedExtension>, Failure> {
+    let mut out = Vec::new();
+    let mut diagnostics = Vec::new();
+    for p in prebuilt {
+        let Some(sha256) = &p.sha256 else { continue };
+        let source = format!("path+{}", join("", &p.declared.path));
+        let before = recorded
+            .iter()
+            .find(|r| r.name == p.declared.name && r.source == source);
+        if let Some(before) = before.filter(|b| b.sha256 != *sha256)
+            && (opts.locked || !opts.record_extensions)
+        {
+            let (name, shown) = (&root_info.lock_name, &p.shown);
+            diagnostics.push(
+                crate::prebuilt::e2517(format!(
+                    "the extension `{shown}` is not the one recorded in `{name}`"
+                ))
+                .with_primary(p.declared.span, "")
+                .with_note(format!("the SHA-256 in `{name}` is `{}`", before.sha256))
+                .with_note(format!("the SHA-256 of `{shown}` is `{sha256}`"))
+                .with_note(format!(
+                    "run `{}` to record it if you changed it",
+                    root_info.lock_command
+                )),
+            );
+            continue;
+        }
+        out.push(LockedExtension {
+            name: p.declared.name.clone(),
+            version: p.package.version.clone(),
+            source,
+            sha256: sha256.clone(),
+        });
+    }
+    if !diagnostics.is_empty() {
+        return Err(Failure {
+            diagnostics,
+            conflict: None,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 /// Writes the lock file `path` (`docs/spec/packages.md` 7.2).
 pub fn write_lock(path: &str, text: &str) -> Result<(), Box<Diagnostic>> {
     write_atomically(std::path::Path::new(path), text.as_bytes()).map_err(|e| {
@@ -1454,8 +1600,9 @@ fn solve(
     };
     let options = resolve::Options {
         locked: lock
-            .map(|(_, l)| {
-                l.iter()
+            .map(|l| {
+                l.packages
+                    .iter()
                     .map(|p| (p.name.clone(), p.version.clone()))
                     .collect()
             })
@@ -1992,14 +2139,31 @@ pub fn result_json(
                 .collect()
         })
         .unwrap_or_default();
+    let extensions: Vec<String> = prepared
+        .map(|p| {
+            p.locked_extensions
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{{\"name\":{},\"version\":{},\"source\":{},\"sha256\":{}}}",
+                        json_string(&e.name),
+                        json_string(&e.version.to_string()),
+                        json_string(&e.source),
+                        json_string(&e.sha256)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let warnings: Vec<String> = prepared
         .map(|p| p.warnings.iter().map(|w| json_string(w)).collect())
         .unwrap_or_default();
     format!(
-        "{{\"schema\":\"puy.{command}/1\",\"ok\":{}{},\"packages\":[{}],\"warnings\":[{}],\"conflict\":{},\"diagnostics\":{diagnostics}}}",
+        "{{\"schema\":\"puy.{command}/1\",\"ok\":{}{},\"packages\":[{}],\"extensions\":[{}],\"warnings\":[{}],\"conflict\":{},\"diagnostics\":{diagnostics}}}",
         prepared.is_some(),
         changes.unwrap_or_default(),
         packages.join(","),
+        extensions.join(","),
         warnings.join(","),
         conflict.unwrap_or("null")
     )
@@ -2025,14 +2189,17 @@ mod tests {
     // The lock file lists the packages with their sources, hashes and dependencies.
     #[test]
     fn lock_file_text() {
-        let text = lock_text(&[LockedPackage {
-            name: "@acme/json".into(),
-            version: Version::parse("1.2.0").expect("valid"),
-            source: "local+../repo".into(),
-            sha256: Some("ab".repeat(32)),
-            commit: None,
-            dependencies: vec!["@acme/text".into()],
-        }]);
+        let text = lock_text(
+            &[LockedPackage {
+                name: "@acme/json".into(),
+                version: Version::parse("1.2.0").expect("valid"),
+                source: "local+../repo".into(),
+                sha256: Some("ab".repeat(32)),
+                commit: None,
+                dependencies: vec!["@acme/text".into()],
+            }],
+            &[],
+        );
         let expected = format!(
             "# This file is generated by `puy`. Do not edit it by hand.\nversion = 1\n\
              toolchain = \"{}\"\n\n[[package]]\nname = \"@acme/json\"\nversion = \"1.2.0\"\n\

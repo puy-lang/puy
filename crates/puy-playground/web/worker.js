@@ -34,7 +34,7 @@
 //   { type: "ready", module }            the module, which the page keeps for the next Worker
 //   { type: "diagnostics", diagnostics } of the compilation (puy.diagnostics/1)
 //   { type: "output", kind, text }       a line of the program's output (kind: stdout, stderr)
-//   { type: "exit", exitCode }           the program ended (130 when interrupted)
+//   { type: "exit", exitCode }           the program ended (130 when an interrupt ended it)
 //   { type: "ports", ports }             the ports whose server a request of the preview reaches,
 //                                        in ascending order, whenever they change (6.10)
 //   { type: "fatal", message }           a fatal error of the runtime (F0001, F0003): the page
@@ -311,7 +311,8 @@ async function build({ project, target }) {
 }
 
 // The options of the page of the template's `index.html`, which the preview gives the memory
-// limit of the page (docs/spec/playground.md 6.11): the element as the template has it
+// limit of the page, and no child processes (docs/spec/playground.md 6.11): the element as the
+// template has it
 const TEMPLATE_OPTIONS = '<script type="application/json" id="puy-options">{}</script>';
 
 // Compiles the program of `project` in release as the Build of `web` does and posts the folder
@@ -336,7 +337,7 @@ async function preview({ project, memoryLimit }) {
       if (!page.includes(TEMPLATE_OPTIONS)) {
         throw new Error("puy: the template index.html has no puy-options to give the memory limit");
       }
-      const options = `<script type="application/json" id="puy-options">${JSON.stringify({ memoryLimit })}</script>`;
+      const options = `<script type="application/json" id="puy-options">${JSON.stringify({ memoryLimit, process: null })}</script>`;
       return [path, new TextEncoder().encode(page.replace(TEMPLATE_OPTIONS, options))];
     });
     self.postMessage(

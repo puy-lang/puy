@@ -4,6 +4,7 @@ pub mod debug;
 pub mod op;
 pub mod resources;
 pub mod rtti;
+pub mod vars;
 
 use std::fmt;
 
@@ -842,7 +843,15 @@ impl Function {
         let Some(inner) = (0..after).rev().find(|&k| pos < self.inlines[k].end) else {
             return Vec::new();
         };
-        std::iter::successors(Some(inner), |&k| self.inlines[k].outer.map(|o| o as usize)).collect()
+        self.inlines_around(inner).collect()
+    }
+
+    /// The entry `k` of the inline table and those around it, innermost first (none if the table
+    /// has no entry `k`).
+    pub fn inlines_around(&self, k: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.inlines.get(k).map(|_| k), |&k| {
+            self.inlines[k].outer.map(|o| o as usize)
+        })
     }
 
     /// The line of a word position.
@@ -1161,6 +1170,9 @@ pub struct Module {
     /// The debug information section (3.2, section 14): how the values `Assert` records are
     /// shown, when some `Assert` records one.
     pub debug: Option<debug::DebugSection>,
+    /// The variable information section (3.2, section 16; `docs/spec/exceptions.md` 7.3): `None`
+    /// for a module not compiled for showing the variables of the frames.
+    pub vars: Option<vars::VarsSection>,
     /// The resource string section (3.2, section 15; `docs/spec/semantics.md` 3.6): the
     /// `resourcestring`s the module reads, the `Bx` of `ResStr`.
     pub res_strs: Vec<ResStrEntry>,
@@ -1304,8 +1316,10 @@ const SECTION_TESTS: u32 = 13;
 const SECTION_DEBUG: u32 = 14;
 /// The kind of the resource string section (3.1; `docs/spec/semantics.md` 3.6).
 const SECTION_RES_STRS: u32 = 15;
+/// The kind of the variable information section (3.1; `docs/spec/exceptions.md` 7.3).
+const SECTION_VARS: u32 = 16;
 /// One past the largest section kind.
-const SECTION_END: usize = 16;
+const SECTION_END: usize = 17;
 
 /// A load failure (F0004).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1533,6 +1547,9 @@ impl Module {
                 w.u32(e.text);
             }
             sections.push((SECTION_RES_STRS, w.buf));
+        }
+        if let Some(v) = &self.vars {
+            sections.push((SECTION_VARS, v.encode()));
         }
         let mut w = Writer { buf: Vec::new() };
         w.buf.extend_from_slice(b"PUYC");
@@ -1981,6 +1998,7 @@ impl Module {
                     | SECTION_TESTS
                     | SECTION_DEBUG
                     | SECTION_RES_STRS
+                    | SECTION_VARS
             ) {
                 return Err(LoadError::Invalid(format!("unknown section {kind}")));
             }
@@ -2045,6 +2063,10 @@ impl Module {
             Some(b) => Self::decode_res_strs(b)?,
             None => Vec::new(),
         };
+        let vars = match sections[SECTION_VARS as usize] {
+            Some(b) => Some(vars::VarsSection::decode(b)?),
+            None => None,
+        };
         let m = Module {
             consts,
             types,
@@ -2060,6 +2082,7 @@ impl Module {
             rtti,
             tests,
             debug,
+            vars,
             res_strs,
             build,
             resources,
@@ -2656,6 +2679,7 @@ impl Module {
         self.verify_exts()?;
         self.verify_rtti()?;
         self.verify_debug()?;
+        self.verify_vars()?;
         // The resource string section (3.3): each text is a string constant
         for e in &self.res_strs {
             if !matches!(
@@ -3759,6 +3783,9 @@ pub fn disassemble(m: &Module) -> String {
     if let Some(d) = &m.debug {
         debug::disassemble(d, &mut out);
     }
+    if let Some(v) = &m.vars {
+        vars::disassemble(m, v, &mut out);
+    }
     if let Some(r) = &m.resources {
         resources::disassemble(r, &mut out);
     }
@@ -4212,6 +4239,7 @@ mod tests {
             ext_units: Vec::new(),
             tests: Vec::new(),
             debug: None,
+            vars: None,
             res_strs: Vec::new(),
             build: None,
             resources: None,

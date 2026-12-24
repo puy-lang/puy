@@ -3,7 +3,7 @@ program ExtCallbackTaskUpdatesInline;
 
 // A task started by a nested extension must be considered after the callback returns.
 uses
-  TestExt;
+  TestExt, TestExt.Host;
 
 begin
   Apply(function(X: Integer): Integer

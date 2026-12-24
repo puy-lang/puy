@@ -75,19 +75,23 @@ pub struct RuntimeInfoOutput {
     exit: Option<String>,
 }
 
+/// Opens the file `path` to write, made if missing. It keeps what it has: the caller empties it
+/// before it writes. `Err`: it cannot be opened (the reason).
+pub(crate) fn open_to_overwrite(path: &OsStr) -> Result<std::fs::File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| format!("cannot open `{}`: {e}", path.to_string_lossy()))
+}
+
 impl RuntimeInfoOutput {
     /// Opens the output: the file `path` (created if missing, emptied at the first line) or
     /// standard error. `Err`: the file cannot be opened to write (the reason).
     pub fn open(when: RuntimeInfoWhen, path: Option<&OsStr>) -> Result<RuntimeInfoOutput, String> {
         let file = match path {
-            Some(path) => Some(
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(path)
-                    .map_err(|e| format!("cannot open `{}`: {e}", path.to_string_lossy()))?,
-            ),
+            Some(path) => Some(open_to_overwrite(path)?),
             None => None,
         };
         Ok(RuntimeInfoOutput {

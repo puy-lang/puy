@@ -1,0 +1,24 @@
+error: uncaught exception EConvertError: 'z' is not a valid integer
+  at vars_handlers.Parse (vars_handlers.pas:18)
+      Text = 'z'
+      Value = <not assigned>
+  at vars_handlers.Alias (vars_handlers.pas:64)
+      Depth = 2
+      Saved = <not assigned>
+  at vars_handlers.<main> (vars_handlers.pas:78)
+  suppressed: EConvertError: 'x' is not a valid integer
+    at vars_handlers.Parse (vars_handlers.pas:18)
+        Text = 'x'
+        Value = <not assigned>
+    at vars_handlers.Logged (vars_handlers.pas:25)
+        Depth = 11
+    at vars_handlers.KeepIt (vars_handlers.pas:54)
+        Depth = 11
+        I = 3
+    at vars_handlers.<main> (vars_handlers.pas:76)
+    suppressed: EConvertError: 'y' is not a valid integer
+      at vars_handlers.Parse (vars_handlers.pas:18)
+      at vars_handlers.KeepIt (vars_handlers.pas:44)
+          Depth = 10
+          I = 3
+      at vars_handlers.<main> (vars_handlers.pas:76)

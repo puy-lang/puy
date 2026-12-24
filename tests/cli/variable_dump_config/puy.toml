@@ -1,0 +1,7 @@
+# The values may be secrets: `[runtime]` cannot turn them on (docs/spec/exceptions.md 7.3)
+[package]
+name = "dump"
+edition = "2027"
+
+[runtime]
+variable-dump = "1"

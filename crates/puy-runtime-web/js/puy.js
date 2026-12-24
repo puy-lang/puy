@@ -6,13 +6,16 @@
 // in the table of values here, and the runtime holds its number (docs/design/wasm.md 4.1).
 //
 // The glue is split into sections, one per feature (core, fetch, websocket, call, sqlite, serve,
-// sockets; docs/spec/web.md 2). A section is an object with `imports(rt)` and, if it needs them,
-// `init(rt, options)`, `end(rt)`, `attach(rt, run)` (adds methods to the promise `start`
-// returns) and `abandon(rt)` (the program did not start). An item adds lines only inside its
-// own section, between its marks.
+// sockets, clock, stdin, signals, process, listeners, pipes; docs/spec/web.md 2). A section is an
+// object with `imports(rt)` and, if it needs them, `init(rt, options)`, `end(rt)`, `attach(rt, run)`
+// (adds methods to the promise `start` returns), `flush(rt)` (after `end`: a promise the end of the
+// run waits for, or null), `record(rt, tag, data, request)` (a record of the request of a child
+// that the section process does not read) and `abandon(rt)` (the program did not start). An item adds lines only
+// inside its own section, between its marks. The part `workers` is not a section of a run: it holds
+// the Workers that run children (`workerProcesses`), whose script is this file too.
 
 // The version of the runtime this glue goes with: a runtime of another version is refused.
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 // The results of the export `puy_run` (crates/puy-runtime-web/src/entry.rs)
 const RUN_MORE = -1;
@@ -58,11 +61,17 @@ export class PuyFatalError extends Error {
   }
 }
 
-// Runs a program and resolves with `{ exitCode, report }` when it ends (`report`: the reports of
-// the end, also written to standard error). The options are in docs/spec/web.md 4. The sections
+// Runs a program and resolves with `{ exitCode, signal, report }` when it ends (`signal`: the name
+// of the signal that ended it, or null; `report`: the reports of the end, also written to standard
+// error). The options are in docs/spec/web.md 4. The sections
 // may add methods to the promise returned (`attach`), which work while the program runs.
 export function start(options = {}) {
-  options = options ?? {};
+  refuseInWorkerRole();
+  return launch(options ?? {}).run;
+}
+
+// `start`, with the state of the run too.
+function launch(options) {
   const rt = new Runtime(options);
   const run = (async () => {
     try {
@@ -71,6 +80,9 @@ export function start(options = {}) {
         compileRuntime(options.wasm, unpack),
         bytesOf(options.payload, "payload").then((bytes) => unpack(bytes, "payload")),
       ]);
+      // The section process starts the same program again with them
+      rt.module = module;
+      rt.payload = payload;
       const instance = await WebAssembly.instantiate(module, { puy: rt.imports() });
       return rt.run(instance, payload);
     } catch (e) {
@@ -84,7 +96,7 @@ export function start(options = {}) {
   for (const section of SECTIONS) {
     section.attach?.(rt, run);
   }
-  return run;
+  return { rt, run };
 }
 
 // The names of the imports the glue gives (`check-web` compares them with the runtime's).
@@ -215,7 +227,8 @@ function encodeOptions(options) {
     }
     add(TAG_ENV, encoder.encode(`${name}=${value}`));
   }
-  if (options.stdin !== undefined && options.stdin !== null) {
+  // A pipe (`stdin: { pipe: true }`) is the section stdin's (M7-9)
+  if (options.stdin !== undefined && options.stdin !== null && !isStdinPipe(options.stdin)) {
     add(TAG_STDIN, typeof options.stdin === "string" ? encoder.encode(options.stdin) : bytesView(options.stdin));
   }
   if (options.memoryLimit !== undefined && options.memoryLimit !== null) {
@@ -330,12 +343,16 @@ class Runtime {
     this.result = null;
     this.fatalText = null;
     this.settled = false;
+    // The module and the program `start` loaded
+    this.module = null;
+    this.payload = null;
+    // Settles the promise of `start`, while the last output is still being taken (`flushThen`)
+    this.whenFlushed = null;
     this.timer = null;
     this.scheduled = false;
     this.channel = null;
-    // The program runs (`puy_start` started it), and `run.interrupt()` came before that
+    // The program runs (`puy_start` started it)
     this.started = false;
-    this.interruptPending = false;
     // The option `network` with its defaults (the section core checks it; docs/spec/web.md 4.10)
     this.network = null;
     // What the sections listen to of each other (`on`, `emit`): event -> functions
@@ -368,13 +385,15 @@ class Runtime {
       }
       files = encodeFiles(this.options.files);
     }
+    // Before the sections start: options that are not ones refuse the start, which then
+    // abandons the sections (`start`)
+    const options = encodeOptions(this.options);
     for (const section of SECTIONS) {
       section.init?.(this, this.options);
     }
     return new Promise((resolve, reject) => {
       this.resolve = resolve;
       this.reject = reject;
-      const options = encodeOptions(this.options);
       // A trap of `puy_alloc` ends the run like one of the other exports
       const code = this.call(() => {
         if (files !== null && this.exports.puy_files(this.copyIn(files), files.length) === FILES_REFUSED) {
@@ -389,31 +408,15 @@ class Runtime {
         this.stdout.close();
         this.stderr.close();
         this.settle();
+        releaseOutputs(this);
         reject(new Error("puy: cannot put `files` in a file system: a path is empty, or a file is where a directory must be"));
       } else if (code === RUN_DONE) {
         this.finish();
       } else if (code !== undefined) {
         this.started = true;
-        if (this.interruptPending) {
-          this.interrupt();
-        }
+        // The section signals sends what came before (M7-43)
+        this.emit("started");
         this.schedule();
-      }
-    });
-  }
-
-  // `run.interrupt()` (docs/spec/web.md 4.8): the program ends as SIGINT ends it on the other
-  // targets. Before the program starts, it is interrupted as soon as it does. The export is
-  // called from a microtask, as `interrupt()` may be called from a sink of the output, inside
-  // an import (3.1).
-  interrupt() {
-    if (!this.started) {
-      this.interruptPending = true;
-      return;
-    }
-    queueMicrotask(() => {
-      if (!this.settled) {
-        this.call(() => this.exports.puy_interrupt());
       }
     });
   }
@@ -443,6 +446,11 @@ class Runtime {
     for (;;) {
       const code = this.call(() => this.exports.puy_run());
       if (code === undefined) {
+        return;
+      }
+      // The section clock follows whether the run waits (M7-8)
+      this.emit("run", code);
+      if (this.settled) {
         return;
       }
       if (code === RUN_DONE) {
@@ -485,7 +493,34 @@ class Runtime {
     this.stdout.close();
     this.stderr.close();
     this.settle();
-    this.resolve(this.result ?? { exitCode: 101, report: "" });
+    this.flushThen(() => this.resolve(this.result ?? { exitCode: 101, signal: null, report: "" }));
+  }
+
+  // The signal `number` ends the run at once: nothing of the program runs any more, and what it
+  // wrote and nobody has taken is not waited for.
+  endBy(number) {
+    this.result = { exitCode: 128 + number, signal: SIGNAL_NAMES[number], report: "" };
+    if (!this.settled) {
+      this.finish();
+    }
+    this.flushed();
+  }
+
+  // Calls `done` once the sections have handed on the last output (at once when none waits).
+  flushThen(done) {
+    this.whenFlushed = done;
+    const waits = SECTIONS.map((section) => section.flush?.(this) ?? null).filter((wait) => wait !== null);
+    if (waits.length === 0) {
+      this.flushed();
+    } else {
+      Promise.all(waits).then(() => this.flushed());
+    }
+  }
+
+  flushed() {
+    const done = this.whenFlushed;
+    this.whenFlushed = null;
+    done?.();
   }
 
   fail(e) {
@@ -500,6 +535,8 @@ class Runtime {
     this.stdout.close();
     this.stderr.close();
     this.settle();
+    // Not kept from the page by a stream nobody reads, which closes once it has taken the rest
+    this.flushThen(() => {});
     this.reject(new PuyFatalError(text));
   }
 
@@ -622,8 +659,8 @@ const core = {
         const bytes = rt.bytes().subarray(ptr, ptr + len);
         (stream === 2 ? rt.stderr : rt.stdout).write(bytes);
       },
-      puy_exit(code, ptr, len) {
-        rt.result = { exitCode: code, report: rt.readText(ptr, len) };
+      puy_exit(code, signal, ptr, len) {
+        rt.result = { exitCode: code, signal: SIGNAL_NAMES[signal] ?? null, report: rt.readText(ptr, len) };
       },
       puy_fatal(ptr, len) {
         rt.fatalText = rt.readText(ptr, len);
@@ -676,10 +713,8 @@ const core = {
   init(rt, options) {
     rt.network = networkOptions(options.network);
   },
-  // `run.interrupt()` (M6-68), and `run.network`, to which the sections serve and sockets add
-  // (M6-109)
+  // `run.network`, to which the sections serve and sockets add (M6-109)
   attach(rt, run) {
-    run.interrupt = () => rt.interrupt();
     run.network = {};
   },
 };
@@ -2208,4 +2243,1592 @@ const socketsSection = {
 };
 // ---- end sockets ----
 
-const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection];
+// ---- clock (M7-8) ----
+// The clock of a run that JavaScript moves on by hand (docs/spec/web.md 4.11): the option `clock`
+// and `run.clock`. The runtime keeps the clock (crates/puy-runtime-web/src/clock.rs); the glue
+// keeps a copy of its times for `now()`, and of the program's next timer for `nextTimer()`,
+// which it asks for after each run of the loop. The moves go one after another: each first lets
+// the program run until it waits (or ends), then moves the clock to an absolute time, and an
+// advance lets the program run until it waits again.
+
+// The results of the exports `puy_clock_*`
+const CLOCK_DONE = 0;
+const CLOCK_OUT_OF_RANGE = 1;
+
+const CLOCK_NOT_MANUAL = "puy: the clock is not manual: start with the option clock";
+
+// Milliseconds since the UNIX epoch of `value` (a number of milliseconds or a `Date`), or NaN.
+function clockMillis(value) {
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+  return typeof value === "number" ? value : NaN;
+}
+
+// `ms` rounded to the nanosecond as the runtime rounds it (crates/puy-runtime-web/src/clock.rs):
+// the whole milliseconds and the fraction apart, so that a large time keeps its digits.
+function clockRound(ms) {
+  const whole = Math.trunc(ms);
+  return whole + Math.round((ms - whole) * 1e6) / 1e6;
+}
+
+// The state of the run's clock, made when `start` is called.
+function clockOf(rt) {
+  if (rt.manualClock === undefined) {
+    const option = rt.options.clock;
+    const c = {
+      manual: option !== undefined && option !== null,
+      error: null,
+      wall: 0,
+      monotonic: 0,
+      nextTimer: null,
+      // The last run of the loop left the program waiting (not `RUN_MORE`)
+      waiting: false,
+      // What waits for the program to wait (`untilWaiting`)
+      waiters: [],
+      // The moves, one after another
+      chain: Promise.resolve(),
+      ended: false,
+    };
+    if (c.manual) {
+      if (typeof option !== "object") {
+        c.error = new TypeError("puy: `clock` is not an object");
+      } else {
+        c.wall = option.wall === undefined || option.wall === null ? Date.now() : clockMillis(option.wall);
+        if (!Number.isFinite(c.wall)) {
+          c.error = new RangeError(`puy: invalid clock.wall: ${option.wall}`);
+        }
+      }
+    }
+    rt.manualClock = c;
+  }
+  return rt.manualClock;
+}
+
+// Resolves when the program waits (the last run of the loop was not `RUN_MORE` and none is
+// scheduled), or at once when it has ended.
+function untilWaiting(rt, c) {
+  if (c.ended || rt.settled || (rt.started && c.waiting && !rt.scheduled)) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => c.waiters.push(resolve));
+}
+
+function wakeClockWaiters(c) {
+  const waiters = c.waiters;
+  c.waiters = [];
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
+// Queues the move `move(c)` after the earlier ones: it runs once the program waits, and not
+// after the program ended. A failure rejects this move only.
+function queueClockMove(rt, c, move) {
+  const done = c.chain.then(async () => {
+    await untilWaiting(rt, c);
+    if (c.ended || rt.settled) {
+      return;
+    }
+    await move();
+  });
+  c.chain = done.catch(() => {});
+  return done;
+}
+
+// Moves the clock on to the monotonic time `target` (milliseconds), then lets the program run
+// until it waits again.
+async function advanceClockTo(rt, c, ms) {
+  const target = clockRound(ms);
+  if (target > c.monotonic) {
+    const code = rt.call(() => rt.exports.puy_clock_advance_to(target));
+    if (code === undefined) {
+      return;
+    }
+    if (code !== CLOCK_DONE) {
+      throw new RangeError(`puy: the clock cannot be moved past its range (to ${target})`);
+    }
+    c.wall += target - c.monotonic;
+    c.monotonic = target;
+  }
+  c.waiting = false;
+  rt.schedule();
+  await untilWaiting(rt, c);
+}
+
+// A promise rejected with the error of the move, or none when the clock can take it.
+function refusedClockMove(c, valid, what) {
+  if (!c.manual) {
+    return Promise.reject(new Error(CLOCK_NOT_MANUAL));
+  }
+  // An option `clock` that is not one refused the start: the methods give its error
+  if (c.error !== null) {
+    return Promise.reject(c.error);
+  }
+  if (!valid) {
+    return Promise.reject(new RangeError(`puy: invalid ${what}`));
+  }
+  return null;
+}
+
+// Throws what `now()` and `nextTimer()` throw when the clock has no times to give.
+function clockReadable(c) {
+  if (!c.manual) {
+    throw new Error(CLOCK_NOT_MANUAL);
+  }
+  if (c.error !== null) {
+    throw c.error;
+  }
+}
+
+const clockSection = {
+  imports(rt) {
+    return {};
+  },
+  init(rt, options) {
+    const c = clockOf(rt);
+    if (!c.manual) {
+      return;
+    }
+    if (c.error !== null) {
+      throw c.error;
+    }
+    c.wall = clockRound(c.wall);
+    if (rt.exports.puy_clock_manual(c.wall) !== CLOCK_DONE) {
+      throw new RangeError(`puy: invalid clock.wall: ${options.clock.wall}`);
+    }
+    rt.on("run", (code) => {
+      c.waiting = code !== RUN_MORE;
+      // A trap ends the run (`rt.call`); `pump` then sees the run settled
+      const next = rt.call(() => rt.exports.puy_clock_next_timer());
+      if (next === undefined) {
+        return;
+      }
+      c.nextTimer = next < 0 ? null : next;
+      if (c.waiting && !rt.scheduled) {
+        wakeClockWaiters(c);
+      }
+    });
+  },
+  attach(rt, run) {
+    const c = clockOf(rt);
+    const valid = (ms) => typeof ms === "number" && Number.isFinite(ms) && ms >= 0;
+    run.clock = {
+      advance(ms) {
+        return (
+          refusedClockMove(c, valid(ms), `time to advance the clock by: ${ms}`) ??
+          queueClockMove(rt, c, () => advanceClockTo(rt, c, c.monotonic + ms))
+        );
+      },
+      advanceTo(monotonic) {
+        const isNull = monotonic === null;
+        return (
+          refusedClockMove(c, isNull || valid(monotonic), `monotonic time to advance the clock to: ${monotonic}`) ??
+          queueClockMove(rt, c, () => advanceClockTo(rt, c, isNull ? c.monotonic : monotonic))
+        );
+      },
+      setWall(wall) {
+        const ms = clockMillis(wall);
+        return (
+          refusedClockMove(c, Number.isFinite(ms), `wall time: ${wall}`) ??
+          queueClockMove(rt, c, async () => {
+            const code = rt.call(() => rt.exports.puy_clock_set_wall(ms));
+            if (code === undefined) {
+              return;
+            }
+            if (code !== CLOCK_DONE) {
+              throw new RangeError(`puy: the clock cannot be set past its range (to ${wall})`);
+            }
+            c.wall = clockRound(ms);
+          })
+        );
+      },
+      now() {
+        clockReadable(c);
+        return { wall: c.wall, monotonic: c.monotonic };
+      },
+      nextTimer() {
+        clockReadable(c);
+        return c.nextTimer;
+      },
+    };
+  },
+  end(rt) {
+    const c = clockOf(rt);
+    c.ended = true;
+    c.nextTimer = null;
+    wakeClockWaiters(c);
+  },
+  abandon(rt) {
+    clockSection.end(rt);
+  },
+};
+// ---- end clock ----
+
+// ---- stdin (M7-9) ----
+// The standard input that JavaScript writes to while the program runs (docs/spec/web.md 4.2):
+// the option `stdin: { pipe: true, limit }` and `run.stdin`. The runtime keeps the pipe and its
+// limit (crates/puy-runtime-web/src/stdin.rs); the glue keeps the writes in order, hands each to
+// the pipe as far as it takes (`puy_stdin_write`), and goes on with the rest when the runtime
+// tells it there is room (`puy_stdin_space`). The exports are called from microtasks, never
+// inside an import (3.1).
+
+// The limit of unread bytes of the pipe by default (the capacity of a pipe of Linux)
+const STDIN_LIMIT = 65536;
+// The most bytes handed to `puy_stdin_write` at once (the VM reads 64 KiB at a time)
+const STDIN_PIECE = 65536;
+// The results of the exports `puy_stdin_*`
+const STDIN_DONE = 0;
+const STDIN_REFUSED = -1;
+
+const STDIN_NOT_PIPE = "puy: the standard input is not a pipe: start with stdin: { pipe: true }";
+const STDIN_CLOSED = "puy: the standard input is closed";
+const STDIN_ENDED = "puy: the program has ended";
+
+// Whether the option `stdin` asks for a pipe: an object that is not bytes (the section checks it).
+function isStdinPipe(option) {
+  return typeof option === "object" && !(option instanceof ArrayBuffer) && !ArrayBuffer.isView(option);
+}
+
+// The state of the run's standard input, made when `start` is called.
+function stdinOf(rt) {
+  if (rt.stdinPipe === undefined) {
+    const option = rt.options.stdin;
+    const s = {
+      pipe: option !== undefined && option !== null && isStdinPipe(option),
+      error: null,
+      limit: STDIN_LIMIT,
+      // The writes and the close not done yet, in the order called: { bytes, at, resolve,
+      // reject } or { close: true, resolve }
+      queue: [],
+      // The runtime has the pipe (`puy_stdin_pipe`)
+      open: false,
+      // `close()` was called
+      closed: false,
+      ended: false,
+      // A microtask that writes is queued
+      queued: false,
+      // The pipe took fewer than all: the runtime tells when it takes more
+      full: false,
+      writable: null,
+    };
+    if (s.pipe) {
+      const unknown = Object.keys(option).filter((k) => k !== "pipe" && k !== "limit");
+      if (option.pipe !== true) {
+        s.error = new TypeError("puy: `stdin` is not a string, bytes or { pipe: true }");
+      } else if (unknown.length > 0) {
+        s.error = new TypeError(`puy: unknown item of \`stdin\`: ${unknown[0]}`);
+      } else if (option.limit !== undefined && option.limit !== null) {
+        if (!Number.isSafeInteger(option.limit) || option.limit <= 0) {
+          s.error = new RangeError(`puy: invalid stdin.limit: ${option.limit}`);
+        } else {
+          s.limit = option.limit;
+        }
+      }
+    }
+    rt.stdinPipe = s;
+  }
+  return rt.stdinPipe;
+}
+
+// Writes the queue to the pipe from a microtask (once the runtime has the pipe).
+function queueStdin(rt, s) {
+  if (s.queued || !s.open || s.ended) {
+    return;
+  }
+  s.queued = true;
+  queueMicrotask(() => {
+    s.queued = false;
+    writeStdin(rt, s);
+  });
+}
+
+// Hands the queue to the pipe in order until the pipe is full or the queue is empty.
+function writeStdin(rt, s) {
+  while (s.queue.length > 0 && !s.full && !s.ended && !rt.settled) {
+    const item = s.queue[0];
+    if (item.close) {
+      if (rt.call(() => rt.exports.puy_stdin_close()) === undefined) {
+        return;
+      }
+      s.queue.shift();
+      item.resolve();
+      continue;
+    }
+    if (item.at < item.bytes.length) {
+      const piece = item.bytes.subarray(item.at, item.at + Math.min(STDIN_PIECE, s.limit));
+      // Full until the pipe has taken the whole piece: a `puy_stdin_space` that comes inside the
+      // call (the pipe had room again at once) clears it, and is not lost
+      s.full = true;
+      const n = rt.call(() => rt.exports.puy_stdin_write(rt.copyIn(piece), piece.length));
+      if (n === undefined) {
+        return;
+      }
+      if (n === STDIN_REFUSED || n === piece.length) {
+        s.full = false;
+      }
+      if (n === STDIN_REFUSED) {
+        // The pipe takes nothing any more (the program is ending)
+        s.queue.shift();
+        item.reject(new Error(STDIN_ENDED));
+        continue;
+      }
+      item.at += n;
+      if (n < piece.length) {
+        // `puy_stdin_space` writes on (it may already have queued that)
+        return;
+      }
+      if (item.at < item.bytes.length) {
+        continue;
+      }
+    }
+    s.queue.shift();
+    item.resolve();
+  }
+}
+
+// Rejects what waits in the queue: the program ended (or never started).
+function endStdin(rt) {
+  const s = stdinOf(rt);
+  s.ended = true;
+  const queue = s.queue;
+  s.queue = [];
+  for (const item of queue) {
+    if (item.close) {
+      item.resolve();
+    } else {
+      item.reject(new Error(STDIN_ENDED));
+    }
+  }
+}
+
+// `run.stdin.write(data)`: resolves once the pipe has taken all of `data`.
+function writeStdinData(rt, s, data) {
+  if (!s.pipe) {
+    return Promise.reject(new Error(STDIN_NOT_PIPE));
+  }
+  if (s.error !== null) {
+    return Promise.reject(s.error);
+  }
+  let bytes;
+  if (typeof data === "string") {
+    bytes = encoder.encode(data);
+  } else if (data instanceof Uint8Array) {
+    bytes = data.slice();
+  } else {
+    return Promise.reject(new TypeError("puy: what is written to the standard input is not a string or a Uint8Array"));
+  }
+  if (s.ended) {
+    return Promise.reject(new Error(STDIN_ENDED));
+  }
+  if (s.closed) {
+    return Promise.reject(new Error(STDIN_CLOSED));
+  }
+  return new Promise((resolve, reject) => {
+    s.queue.push({ bytes, at: 0, resolve, reject });
+    queueStdin(rt, s);
+  });
+}
+
+// `run.stdin.close()`: resolves once the pipe is closed after the writes before it.
+function closeStdin(rt, s) {
+  if (s.pipe && s.error !== null) {
+    return Promise.reject(s.error);
+  }
+  if (!s.pipe || s.closed || s.ended) {
+    return Promise.resolve();
+  }
+  s.closed = true;
+  return new Promise((resolve) => {
+    s.queue.push({ close: true, resolve });
+    queueStdin(rt, s);
+  });
+}
+
+const stdinSection = {
+  imports(rt) {
+    return {
+      puy_stdin_space() {
+        const s = stdinOf(rt);
+        s.full = false;
+        queueStdin(rt, s);
+      },
+    };
+  },
+  init(rt, options) {
+    const s = stdinOf(rt);
+    if (!s.pipe) {
+      return;
+    }
+    if (s.error !== null) {
+      throw s.error;
+    }
+    if (typeof rt.exports.puy_stdin_pipe !== "function") {
+      throw new Error("puy: the runtime has no pipe for `stdin`");
+    }
+    if (rt.exports.puy_stdin_pipe(s.limit) !== STDIN_DONE) {
+      throw new RangeError(`puy: invalid stdin.limit: ${s.limit}`);
+    }
+    s.open = true;
+    // The writes before the start go in once the program has started (`puy_start` comes right
+    // after the sections' `init`, before the microtask)
+    queueStdin(rt, s);
+  },
+  attach(rt, run) {
+    const s = stdinOf(rt);
+    run.stdin = {
+      write(data) {
+        return writeStdinData(rt, s, data);
+      },
+      close() {
+        return closeStdin(rt, s);
+      },
+      // The same input as a stream: a write waits as `write` does (the writer's `ready`), and
+      // closing or aborting it closes the input
+      get writable() {
+        s.writable ??= new WritableStream({
+          write: (chunk) => writeStdinData(rt, s, chunk),
+          close: () => closeStdin(rt, s),
+          abort: () => closeStdin(rt, s),
+        });
+        return s.writable;
+      },
+    };
+  },
+  end(rt) {
+    endStdin(rt);
+  },
+  abandon(rt) {
+    endStdin(rt);
+  },
+};
+// ---- end stdin ----
+
+// ---- signals (M7-43) ----
+// The signals the page sends the program: `run.interrupt()` and `run.signal(name)`
+// (docs/spec/web.md 4.8).
+
+// The signals `run.signal` sends: the names of POSIX and the numbers of Linux
+// (crates/puy-runtime-web/src/signals.rs)
+const SIGNAL_NUMBERS = {
+  SIGHUP: 1,
+  SIGINT: 2,
+  SIGQUIT: 3,
+  SIGKILL: 9,
+  SIGUSR1: 10,
+  SIGUSR2: 12,
+  SIGTERM: 15,
+  SIGCHLD: 17,
+  SIGWINCH: 28,
+};
+
+const SIGNAL_NAMES = Object.fromEntries(Object.entries(SIGNAL_NUMBERS).map(([name, number]) => [number, name]));
+
+// `puy_signal`, `puy_interrupt`: the signal ends the program at once, which is the glue's to do
+const SIGNAL_ENDS = 2;
+
+// The signals that do nothing without a watcher, also while the last output waits (the same ones
+// as in `puy_signal` of entry.rs)
+const SIGNALS_IGNORED = new Set([SIGNAL_NUMBERS.SIGCHLD, SIGNAL_NUMBERS.SIGWINCH]);
+
+// Refuses the name of a signal that cannot be sent.
+function checkSignal(name) {
+  if (!Object.hasOwn(SIGNAL_NUMBERS, name)) {
+    throw new TypeError(`puy: not a signal that can be sent: ${String(name)}`);
+  }
+}
+
+// Sends the signal `number` with `send` (an export's result) once the program runs, in the order
+// of the calls; not at all once the run has ended. It is sent from a microtask, as the page may
+// send a signal from a sink of the output, inside an import (3.1).
+function sendWhenRunning(rt, number, send) {
+  const queue = () =>
+    queueMicrotask(() => {
+      if (!rt.settled) {
+        if (rt.call(send) === SIGNAL_ENDS) {
+          rt.endBy(number);
+        }
+      } else if (rt.whenFlushed !== null && !SIGNALS_IGNORED.has(number)) {
+        // Only the last output of the program waits to be taken
+        rt.endBy(number);
+      }
+    });
+  if (rt.started) {
+    queue();
+  } else {
+    rt.on("started", queue);
+  }
+}
+
+const signalsSection = {
+  imports() {
+    return {};
+  },
+  attach(rt, run) {
+    run.interrupt = () => sendWhenRunning(rt, SIGNAL_NUMBERS.SIGINT, () => rt.exports.puy_interrupt());
+    run.signal = (name) => {
+      checkSignal(name);
+      const number = SIGNAL_NUMBERS[name];
+      sendWhenRunning(rt, number, () => rt.exports.puy_signal(number));
+    };
+  },
+};
+// ---- end signals ----
+
+// ---- process (M7-78) ----
+// The processes of a run (docs/spec/web.md 4.12, crates/puy-runtime-web/src/process.rs): the option
+// `process: { spawn, limit }`, whose `spawn(request)` starts a child and gives its streams, its end
+// and how to signal it; `run.processes`; and the options `stdout` and `stderr`, the streams of a
+// run whose output is a pipe. The glue joins the streams of a child to the parent as the request
+// says, so that `spawn` gives those it has and need not look. How a child runs (a Worker) is not
+// here: this section only calls `spawn` (that of `workerProcesses` is in the part `workers`).
+
+// The bits of `puy_process`
+const PROC_SPAWN = 1;
+const PROC_STDOUT = 2;
+const PROC_STDERR = 4;
+const PROC_FULL_BUFFERING = 8;
+// The program of `TCommand.CreateSelf`
+const PROC_SELF = "puy:self";
+// The PID of the first process: not 1, which a program takes for the init of a container
+const PROC_FIRST_PID = 2;
+// The most processes under the first one, unless the option `limit` says
+const PROC_LIMIT = 16;
+// The tags of the records of a request (`encode` of process.rs); those from PROC_TAG_SECTIONS on
+// are of the sections `listeners` and `pipes`, which read them with `record(rt, tag, data, request)`
+const PROC_TAG_PROGRAM = 1;
+const PROC_TAG_ARG = 2;
+const PROC_TAG_ENV = 3;
+const PROC_TAG_DIR = 4;
+const PROC_TAG_STDIO = 5;
+const PROC_TAG_FLAGS = 6;
+const PROC_TAG_SECTIONS = 16;
+// What a standard stream of a request is, by its byte
+const PROC_STDIO = ["inherit", "null", "pipe", "stdout"];
+const PROC_NEW_GROUP = 1;
+const PROC_KILL_ON_PARENT_EXIT = 2;
+// The statuses of `puy_proc_spawn`, by the name of the error `spawn` failed with
+const PROC_NOT_STARTED = 1;
+const PROC_REFUSALS = { NotAllowedError: 2, NotSupportedError: 2, NotFoundError: 3 };
+// The statuses of `puy_proc_wait`
+const PROC_EXITED = 0;
+const PROC_SIGNALED = 1;
+const PROC_END_UNKNOWN = 2;
+
+const PROC_NOTHING = new Uint8Array(0);
+
+// The processes of a tree, in the one table its first run makes. The run of a child reaches the
+// same table with the option `process.table`: an object with these methods, or one that relays
+// them (each may give a promise).
+class ProcessTable {
+  constructor(limit) {
+    this.limit = limit;
+    this.next = PROC_FIRST_PID;
+    // pid -> { pid, ppid, group, args, send }
+    this.entries = new Map();
+  }
+
+  // Takes a PID for a new process; `send(name)` sends it a signal, and tells whether it could.
+  register({ ppid, newGroup, args, send }) {
+    // The first process does not count
+    if (this.entries.size > this.limit) {
+      throw new Error(`the limit of ${this.limit} processes is reached`);
+    }
+    const pid = this.next++;
+    const group = newGroup ? pid : (this.entries.get(ppid)?.group ?? pid);
+    this.entries.set(pid, { pid, ppid, group, args, send });
+    return pid;
+  }
+
+  // The process ended, and with it those it started.
+  remove(pid) {
+    this.entries.delete(pid);
+    for (const e of [...this.entries.values()]) {
+      if (e.ppid === pid) {
+        this.remove(e.pid);
+      }
+    }
+  }
+
+  // Sends the signal `name`; false when there is no such process or it cannot be sent.
+  signal(pid, name) {
+    return this.entries.get(pid)?.send(name) ?? false;
+  }
+
+  signalGroup(group, name) {
+    for (const e of [...this.entries.values()]) {
+      if (e.group === group) {
+        e.send(name);
+      }
+    }
+  }
+
+  list() {
+    return [...this.entries.values()].map(({ pid, ppid, group, args }) => ({ pid, ppid, group, args: [...args] }));
+  }
+}
+
+// The state of the processes of a run, made when `start` is called.
+function processOf(rt) {
+  rt.processes ??= {
+    // The option `spawn`, called without a `this`
+    spawn: null,
+    // The table of the tree and the PID in it; none without the option `process`
+    table: null,
+    pid: 0,
+    // The children that have not ended, stopped when the run ends
+    live: new Set(),
+    ended: false,
+    // The writers of the options `stdout` and `stderr`
+    writers: [],
+  };
+  return rt.processes;
+}
+
+// Takes the process `pid` out of the table. A table that relays may fail, when what it relays to is
+// gone: the end of a child does not depend on it.
+async function forgetProcess(s, pid) {
+  try {
+    await s.table.remove(pid);
+  } catch {
+    // Nothing is left to do for the process
+  }
+}
+
+// Checks the option `process`: how the run starts children, or why it cannot (`unavailable`).
+function readProcessOption(rt, option) {
+  const s = processOf(rt);
+  if (typeof option !== "object") {
+    throw new TypeError("puy: `process` is not an object");
+  }
+  if (option.unavailable !== undefined) {
+    if (typeof option.unavailable !== "string" || option.unavailable === "" || option.spawn !== undefined) {
+      throw new TypeError("puy: `process.unavailable` is not a text alone");
+    }
+    return;
+  }
+  const { spawn, limit, table, pid } = option;
+  if (typeof spawn !== "function") {
+    throw new TypeError("puy: `process.spawn` is not a function");
+  }
+  if (limit !== undefined && limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
+    throw new RangeError(`puy: invalid process.limit: ${limit}`);
+  }
+  if (table !== undefined && table !== null) {
+    if (typeof table.register !== "function" || !Number.isSafeInteger(pid) || pid <= 0) {
+      throw new TypeError("puy: `process.table` and `process.pid` are not those of a request");
+    }
+  }
+  s.spawn = (request) => Reflect.apply(spawn, undefined, [request]);
+}
+
+// The writer of the option `name` (`stdout` or `stderr`), whose stream takes the place of the sink.
+function takeOutputStream(rt, name, sink) {
+  const stream = rt.options[name];
+  if (stream === undefined || stream === null) {
+    return null;
+  }
+  if (typeof stream.getWriter !== "function") {
+    throw new TypeError(`puy: \`${name}\` is not a WritableStream`);
+  }
+  if (rt.options[sink] !== undefined && rt.options[sink] !== null) {
+    throw new TypeError(`puy: \`${name}\` and \`${sink}\` cannot be given together`);
+  }
+  const writer = stream.getWriter();
+  // The program sees a failure when it writes
+  writer.closed.catch(() => {});
+  processOf(rt).writers.push(writer);
+  return writer;
+}
+
+// The program did not start: the streams of its output are the caller's again.
+function releaseOutputs(rt) {
+  for (const writer of processOf(rt).writers.splice(0)) {
+    writer.releaseLock();
+  }
+}
+
+// The output of a run to the stream of `writer`, in place of an `Output`: what the runtime writes
+// without waiting (the reports of the end, the log). The writes of the program itself wait
+// (`puy_proc_output`).
+class StreamOutput {
+  constructor(writer) {
+    this.writer = writer;
+  }
+
+  write(bytes) {
+    this.writer.write(bytes.slice()).catch(() => {});
+  }
+
+  // The stream is closed once the run has ended (`flush`)
+  close() {}
+}
+
+// Where the output a child inherits goes: the run's own standard output (1) or error (2), as
+// pieces of bytes. The text of each child is decoded apart.
+function inheritedOutput(rt, number) {
+  const own = number === 2 ? rt.stderr : rt.stdout;
+  if (own instanceof StreamOutput) {
+    return { write: (piece) => own.writer.write(piece), close() {} };
+  }
+  const output = new Output((text) => {
+    if (!rt.settled) {
+      own.sink(text);
+    }
+  });
+  return output;
+}
+
+// Hands every piece of `readable` to `write` until its end. A failure of either ends it.
+async function pumpBytes(readable, write) {
+  const reader = readable.getReader();
+  try {
+    for (;;) {
+      const piece = await readPiece(reader);
+      if (piece.length === 0) {
+        return;
+      }
+      await write(piece);
+    }
+  } catch (e) {
+    reader.cancel(e).catch(() => {});
+  }
+}
+
+// The streams of a child as the parent uses them. They end with the child even if what started it
+// leaves them open: writes to its input fail once it has ended, and its output ends once it was
+// stopped by force (a Worker cut off closes nothing). A child that ended by itself closes its
+// output, however late the rest of it comes.
+class ChildStreams {
+  constructor() {
+    this.over = false;
+    this.forced = false;
+    // Called when the child ends: the reads and the writes that wait
+    this.waiting = new Set();
+  }
+
+  end(forced) {
+    this.over = true;
+    this.forced ||= forced;
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    waiting.forEach((f) => f());
+  }
+
+  // Settles as `promise` does, or as `onEnd(resolve, reject)` says when the child ends first.
+  untilEnd(promise, onEnd) {
+    return new Promise((resolve, reject) => {
+      const ended = () => onEnd(resolve, reject);
+      if (this.over) {
+        ended();
+      } else {
+        this.waiting.add(ended);
+      }
+      const settle = (f) => (value) => {
+        this.waiting.delete(ended);
+        f(value);
+      };
+      promise.then(settle(resolve), settle(reject));
+    });
+  }
+
+  output(readable) {
+    const reader = readable.getReader();
+    return new ReadableStream(
+      {
+        pull: async (controller) => {
+          const next = readPiece(reader).catch((e) => {
+            if (this.forced) {
+              return PROC_NOTHING;
+            }
+            throw e;
+          });
+          const piece = await this.untilEnd(next, (resolve) => {
+            if (this.forced) {
+              // The pieces already there come first
+              setTimeout(() => resolve(PROC_NOTHING), 0);
+            }
+          });
+          if (piece.length > 0) {
+            controller.enqueue(piece);
+          } else {
+            controller.close();
+            reader.cancel().catch(() => {});
+          }
+        },
+        cancel: (reason) => reader.cancel(reason),
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  input(writable) {
+    const writer = writable.getWriter();
+    writer.closed.catch(() => {});
+    return new WritableStream({
+      write: (piece) => this.untilEnd(writer.write(piece), (_, reject) => reject(new Error("the child has ended"))),
+      close: () => (this.over ? undefined : writer.close()),
+      abort: (reason) => writer.abort(reason),
+    });
+  }
+}
+
+const noInput = () => new WritableStream();
+const noOutput = () => new ReadableStream({ start: (controller) => controller.close() });
+
+// Joins the streams of `child` to the parent as `request` says. Returns the numbers of the
+// parent's ends of the standard input, output and error (0: none), and the promises of the output
+// shown as the parent's own.
+function joinChildStreams(rt, request, child) {
+  const { given, streams } = child;
+  const parentEnd = (readable, writable) => {
+    const pair = new SockStreams(readable, writable);
+    socketsOf(rt).live.add(pair);
+    return rt.put(pair);
+  };
+  const handles = [0, 0, 0];
+  const shown = [];
+  if (request.stdin === "pipe") {
+    handles[0] = parentEnd(noOutput(), given.stdin ? streams.input(given.stdin) : noInput());
+  } else {
+    // The child reads the end: the input of the parent is not shared
+    given.stdin?.close().catch(() => {});
+  }
+  const output = (stream) => (stream ? [streams.output(stream)] : []);
+  const outputs = [
+    [1, request.stdout, output(given.stdout)],
+    [2, request.stderr, output(given.stderr)],
+  ];
+  if (request.stderr === "stdout") {
+    // Both in the order the pieces come
+    outputs[0][2].push(...outputs.pop()[2]);
+  }
+  for (const [number, mode, sources] of outputs) {
+    const pump = (write) => Promise.all(sources.map((source) => pumpBytes(source, write)));
+    if (mode !== "pipe") {
+      const own = mode === "inherit" ? inheritedOutput(rt, number) : null;
+      const done = pump((piece) => own?.write(piece)).then(() => own?.close());
+      if (own !== null) {
+        // A sink that throws does not hide the end of the child
+        shown.push(done.catch(() => {}));
+      }
+    } else if (sources.length < 2) {
+      handles[number] = parentEnd(sources[0] ?? noOutput(), noInput());
+    } else {
+      const strategy = () => new ByteLengthQueuingStrategy({ highWaterMark: SOCK_BUFFER });
+      const both = new TransformStream({}, strategy(), strategy());
+      const writer = both.writable.getWriter();
+      pump((piece) => writer.write(piece)).then(() => writer.close().catch(() => {}));
+      handles[number] = parentEnd(both.readable, noInput());
+    }
+  }
+  return { handles, shown };
+}
+
+// Sends the signal `name` with the `kill` of what `spawn` gave; false when it cannot be sent.
+function signalChild(given, name) {
+  if (typeof given?.kill !== "function") {
+    return false;
+  }
+  try {
+    Promise.resolve(given.kill(name)).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The numbers of the signals that may end a child but cannot be sent (Linux's; those that can are
+// `SIGNAL_NUMBERS`): a real process may end by any of them
+const PROC_END_SIGNALS = {
+  ...SIGNAL_NUMBERS,
+  SIGILL: 4,
+  SIGTRAP: 5,
+  SIGABRT: 6,
+  SIGBUS: 7,
+  SIGFPE: 8,
+  SIGSEGV: 11,
+  SIGPIPE: 13,
+  SIGALRM: 14,
+  SIGCONT: 18,
+  SIGSTOP: 19,
+  SIGTSTP: 20,
+  SIGTTIN: 21,
+  SIGTTOU: 22,
+};
+
+// The end of a child as `[status, bytes]` of `puy_proc_wait`, from what `exited` resolved with.
+function childEnd(end) {
+  const number = PROC_END_SIGNALS[end?.signal] ?? end?.signal;
+  if (Number.isInteger(number) && number > 0) {
+    return [PROC_SIGNALED, procWords(number)];
+  }
+  if (Number.isInteger(end?.code) && end.code >= 0 && end.code <= 0xffffffff) {
+    return [PROC_EXITED, procWords(end.code)];
+  }
+  const text = "process.spawn: `exited` gave neither an exit code nor a known signal";
+  return [PROC_END_UNKNOWN, encoder.encode(text)];
+}
+
+// Numbers of 4 bytes, little-endian.
+function procWords(...numbers) {
+  const bytes = new Uint8Array(4 * numbers.length);
+  const view = new DataView(bytes.buffer);
+  numbers.forEach((n, i) => view.setUint32(4 * i, n, true));
+  return bytes;
+}
+
+// The request of `spawn` from the records of the runtime (`encode` of process.rs).
+function readProcRequest(rt, bytes) {
+  const view = new DataView(bytes.buffer);
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const env = [];
+  const request = {
+    program: "",
+    self: false,
+    args: [],
+    env: {},
+    cwd: null,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+    newProcessGroup: false,
+    killOnParentExit: false,
+    // What starts the program of this run again
+    image: { wasm: rt.module, payload: rt.payload },
+    memoryLimit: rt.options.memoryLimit ?? null,
+    listeners: [],
+    pid: 0,
+    table: null,
+  };
+  for (let at = 0; at < bytes.length; ) {
+    const tag = bytes[at];
+    const data = bytes.subarray(at + 5, at + 5 + view.getUint32(at + 1, true));
+    at += 5 + data.length;
+    if (tag >= PROC_TAG_SECTIONS) {
+      for (const section of SECTIONS) {
+        section.record?.(rt, tag, data, request);
+      }
+    } else if (tag === PROC_TAG_PROGRAM) {
+      request.program = decoder.decode(data);
+      request.self = request.program === PROC_SELF;
+    } else if (tag === PROC_TAG_ARG) {
+      request.args.push(decoder.decode(data));
+    } else if (tag === PROC_TAG_ENV) {
+      const pair = decoder.decode(data);
+      const eq = pair.indexOf("=");
+      env.push([pair.slice(0, eq), pair.slice(eq + 1)]);
+    } else if (tag === PROC_TAG_DIR) {
+      request.cwd = decoder.decode(data);
+    } else if (tag === PROC_TAG_STDIO) {
+      [request.stdin, request.stdout, request.stderr] = [...data].map((mode) => PROC_STDIO[mode]);
+    } else if (tag === PROC_TAG_FLAGS) {
+      request.newProcessGroup = (data[0] & PROC_NEW_GROUP) !== 0;
+      request.killOnParentExit = (data[0] & PROC_KILL_ON_PARENT_EXIT) !== 0;
+    }
+  }
+  request.env = Object.fromEntries(env);
+  return request;
+}
+
+// Checks what `spawn` gave.
+function checkGiven(given) {
+  if (typeof given?.exited?.then !== "function") {
+    throw new TypeError("process.spawn did not give a child with `exited`");
+  }
+  for (const [name, method] of [["stdin", "getWriter"], ["stdout", "getReader"], ["stderr", "getReader"]]) {
+    const stream = given[name];
+    if (stream !== undefined && stream !== null && typeof stream[method] !== "function") {
+      throw new TypeError(`process.spawn gave a \`${name}\` that is not a stream`);
+    }
+  }
+}
+
+// Starts the child of `request`: `{ child, handles }`, once `spawn` gave it and its streams are
+// joined. Fails with what `spawn` failed with; nothing of the child is then left.
+async function startChild(rt, request) {
+  const s = processOf(rt);
+  if (clockOf(rt).manual) {
+    throw new DOMException("a run with the option clock cannot start processes", "NotSupportedError");
+  }
+  const child = { pid: 0, given: null, streams: new ChildStreams(), over: false, ended: null };
+  // The signals that come before `spawn` gave the child reach it then
+  const early = [];
+  const send = (name) => {
+    if (child.over) {
+      return false;
+    }
+    return child.given === null ? early.push(name) > 0 : signalChild(child.given, name);
+  };
+  child.pid = await s.table.register({ ppid: s.pid, newGroup: request.newProcessGroup, args: request.args, send });
+  request.pid = child.pid;
+  request.table = s.table;
+  let given = null;
+  let joined;
+  // The run may end at each wait
+  const checkRunning = () => {
+    if (s.ended) {
+      throw new Error("puy: the program has ended");
+    }
+  };
+  try {
+    checkRunning();
+    given = await s.spawn(request);
+    // Also when the child is refused below, and nobody waits for its end
+    Promise.resolve(given?.exited).catch(() => {});
+    checkRunning();
+    checkGiven(given);
+    child.given = given;
+    joined = joinChildStreams(rt, request, child);
+  } catch (e) {
+    child.over = true;
+    child.streams.end(true);
+    signalChild(given, "SIGKILL");
+    await forgetProcess(s, child.pid);
+    throw e;
+  }
+  s.live.add(child);
+  child.ended = Promise.resolve(given.exited)
+    .then(childEnd, (e) => [PROC_END_UNKNOWN, encoder.encode(String(e?.message ?? e))])
+    .then(async (end) => {
+      child.over = true;
+      child.streams.end(end[0] !== PROC_EXITED);
+      s.live.delete(child);
+      await forgetProcess(s, child.pid);
+      // What it wrote as the parent's output comes before its end
+      await Promise.all(joined.shown);
+      return end;
+    });
+  early.forEach(send);
+  return { child, handles: joined.handles };
+}
+
+// The run ended (or never started): its children are stopped, whatever they were started with.
+function endProcesses(rt) {
+  const s = processOf(rt);
+  s.ended = true;
+  for (const child of s.live) {
+    signalChild(child.given, "SIGKILL");
+    child.over = true;
+    child.streams.end(true);
+    forgetProcess(s, child.pid);
+  }
+  s.live.clear();
+  if (s.table instanceof ProcessTable && s.pid === PROC_FIRST_PID) {
+    s.table.remove(s.pid);
+  }
+}
+
+const processSection = {
+  imports(rt) {
+    return {
+      puy_proc_spawn(op, ptr, len) {
+        const request = readProcRequest(rt, rt.readBytes(ptr, len));
+        rt.begin(
+          op,
+          startChild(rt, request),
+          ({ child, handles }) => {
+            // Given up meanwhile: nobody could stop it
+            if (!rt.operations.has(op)) {
+              signalChild(child.given, "SIGKILL");
+              return [PROC_NOT_STARTED, null];
+            }
+            return [0, procWords(rt.put(child), child.pid, ...handles)];
+          },
+          (e) => [PROC_REFUSALS[e?.name] ?? PROC_NOT_STARTED, encoder.encode(String(e?.message ?? e))],
+          () => {},
+        );
+      },
+      puy_proc_wait(op, handle) {
+        const { ended } = rt.get(handle);
+        rt.begin(op, ended, (end) => end, () => [PROC_END_UNKNOWN, null], () => {});
+        // After the end itself, so that a program that SIGCHLD wakes finds the child ended
+        ended.then(() => {
+          if (!rt.settled) {
+            rt.call(() => rt.exports.puy_signal(SIGNAL_NUMBERS.SIGCHLD));
+          }
+        });
+      },
+      puy_proc_kill(handle, number, group) {
+        const child = rt.get(handle);
+        const name = SIGNAL_NAMES[number];
+        if (child.over) {
+          return 0;
+        }
+        if (name === undefined || typeof child.given.kill !== "function") {
+          return 1;
+        }
+        if (group === 1) {
+          Promise.resolve(processOf(rt).table.signalGroup(child.pid, name)).catch(() => {});
+          return 0;
+        }
+        return signalChild(child.given, name) ? 0 : 1;
+      },
+      puy_proc_output(op, stream, ptr, len) {
+        const { writer } = stream === 2 ? rt.stderr : rt.stdout;
+        rt.begin(op, writer.write(rt.readBytes(ptr, len)), () => [0, null], () => [1, null], () => {});
+      },
+      puy_proc_cpus() {
+        return Math.max(1, (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 1);
+      },
+    };
+  },
+  init(rt, options) {
+    const s = processOf(rt);
+    let flags = 0;
+    if (options.process !== undefined && options.process !== null) {
+      readProcessOption(rt, options.process);
+      if (s.spawn !== null) {
+        flags |= PROC_SPAWN;
+      } else if (typeof rt.exports.puy_process_unavailable === "function") {
+        const reason = encoder.encode(options.process.unavailable);
+        rt.exports.puy_process_unavailable(rt.copyIn(reason), reason.length);
+      }
+    }
+    const buffering = options.stdoutBuffering ?? null;
+    if (buffering !== null && buffering !== "line" && buffering !== "full") {
+      throw new TypeError('puy: `stdoutBuffering` is not "line" or "full"');
+    }
+    const stdout = takeOutputStream(rt, "stdout", "onStdout");
+    if (stdout !== null) {
+      rt.stdout = new StreamOutput(stdout);
+      flags |= PROC_STDOUT;
+    }
+    const stderr = takeOutputStream(rt, "stderr", "onStderr");
+    if (stderr !== null) {
+      rt.stderr = new StreamOutput(stderr);
+      flags |= PROC_STDERR;
+    }
+    if (buffering === "full" || (buffering === null && stdout !== null)) {
+      flags |= PROC_FULL_BUFFERING;
+    }
+    if (flags !== 0) {
+      if (typeof rt.exports.puy_process !== "function") {
+        throw new Error("puy: the runtime has no processes for `process`, `stdout` or `stderr`");
+      }
+      rt.exports.puy_process(flags, s.pid);
+    }
+  },
+  // `run.processes`: the processes of the tree, this run among them
+  attach(rt, run) {
+    const s = processOf(rt);
+    const option = rt.options.process;
+    if (typeof option === "object" && option !== null && option.unavailable === undefined) {
+      if (option.table) {
+        s.table = option.table;
+        s.pid = option.pid;
+      } else {
+        s.table = new ProcessTable(option.limit ?? PROC_LIMIT);
+        const send = (name) => {
+          run.signal(name);
+          return true;
+        };
+        s.pid = s.table.register({ ppid: 0, newGroup: true, args: Array.from(rt.options.args ?? [], String), send });
+      }
+    }
+    run.processes = {
+      list: () => s.table?.list() ?? [],
+      kill(pid, name = "SIGTERM") {
+        checkSignal(name);
+        return s.table?.signal(pid, name) ?? false;
+      },
+    };
+  },
+  end(rt) {
+    endProcesses(rt);
+  },
+  // The streams of the output close; resolved once they have taken everything
+  flush(rt) {
+    const { writers } = processOf(rt);
+    return writers.length === 0 ? null : Promise.all(writers.map((writer) => writer.close().catch(() => {})));
+  },
+  abandon(rt) {
+    endProcesses(rt);
+    releaseOutputs(rt);
+  },
+};
+// ---- end process ----
+
+// ---- listeners (M7-80) ----
+// The listeners and the names of pipes the processes of a tree share, and the listeners passed to a
+// child: the records of a request with the tags 16 to 31 (crates/puy-runtime-web/src/listeners.rs).
+const listenersSection = {
+  imports() {
+    return {};
+  },
+};
+// ---- end listeners ----
+
+// ---- pipes (M7-81) ----
+// The pipes between the children of a run: the records of a request with the tags 32 to 47
+// (crates/puy-runtime-web/src/pipes.rs).
+const pipesSection = {
+  imports() {
+    return {};
+  },
+};
+// ---- end pipes ----
+
+// ---- workers (M7-79) ----
+// The Workers of the browser that run something for this thread (docs/spec/web.md 4.13): a Worker
+// loads this same file, whose end sees by the Worker's name which part of `WORKER_ROLES` it plays.
+// The children of a program (`workerProcesses`) are one role; `openWorker` and the pipes know
+// nothing of them.
+
+// What the name of a Worker of the glue starts with; its role follows
+const WORKER_NAME = "puy:";
+// The most bytes in a pipe that its reader has not taken (a pipe of Linux holds as many)
+const PIPE_LIMIT = 65536;
+
+// The role this script plays as the script of a Worker of the glue, or undefined. Only a dedicated
+// Worker has a name to tell (a Service Worker has none).
+function workerRole() {
+  const inWorker = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
+  if (!inWorker || !self.name?.startsWith(WORKER_NAME)) {
+    return undefined;
+  }
+  return WORKER_ROLES[self.name.slice(WORKER_NAME.length)];
+}
+
+// In a Worker of the glue only the glue runs. When it is in one file with the program of the page
+// (a bundler), that would run again in every child, which would start children of its own past any
+// limit: the start of the child fails with this instead.
+function refuseInWorkerRole() {
+  if (workerRole() !== undefined) {
+    throw new Error("puy: a child process runs the script of the page: serve puy.js as a file of its own, not bundled");
+  }
+}
+
+// Starts a Worker with the role `role`. `onMessage(data)` gets what it posts; `onError(error)` is
+// called when its script does not load, or fails outside a promise.
+function openWorker(role, onMessage, onError) {
+  const worker = new Worker(import.meta.url, { type: "module", name: WORKER_NAME + role });
+  worker.onmessage = (e) => onMessage(e.data);
+  worker.onerror = (e) => {
+    e.preventDefault();
+    onError(new Error(e.message || `the script of the Worker did not load: ${import.meta.url}`));
+  };
+  return worker;
+}
+
+// A pipe of bytes between two threads is a pair of ports, one for each end. The reader is sent
+// `{ data }` and `{ end }`, the writer `{ taken }` (how many bytes the reader took) and
+// `{ closed }` (the reader takes no more).
+
+// The writing end at `port`, a `WritableStream`: a write waits while the pipe is full.
+function pipeWriter(port) {
+  let room = PIPE_LIMIT;
+  let broken = null;
+  let wake = () => {};
+  const fail = (text) => {
+    broken ??= new Error(text);
+    wake();
+  };
+  return new WritableStream({
+    start(controller) {
+      // `abort` below is called only after the write that waits
+      controller.signal.addEventListener("abort", () => fail("the pipe was given up"));
+      port.onmessage = ({ data: m }) => {
+        if (m.closed) {
+          fail("the reading end of the pipe is closed");
+          controller.error(broken);
+          return;
+        }
+        room += m.taken;
+        wake();
+      };
+    },
+    async write(bytes) {
+      for (let at = 0; at < bytes.length; ) {
+        while (room === 0 && broken === null) {
+          await new Promise((resolve) => (wake = resolve));
+        }
+        if (broken !== null) {
+          throw broken;
+        }
+        const data = bytes.slice(at, at + room);
+        at += data.length;
+        room -= data.length;
+        port.postMessage({ data }, [data.buffer]);
+      }
+    },
+    close: () => port.postMessage({ end: true }),
+    abort: () => port.postMessage({ end: true }),
+  });
+}
+
+// The reading end at `port`: `{ readable, whole }`, where `whole` resolves once all that will come
+// is here (read or not), or nobody wants it.
+function pipeReader(port) {
+  const pieces = [];
+  let ended = false;
+  let wake = () => {};
+  let settle;
+  const whole = new Promise((resolve) => (settle = resolve));
+  const end = () => {
+    ended = true;
+    port.close();
+    settle();
+    wake();
+  };
+  port.onmessage = ({ data: m }) => {
+    if (m.end) {
+      end();
+      return;
+    }
+    pieces.push(m.data);
+    wake();
+  };
+  const readable = new ReadableStream(
+    {
+      async pull(controller) {
+        while (pieces.length === 0 && !ended) {
+          await new Promise((resolve) => (wake = resolve));
+        }
+        const piece = pieces.shift();
+        if (piece === undefined) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(piece);
+        port.postMessage({ taken: piece.length });
+      },
+      cancel() {
+        pieces.length = 0;
+        port.postMessage({ closed: true });
+        end();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { readable, whole };
+}
+
+// A promise with what settles it.
+function deferred() {
+  const d = {};
+  d.promise = new Promise((resolve, reject) => Object.assign(d, { resolve, reject }));
+  return d;
+}
+
+// An error as a message, and back: what `puy_proc_spawn` tells apart is the name.
+const errorMessage = (e) => ({ name: String(e?.name ?? "Error"), message: String(e?.message ?? e) });
+const messageError = ({ name, message }) => new DOMException(message, name);
+
+// The option `process` of `start` with which each child is a Worker that runs the same program, or
+// one of `programs` (name -> `.puyc`, in the forms of the option `payload`). `limit` is that of the
+// option `process`; `unpacker` and `unpackLimit`, those of `start`, are for the programs.
+export function workerProcesses(options = {}) {
+  refuseInWorkerRole();
+  // `false` is not a way to refuse the processes
+  if (typeof (options ?? {}) !== "object") {
+    throw new TypeError("puy: the options of the processes are not an object");
+  }
+  const { limit, programs = {}, unpacker, unpackLimit } = options ?? {};
+  if (typeof programs !== "object" || programs === null) {
+    throw new TypeError("puy: `programs` is not an object");
+  }
+  if (typeof Worker !== "function") {
+    return { unavailable: "there are no Web Workers to run a child process here" };
+  }
+  // name -> the promise of its bytes, loaded when it is first started
+  const loaded = new Map();
+  const load = (name) => {
+    if (!Object.hasOwn(programs, name)) {
+      return Promise.reject(new DOMException("the page has no program of this name", "NotFoundError"));
+    }
+    if (!loaded.has(name)) {
+      const bytes = unpack(programs[name], { unpacker, unpackLimit });
+      loaded.set(name, bytes);
+      // The next start tries again
+      bytes.catch(() => loaded.delete(name));
+    }
+    return loaded.get(name);
+  };
+  return { limit, spawn: (request) => spawnWorker(request, load) };
+}
+
+// Starts the child of `request` in a Worker (the `spawn` of `workerProcesses`), once its program
+// runs. `load(name)` gives the bytes of a program other than the parent's own.
+//
+// The Worker is posted `{ start }`, then `{ signal }` for the child, `{ relay, signal }` for a
+// process under it, and `{ answer, value | error }`. It posts `{ started }` or `{ failed }`, then
+// `{ exit }`, and `{ call, method, args }` for what only the first process has: the table and the
+// programs.
+async function spawnWorker(request, load) {
+  if (request.cwd !== null) {
+    throw new DOMException("a child in the browser has no working directory of its own", "NotSupportedError");
+  }
+  const { args, env, memoryLimit, pid, image } = request;
+  const payload = request.self ? image.payload : await load(request.program);
+  const [input, output, errors] = [new MessageChannel(), new MessageChannel(), new MessageChannel()];
+  const [stdout, stderr] = [pipeReader(output.port1), pipeReader(errors.port1)];
+  const started = deferred();
+  const exited = deferred();
+  // Nobody waits for the end of a child that did not start, nor for the start when posting fails
+  exited.promise.catch(() => {});
+  started.promise.catch(() => {});
+  const fail = (error) => {
+    worker.terminate();
+    started.reject(error);
+    exited.reject(error);
+  };
+  const methods = {
+    async register(info) {
+      let registered = 0;
+      const send = (signal) => {
+        worker.postMessage({ relay: registered, signal });
+        return true;
+      };
+      registered = await request.table.register({ ...info, send });
+      return registered;
+    },
+    remove: (of) => request.table.remove(of),
+    signalGroup: (group, signal) => request.table.signalGroup(group, signal),
+    load,
+  };
+  const answer = async ({ call, method, args: given }) => {
+    try {
+      worker.postMessage({ answer: call, value: await methods[method](...given) });
+    } catch (e) {
+      worker.postMessage({ answer: call, error: errorMessage(e) });
+    }
+  };
+  const worker = openWorker(
+    "process",
+    async (m) => {
+      if (m.call !== undefined) {
+        answer(m);
+      } else if (m.started) {
+        started.resolve();
+      } else if (m.failed) {
+        fail(messageError(m.failed));
+      } else {
+        started.resolve();
+        // What it wrote comes by other ports, perhaps after this
+        await Promise.all([stdout.whole, stderr.whole]);
+        worker.terminate();
+        exited.resolve(m.exit);
+      }
+    },
+    fail,
+  );
+  const ports = [input.port2, output.port2, errors.port2];
+  // Each line of a child that writes where its parent does is seen at once
+  const lines = request.stdout === "inherit";
+  try {
+    const start = { image: { wasm: image.wasm, payload }, args, env, memoryLimit, pid, lines, ports };
+    worker.postMessage({ start }, ports);
+    await started.promise;
+  } catch (e) {
+    fail(e);
+    throw e;
+  }
+  return {
+    stdin: pipeWriter(input.port1),
+    stdout: stdout.readable,
+    stderr: stderr.readable,
+    exited: exited.promise,
+    kill(signal) {
+      if (signal === "SIGKILL") {
+        worker.terminate();
+        exited.resolve({ signal });
+      } else {
+        worker.postMessage({ signal });
+      }
+    },
+  };
+}
+
+// The role of a child of `workerProcesses`: runs the program the parent hands it.
+function processWorker(scope) {
+  // The calls that wait for their answers, and what signals the children, by PID
+  const calls = new Map();
+  const children = new Map();
+  let lastCall = 0;
+  let run = null;
+  const call = (method, ...args) =>
+    new Promise((resolve, reject) => {
+      calls.set(++lastCall, { resolve, reject });
+      scope.postMessage({ call: lastCall, method, args });
+    });
+  // The table of the tree, which the first process has
+  const table = {
+    async register({ send, ...info }) {
+      const pid = await call("register", info);
+      children.set(pid, send);
+      return pid;
+    },
+    remove(pid) {
+      children.delete(pid);
+      return call("remove", pid);
+    },
+    signalGroup: (group, signal) => call("signalGroup", group, signal),
+  };
+  const begin = ({ image, args, env, memoryLimit, pid, lines, ports: [input, output, errors] }) => {
+    const launched = launch({
+      ...image,
+      args,
+      env,
+      memoryLimit,
+      stdin: { pipe: true },
+      stdout: pipeWriter(output),
+      stderr: pipeWriter(errors),
+      stdoutBuffering: lines ? "line" : "full",
+      process: { spawn: (request) => spawnWorker(request, (name) => call("load", name)), table, pid },
+    });
+    run = launched.run;
+    launched.rt.on("started", () => scope.postMessage({ started: true }));
+    // The program may end without reading its input
+    pipeReader(input).readable.pipeTo(run.stdin.writable).catch(() => {});
+    // A signal and a fatal error do not wait for the output to be read: what the pipes took is all
+    // there is
+    const cut = (exit) =>
+      setTimeout(() => {
+        output.postMessage({ end: true });
+        errors.postMessage({ end: true });
+        scope.postMessage({ exit });
+      }, 0);
+    run.then(
+      ({ exitCode, signal }) => {
+        if (signal === null) {
+          scope.postMessage({ exit: { code: exitCode } });
+        } else {
+          cut({ signal });
+        }
+      },
+      (e) => {
+        if (e instanceof PuyFatalError) {
+          cut({ code: e.exitCode });
+        } else {
+          scope.postMessage({ failed: errorMessage(e) });
+        }
+      },
+    );
+  };
+  scope.onmessage = ({ data: m }) => {
+    if (m.start) {
+      begin(m.start);
+    } else if (m.relay !== undefined) {
+      children.get(m.relay)?.(m.signal);
+    } else if (m.signal !== undefined) {
+      run.signal(m.signal);
+    } else {
+      const { resolve, reject } = calls.get(m.answer);
+      calls.delete(m.answer);
+      if (m.error) {
+        reject(messageError(m.error));
+      } else {
+        resolve(m.value);
+      }
+    }
+  };
+}
+
+const WORKER_ROLES = { process: processWorker };
+// ---- end workers ----
+
+const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection, clockSection, stdinSection, signalsSection, processSection, listenersSection, pipesSection];
+
+// This file is the script of a Worker of the glue (`openWorker`)
+workerRole()?.(self);

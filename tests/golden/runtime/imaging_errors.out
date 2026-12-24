@@ -1,0 +1,28 @@
+width 0: EArgumentOutOfRangeException: TPixelImage.Create: the size 0 x 1 is not 1 x 1 or more
+height -1: EArgumentOutOfRangeException: TPixelImage.Create: the size 1 x -1 is not 1 x 1 or more
+one row too long: EArgumentOutOfRangeException: TPixelImage.Create: the pixels of 536870912 x 1 do not fit in one TBytes
+largest sides: EArgumentOutOfRangeException: TPixelImage.Create: the pixels of 2147483647 x 2147483647 do not fit in one TBytes
+pixels of size 0: EArgumentOutOfRangeException: TPixelImage.FromPixels: the size 0 x 0 is not 1 x 1 or more
+no pixels: EArgumentException: TPixelImage.FromPixels: 1 x 1 pixels are 4 bytes, not 0
+one byte more: EArgumentException: TPixelImage.FromPixels: 1 x 1 pixels are 4 bytes, not 5
+crop width 0: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 0 x 1 at (0, 0) is not inside the image of 3 x 2
+crop height -1: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 1 x -1 at (0, 0) is not inside the image of 3 x 2
+crop left: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 1 x 1 at (-1, 0) is not inside the image of 3 x 2
+crop top: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 1 x 1 at (0, -1) is not inside the image of 3 x 2
+crop right: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 2 x 1 at (2, 0) is not inside the image of 3 x 2
+crop bottom: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 1 x 2 at (0, 1) is not inside the image of 3 x 2
+crop outside: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 1 x 1 at (2147483647, 2147483647) is not inside the image of 3 x 2
+crop largest: EArgumentOutOfRangeException: TPixelImage.Crop: the area of 2147483647 x 2147483647 at (1, 1) is not inside the image of 3 x 2
+read right: EArgumentOutOfRangeException: TPixelImage.Colors: (3, 0) is outside the image of 3 x 2
+read left: EArgumentOutOfRangeException: TPixelImage.Colors: (-1, 1) is outside the image of 3 x 2
+write below: EArgumentOutOfRangeException: TPixelImage.Colors: (0, 2) is outside the image of 3 x 2
+row 2: EArgumentOutOfRangeException: TPixelImage.RowStart: 2 is outside the 2 rows of the image
+row -1: EArgumentOutOfRangeException: TPixelImage.RowStart: -1 is outside the 2 rows of the image
+empty crop: EInvalidOperation: TPixelImage.Crop: the image is empty
+empty rotate 90: EInvalidOperation: TPixelImage.Rotate90: the image is empty
+empty rotate 180: EInvalidOperation: TPixelImage.Rotate180: the image is empty
+empty rotate 270: EInvalidOperation: TPixelImage.Rotate270: the image is empty
+empty flip horizontal: EInvalidOperation: TPixelImage.FlipHorizontal: the image is empty
+empty flip vertical: EInvalidOperation: TPixelImage.FlipVertical: the image is empty
+empty color: EArgumentOutOfRangeException: TPixelImage.Colors: (0, 0) is outside the image of 0 x 0
+empty row: EArgumentOutOfRangeException: TPixelImage.RowStart: 0 is outside the 0 rows of the image

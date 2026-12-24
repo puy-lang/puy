@@ -2,6 +2,7 @@
 //! each test in an isolate of its own and reports the results.
 
 mod bench;
+mod coverage;
 #[cfg(not(target_os = "wasi"))]
 mod parallel;
 mod report;
@@ -17,12 +18,13 @@ use puy_core::driver::{PackageRoot, TestSource, compile_tests, root_prefix, test
 use puy_core::source::SourceProvider;
 use puy_core::vm::{
     ExceptionReport, ExitKind, ExitStatus, HashSeed, Isolate, IsolateConfig, IsolateError,
-    RunOutcome, VerifiedModule, VmError, hash, render_leaks,
+    ProbeCounts, ProbeTotals, RunOutcome, VerifiedModule, VmError, hash, render_leaks,
 };
 use puy_host::{HostError, HostFuture, HostSet, LogSink, OutStream, Random};
 
 use crate::args::{Format, Options, TestArgs};
 use crate::{manifest, output, runtime};
+use coverage::{Coverage, Measured};
 use snapshot::{SharedSnapshots, SnapshotCounts, Snapshots, TestSnapshots};
 
 /// The result of a test (`docs/spec/test.md` 4).
@@ -63,6 +65,10 @@ struct TestReport {
     location: TestLocation,
     program: Option<ExitStatus>,
     last: Option<ExitStatus>,
+    /// With `--coverage`, what the probes of its isolates counted.
+    counts: Option<ProbeCounts>,
+    /// Something of the test was left running: `counts` does not have what it ran.
+    lost: bool,
 }
 
 impl TestReport {
@@ -78,6 +84,8 @@ impl TestReport {
             location: TestLocation::new(module, entry),
             program: None,
             last: None,
+            counts: None,
+            lost: false,
         }
     }
 }
@@ -214,11 +222,11 @@ fn compile_failed(
         return 1;
     }
     if opts.format == Format::Json {
-        report::print_json(&[], 0, summary, json.as_deref(), None);
+        report::print_json(&[], 0, summary, json.as_deref(), None, None);
     }
     if let Some(path) = &args.junit {
         let text = puy_core::diagnostics::render::render_all(diagnostics, sources);
-        if !report::write_junit(path, &report::junit_compile_error(&text), opts) {
+        if !report::write_file(path, &report::junit_compile_error(&text), opts) {
             return 2;
         }
     }
@@ -309,6 +317,37 @@ pub fn test(
             );
             return 2;
         }
+        if args.coverage_lcov.is_some() {
+            eprintln!(
+                "{}",
+                crate::args::usage_text(
+                    Some("test"),
+                    "`--coverage-lcov` writes the report of one package; at the root of a workspace, run `puy test --coverage-lcov` in each member"
+                )
+            );
+            return 2;
+        }
+        let file = if opts.profile.out.is_some() {
+            Some("--profile-out")
+        } else {
+            opts.profile
+                .waits_out
+                .as_ref()
+                .map(|_| "--profile-waits-out")
+        };
+        if let Some(option) = file {
+            let command = args.command();
+            eprintln!(
+                "{}",
+                crate::args::usage_text(
+                    Some(command),
+                    &format!(
+                        "`{option}` writes the profile of one package; at the root of a workspace, run `puy {command} --profile {option}` in each member"
+                    )
+                )
+            );
+            return 2;
+        }
         let mut worst = 0;
         for (i, member) in ws.members.iter().enumerate() {
             let prefix = ws.member_root(i);
@@ -377,6 +416,7 @@ fn test_package(
     let mut root = root;
     let mut deps_provider = crate::deps::PackageProvider::default();
     let mut all_packages = Vec::new();
+    let mut prebuilt = Vec::new();
     if let (Some(loaded), Some(r), Some(prefix)) = (&mut package, &mut root, prefix.as_deref())
         && let Some(m) = loaded.manifest.as_ref()
         && (m.package.is_some() || loaded.workspace.is_some())
@@ -390,6 +430,7 @@ fn test_package(
                 r.script = m.package.is_none();
                 deps_provider = p.provider;
                 all_packages = p.all;
+                prebuilt = p.prebuilt;
             }
             Err(f) => loaded.diagnostics.extend(f.diagnostics),
         }
@@ -454,12 +495,14 @@ fn test_package(
         .as_ref()
         .map(|p| p.warnings.clone())
         .unwrap_or_default();
-    let mut co = crate::compile_options_for_package(root.clone(), warnings, opts);
+    let mut co = crate::compile_options_for_package(root.clone(), warnings, &prebuilt, opts);
     // `puy bench` compiles a release build unless `--debug` (`docs/spec/test.md` 15.1)
     if let Some(b) = &args.bench {
         co.build.release = !b.debug;
         co.build.test = false;
     }
+    co.variable_dump = settings.variable_dump;
+    co.coverage = args.coverage;
     let seed = settings
         .random_seed
         .expect("the settings of the tests have the run's seed") as i64;
@@ -489,8 +532,9 @@ fn test_package(
         }
         return compile_failed(&diags, &files, json, &summary, args, opts);
     }
-    // The module compiled before from the same tests (`docs/spec/packages.md` 13)
-    let entry = if opts.no_cache {
+    // The module compiled before from the same tests (`docs/spec/packages.md` 13). It does not
+    // tell where the lines of the coverage are
+    let entry = if opts.no_cache || args.coverage {
         None
     } else {
         crate::compiled::Key::new(args.command()).and_then(|mut key| {
@@ -504,11 +548,54 @@ fn test_package(
         })
     };
     let mut diagnostics = None;
+    let mut measured = None;
     let decoded = match entry.as_ref().and_then(|e| e.lookup(&mut deps_provider)) {
         Some(module) => Ok(module),
         None => {
             let mut recorder = crate::compiled::Recorder::new(&mut deps_provider);
-            let Some(out) = compile_tests(sources, prefix, &mut recorder, &co) else {
+            let out = compile_tests(sources, prefix.clone(), &mut recorder, &co);
+            let compiled = out.as_ref().is_none_or(|o| o.module.is_some());
+            let mut unused_errors = None;
+            if args.coverage && compiled {
+                let map = out.as_ref().and_then(|o| o.coverage.clone());
+                match Measured::new(
+                    map.unwrap_or_default(),
+                    prefix.as_deref(),
+                    &mut recorder,
+                    &co,
+                ) {
+                    Ok(m) => measured = Some(m),
+                    Err(failed) => unused_errors = Some(failed),
+                }
+            }
+            let Some(out) = out.filter(|_| unused_errors.is_none()) else {
+                // A unit no test uses does not compile (`docs/spec/test.md` 16.1): its errors
+                if let Some(mut failed) = unused_errors {
+                    failed.diagnostics.retain(Diagnostic::is_error);
+                    let json = (opts.format == Format::Json).then(|| {
+                        puy_core::diagnostics::json::diagnostics_json(
+                            &failed.diagnostics,
+                            &failed.sources,
+                        )
+                    });
+                    if opts.format == Format::Text {
+                        output::emit_diagnostics(
+                            &failed.diagnostics,
+                            &failed.sources,
+                            opts,
+                            false,
+                            Some(failed.files.as_slice()),
+                        );
+                    }
+                    return compile_failed(
+                        &failed.diagnostics,
+                        &failed.sources,
+                        json,
+                        &summary,
+                        args,
+                        opts,
+                    );
+                }
                 // No test unit: the same report as when no test is chosen (`docs/spec/test.md`
                 // 1, 5)
                 if let Some(b) = &args.bench {
@@ -517,7 +604,8 @@ fn test_package(
                 if opts.format == Format::Text {
                     print_running(0, seed);
                 }
-                return emit_results(&[], 0, &summary, None, None, args, opts);
+                let coverage = measured.map(|m| m.report(&ProbeCounts::default(), 0));
+                return emit_results(&[], 0, &summary, None, None, coverage.as_ref(), args, opts);
             };
             let has_errors = out.diagnostics.iter().any(|d| d.is_error());
             diagnostics = (opts.format == Format::Json && !out.diagnostics.is_empty()).then(|| {
@@ -562,6 +650,16 @@ fn test_package(
             return 101;
         }
     };
+    // Tests that use a prebuilt extension do not run (`docs/spec/build.md` 6.9)
+    let target = crate::prebuilt::host_target();
+    if let Some(d) = crate::prebuilt::cannot_run(&prebuilt, module.module(), target) {
+        if opts.format == Format::Text {
+            output::emit_standalone_with_notes(&d, opts);
+        }
+        let (diagnostics, sources) = ([d], puy_core::source::SourceMap::new());
+        let json = puy_core::diagnostics::json::diagnostics_json(&diagnostics, &sources);
+        return compile_failed(&diagnostics, &sources, Some(json), &summary, args, opts);
+    }
     runtime::set_running();
     let tests = &module.module().tests;
     // The tests of `puy test`, or the benchmarks of `puy bench` (`docs/spec/test.md` 15)
@@ -574,6 +672,14 @@ fn test_package(
         .filter(|&i| selected(&tests[i].name, args))
         .collect();
     let filtered_out = of_kind.len() - chosen.len();
+    let profile = match &settings.profile {
+        None => None,
+        Some(output) => match runtime::launch::start_profiler(&module, &output::reporter(opts)) {
+            Ok(profiler) => Some((profiler, output)),
+            Err(code) => return code,
+        },
+    };
+    let probe = profile.as_ref().map(|(p, _)| p.probe());
     if let Some(b) = &args.bench {
         return bench::run(
             &module,
@@ -583,9 +689,10 @@ fn test_package(
             seed,
             diagnostics.as_deref(),
             bench::Context {
-                config: test_config(settings, resources, 1),
+                config: test_config(settings, resources, 1, probe),
                 make_host: Arc::new(test_host),
                 base,
+                profile,
             },
             opts,
         );
@@ -615,11 +722,14 @@ fn test_package(
     summary.jobs = job_count(args, queue.len());
     let run = TestRun {
         skip_class: skip_test_class(module.module()),
+        counted: measured
+            .as_ref()
+            .map(|m| ProbeTotals::counting(&module, m.functions(module.module().funcs.len()))),
         module,
         seed,
         timeout: args.timeout,
         snapshots: Arc::clone(&snapshots),
-        config: test_config(settings, resources, summary.jobs),
+        config: test_config(settings, resources, summary.jobs, probe),
         make_host: Arc::new(test_host),
     };
     let port = Arc::new(InterruptPort::default());
@@ -640,15 +750,20 @@ fn test_package(
     summary.duration = end.duration;
     summary.interrupted = end.interrupted;
     let counts = snapshots.lock().unwrap_or_else(|e| e.into_inner()).counts();
+    let coverage = measured.map(|m| m.report(&reports.counts, reports.lost));
     let code = emit_results(
         &reports.finished,
         filtered_out,
         &summary,
         diagnostics.as_deref(),
         counts.as_ref(),
+        coverage.as_ref(),
         args,
         opts,
     );
+    if let Some((profiler, output)) = profile {
+        profiler.finish(output, &output::reporter(opts));
+    }
     // Interrupted by a signal: the process ends by it (`docs/design/process.md` 7.4)
     #[cfg(not(target_os = "wasi"))]
     if let Some(info) = &summary.interrupted {
@@ -734,6 +849,10 @@ struct RunSummary {
 struct OrderedReports {
     waiting: Vec<Option<TestReport>>,
     finished: Vec<TestReport>,
+    /// The sum of the counts of the tests recorded (`TestReport::counts`, taken out of them).
+    counts: ProbeCounts,
+    /// How many of the tests recorded are not counted whole (`TestReport::lost`).
+    lost: usize,
     text: bool,
 }
 
@@ -742,11 +861,17 @@ impl OrderedReports {
         Self {
             waiting: (0..count).map(|_| None).collect(),
             finished: Vec::with_capacity(count),
+            counts: ProbeCounts::default(),
+            lost: 0,
             text,
         }
     }
 
-    fn record(&mut self, position: usize, report: TestReport) {
+    fn record(&mut self, position: usize, mut report: TestReport) {
+        if let Some(counts) = report.counts.take() {
+            self.counts.add(&counts);
+        }
+        self.lost += usize::from(report.lost);
         self.waiting[position] = Some(report);
         while let Some(Some(report)) = self.waiting.get_mut(self.finished.len()).map(Option::take) {
             if self.text {
@@ -806,12 +931,14 @@ fn run_tests(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_results(
     reports: &[TestReport],
     filtered_out: usize,
     summary: &RunSummary,
     diagnostics: Option<&str>,
     snapshots: Option<&SnapshotCounts>,
+    coverage: Option<&Coverage>,
     args: &TestArgs,
     opts: &Options,
 ) -> u8 {
@@ -819,11 +946,27 @@ fn emit_results(
         Format::Text => {
             print_details(reports, args.show_output);
             print_summary(reports, filtered_out, summary, snapshots);
+            if let Some(c) = coverage {
+                c.print_text();
+            }
         }
-        Format::Json => report::print_json(reports, filtered_out, summary, diagnostics, snapshots),
+        Format::Json => report::print_json(
+            reports,
+            filtered_out,
+            summary,
+            diagnostics,
+            snapshots,
+            coverage,
+        ),
     }
     if let Some(path) = &args.junit
-        && !report::write_junit(path, &report::junit_xml(reports), opts)
+        && !report::write_file(path, &report::junit_xml(reports), opts)
+    {
+        return 2;
+    }
+    if let Some(path) = &args.coverage_lcov
+        && let Some(c) = coverage
+        && !report::write_file(path, &c.lcov(), opts)
     {
         return 2;
     }
@@ -1076,6 +1219,8 @@ struct TestRun {
     skip_class: Option<u32>,
     config: IsolateConfig,
     make_host: Arc<MakeTestHost>,
+    /// With `--coverage`, what is counted; each test has totals of its own like these.
+    counted: Option<Arc<ProbeTotals>>,
 }
 
 impl TestRun {
@@ -1111,9 +1256,13 @@ impl TestRun {
         )));
         // The test's seed is its random seed too (docs/spec/isolates.md 15.3).
         let seed = test_seed(self.seed, &entry.name);
+        // A probe of its own: only the tests with a result are counted
+        let probe = self.counted.as_ref().map(|t| t.for_another_run());
         let config = IsolateConfig {
             hash_seed: HashSeed::Fixed(hash::seed_from_fixed_random_seed(seed)),
             random_seed: Some(seed),
+            // The profile (`--profile`) is of all the tests together
+            probe: probe.clone().or_else(|| self.config.probe.clone()),
             ..self.config.clone()
         };
         let budget = config.budget_default;
@@ -1164,17 +1313,36 @@ impl TestRun {
             location,
             program,
             last,
+            lost: probe.as_ref().is_some_and(|p| !all_counted(p)),
+            counts: probe.map(|p| p.counts()),
         }))
     }
 }
 
-/// The configuration of the isolates of the tests (and of the benchmarks), run `jobs` at a time.
+/// Waits for the isolates a test started to notice that they were given up and to add what they
+/// counted; `false` when one still runs a second later (in a call of the host that does not
+/// return).
+fn all_counted(probe: &ProbeTotals) -> bool {
+    let end = Instant::now() + Duration::from_secs(1);
+    while probe.running() > 0 {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// The configuration of the isolates of the tests (and of the benchmarks), run `jobs` at a time,
+/// and measured by `probe` if they are profiled.
 fn test_config(
     settings: &runtime::StartupSettings,
     resources: Option<crate::resources::Plan>,
     jobs: usize,
+    probe: Option<Arc<ProbeTotals>>,
 ) -> IsolateConfig {
     IsolateConfig {
+        probe,
         shutdown_grace: settings.shutdown_grace,
         long_host_operation: settings.long_host_operation,
         parallel_tests: jobs > 1,
@@ -1182,6 +1350,7 @@ fn test_config(
         leak_check: true,
         settings: Arc::clone(&settings.table),
         log: settings.log.clone(),
+        variable_dump: settings.variable_dump,
         extensions: runtime::extensions(),
         resources: resources.map(|p| Arc::new(p.disk()) as Arc<dyn puy_host::Resources>),
         ..Default::default()
@@ -1317,6 +1486,11 @@ fn is_assertion(report: &ExceptionReport) -> bool {
     report.class_types.contains(&exc::ASSERTION_FAILED)
 }
 
+/// The ending of the noun after the number `n`.
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
 fn print_running(count: usize, seed: i64) {
     println!(
         "running {count} test{} (seed {seed})",
@@ -1425,7 +1599,7 @@ mod tests {
         jobs: usize,
         timeout: u64,
         make_console: impl Fn(CaptureConsole) -> Box<dyn puy_host::Console> + Send + Sync + 'static,
-    ) -> (Vec<TestReport>, bool) {
+    ) -> (OrderedReports, RunEnd) {
         let config = IsolateConfig {
             shutdown_grace: Duration::from_millis(100),
             stdout_buffering: puy_core::vm::StdoutBuffering::Full,
@@ -1468,6 +1642,7 @@ end.
             snapshots: Arc::new(Mutex::new(Snapshots::new(false, &[]))),
             skip_class: None,
             config,
+            counted: None,
             make_host: Arc::new(move |reactor, capture| {
                 let mut host = test_host(reactor, capture.clone());
                 host.console = Some(make_console(capture));
@@ -1483,7 +1658,7 @@ end.
             .collect();
         let mut reports = OrderedReports::new(2, false);
         let end = run_tests(run, queue, jobs, &mut reports, &InterruptPort::default()).unwrap();
-        (reports.finished, end.abandoned)
+        (reports, end)
     }
 
     // A blocked console write in a one-worker run times out, preserves captured output,
@@ -1519,14 +1694,16 @@ end.
 
         let (unblock, release) = mpsc::channel();
         let release = Arc::new(Mutex::new(release));
-        let (reports, abandoned) = run_console_tests(1, 1, move |capture| {
+        let (reports, end) = run_console_tests(1, 1, move |capture| {
             Box::new(BlockedConsole {
                 capture,
                 release: Arc::clone(&release),
             })
         });
-        assert!(abandoned);
-        let blocked = &reports[0];
+        assert!(end.abandoned);
+        // What the first one ran is not in the coverage, which says so
+        assert_eq!(reports.lost, 1);
+        let blocked = &reports.finished[0];
         assert_eq!(blocked.outcome, Outcome::Error);
         assert!(blocked.elapsed >= Duration::from_millis(1100));
         assert_eq!(
@@ -1534,7 +1711,7 @@ end.
             "error: the test did not finish within 1 second\n"
         );
         assert_eq!(blocked.stdout, b"first\n");
-        let next = &reports[1];
+        let next = &reports.finished[1];
         assert_eq!(next.outcome, Outcome::Ok);
         assert_eq!(next.stdout, b"second\n");
         // Let the detached worker return once the watchdog's result has been checked.
@@ -1576,15 +1753,19 @@ end.
         }
 
         let rendezvous = Arc::new((Mutex::new(0), Condvar::new()));
-        let (reports, abandoned) = run_console_tests(2, 15, move |capture| {
+        let (reports, end) = run_console_tests(2, 15, move |capture| {
             Box::new(RendezvousConsole {
                 capture,
                 rendezvous: Arc::clone(&rendezvous),
             })
         });
-        assert!(!abandoned);
-        assert_eq!(reports.len(), 2);
-        for (report, output) in reports.iter().zip([b"first\n".as_slice(), b"second\n"]) {
+        assert!(!end.abandoned);
+        assert_eq!(reports.finished.len(), 2);
+        for (report, output) in reports
+            .finished
+            .iter()
+            .zip([b"first\n".as_slice(), b"second\n"])
+        {
             assert_eq!(report.outcome, Outcome::Ok, "{}", report.name);
             assert_eq!(report.stdout, output, "{}", report.name);
         }

@@ -46,7 +46,7 @@ fn all_sources() -> Vec<Source> {
         let file = &unit.files[0];
         sources.push(Source {
             path: format!("crates/puy-stdlib/units/{}", file.path),
-            text: file.text.as_bytes(),
+            text: file.text().as_bytes(),
             expected: &[],
         });
     }
@@ -148,7 +148,7 @@ fn stdlib_and_examples_are_formatted() {
     for unit in puy_stdlib::UNITS {
         for file in unit.files {
             let path = format!("{STDLIB_UNITS}/{}", file.path);
-            files.push((path, file.text.as_bytes()));
+            files.push((path, file.text().as_bytes()));
         }
     }
     let stdlib = files.len();

@@ -1,7 +1,9 @@
 //! The Pascal sources of the standard library units (`docs/spec/collections.md` 1.2).
 //!
-//! The sources are embedded with `include_str!`; this crate only maps a unit name to its source
-//! and does no I/O, so it builds for `wasm32-wasip2` and `wasm32-unknown-unknown` like `puy-core`.
+//! The sources are embedded compressed with Zstandard, each unit (its own file and those it
+//! includes) on its own, and a unit is unpacked when its text is first read; this crate only maps
+//! a unit name to its source and does no I/O, so it builds for `wasm32-wasip2` and
+//! `wasm32-unknown-unknown` like `puy-core`.
 //!
 //! A large unit is kept in one file per type: its own file names the others with `{$I}` lines,
 //! which the build (`build.rs`) replaces with the pieces of the files that make up the source.
@@ -9,9 +11,10 @@
 //! (a part) are read only when the program uses a name they declare, which the table lists.
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 /// A unit of the standard library written in Pascal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Unit {
     /// The unit name as written in its heading (`System.Generics.Collections`).
     pub name: &'static str,
@@ -70,13 +73,62 @@ pub struct SystemUses {
 }
 
 /// A file of a unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct File {
     /// The path relative to the directory of the units, with `/` between the parts
     /// (`System.Generics.Collections/List.Interface.inc`).
     pub path: &'static str,
-    /// The text of the file (UTF-8).
-    pub text: &'static str,
+    /// Where the text of the file is ([`File::text`] reads it).
+    pub text: Text,
+}
+
+impl File {
+    /// The text of the file. The first read of a file of a unit unpacks the files of that unit.
+    pub fn text(&self) -> &'static str {
+        match self.text {
+            Text::Plain(text) => text,
+            Text::Packed { files, start, end } => &files.text()[start as usize..end as usize],
+        }
+    }
+}
+
+/// The text of a [`File`].
+#[derive(Debug, Clone, Copy)]
+pub enum Text {
+    /// The text as it is (the units the tests of the compiler make).
+    Plain(&'static str),
+    /// The bytes `start..end` of the unpacked files of the unit.
+    Packed {
+        files: &'static PackedFiles,
+        start: u32,
+        end: u32,
+    },
+}
+
+/// The files of a unit joined and compressed with Zstandard by the build (`build.rs`).
+#[derive(Debug)]
+pub struct PackedFiles {
+    zstd: &'static [u8],
+    /// The unpacked text, kept until the process ends: a program that compiles more than once
+    /// (`puy test`, the Playground) unpacks a unit only once.
+    text: OnceLock<String>,
+}
+
+impl PackedFiles {
+    const fn new(zstd: &'static [u8]) -> Self {
+        PackedFiles {
+            zstd,
+            text: OnceLock::new(),
+        }
+    }
+
+    fn text(&'static self) -> &'static str {
+        self.text.get_or_init(|| {
+            let bytes = shiguredo_zstd::decoder::decode(self.zstd)
+                .expect("the build compressed the files of the unit");
+            String::from_utf8(bytes).expect("the build read the files as UTF-8")
+        })
+    }
 }
 
 /// A piece of the source of a unit: the bytes `start..end` of `files[file]`, of the part
@@ -102,7 +154,7 @@ impl Unit {
     /// own file and of those parts joined.
     pub fn source_with(&self, read: impl Fn(u32) -> bool) -> Cow<'static, str> {
         if self.pieces.is_empty() {
-            return Cow::Borrowed(self.files[0].text);
+            return Cow::Borrowed(self.files[0].text());
         }
         Cow::Owned(self.pieces_with(read).map(|p| self.text(p)).collect())
     }
@@ -116,7 +168,7 @@ impl Unit {
 
     /// The text of a piece.
     pub fn text(&self, p: &Piece) -> &'static str {
-        &self.files[p.file as usize].text[p.start as usize..p.end as usize]
+        &self.files[p.file as usize].text()[p.start as usize..p.end as usize]
     }
 }
 
@@ -245,6 +297,17 @@ mod tests {
         }
     }
 
+    // The packed text of every file is the file under `units/`, byte for byte: the ranges the
+    // build records in the unpacked text are those of the files.
+    #[test]
+    fn packed_texts_are_the_files() {
+        let units = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("units");
+        for f in UNITS.iter().flat_map(|u| u.files) {
+            let text = std::fs::read_to_string(units.join(f.path)).expect("the file of the unit");
+            assert!(f.text() == text, "{}", f.path);
+        }
+    }
+
     // Lookup ignores ASCII case, as `uses` does (`docs/spec/units.md` 2.2).
     #[test]
     fn find_ignores_case() {
@@ -252,7 +315,7 @@ mod tests {
             find("system.generics.collections").map(|u| u.name),
             Some("System.Generics.Collections")
         );
-        assert_eq!(find("System.Generics"), None);
+        assert!(find("System.Generics").is_none());
     }
 
     // A unit split into included files is joined in place of its `{$I}` lines: no `{$I}` is
@@ -264,7 +327,7 @@ mod tests {
         let src = u.source();
         assert!(!src.contains("{$I "), "a {{$I}} is left");
         for f in &u.files[1..] {
-            assert!(src.contains(f.text), "{}", f.path);
+            assert!(src.contains(f.text()), "{}", f.path);
         }
         assert!(src.starts_with("unit System.Generics.Collections;"));
         assert!(src.trim_end().ends_with("end."));

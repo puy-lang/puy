@@ -649,9 +649,12 @@ begin
   inherited Create;
   var Command := TRuntime.SelfCommand;
   if Length(Command) = 0 then
-    raise ENotSupportedException.Create(
-      'TCommand.CreateSelf: this program cannot be started again'
-    );
+  begin
+    var Reason := ProcessUnavailable;
+    if Reason = '' then
+      Reason := 'this program cannot be started again';
+    raise ENotSupportedException.Create('TCommand.CreateSelf: ' + Reason);
+  end;
   FProgram := Command[0];
   SetLength(FArgs, Length(Command) - 1);
   for var I := 1 to High(Command) do

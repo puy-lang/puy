@@ -1,0 +1,2 @@
+error: `--profile-out` writes the profile of one package; at the root of a workspace, run `puy test --profile --profile-out` in each member
+Try `puy test --help` for more information.

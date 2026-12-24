@@ -20,15 +20,51 @@ enum Loc {
     Flat { block: i64, at: usize },
 }
 
+/// What a value is read from: the heap, and the registers of the running task and the global
+/// variables, where a reference slot may point and lent values are.
+#[derive(Clone, Copy)]
+pub(super) struct Memory<'a> {
+    pub heap: &'a Heap,
+    pub regs: &'a [i64],
+    pub globals: &'a [i64],
+}
+
 /// The text of the value `v` of the debug type `ty` (1 and up).
-pub(super) fn show(heap: &Heap, debug: Option<&DebugSection>, v: i64, ty: u32) -> String {
+pub(super) fn show(m: Memory<'_>, debug: Option<&DebugSection>, v: i64, ty: u32) -> String {
+    shown(m, debug, Loc::Slot(v), ty)
+}
+
+/// The text of the value of the debug type `ty` the reference slot `r` points to
+/// (`docs/spec/bytecode.md` 1.5).
+pub(super) fn show_ref(m: Memory<'_>, debug: Option<&DebugSection>, r: i64, ty: u32) -> String {
+    let loc = match super::deref(r) {
+        (1, i) => m.regs.get(i).copied().map(Loc::Slot),
+        (2, i) => m.globals.get(i).copied().map(Loc::Slot),
+        (3, i) => m.heap.cell_value(i as i64).map(Loc::Slot),
+        // A flat place, by its loan
+        (4, i) => m
+            .heap
+            .loans()
+            .get(i)
+            .and_then(|l| l.loc)
+            .map(|(block, at)| Loc::Flat { block, at }),
+        _ => None,
+    };
+    match loc {
+        Some(loc) => shown(m, debug, loc, ty),
+        None => "?".into(),
+    }
+}
+
+fn shown(m: Memory<'_>, debug: Option<&DebugSection>, loc: Loc, ty: u32) -> String {
     let mut s = Shower {
-        heap,
+        heap: m.heap,
+        regs: m.regs,
         debug,
         out: String::new(),
         chars: 0,
     };
-    s.value(Loc::Slot(v), ty, 0);
+    s.value(loc, ty, 0);
     if s.chars > MAX_CHARS {
         let cut: String = s.out.chars().take(MAX_CHARS).collect();
         return cut + "…";
@@ -38,6 +74,7 @@ pub(super) fn show(heap: &Heap, debug: Option<&DebugSection>, v: i64, ty: u32) -
 
 struct Shower<'a> {
     heap: &'a Heap,
+    regs: &'a [i64],
     debug: Option<&'a DebugSection>,
     out: String,
     /// The scalar values written (writing stops a little past the limit).
@@ -64,6 +101,18 @@ impl Shower<'_> {
     fn slot(&self, block: i64, i: usize) -> i64 {
         if block == 0 {
             return 0;
+        }
+        // A slot lent to a call is empty: its value is in a register, or in a block one holds
+        let loans = self.heap.loans().iter().rev();
+        if let Some(l) = loans
+            .filter(|l| l.place.is_none() || l.boxed)
+            .find(|l| l.covers(block, i))
+        {
+            let v = self.regs.get(l.value).copied().unwrap_or(0);
+            return match l.loc {
+                Some((_, start)) if l.boxed => self.heap.any_slot(v, i - start).unwrap_or(0),
+                _ => v,
+            };
         }
         self.heap.any_slot(block, i).unwrap_or(0)
     }

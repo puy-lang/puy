@@ -201,8 +201,9 @@ impl Kept {
     }
 }
 
-/// A connection over a pair of streams in the glue's table.
-pub(super) struct GlueStream {
+/// A connection over a pair of streams in the glue's table (also a standard stream of a child
+/// process, whose other direction is not used; `crate::process`).
+pub(crate) struct GlueStream {
     // The imports that use it exist only in the browser
     #[cfg_attr(
         not(all(target_arch = "wasm32", target_os = "unknown")),
@@ -216,7 +217,7 @@ pub(super) struct GlueStream {
 }
 
 impl GlueStream {
-    pub(super) fn new(value: JsValue, local: SocketAddr, peer: SocketAddr) -> GlueStream {
+    pub(crate) fn new(value: JsValue, local: SocketAddr, peer: SocketAddr) -> GlueStream {
         GlueStream {
             value,
             local,

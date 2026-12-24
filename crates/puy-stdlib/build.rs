@@ -4,7 +4,9 @@
 //! under `units/` whose text takes the place of the line, so that a large unit is kept in one
 //! file per type and a change to one file does not move the lines of the others. The table
 //! records the files and the pieces of them that make up the source of the unit, in order; the
-//! compiler joins the pieces and maps a position in the joined source back to its file.
+//! compiler joins the pieces and maps a position in the joined source back to its file. The files
+//! of a unit are written to `OUT_DIR` one after another, compressed with Zstandard, and the table
+//! embeds that and the range of each file in it.
 //!
 //! The included files that share a name before their section (`TEncoding.Interface.inc`,
 //! `TEncoding.Implementation.inc`) make a part, which the compiler reads only when the program
@@ -96,10 +98,14 @@ fn main() {
         }
     }
     find_refs(&dir, &mut units);
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
     let mut out = String::from(
-        "/// The units, in the order of their names.\npub const UNITS: &[Unit] = &[\n",
+        "/// The units, in the order of their names.\npub static UNITS: &[Unit] = &[\n",
     );
-    for u in &units {
+    // The packed files of each unit, in the order of `units`
+    let mut packed = format!("static PACKED: [PackedFiles; {}] = [\n", units.len());
+    for (n, u) in units.iter().enumerate() {
+        let mut joined = String::new();
         writeln!(
             out,
             "    Unit {{\n        name: {:?},\n        files: &[",
@@ -107,14 +113,26 @@ fn main() {
         )
         .unwrap();
         for f in &u.files {
-            let abs = dir.join(f);
+            let start = joined.len();
+            joined.push_str(&read(&dir, f));
             writeln!(
                 out,
-                "            File {{\n                path: {f:?},\n                text: include_str!({:?}),\n            }},",
-                abs.to_str().expect("a path in UTF-8")
+                "            File {{\n                path: {f:?},\n                text: Text::Packed {{ files: &PACKED[{n}], start: {start}, end: {} }},\n            }},",
+                joined.len()
             )
             .unwrap();
         }
+        let zstd = shiguredo_zstd::encoder::encode(joined.as_bytes())
+            .unwrap_or_else(|e| panic!("cannot compress the files of {}: {e:?}", u.name));
+        let zstd_name = format!("{}.zst", u.name);
+        std::fs::write(out_dir.join(&zstd_name), zstd)
+            .unwrap_or_else(|e| panic!("cannot write {zstd_name}: {e}"));
+        writeln!(
+            packed,
+            "    PackedFiles::new(include_bytes!(concat!(env!(\"OUT_DIR\"), {:?}))),",
+            format!("/{zstd_name}")
+        )
+        .unwrap();
         writeln!(out, "        ],\n        pieces: &[").unwrap();
         for p in &u.pieces {
             let part = match p.part {
@@ -140,6 +158,8 @@ fn main() {
         writeln!(out, "        ],\n    }},").unwrap();
     }
     out.push_str("];\n");
+    packed.push_str("];\n");
+    out.push_str(&packed);
     write_public_exports(&mut out, &units);
     out.push_str(&unavailable_table(&dir, &units));
     out.push_str(&system_uses_table(&dir, &units));
@@ -201,8 +221,7 @@ fn main() {
     out.push_str("];\n");
     out.push_str(&system_types);
     out.push_str("];\n");
-    let target = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("units.rs");
-    std::fs::write(target, out).expect("cannot write the table of units");
+    std::fs::write(out_dir.join("units.rs"), out).expect("cannot write the table of units");
 }
 
 fn write_public_exports(out: &mut String, units: &[Unit]) {

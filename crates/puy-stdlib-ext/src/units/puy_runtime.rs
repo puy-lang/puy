@@ -213,7 +213,7 @@ fn snapshot(info: puy_ext::RuntimeInfo) -> native::RuntimeSnapshot {
     }
 }
 
-fn available(stats: &dyn puy_ext::MemoryStats) -> i64 {
+pub(crate) fn available(stats: &dyn puy_ext::MemoryStats) -> i64 {
     let bytes = puy_ext::byte_count;
     let limit = bytes(stats.limit());
     let used = bytes(stats.current());

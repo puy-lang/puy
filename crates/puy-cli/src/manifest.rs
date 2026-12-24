@@ -179,8 +179,10 @@ pub struct Manifest {
     pub tasks: Vec<Task>,
     /// `[workspace]` of a workspace root (`docs/spec/packages.md` 8.1)
     pub workspace: Option<WorkspaceTable>,
-    /// `[extensions]` (`docs/spec/build.md` 6.1), in the order written
+    /// The crates of `[extensions]` (`docs/spec/build.md` 6.1), in the order written
     pub extensions: Vec<ExtensionCrate>,
+    /// The prebuilt extensions of `[extensions]` (`docs/spec/build.md` 6.9), in the order written
+    pub prebuilt: Vec<PrebuiltExtension>,
     /// `output` of `[web]` (`docs/spec/build.md` 2.2): the folder of the outputs of `web` instead
     /// of `dist/web/`, from the root (with `/`, without the last `/`)
     pub web_output: Option<String>,
@@ -196,6 +198,18 @@ pub struct ExtensionCrate {
     pub source: ExtensionSource,
     /// `features`, in the order written
     pub features: Vec<String>,
+}
+
+/// A prebuilt extension of `[extensions]` or `[workspace.extensions]`: `name = { prebuilt = "…" }`
+/// (`docs/spec/build.md` 6.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrebuiltExtension {
+    pub name: String,
+    /// The package (`.puyext`) or its unpacked folder, as written: from the folder of the
+    /// `puy.toml`
+    pub path: String,
+    /// Where its name is written (the place of E2517)
+    pub span: Span,
 }
 
 /// Where an extension crate comes from.
@@ -253,6 +267,8 @@ pub struct WorkspaceTable {
     pub fmt_exclude: Vec<String>,
     /// `[workspace.extensions]`: the extension crates of every member (`docs/spec/build.md` 6.1)
     pub extensions: Vec<ExtensionCrate>,
+    /// Its prebuilt extensions (`docs/spec/build.md` 6.9)
+    pub prebuilt: Vec<PrebuiltExtension>,
 }
 
 /// What a member's `puy.toml` is read with: its workspace (`docs/spec/packages.md` 8.2).
@@ -1486,7 +1502,7 @@ fn check_with(
                     );
                     cx.diags.push(d);
                 } else if let Some(t) = cx.table(&root, key, "`extensions`") {
-                    manifest.extensions = cx.extensions(t, "extensions");
+                    (manifest.extensions, manifest.prebuilt) = cx.extensions(t, "extensions");
                 }
             }
             "workspace" => {
@@ -2205,7 +2221,7 @@ impl Checker<'_> {
                 }
                 "extensions" => {
                     if let Some(e) = self.table(t, key, "`workspace.extensions`") {
-                        out.extensions = self.extensions(e, "workspace.extensions");
+                        (out.extensions, out.prebuilt) = self.extensions(e, "workspace.extensions");
                     }
                 }
                 _ => self.unknown_key(
@@ -2728,7 +2744,7 @@ impl Checker<'_> {
                     Some("console") => keys.subsystem = value.map(|value| source.setting(value)),
                     Some("gui") => self.error(
                         r,
-                        "`subsystem = \"gui\"` is not supported yet (planned for M7)".to_string(),
+                        "`subsystem = \"gui\"` is not supported yet (planned for M8)".to_string(),
                     ),
                     Some(other) => self.error(
                         r,
@@ -2889,9 +2905,14 @@ impl Checker<'_> {
     }
 
     /// `[extensions]` or `[workspace.extensions]` (`table`: its name; `docs/spec/build.md` 6.1):
-    /// the crates without the wrong ones.
-    fn extensions(&mut self, t: &Table, table: &str) -> Vec<ExtensionCrate> {
+    /// the crates and the prebuilt extensions, without the wrong ones.
+    fn extensions(
+        &mut self,
+        t: &Table,
+        table: &str,
+    ) -> (Vec<ExtensionCrate>, Vec<PrebuiltExtension>) {
         let mut out = Vec::new();
+        let mut prebuilt = Vec::new();
         for (name, item) in t.iter() {
             let r = key_range(t, name);
             if !is_crate_name(name) {
@@ -2917,6 +2938,9 @@ impl Checker<'_> {
                     source: ExtensionSource::Registry,
                     features: Vec::new(),
                 }),
+                Value::Table(spec) if spec.get("prebuilt").is_some() => {
+                    prebuilt.extend(self.prebuilt_extension(name, r, spec));
+                }
                 Value::Table(spec) => {
                     if let Some(c) = self.extension_crate(name, r, spec, &shown) {
                         out.push(c);
@@ -2925,7 +2949,42 @@ impl Checker<'_> {
                 _ => self.expected(t, name, item, "a version or a table", &shown),
             }
         }
-        out
+        (out, prebuilt)
+    }
+
+    /// A prebuilt extension (`header`: the range of its name): `prebuilt` alone
+    /// (`docs/spec/build.md` 6.9).
+    fn prebuilt_extension(
+        &mut self,
+        name: &str,
+        header: Range<usize>,
+        t: &Table,
+    ) -> Option<PrebuiltExtension> {
+        let errors = self.diags.len();
+        let shown = format!("extension `{name}`");
+        let mut path = String::new();
+        for (key, item) in t.iter() {
+            if key == "prebuilt" {
+                path = self
+                    .string(t, key, item, &format!("`prebuilt` of {shown}"))
+                    .unwrap_or_default();
+                if path.is_empty() && self.diags.len() == errors {
+                    let r = self.value_range(t, key, item);
+                    self.error(r, format!("`prebuilt` of {shown} is empty"));
+                }
+            } else if EXTENSION_KEYS.contains(&key) {
+                let message = format!("{shown} has both `prebuilt` and `{key}`");
+                self.error(key_range(t, key), message);
+            } else {
+                let place = format!("in {shown}");
+                self.unknown_key(key, key_range(t, key), &place, ["prebuilt"].into_iter());
+            }
+        }
+        (self.diags.len() == errors).then(|| PrebuiltExtension {
+            name: name.to_string(),
+            path,
+            span: self.span(header),
+        })
     }
 
     /// An extension crate written as a table (`header`: the range of its name).
@@ -2960,7 +3019,7 @@ impl Checker<'_> {
                     key,
                     key_range(t, key),
                     &format!("in {shown}"),
-                    EXTENSION_KEYS.iter().copied(),
+                    EXTENSION_KEYS.iter().copied().chain(["prebuilt"]),
                 ),
             }
         }
@@ -3399,7 +3458,7 @@ pub(crate) fn http_url(text: &str) -> Option<String> {
 
 /// Whether `name` is the name of a Rust crate as Cargo takes it: 1 to 64 ASCII letters, digits,
 /// `-` and `_`, starting with a letter.
-fn is_crate_name(name: &str) -> bool {
+pub(crate) fn is_crate_name(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name

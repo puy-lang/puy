@@ -1,0 +1,11 @@
+# A prebuilt extension of `[extensions]` is `prebuilt` alone
+[package]
+name = "app"
+edition = "2027"
+
+[extensions]
+both = { prebuilt = "ext/both.puyext", path = "native/both" }
+typed = { prebuilt = 1 }
+extra = { prebuilt = "ext/extra.puyext", sha = "00" }
+typo = { prebuild = "ext/typo.puyext" }
+empty = { prebuilt = "" }

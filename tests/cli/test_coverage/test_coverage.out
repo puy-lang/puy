@@ -1,0 +1,11 @@
+running 3 tests (seed 1)
+ok    Calc_test.Counts (Nms)
+ok    Calc_test.Names (Nms)
+ok    Calc_test.Generics (Nms)
+
+test result: ok. 3 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+coverage: 70.7% of lines (29 of 41)
+  src/Demo/Calc.pas     74.3%  29/39  not run: 54, 80, 90, 97-100, 110, 115, 134-145
+  src/Demo/Unused.pas    0.0%  0/2    not run: 15-19
+  not counted: 2 generic routines never instantiated

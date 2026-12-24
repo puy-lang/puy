@@ -20,6 +20,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[path = "cli/prebuilt.rs"]
+mod prebuilt;
+
 fn puy() -> &'static str {
     env!("CARGO_BIN_EXE_puy")
 }
@@ -71,10 +74,7 @@ fn ensure_runtime() {
         // and `puy build` would make executables of the wrong target
         for file in ["puy-runtime", "puy-stub"] {
             let path = dir.join(format!("{file}{}", std::env::consts::EXE_SUFFIX));
-            let out = Command::new(&path)
-                .arg("--describe")
-                .output()
-                .expect("run --describe");
+            let out = command_output(Command::new(&path).arg("--describe"));
             let target = format!("\"target\":\"{}\"", puy_host::runtime_target());
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(
@@ -190,11 +190,38 @@ fn run_limited(
         // A directory that is not there: the runtimes of other targets are never fetched from the
         // network (`docs/spec/build.md` 8.6); a case names its own mirror in its `.env`
         .env("PUY_TOOLCHAIN_MIRROR", "no-toolchain-mirror")
-        .envs(env)
-        .stdin(Stdio::piped())
+        .envs(env);
+    command_limited(&mut command, Some(stdin), limit).map(|output| Outcome {
+        code: exit_code(&output.status),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
+}
+
+/// Like Command::output, with supervision and without the environment overrides of run_limited.
+fn command_output(command: &mut Command) -> std::process::Output {
+    command_output_within(command, RUN_LIMIT)
+}
+
+fn command_output_within(command: &mut Command, limit: Duration) -> std::process::Output {
+    command_limited(command, None, limit)
+        .unwrap_or_else(|timeout| panic!("{command:?}: {}", timeout.message()))
+}
+
+fn command_limited(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+    limit: Duration,
+) -> Result<std::process::Output, TimedOut> {
+    command
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = Supervised::spawn(&mut command);
+    let mut child = Supervised::spawn(command);
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         let (sender, receiver) = mpsc::channel();
         let mut pipe = pipe.expect("a piped output");
@@ -208,7 +235,7 @@ fn run_limited(
     };
     let stdout = read(child.child.stdout.take().map(|p| Box::new(p) as _));
     let stderr = read(child.child.stderr.take().map(|p| Box::new(p) as _));
-    {
+    if let Some(stdin) = stdin {
         // On a thread of its own, so that a child that does not read it cannot hold up the
         // limit; writing fails once the child is stopped
         let mut input = child.child.stdin.take().expect("a piped stdin");
@@ -218,15 +245,7 @@ fn run_limited(
         });
     }
     let deadline = Instant::now() + limit;
-    let status = loop {
-        if let Some(status) = child.child.try_wait().expect("wait puy") {
-            break Some(status);
-        }
-        if Instant::now() >= deadline {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let status = child.poll_until(deadline);
     // Within the limit too, for the output that a program `puy` started may keep open
     let output = |receiver: &mpsc::Receiver<Vec<u8>>, until: Instant| {
         receiver
@@ -244,10 +263,10 @@ fn run_limited(
     };
     if let (Some(status), Some(out), Some(err)) = (status, &out, &err) {
         child.finish();
-        return Ok(Outcome {
+        return Ok(std::process::Output {
             stdout: out.clone(),
             stderr: err.clone(),
-            code: exit_code(&status),
+            status,
         });
     }
     child.stop();
@@ -277,6 +296,23 @@ struct Supervised {
 }
 
 impl Supervised {
+    fn poll_until(&mut self, deadline: Instant) -> Option<std::process::ExitStatus> {
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait for child") {
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn wait(&mut self) -> std::process::ExitStatus {
+        self.poll_until(Instant::now() + RUN_LIMIT)
+            .expect("child did not exit within RUN_LIMIT")
+    }
+
     fn spawn(command: &mut Command) -> Supervised {
         #[cfg(unix)]
         {
@@ -722,8 +758,10 @@ fn strip_cli_help_lines(stderr: &[u8]) -> Vec<u8> {
 fn runs_through_puy_run(pas: &Path) -> bool {
     let src = fs::read(pas).unwrap();
     let cfg = puy_testsuite::parse_config(&src).unwrap();
-    // Skip cases with conditions the CLI cannot set (host presence, limits, release, merged stderr)
+    // Skip cases with conditions the CLI cannot set (host presence, limits, release, variables in reports, merged
+    // stderr)
     if cfg.release
+        || cfg.variable_dump
         || cfg.no_console
         || cfg.no_env
         || cfg.stack_limit.is_some()
@@ -986,14 +1024,14 @@ begin
 end.
 ";
     fs::write(dir.join("refused.pas"), program).unwrap();
-    let out = Command::new("sh")
-        .arg("-c")
-        .arg("ulimit -v 1000000 && exec \"$0\" run refused.pas")
-        .arg(puy())
-        .current_dir(&dir)
-        .env("PUY_HOME", puy_home_for(&dir))
-        .output()
-        .expect("spawn sh");
+    let out = command_output(
+        Command::new("sh")
+            .arg("-c")
+            .arg("ulimit -v 1000000 && exec \"$0\" run refused.pas")
+            .arg(puy())
+            .current_dir(&dir)
+            .env("PUY_HOME", puy_home_for(&dir)),
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
@@ -1039,14 +1077,16 @@ begin
 end.
 ";
     fs::write(dir.join("refused.pas"), program).unwrap();
-    let out = Command::new("sh")
-        .arg("-c")
-        .arg("ulimit -v 1000000 && exec \"$0\" run refused.pas")
-        .arg(puy())
-        .current_dir(&dir)
-        .env("PUY_HOME", puy_home_for(&dir))
-        .output()
-        .expect("spawn sh");
+    // Allow 180 seconds for this large string conversion: a parallel debug run exceeded 120.
+    let out = command_output_within(
+        Command::new("sh")
+            .arg("-c")
+            .arg("ulimit -v 1000000 && exec \"$0\" run refused.pas")
+            .arg(puy())
+            .current_dir(&dir)
+            .env("PUY_HOME", puy_home_for(&dir)),
+        Duration::from_secs(180),
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
@@ -1310,12 +1350,12 @@ begin
 end.
 ";
     fs::write(dir.join("exe.pas"), program).unwrap();
-    let out = Command::new(&link)
-        .args(["run", "exe.pas"])
-        .current_dir(&dir)
-        .env("PUY_HOME", puy_home_for(&dir))
-        .output()
-        .expect("run puy through the link");
+    let out = command_output(
+        Command::new(&link)
+            .args(["run", "exe.pas"])
+            .current_dir(&dir)
+            .env("PUY_HOME", puy_home_for(&dir)),
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "stderr:\n{stderr}");
@@ -1351,29 +1391,46 @@ begin
 end.
 ";
     fs::write(dir.join("deadline.pas"), program).unwrap();
-    let mut child = Command::new(puy())
-        .args(["run", "deadline.pas"])
-        .current_dir(&dir)
-        .env("PUY_HOME", puy_home_for(&dir))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn puy");
-    let mut input = child.stdin.take().unwrap();
-    // Standard output is written out before the next read of standard input
-    // (`docs/spec/semantics.md` 6.1): the line comes once the deadline has passed
-    let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
-    let mut first = String::new();
-    output.read_line(&mut first).unwrap();
+    let mut child = Supervised::spawn(
+        Command::new(puy())
+            .args(["run", "deadline.pas"])
+            .current_dir(&dir)
+            .env("PUY_HOME", puy_home_for(&dir))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    let mut input = child.child.stdin.take().unwrap();
+    let mut output = std::io::BufReader::new(child.child.stdout.take().unwrap());
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        // Standard output is written out before the next read of standard input
+        // (`docs/spec/semantics.md` 6.1): the line comes once the deadline has passed
+        let mut first = String::new();
+        output.read_line(&mut first).unwrap();
+        if send.send(first).is_err() {
+            return;
+        }
+        input.write_all(b"hello\n").unwrap();
+        drop(input);
+        let mut rest = String::new();
+        std::io::Read::read_to_string(&mut output, &mut rest).unwrap();
+        let _ = send.send(rest);
+    });
+    let mut errors = child.child.stderr.take().unwrap();
+    let (send, stderr) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        errors.read_to_end(&mut bytes).unwrap();
+        let _ = send.send(bytes);
+    });
+    let first = receive.recv_timeout(RUN_LIMIT).expect("read first line");
     assert_eq!(first, "timed out\n");
-    input.write_all(b"hello\n").unwrap();
-    drop(input);
-    let mut rest = String::new();
-    std::io::Read::read_to_string(&mut output, &mut rest).unwrap();
-    let out = child.wait_with_output().expect("wait puy");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
+    let status = child.wait();
+    let rest = receive.recv_timeout(RUN_LIMIT).expect("read puy stdout");
+    let stderr = stderr.recv_timeout(RUN_LIMIT).expect("read puy stderr");
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert_eq!(status.code(), Some(0), "stderr:\n{stderr}");
     assert_eq!(rest, "read: hello\n");
     assert_eq!(stderr, "");
 }
@@ -1408,17 +1465,17 @@ end.
     )
     .unwrap();
 
-    let mut parent = Command::new(puy())
-        .args(["run", "parent.pas"])
-        .current_dir(&dir)
-        .env("PUY_HOME", puy_home_for(&dir))
-        .env("PUY_TEST_COMMAND", puy())
-        .env("PUY_STDOUT_BUFFERING", "line")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("spawn the parent program");
-    let mut output = BufReader::new(parent.stdout.take().expect("piped stdout"));
+    let mut parent = Supervised::spawn(
+        Command::new(puy())
+            .args(["run", "parent.pas"])
+            .current_dir(&dir)
+            .env("PUY_HOME", puy_home_for(&dir))
+            .env("PUY_TEST_COMMAND", puy())
+            .env("PUY_STDOUT_BUFFERING", "line")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped()),
+    );
+    let mut output = BufReader::new(parent.child.stdout.take().expect("piped stdout"));
     let (ready, first_line) = mpsc::channel();
     let (finished, remainder) = mpsc::channel();
     std::thread::spawn(move || {
@@ -1432,13 +1489,13 @@ end.
     let deadline = Instant::now() + Duration::from_secs(20);
     let line = first_line.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     if abrupt || !matches!(&line, Ok(Ok(line)) if line.trim_end() == "ready") {
-        let _ = parent.kill();
+        let _ = parent.child.kill();
     }
     let rest = remainder.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     if rest.is_err() {
-        let _ = parent.kill();
+        let _ = parent.child.kill();
     }
-    let status = parent.wait().expect("reap the parent program");
+    let status = parent.wait();
 
     assert_eq!(
         line.expect("parent signaled readiness").unwrap().trim_end(),
@@ -1637,27 +1694,28 @@ fn send_console_ctrl_c_to_supervisor(dir: &Path) {
     // The supervisor takes Ctrl+C even if this process was started with it ignored
     // SAFETY: a plain call
     unsafe { SetConsoleCtrlHandler(None, 0) };
-    let mut parent = Command::new(puy())
-        .args(["run", "parent.pas"])
-        .current_dir(dir)
-        .env("PUY_HOME", puy_home_for(dir))
-        .env("PUY_STDOUT_BUFFERING", "line")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn the supervisor");
+    let mut parent = Supervised::spawn(
+        Command::new(puy())
+            .args(["run", "parent.pas"])
+            .current_dir(dir)
+            .env("PUY_HOME", puy_home_for(dir))
+            .env("PUY_STDOUT_BUFFERING", "line")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     // Only after the spawn, so that the supervisor does not inherit it
     // SAFETY: a plain call
     unsafe { SetConsoleCtrlHandler(None, 1) };
     // Read while the supervisor runs, so that a long report on it cannot block it
-    let mut errors = parent.stderr.take().expect("piped stderr");
-    let errors = std::thread::spawn(move || {
+    let mut errors = parent.child.stderr.take().expect("piped stderr");
+    let (send, errors_rx) = mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         let _ = errors.read_to_string(&mut text);
-        text
+        let _ = send.send(text);
     });
-    let mut output = BufReader::new(parent.stdout.take().expect("piped stdout"));
+    let mut output = BufReader::new(parent.child.stdout.take().expect("piped stdout"));
     let (ready, first_line) = mpsc::channel();
     let (finished, remainder) = mpsc::channel();
     std::thread::spawn(move || {
@@ -1678,10 +1736,12 @@ fn send_console_ctrl_c_to_supervisor(dir: &Path) {
     }
     let rest = remainder.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     if rest.is_err() {
-        let _ = parent.kill();
+        let _ = parent.child.kill();
     }
-    let status = parent.wait().expect("reap the supervisor");
-    let stderr = errors.join().expect("read the supervisor's stderr");
+    let status = parent.wait();
+    let stderr = errors_rx
+        .recv_timeout(RUN_LIMIT)
+        .expect("read supervisor stderr");
     let line = line.expect("the child is up within 60 seconds").unwrap();
     let rest = rest
         .expect("the supervisor ends within 60 seconds")
@@ -1699,9 +1759,7 @@ fn send_console_ctrl_c_to_supervisor(dir: &Path) {
 /// a console, the test runner's included).
 #[cfg(windows)]
 fn console_ctrl_c_through_a_new_console(test: &str, dir: &Path, command: &Path) {
-    use std::io::Read;
     use std::os::windows::process::CommandExt;
-    use std::time::{Duration, Instant};
 
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
@@ -1736,38 +1794,18 @@ end.
     } else {
         ""
     };
-    let mut helper = Command::new(std::env::current_exe().expect("the test executable"))
-        .args([test, "--exact", "--nocapture", "--test-threads=1"])
-        .env("PUY_TEST_CTRL_C_HELPER", dir)
-        .env("PUY_TEST_COMMAND", command)
-        .env("PUY_TEST_SCRIPT", script)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn the helper");
-    // Read while the helper runs, so that a long report of its failure cannot block it
-    let drain = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            bytes
-        })
-    };
-    let stdout = drain(Box::new(helper.stdout.take().expect("piped stdout")));
-    let stderr = drain(Box::new(helper.stderr.take().expect("piped stderr")));
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while helper.try_wait().expect("poll the helper").is_none() {
-        if Instant::now() > deadline {
-            let _ = helper.kill();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let status = helper.wait().expect("reap the helper");
-    let stdout = stdout.join().expect("read the helper's stdout");
-    let stderr = stderr.join().expect("read the helper's stderr");
+    let std::process::Output {
+        status,
+        stdout,
+        stderr,
+    } = command_output(
+        Command::new(std::env::current_exe().expect("the test executable"))
+            .args([test, "--exact", "--nocapture", "--test-threads=1"])
+            .env("PUY_TEST_CTRL_C_HELPER", dir)
+            .env("PUY_TEST_COMMAND", command)
+            .env("PUY_TEST_SCRIPT", script)
+            .creation_flags(CREATE_NEW_CONSOLE),
+    );
     assert!(
         status.success(),
         "{status}\nstdout:\n{}\nstderr:\n{}",
@@ -2274,12 +2312,12 @@ end.
 /// A running `puy serve` (`docs/spec/serve.md`): the child, the scheme and address of its
 /// `Serving … at http://<address>/` line, and the root that line names.
 struct Served {
-    child: std::process::Child,
+    process: Supervised,
     #[cfg_attr(not(unix), allow(dead_code))]
     root: String,
     scheme: String,
     address: String,
-    stdout: io::BufReader<std::process::ChildStdout>,
+    stdout: mpsc::Receiver<String>,
     #[cfg_attr(not(unix), allow(dead_code))]
     stderr: std::sync::mpsc::Receiver<String>,
 }
@@ -2295,17 +2333,17 @@ fn start_serve(name: &str, args: &[&str]) -> Served {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("www/sub")).unwrap();
     fs::write(dir.join("www/a.txt"), "hi\n").unwrap();
-    let mut child = Command::new(puy())
-        .arg("serve")
-        .args(args)
-        .current_dir(&dir)
-        .env_remove("PUY_STDOUT_BUFFERING")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn puy serve");
-    let mut errors = io::BufReader::new(child.stderr.take().expect("piped stderr"));
+    let mut child = Supervised::spawn(
+        Command::new(puy())
+            .arg("serve")
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("PUY_STDOUT_BUFFERING")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    let mut errors = io::BufReader::new(child.child.stderr.take().expect("piped stderr"));
     let (first_tx, first_rx) = std::sync::mpsc::channel();
     let (rest_tx, rest_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -2318,7 +2356,6 @@ fn start_serve(name: &str, args: &[&str]) -> Served {
     });
     // The program is compiled at each start: a debug build takes a few seconds
     let Ok(line) = first_rx.recv_timeout(Duration::from_secs(120)) else {
-        let _ = child.kill();
         panic!("puy serve did not start within 120 seconds");
     };
     let Some((root, scheme, address)) = line
@@ -2330,28 +2367,47 @@ fn start_serve(name: &str, args: &[&str]) -> Served {
             Some((root, scheme, rest.strip_suffix('/')?))
         })
     else {
-        let _ = child.kill();
         panic!("unexpected first line of puy serve: {line:?}");
     };
     Served {
         root: root.to_string(),
         scheme: scheme.to_string(),
         address: address.to_string(),
-        stdout: io::BufReader::new(child.stdout.take().expect("piped stdout")),
+        stdout: {
+            let mut output = io::BufReader::new(child.child.stdout.take().expect("piped stdout"));
+            let (send, lines) = mpsc::channel();
+            std::thread::spawn(move || {
+                loop {
+                    let mut line = String::new();
+                    match output.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if send.send(line).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+            lines
+        },
         stderr: rest_rx,
-        child,
+        process: child,
     }
+}
+
+fn connect_server(address: &str, timeout: Duration) -> std::net::TcpStream {
+    let address = address.parse().expect("server socket address");
+    let stream =
+        std::net::TcpStream::connect_timeout(&address, RUN_LIMIT).expect("connect to server");
+    stream.set_read_timeout(Some(timeout)).unwrap();
+    stream.set_write_timeout(Some(timeout)).unwrap();
+    stream
 }
 
 /// Sends `GET <target>` with `Connection: close` and returns the whole answer.
 fn http_get(address: &str, target: &str) -> String {
-    use std::io::Read;
-    use std::time::Duration;
-
-    let mut stream = std::net::TcpStream::connect(address).expect("connect to puy serve");
-    let timeout = Some(Duration::from_secs(20));
-    stream.set_read_timeout(timeout).unwrap();
-    stream.set_write_timeout(timeout).unwrap();
+    let mut stream = connect_server(address, Duration::from_secs(20));
     write!(
         stream,
         "GET {target} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
@@ -2418,16 +2474,7 @@ fn wait_with_deadline(child: &mut std::process::Child) -> Option<std::process::E
 fn http_server_recovers_from_accept_descriptor_exhaustion() {
     use std::io::BufRead;
     use std::net::{SocketAddr, TcpStream};
-    use std::process::Child;
     use std::time::Duration;
-
-    struct ServerProcess(Child);
-    impl Drop for ServerProcess {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
 
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("http-server-accept-retry");
     fs::create_dir_all(&dir).unwrap();
@@ -2453,7 +2500,7 @@ end.
     )
     .unwrap();
     let fd_limit = 32;
-    let mut server = ServerProcess(
+    let mut server = Supervised::spawn(
         Command::new("sh")
             .args([
                 "-c",
@@ -2470,11 +2517,9 @@ end.
             .env_remove("PUY_LOG_OUTPUT")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start puy with a reduced file descriptor limit"),
+            .stderr(Stdio::piped()),
     );
-    let stderr = server.0.stderr.take().expect("piped stderr");
+    let stderr = server.child.stderr.take().expect("piped stderr");
     let (send_line, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -2517,7 +2562,7 @@ end.
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
     assert!(response.ends_with("\r\n\r\nrecovered"), "{response}");
     assert_eq!(
-        wait_with_deadline(&mut server.0).and_then(|s| s.code()),
+        wait_with_deadline(&mut server.child).and_then(|s| s.code()),
         Some(0)
     );
 }
@@ -2528,20 +2573,18 @@ end.
 #[cfg(unix)]
 #[test]
 fn serve_answers_logs_and_stops_on_sigterm() {
-    use std::io::BufRead;
-
     let mut served = start_serve("serve-sigterm", &["--port", "0", "www"]);
     let file = http_get(&served.address, "/a.txt");
     let listing = http_get(&served.address, "/");
     let mut lines = [String::new(), String::new()];
     for line in &mut lines {
-        served.stdout.read_line(line).unwrap();
+        *line = served.stdout.recv_timeout(RUN_LIMIT).expect("serve log");
     }
     let killed = Command::new("kill")
-        .args(["-TERM", &served.child.id().to_string()])
+        .args(["-TERM", &served.process.child.id().to_string()])
         .status()
         .expect("spawn kill");
-    let status = wait_with_deadline(&mut served.child);
+    let status = wait_with_deadline(&mut served.process.child);
 
     let www =
         fs::canonicalize(Path::new(env!("CARGO_TARGET_TMPDIR")).join("serve-sigterm/www")).unwrap();
@@ -2575,14 +2618,10 @@ fn serve_answers_logs_and_stops_on_sigterm() {
 /// `--no-listing` answers 404 for a directory without `index.html` (`docs/spec/serve.md` 2).
 #[test]
 fn serve_no_listing_answers_not_found_for_a_directory() {
-    use std::io::BufRead;
-
     let mut served = start_serve("serve-no-listing", &["--port", "0", "--no-listing", "www"]);
     let listing = http_get(&served.address, "/sub/");
-    let mut line = String::new();
-    served.stdout.read_line(&mut line).unwrap();
-    let _ = served.child.kill();
-    let _ = served.child.wait();
+    let line = served.stdout.recv_timeout(RUN_LIMIT).expect("serve log");
+    served.process.stop();
 
     assert!(
         listing.starts_with("HTTP/1.1 404 Not Found\r\n"),
@@ -2608,8 +2647,7 @@ fn serve_index_for_missing_answers_the_index_for_a_missing_path() {
     .unwrap();
     let route = http_get(&served.address, "/users/42");
     let script = http_get(&served.address, "/missing.js");
-    let _ = served.child.kill();
-    let _ = served.child.wait();
+    served.process.stop();
 
     let mut plain = start_serve("serve-no-index-for-missing", &["--port", "0", "www"]);
     fs::write(
@@ -2618,8 +2656,7 @@ fn serve_index_for_missing_answers_the_index_for_a_missing_path() {
     )
     .unwrap();
     let plain_route = http_get(&plain.address, "/users/42");
-    let _ = plain.child.kill();
-    let _ = plain.child.wait();
+    plain.process.stop();
 
     assert!(route.starts_with("HTTP/1.1 200 OK\r\n"), "{route}");
     assert!(route.ends_with("\r\n\r\n<p>app</p>\n"), "{route}");
@@ -2636,7 +2673,7 @@ fn serve_index_for_missing_answers_the_index_for_a_missing_path() {
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn serve_tls_answers_over_https() {
-    use std::io::{BufRead, Read};
+    use std::io::Read;
     use std::sync::Arc;
 
     let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])
@@ -2672,7 +2709,7 @@ fn serve_tls_answers_over_https() {
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let connection =
         rustls::ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
-    let socket = std::net::TcpStream::connect(&served.address).expect("connect to puy serve");
+    let socket = connect_server(&served.address, RUN_LIMIT);
     let mut tls = rustls::StreamOwned::new(connection, socket);
     write!(
         tls,
@@ -2682,10 +2719,8 @@ fn serve_tls_answers_over_https() {
     let mut answer = String::new();
     tls.read_to_string(&mut answer).unwrap();
     let alpn = tls.conn.alpn_protocol().map(<[u8]>::to_vec);
-    let mut line = String::new();
-    served.stdout.read_line(&mut line).unwrap();
-    let _ = served.child.kill();
-    let _ = served.child.wait();
+    let line = served.stdout.recv_timeout(RUN_LIMIT).expect("serve log");
+    served.process.stop();
 
     assert_eq!(served.scheme, "https");
     assert!(
@@ -3585,11 +3620,36 @@ fn git_sources() {
     );
 }
 
+/// Keep writable executable descriptors out of the test process: a concurrent fork
+/// could inherit one until exec and cause ETXTBSY when another test starts the file.
+#[cfg(unix)]
+fn copy_executable(source: impl AsRef<Path>, destination: &Path) {
+    let status = Command::new("cp")
+        .arg(source.as_ref())
+        .arg(destination)
+        .status()
+        .expect("run cp");
+    assert!(
+        status.success(),
+        "copy executable to {}",
+        destination.display()
+    );
+}
+
+#[cfg(unix)]
+fn write_executable(path: &Path, bytes: &[u8]) {
+    use std::os::unix::fs::PermissionsExt;
+    let source = path.with_extension("source");
+    fs::write(&source, bytes).unwrap();
+    copy_executable(&source, path);
+    fs::remove_file(source).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// Runs a copy of `puy` next to a tool whose description differs only in its target.
 #[cfg(unix)]
 fn assert_build_rejects_other_target(name: &str, tool: &str, args: &[&str]) {
     use puy_core::diagnostics::json::json_string;
-    use std::os::unix::fs::PermissionsExt;
 
     ensure_runtime();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -3597,19 +3657,16 @@ fn assert_build_rejects_other_target(name: &str, tool: &str, args: &[&str]) {
     fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
     let cli = dir.join("puy");
-    fs::copy(puy(), &cli).unwrap();
+    copy_executable(puy(), &cli);
     fs::write(dir.join("app.pas"), "WriteLn('hello');\n").unwrap();
 
     let tools = Path::new(puy()).parent().unwrap();
     let file = format!("puy-{tool}");
     let path = dir.join(&file);
     if tool == "stub" {
-        fs::copy(tools.join("puy-runtime"), dir.join("puy-runtime")).unwrap();
+        copy_executable(tools.join("puy-runtime"), &dir.join("puy-runtime"));
     }
-    let out = Command::new(tools.join(&file))
-        .arg("--describe")
-        .output()
-        .expect("run --describe");
+    let out = command_output(Command::new(tools.join(&file)).arg("--describe"));
     assert!(out.status.success(), "{out:?}");
     let host = puy_host::runtime_target();
     let other = "native-other-arch";
@@ -3620,24 +3677,23 @@ fn assert_build_rejects_other_target(name: &str, tool: &str, args: &[&str]) {
         "{file} --describe output has no {target_field} to replace"
     );
     let description = original.replacen(&target_field, &format!(r#""target":"{other}""#), 1);
-    fs::write(
+    write_executable(
         &path,
         format!(
             "#!/bin/sh\ncat <<'JSON'\n{}\nJSON\n",
             description.trim_end()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        )
+        .as_bytes(),
+    );
 
-    let out = Command::new(cli)
-        .args(["--format", "json"])
-        .args(args)
-        .current_dir(&dir)
-        .env("PUY_HOME", dir.join("puy-home"))
-        .env("PUY_ALLOW_DEBUG_RUNTIME", "1")
-        .output()
-        .expect("build with the substituted tool");
+    let out = command_output(
+        Command::new(cli)
+            .args(["--format", "json"])
+            .args(args)
+            .current_dir(&dir)
+            .env("PUY_HOME", dir.join("puy-home"))
+            .env("PUY_ALLOW_DEBUG_RUNTIME", "1"),
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     let message = json_string(&format!(
@@ -3755,11 +3811,11 @@ fn built_executable_runs_its_program() {
         )
     );
     let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
-    let out = Command::new(&exe)
-        .args(["--describe", "run", "-- x"])
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(
+        Command::new(&exe)
+            .args(["--describe", "run", "-- x"])
+            .env_remove("PUY_RUNTIME_INFO"),
+    );
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
@@ -3795,10 +3851,7 @@ fn built_executable_starts_itself() {
     let r = run(&dir, &["build".into()], b"");
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
-    let out = Command::new(&exe)
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(Command::new(&exe).env_remove("PUY_RUNTIME_INFO"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "1 TRUE\nchild 2 --describe\n"
@@ -3927,10 +3980,7 @@ end.
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     fs::remove_dir_all(dir.join("static")).unwrap();
     let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
-    let out = Command::new(&exe)
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(Command::new(&exe).env_remove("PUY_RUNTIME_INFO"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "hello hello\n\
@@ -4166,10 +4216,7 @@ end.
     );
     fs::remove_dir_all(dir.join("site")).unwrap();
     let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
-    let out = Command::new(&exe)
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(Command::new(&exe).env_remove("PUY_RUNTIME_INFO"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "4480 console.log(\"hello, gzip\");\n\
@@ -4306,10 +4353,7 @@ fn built_executable_reads_dependency_resources() {
     fs::remove_dir_all(dir.join("ui")).unwrap();
     fs::remove_dir_all(dir.join("app/overrides")).unwrap();
     let exe = dir.join(format!("app/dist/linux-{}/app", host_arch()));
-    let out = Command::new(&exe)
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(Command::new(&exe).env_remove("PUY_RUNTIME_INFO"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "application page library footer\napplication page\n2\n",
@@ -4365,10 +4409,7 @@ fn built_executable_reads_embedded_translations() {
     fs::remove_dir_all(dir.join("ui")).unwrap();
     fs::remove_dir_all(dir.join("app/locales")).unwrap();
     let exe = dir.join(format!("app/dist/linux-{}/app", host_arch()));
-    let out = Command::new(&exe)
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(Command::new(&exe).env_remove("PUY_RUNTIME_INFO"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "こんにちは 了解\n",
@@ -4433,11 +4474,11 @@ fn macos_executable_runs_and_is_signed() {
     );
     fs::remove_dir_all(dir.join("data")).unwrap();
     let exe = dir.join(&shown);
-    let out = Command::new(&exe)
-        .args(["--describe", "x y"])
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(
+        Command::new(&exe)
+            .args(["--describe", "x y"])
+            .env_remove("PUY_RUNTIME_INFO"),
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "app 100000\n--describe\nx y\n",
@@ -4481,7 +4522,7 @@ fn run_compressed(exe: &Path, cache_home: &Path) {
     if cfg!(target_os = "macos") {
         command.env("HOME", cache_home);
     }
-    let out = command.output().expect("run the executable");
+    let out = command_output(&mut command);
     let name = exe.file_name().unwrap().to_string_lossy().into_owned();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
@@ -4572,13 +4613,8 @@ fn compressed_executable_runs_from_memory() {
     let packed = bundle + word(&bytes, bundle + 56);
     bytes[packed + 1000] ^= 0xFF;
     let broken = dir.join("broken");
-    fs::write(&broken, &bytes).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let out = Command::new(&broken).output().expect("run the executable");
+    write_executable(&broken, &bytes);
+    let out = command_output(&mut Command::new(&broken));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         format!(
@@ -4611,7 +4647,7 @@ fn compressed_executable_without_memory_or_cache_explains() {
         if let Some(cache) = cache {
             command.env("XDG_CACHE_HOME", cache);
         }
-        let out = command.output().expect("run the executable");
+        let out = command_output(&mut command);
         assert_eq!(out.status.code(), Some(101));
         assert!(out.stdout.is_empty());
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -4813,11 +4849,11 @@ fn windows_executable_runs_and_has_its_version() {
         )
     );
     let exe = dir.join(&shown);
-    let out = Command::new(&exe)
-        .args(["--describe", "x y"])
-        .env_remove("PUY_RUNTIME_INFO")
-        .output()
-        .expect("run the executable");
+    let out = command_output(
+        Command::new(&exe)
+            .args(["--describe", "x y"])
+            .env_remove("PUY_RUNTIME_INFO"),
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
         "app\n--describe\nx y\n",
@@ -4848,19 +4884,19 @@ fn windows_executable_runs_and_has_its_version() {
 /// Runs `puy` in `dir` for the test with Cargo: the cache in `home`, the crates of puy from this
 /// repository (`PUY_SOURCE_DIR`).
 fn run_custom(dir: &Path, home: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(puy())
-        .args(args)
-        .current_dir(dir)
-        .env("PUY_HOME", home)
-        .env(
-            "PUY_SOURCE_DIR",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-        )
-        .env_remove("PUY_DELEGATED")
-        .env("PUY_STDOUT_BUFFERING", "full")
-        .env("NO_COLOR", "1")
-        .output()
-        .expect("run puy")
+    command_output(
+        Command::new(puy())
+            .args(args)
+            .current_dir(dir)
+            .env("PUY_HOME", home)
+            .env(
+                "PUY_SOURCE_DIR",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            )
+            .env_remove("PUY_DELEGATED")
+            .env("PUY_STDOUT_BUFFERING", "full")
+            .env("NO_COLOR", "1"),
+    )
 }
 
 /// Sets the modification time of every file under `dir` to a minute ago, so that a build right
@@ -4931,6 +4967,15 @@ fn custom_runtime_with_cargo() {
         "{json}"
     );
 
+    // The declarations made from the Rust, with their comments (`docs/spec/doc-comments.md` 1)
+    let out = run_custom(&dir, &home, &["doc", "Demo.Greet.Greeting"]);
+    assert_eq!(
+        text(&out.stdout),
+        "# Demo.Greet.Greeting\n\n```pascal\nfunction Greeting(const Name: string): string; native;\n```\n\nThe greeting for `name`.\n",
+        "{}",
+        text(&out.stderr)
+    );
+
     let out = run_custom(&dir, &home, &["build", "-o", "hello-exe"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let stderr = text(&out.stderr);
@@ -4942,7 +4987,7 @@ fn custom_runtime_with_cargo() {
         "{stderr}"
     );
     let exe = dir.join(format!("hello-exe{}", std::env::consts::EXE_SUFFIX));
-    let ran = Command::new(&exe).output().expect("run the executable");
+    let ran = command_output(&mut Command::new(&exe));
     assert_eq!(text(&ran.stdout), "Hello, Puy, from Rust\n");
 
     // A change to the crate builds the custom puy again
@@ -5119,10 +5164,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn runtime_description(described: &str) -> String {
     ensure_runtime();
     let tools = Path::new(puy()).parent().unwrap();
-    let out = Command::new(tools.join(format!("puy-runtime{}", std::env::consts::EXE_SUFFIX)))
-        .arg("--describe")
-        .output()
-        .expect("run --describe");
+    let out = command_output(
+        Command::new(tools.join(format!("puy-runtime{}", std::env::consts::EXE_SUFFIX)))
+            .arg("--describe"),
+    );
     assert!(out.status.success(), "{out:?}");
     let own = format!(r#""target":"{}""#, puy_host::runtime_target());
     String::from_utf8(out.stdout)
@@ -5283,7 +5328,7 @@ fn build_fetches_runtime_of_this_computer() {
     };
     let dir = toolchain_dir("toolchain-build-host");
     let cli = dir.join("puy");
-    fs::copy(puy(), &cli).unwrap();
+    copy_executable(puy(), &cli);
     let tools = Path::new(puy()).parent().unwrap();
     let archive = runtime_archive(
         target,
@@ -5295,16 +5340,16 @@ fn build_fetches_runtime_of_this_computer() {
         &dir.join("mirror"),
         &[(runtime_archive_name(target), archive)],
     );
-    let out = Command::new(&cli)
-        .args(["build", "./app.pas"])
-        .current_dir(&dir)
-        .env("PUY_HOME", "puy-home")
-        .env("PUY_TOOLCHAIN_MIRROR", "mirror")
-        .env("PUY_ALLOW_DEBUG_RUNTIME", "1")
-        .output()
-        .expect("run the copy of puy");
+    let out = command_output(
+        Command::new(&cli)
+            .args(["build", "./app.pas"])
+            .current_dir(&dir)
+            .env("PUY_HOME", "puy-home")
+            .env("PUY_TOOLCHAIN_MIRROR", "mirror")
+            .env("PUY_ALLOW_DEBUG_RUNTIME", "1"),
+    );
     assert!(out.status.success(), "{out:?}");
-    let run = Command::new(dir.join("app")).output().expect("run app");
+    let run = command_output(&mut Command::new(dir.join("app")));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "hello\n");
 }
 

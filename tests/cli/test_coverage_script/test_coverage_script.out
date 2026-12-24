@@ -1,0 +1,7 @@
+running 1 test (seed 1)
+ok    greet_test.Greets (Nms)
+
+test result: ok. 1 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+coverage: 66.6% of lines (2 of 3)
+  greet.pas   66.6%  2/3  not run: 5

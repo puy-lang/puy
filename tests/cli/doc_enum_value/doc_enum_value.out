@@ -1,0 +1,5 @@
+# System.Classes.TDuplicates
+
+```pascal
+type TDuplicates = (dupIgnore, dupAccept, dupError);
+```

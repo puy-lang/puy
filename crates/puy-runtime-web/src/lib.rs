@@ -9,8 +9,8 @@
 //! glue drives the loop of the stackless VM, yielding to the page between budgets.
 //!
 //! The runtime and the glue are split into sections, one per feature (`fetch`, `websocket`,
-//! `call`, `sqlite`, `serve`, `sockets`; `docs/spec/web.md` 2), so that the items of the features
-//! each touch their own section.
+//! `call`, `sqlite`, `serve`, `sockets`, `clock`, `stdin`, `signals`, `process`, `listeners`,
+//! `pipes`; `docs/spec/web.md` 2), so that the items of the features each touch their own section.
 //!
 //! The `counting-allocator` feature supplies the global allocator for the standalone Wasm build,
 //! with the process's memory limit the glue passes and the fatal error F0003 ([`alloc`]).
@@ -29,10 +29,16 @@ pub mod wait;
 
 // The sections of the features (`docs/spec/web.md` 2)
 mod call;
+mod clock;
 mod fetch;
+mod listeners;
+mod pipes;
+mod process;
 mod serve;
+mod signals;
 mod sockets;
 mod sqlite;
+mod stdin;
 mod websocket;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -79,7 +85,13 @@ fn runtime_extensions() -> puy_core::ext::ExtensionSet {
     let set = call::extend(set);
     let set = sqlite::extend(set);
     let set = serve::extend(set);
-    sockets::extend(set)
+    let set = sockets::extend(set);
+    let set = clock::extend(set);
+    let set = stdin::extend(set);
+    let set = signals::extend(set);
+    let set = process::extend(set);
+    let set = listeners::extend(set);
+    pipes::extend(set)
 }
 
 pub use puy_core::ext::NativeCrate;

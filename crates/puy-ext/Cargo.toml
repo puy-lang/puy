@@ -7,6 +7,13 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 
+[features]
+# Builds the extension as a shared library behind the C ABI (`docs/spec/extensions.md` 7.8): `export!`
+# makes the entry point, and what the ABI does not have is left out of `CallCtx`. Only for the
+# build of the library itself: the runtimes do not build with it.
+shared = ["dep:puy-ext-abi"]
+
 [dependencies]
+puy-ext-abi = { workspace = true, optional = true }
 puy-host.workspace = true
 puy-ext-macros.workspace = true

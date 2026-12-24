@@ -1,0 +1,73 @@
+{{ }} => `{{ }}` has no value at line 1, column 1 of `page`
+{% %} => `{% %}` has no tag at line 1, column 1 of `page`
+{{ x y }} => unexpected `y` at line 1, column 6 of `page`
+{{ a-b }} => unexpected `-b` at line 1, column 5 of `page`
+{{ x. }} => expected a name after `.` at line 1, column 6 of `page`
+{{ x..y }} => expected a name after `.` at line 1, column 6 of `page`
+{{ 5a }} => invalid number `5a` at line 1, column 4 of `page`
+{{ 1.2.3 }} => invalid number `1.2.3` at line 1, column 4 of `page`
+{{ 99999999999999999999 }} => invalid number `99999999999999999999` at line 1, column 4 of `page`
+{{ "a }} => the string is not closed at line 1, column 4 of `page`
+{{ x| }} => expected the name of a filter at line 1, column 6 of `page`
+{{ x|nope }} => unknown filter `nope` at line 1, column 6 of `page`
+{{ x|upper:1 }} => the filter `upper` takes no argument at line 1, column 11 of `page`
+{{ x|cut }} => the filter `cut` needs an argument at line 1, column 6 of `page`
+{{ x|cut: "a" }} => expected a value, found ` "a"` at line 1, column 10 of `page`
+a\nb {{ x|y }} => unknown filter `y` at line 2, column 8 of `page`
+{% load x %} => unknown tag `load` at line 1, column 1 of `page`
+{% if %}{% endif %} => expected a value at line 1, column 6 of `page`
+{% if a b %}{% endif %} => unexpected `b` at line 1, column 9 of `page`
+{% if a and %}{% endif %} => expected a value at line 1, column 12 of `page`
+{% if == a %}{% endif %} => expected a value, found `==` at line 1, column 7 of `page`
+{% if (a) %}{% endif %} => expected a value, found `(a)`; a condition cannot have parentheses at line 1, column 7 of `page`
+{% if a = b %}{% endif %} => unexpected `=`; compare with `==` at line 1, column 9 of `page`
+{% if a <> b %}{% endif %} => unexpected `<>`; compare with `!=` at line 1, column 9 of `page`
+{% if a %}\n{% for b in c %} => the tag `for` is not closed: expected `empty` or `endfor` at line 2, column 1 of `page`
+{% if a %}{% endfor %} => expected `elif`, `else` or `endif`, found `endfor` at line 1, column 11 of `page`
+{% if a %}{% else %}{% else %}{% endif %} => expected `endif`, found `else` at line 1, column 21 of `page`
+{% if a %}{% else b %}{% endif %} => `else` takes no arguments; write `elif` for another condition at line 1, column 19 of `page`
+{% endif %} => `endif` without its opening tag at line 1, column 1 of `page`
+{% for %}{% endfor %} => expected a name at line 1, column 7 of `page`
+{% for a %}{% endfor %} => expected `in` at line 1, column 9 of `page`
+{% for a b in c %}{% endfor %} => expected `in` at line 1, column 10 of `page`
+{% for a, in c %}{% endfor %} => expected `in` at line 1, column 14 of `page`
+{% for a in %}{% endfor %} => expected a value at line 1, column 12 of `page`
+{% for a in b c %}{% endfor %} => unexpected `c` at line 1, column 15 of `page`
+{% for a.b in c %}{% endfor %} => invalid name `a.b` at line 1, column 8 of `page`
+{% with %}{% endwith %} => expected `name=value` at line 1, column 8 of `page`
+{% with 1a=2 %}{% endwith %} => invalid name `1a` at line 1, column 9 of `page`
+{% block %}{% endblock %} => expected the name of the block at line 1, column 9 of `page`
+{% block a %}{% endblock b %} => expected `endblock a` at line 1, column 26 of `page`
+{% block a %}{% endblock %}{% block a %}{% endblock %} => the block `a` is already in this template at line 1, column 37 of `page`
+{{ x }}{% extends "a" %} => `extends` must be the first tag of the template at line 1, column 8 of `page`
+{% if x %}{% extends "a" %}{% endif %} => `extends` must be the first tag of the template at line 1, column 11 of `page`
+{% extends %} => expected the name of a template at line 1, column 11 of `page`
+{% extends "../a" %} => `../a` is outside the root of the templates at line 1, column 12 of `page`
+{% include %} => expected the name of a template at line 1, column 11 of `page`
+{% include "a" b %} => unexpected `b` at line 1, column 16 of `page`
+{% include "a" with %} => expected `name=value` at line 1, column 20 of `page`
+{% cycle %} => expected a value at line 1, column 9 of `page`
+{% cycle a %} => no cycle is named `a` at line 1, column 10 of `page`
+{% firstof %} => expected a value at line 1, column 11 of `page`
+{% now %} => expected a value at line 1, column 7 of `page`
+{% autoescape x %}{% endautoescape %} => `autoescape` takes `on` or `off` at line 1, column 15 of `page`
+{% comment %} => the tag `comment` is not closed: expected `endcomment` at line 1, column 1 of `page`
+{% verbatim %}{{ x }} => the tag `verbatim` is not closed at line 1, column 1 of `page`
+{% for x in 5 %}{% endfor %} => ETemplateError page 1:13 cannot loop over `Int64` at line 1, column 13 of `page`
+{% for a, b in l %}{% endfor %} => ETemplateError page 1:1 the loop has 2 variables, but an item has 1 part(s) at line 1, column 1 of `page`
+{{ 1|divisibleby:0 }} => ETemplateError page 1:6 `divisibleby` cannot divide by 0 at line 1, column 6 of `page`
+{{ "x"|divisibleby:2 }} => ETemplateError page 1:8 `divisibleby` needs two integers at line 1, column 8 of `page`
+{{ o|json_script }} => ETemplateError page 1:6 `TTemplateEngine` has no JSON form in a template; pass a TJSONValue (TJson.ToJSONValue) at line 1, column 6 of `page`
+{% include "none" %} => ETemplateNotFound page 1:1 template `none` not found at line 1, column 1 of `page`
+{% include none %} => ETemplateError page 1:12 the name of the template is not a string at line 1, column 12 of `page`
+{% include "bad" %} => ETemplateSyntaxError bad 2:6 expected a value at line 2, column 6 of `bad`
+{% include "loop" %} => ETemplateError loop 1:1 templates are nested too deeply at line 1, column 1 of `loop`
+{% extends "self" %} => ETemplateError self 1:1 templates are nested too deeply at line 1, column 1 of `self`
+{{ inf|json_script }} => ETemplateError page 1:8 INF has no JSON form at line 1, column 8 of `page`
+{% extends "ab" %}{% block b %}{% block a %}{{ block.super }}{% endblock %}{% endblock %} => ETemplateError ab 1:1 blocks are nested too deeply at line 1, column 1 of `ab`
+100 x
+101 tags are nested too deeply at line 1, column 1001
+the condition is too long at line 1, column 509
+template `none` not found 0
+the last variable of the template has no value
+the name of a variable of the template must be a string, not `1`

@@ -1,0 +1,3 @@
+error: no unit or declaration named `TMemoryStream.Memory` was found
+  = note: `TMemoryStream.Memory` of `System.Classes` is not provided; use `Bytes` of `TBytesStream` or `ToBytes` instead
+  = note: `TMemoryStream` of `System.Classes` inherits from `TStream`; try the name of the member there

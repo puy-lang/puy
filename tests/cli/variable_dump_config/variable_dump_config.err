@@ -1,0 +1,7 @@
+error[E2513]: unknown key `variable-dump` in `[runtime]`
+  --> puy.toml:7:1
+   |
+ 7 | variable-dump = "1"
+   | ^^^^^^^^^^^^^
+
+error: aborting due to 1 error

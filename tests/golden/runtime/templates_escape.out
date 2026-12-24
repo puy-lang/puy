@@ -1,0 +1,39 @@
+x => &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt; | <b a="1">&'</b>
+s => <hr> | <hr>
+"<c>" => <c> | <c>
+none|default:"<c>" => <c> | <c>
+x|safe => <b a="1">&'</b> | <b a="1">&'</b>
+x|escape => &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt; | &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt;
+x|escape|escape => &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt; | &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt;
+x|force_escape|force_escape => &amp;lt;b a=&amp;quot;1&amp;quot;&amp;gt;&amp;amp;&amp;#x27;&amp;lt;/b&amp;gt; | &amp;lt;b a=&amp;quot;1&amp;quot;&amp;gt;&amp;amp;&amp;#x27;&amp;lt;/b&amp;gt;
+x|safe|escape => <b a="1">&'</b> | <b a="1">&'</b>
+x|safe|force_escape => &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt; | &lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt;
+s|lower => <hr> | <hr>
+s|upper => &lt;HR&gt; | <HR>
+s|capfirst => <hr> | <hr>
+s|title => <Hr> | <Hr>
+s|cut:"h" => <r> | <r>
+s|cut:";" => &lt;hr&gt; | <hr>
+s|slice:":2" => <h | <h
+s|truncatechars:3 => <h… | <h…
+s|truncatewords:1 => <hr> | <hr>
+s|striptags =>  | 
+s|add:"<p>" => <hr><p> | <hr><p>
+s|add:x => &lt;hr&gt;&lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt; | <hr><b a="1">&'</b>
+s|first => &lt; | <
+s|default:"-" => <hr> | <hr>
+l|join:"<" => &lt;i&gt;<b | <i><b
+l|join:x => &lt;i&gt;&lt;b a=&quot;1&quot;&gt;&amp;&#x27;&lt;/b&gt;b | <i><b a="1">&'</b>b
+l|safeseq|join:"<" => <i><b | <i><b
+l|first => &lt;i&gt; | <i>
+l => (array of System.string) | (array of System.string)
+n|linebreaks => <p>1<br>&lt;</p> | <p>1<br><</p>
+n|linebreaksbr => 1<br>&lt; | 1<br><
+n|safe|linebreaks => <p>1<br><</p> | <p>1<br><</p>
+x|striptags => &amp;&#x27; | &'
+m|markdown => <p><em>a</em> &lt;b&gt; <a href="">x</a></p>\n | <p><em>a</em> &lt;b&gt; <a href="">x</a></p>\n
+m|safe|markdown => <p><em>a</em> &lt;b&gt; <a href="">x</a></p>\n | <p><em>a</em> &lt;b&gt; <a href="">x</a></p>\n
+none|markdown =>  | 
+x|json_script:"i<d" => <script id="i&lt;d" type="application/json">"\u003Cb a=\"1\"\u003E\u0026'\u003C/b\u003E"</script> | <script id="i&lt;d" type="application/json">"\u003Cb a=\"1\"\u003E\u0026'\u003C/b\u003E"</script>
+l|json_script => <script type="application/json">["\u003Ci\u003E","b"]</script> | <script type="application/json">["\u003Ci\u003E","b"]</script>
+a&lt;b&gt;&amp;&quot;&#x27;cd

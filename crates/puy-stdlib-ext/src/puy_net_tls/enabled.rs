@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::rc::Rc;
@@ -484,6 +485,8 @@ fn server_config(
 
 struct Connection {
     tls: RustlsConnection,
+    /// Plaintext moved out of rustls to make room for more. It precedes what rustls still holds.
+    plaintext: VecDeque<u8>,
     // Kept with the connection even while it runs on the worker pool.
     _host: Option<Arc<dyn TlsHost>>,
     peer_closed: bool,
@@ -655,6 +658,7 @@ impl Session {
         Self {
             connection: Rc::new(RefCell::new(Some(Connection {
                 tls,
+                plaintext: VecDeque::new(),
                 _host: host,
                 peer_closed: false,
                 peer_name: peer_name.into(),
@@ -716,9 +720,16 @@ impl Session {
             let count = usize::try_from(count).map_err(|_| PasError::range_error("negative TLS read length"))?;
             // At most one record's worth is copied to Pascal per call.
             let mut bytes = vec![0; count.min(16 * 1024)];
-            match c.tls.reader().read(&mut bytes) {
-                Ok(n) => bytes.truncate(n),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => bytes.clear(),
+            let taken = c.plaintext.len().min(bytes.len());
+            c.plaintext.read_exact(&mut bytes[..taken]).map_err(stream_error)?;
+            if c.plaintext.is_empty() {
+                // An idle connection keeps no buffer.
+                c.plaintext = VecDeque::new();
+            }
+            match c.tls.reader().read(&mut bytes[taken..]) {
+                Ok(n) => bytes.truncate(taken + n),
+                // The next call reports an error that follows plaintext.
+                Err(e) if taken > 0 || e.kind() == ErrorKind::WouldBlock => bytes.truncate(taken),
                 Err(e) => return Err(stream_error(e)),
             }
             Ok(bytes)
@@ -750,6 +761,9 @@ impl Session {
         let Some(c) = connection.as_mut() else {
             return Ok(false);
         };
+        if !c.plaintext.is_empty() {
+            return Ok(true);
+        }
         match c.tls.reader().fill_buf() {
             // Plaintext, or an empty buffer at the peer's close_notify.
             Ok(_) => Ok(true),
@@ -817,6 +831,9 @@ fn stream_error(error: std::io::Error) -> PasError {
 impl Connection {
     fn receive(&mut self, mut bytes: &[u8]) -> Failure {
         while !bytes.is_empty() && !self.peer_closed {
+            // rustls refuses more ciphertext while it holds over 16 KiB of plaintext. One call can
+            // pass that: `bytes` completes a record of which rustls already holds the first part.
+            self.take_plaintext();
             if let Err(error) = self.tls.read_tls(&mut bytes) {
                 return Failure::new(ErrorReason::ProtocolError, error.to_string());
             }
@@ -829,6 +846,20 @@ impl Connection {
             }
         }
         Failure::default()
+    }
+
+    /// Moves the plaintext rustls holds to `self.plaintext`.
+    fn take_plaintext(&mut self) {
+        let mut reader = self.tls.reader();
+        // An error means there is none (WouldBlock); `read_plaintext` reports any other.
+        while let Ok(chunk) = reader.fill_buf() {
+            if chunk.is_empty() {
+                break;
+            }
+            self.plaintext.extend(chunk);
+            let taken = chunk.len();
+            reader.consume(taken);
+        }
     }
 }
 

@@ -1,0 +1,11 @@
+# Colors.TLight
+
+```pascal
+type TLight = (Red, Green);
+```
+
+# Colors.TPaint
+
+```pascal
+type TPaint = (Blue, Red);
+```

@@ -17,7 +17,7 @@ use puy_ext::{CancelMode, Value};
 
 use super::host::{Deliver, WAIT_IN_CALLBACK};
 use super::isolate::{IsolateBody, Outcome};
-use super::task::{HostWait, Pending, TaskState};
+use super::task::{HostCall, HostWait, Pending, TaskState};
 use super::transfer::{self, PackError, Packet};
 use super::{Isolate, Step, rt};
 use crate::bytecode::{SLOT_REF, exc};
@@ -543,10 +543,11 @@ impl Isolate {
             watch: None,
             isolate: None,
             spawned: Vec::new(),
+            waker: None,
             awaits: Vec::new(),
         }));
         self.task.pending = Some(Pending {
-            fut,
+            call: HostCall::Future(fut),
             deliver: Deliver::Drop,
             resume_pc: pc,
         });

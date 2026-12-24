@@ -1,0 +1,4 @@
+waiting
+[js] waiting: now {"wall":1767225600000,"monotonic":0}, next timer 100000
+[js] ended after the grace period: true
+[js] now {"wall":1767225600000,"monotonic":0}, next timer null

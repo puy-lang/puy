@@ -1,0 +1,8 @@
+error[E0403]: expected an expression
+  --> src/Broken.pas:6:12
+   |
+ 6 |   Biggest = ;
+   |            ^
+   |             - found here
+
+error: aborting due to 1 error

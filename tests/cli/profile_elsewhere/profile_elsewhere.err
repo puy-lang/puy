@@ -1,0 +1,2 @@
+error: `--profile` is only available with `run`, `test` and `bench`
+Try `puy check --help` for more information.

@@ -5,7 +5,7 @@ ERROR puy.http: handler failed method=GET target=/fail error="Exception: the hoo
   at Puy.Net.HttpServer.THttpFileHandler.CreateOn.<anon1> (<stdlib>/Puy.Net.HttpServer/THttpFileHandler.Implementation.inc:934)
   at Puy.Net.HttpServer.TServerPeer.HandleRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1490)
   at Puy.Net.HttpServer.TServerConnection.ServeRequest.<anon1> (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1460)
-  at Puy.Logging.TLog.WithFields (<stdlib>/Puy.Logging/TLogger.Implementation.inc:195)
+  at Puy.Logging.TLog.WithFields (<stdlib>/Puy.Logging/TLogger.Implementation.inc:324)
   at Puy.Net.HttpServer.TServerConnection.ServeRequest (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1456)
   at Puy.Net.HttpServer.TServerConnection.Serve (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:1809)
   at Puy.Net.HttpServer.THttpServer.ServeConnection (<stdlib>/Puy.Net.HttpServer/THttpServer.Implementation.inc:2210)

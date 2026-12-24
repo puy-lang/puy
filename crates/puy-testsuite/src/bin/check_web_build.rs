@@ -296,6 +296,34 @@ mod native {
             standalone.len()
         );
 
+        // The programs whose child processes `web/browser.mjs` watches in the pages
+        // (`docs/spec/web.md` 4.13), built at the same time: compressing the runtime takes long
+        let page_processes = "crates/puy-testsuite/web/page_processes.pas";
+        let build = |(target, source): (&str, &str)| {
+            run_ok(
+                Command::new(&puy)
+                    .args(["build", "--target", target])
+                    .arg(repo.join(source))
+                    .current_dir(&app)
+                    .env("PUY_HOME", work.join("home"))
+                    .env("PUY_TOOLCHAIN_MIRROR", work.join("mirror"))
+                    .env_remove("PUY_OFFLINE"),
+                &format!("puy build --target {target} {source}"),
+            )
+        };
+        std::thread::scope(|scope| {
+            let builds = [
+                ("web", "tests/web/process_run.pas"),
+                ("web", "tests/web/process_signals.pas"),
+                ("web", page_processes),
+                ("web-standalone", page_processes),
+            ]
+            .map(|program| scope.spawn(move || build(program)));
+            builds
+                .into_iter()
+                .try_for_each(|b| b.join().expect("the build does not panic").map(drop))
+        })?;
+
         // The output runs in Node with the glue `puy build` wrote
         let hello = app.join("hello");
         let out = run_ok(
@@ -398,7 +426,23 @@ mod examples {
     use super::native::{node, read, repo, run_ok};
 
     /// The browser programs of `examples/web/`.
-    const PROGRAMS: &[&str] = &["chat_client", "fetch_members", "call_from_js"];
+    const PROGRAMS: &[&str] = &[
+        "chat_client",
+        "fetch_members",
+        "call_from_js",
+        "notify",
+        "share_work",
+    ];
+
+    /// The input `notify.pas` gets fixed before it starts (in the template page and natively),
+    /// and what it then writes: the notification comes after 1 s of real time, once the input
+    /// is read.
+    const NOTIFY_INPUT: &str = "Alice\nfirst\nsecond";
+    const NOTIFY_FIXED: &str = "name? hello, Alice\n\
+                                line: first\n\
+                                line: second\n\
+                                end of input\n\
+                                reminder: 1 second passed\n";
 
     /// The chat server of the examples (`examples/web/chat_server.pas`) run natively with
     /// `puy run`, stopped with SIGTERM when dropped.
@@ -540,6 +584,20 @@ mod examples {
         Ok(())
     }
 
+    /// Writes `options` (JSON) into the empty options of the template page in `folder`, as a
+    /// user would (`#puy-options`; `docs/spec/build.md` 2.9).
+    fn set_page_options(folder: &Path, options: &str) -> Result<(), String> {
+        let page = folder.join("index.html");
+        let text = String::from_utf8(read(&page)?).map_err(|e| e.to_string())?;
+        let marker = r#"<script type="application/json" id="puy-options">{}</script>"#;
+        if !text.contains(marker) {
+            return Err(format!("`{}` has no empty options", page.display()));
+        }
+        let options =
+            format!(r#"<script type="application/json" id="puy-options">{options}</script>"#);
+        std::fs::write(&page, text.replace(marker, &options)).map_err(|e| e.to_string())
+    }
+
     pub fn check_examples(puy: &Path, work: &Path) -> Result<(), String> {
         let repo = repo();
         let sources = repo.join("examples/web");
@@ -569,6 +627,25 @@ mod examples {
             read(&sources.join("call_from_js.mjs"))?,
         )
         .map_err(|e| e.to_string())?;
+        // The page of notify, as the example says; the same program once more with the template
+        // page, whose options fix the input (`docs/spec/build.md` 2.9)
+        std::fs::write(
+            dir.join("notify").join("index.html"),
+            read(&sources.join("notify.html"))?,
+        )
+        .map_err(|e| e.to_string())?;
+        run_ok(
+            Command::new(puy)
+                .args(["build", "--target", "web", "-o"])
+                .arg(dir.join("notify_fixed"))
+                .arg(sources.join("notify.pas"))
+                .env("PUY_HOME", work.join("home"))
+                .env("PUY_TOOLCHAIN_MIRROR", work.join("mirror"))
+                .env_remove("PUY_OFFLINE"),
+            "puy build --target web (examples/web/notify.pas)",
+        )?;
+        let options = serde_json::json!({ "stdin": NOTIFY_INPUT }).to_string();
+        set_page_options(&dir.join("notify_fixed"), &options)?;
         println!("ok: puy build --target web of examples/web");
 
         check_text_stats(puy, work)?;
@@ -645,23 +722,62 @@ mod examples {
         }
         println!("ok: examples/web/chat_client.pas and fetch_members.pas run natively");
 
+        // share_work natively: the same count alone and with children (the times vary)
+        let out = run_ok(
+            Command::new(puy)
+                .arg("run")
+                .arg(sources.join("share_work.pas"))
+                .args(["20000", "2"])
+                .env("PUY_HOME", work.join("home")),
+            "puy run (examples/web/share_work.pas)",
+        )?;
+        let count = "primes below 20000: 2262";
+        let lines: Vec<&str> = out.lines().collect();
+        if !matches!(lines[..], [a, alone, b, shared]
+            if a == count && alone.starts_with("alone: ")
+                && b == count && shared.starts_with("with 2 children: "))
+        {
+            return Err(format!("examples/web/share_work.pas natively:\n{out}"));
+        }
+        println!("ok: examples/web/share_work.pas runs natively");
+
+        // notify natively, with the input fixed in a file
+        let input = work.join("notify.in");
+        std::fs::write(&input, NOTIFY_INPUT).map_err(|e| e.to_string())?;
+        let begun = std::time::Instant::now();
+        let out = run_ok(
+            Command::new(puy)
+                .arg("run")
+                .arg(sources.join("notify.pas"))
+                .stdin(std::fs::File::open(&input).map_err(|e| e.to_string())?)
+                .env("PUY_HOME", work.join("home")),
+            "puy run (examples/web/notify.pas)",
+        )?;
+        let elapsed = begun.elapsed();
+        if elapsed < std::time::Duration::from_secs(1) {
+            return Err(format!(
+                "examples/web/notify.pas natively ended after {elapsed:?}, before its 1 s sleep"
+            ));
+        }
+        if out != NOTIFY_FIXED {
+            return Err(format!(
+                "examples/web/notify.pas natively:\n--- expected\n{NOTIFY_FIXED}--- got\n{out}"
+            ));
+        }
+        println!("ok: examples/web/notify.pas runs natively");
+
         // The pages in headless Chromium, served by the chat server: the same origin. Their
         // options get the server's URL as a user would write it (`docs/spec/build.md` 2.9)
         for (name, url) in [("chat_client", &ws), ("fetch_members", &http)] {
-            let page = dir.join(name).join("index.html");
-            let text = String::from_utf8(read(&page)?).map_err(|e| e.to_string())?;
-            let marker = r#"<script type="application/json" id="puy-options">{}</script>"#;
-            if !text.contains(marker) {
-                return Err(format!("`{name}/index.html` has no empty options"));
-            }
-            let options = format!(
-                r#"<script type="application/json" id="puy-options">{{"args": ["{url}"]}}</script>"#
-            );
-            std::fs::write(&page, text.replace(marker, &options)).map_err(|e| e.to_string())?;
+            let options = serde_json::json!({ "args": [url] }).to_string();
+            set_page_options(&dir.join(name), &options)?;
         }
+        let options = serde_json::json!({ "args": ["200000", "2"] }).to_string();
+        set_page_options(&dir.join("share_work"), &options)?;
         let status = Command::new(node())
             .arg(repo.join("crates/puy-testsuite/web/browser-examples.mjs"))
             .arg(&http)
+            .arg(NOTIFY_FIXED)
             .status()
             .map_err(|e| format!("cannot run node: {e}"))?;
         if !status.success() {

@@ -1,0 +1,82 @@
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+  --> src/Old.pas:1:5
+   |
+ 1 | /// <summary>Old comments.</summary>
+   |     ^^^^^^^^^
+   |
+   = note: disable with `{$WARN xml-doc-comment OFF}`
+   = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:12:7
+    |
+ 12 |   /// <summary>
+    |       ^^^^^^^^^
+    |
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+    = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:30:9
+    |
+ 30 |     /// <summary>The value, “é”.</summary>
+    |         ^^^^^^^^^
+    |
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+    = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:32:23
+    |
+ 32 |     /// Text first, with <paramref name="X"/> and `code`.
+    |                          ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+    = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:37:5
+    |
+ 37 | /// <summary>Halves a number.</summary>
+    |     ^^^^^^^^^
+    |
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+    = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:54:5
+    |
+ 54 | /// <summary>Above the attribute.</summary>
+    |     ^^^^^^^^^
+    |
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+    = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:56:15
+    |
+ 56 | /// Below it, <paramref name="X"/>.
+    |               ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+    = fix: convert the comment to Markdown
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:59:5
+    |
+ 59 | /// <param name="X">The text below would go under this.</param>
+    |     ^^^^^^^^^^^^^^^^
+    |
+    = note: write the parts under the headings `# Parameters`, `# Returns`, `# Raises` and `# Examples`
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+
+warning[W0048]: documentation comments are written in Markdown, not XML (xml-doc-comment)
+   --> src/Old.pas:65:5
+    |
+ 65 | /// <param name="X">The number.</param>
+    |     ^^^^^^^^^^^^^^^^
+    |
+    = note: write the parts under the headings `# Parameters`, `# Returns`, `# Raises` and `# Examples`
+    = note: disable with `{$WARN xml-doc-comment OFF}`
+
+warning: 9 warnings emitted

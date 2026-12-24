@@ -17,22 +17,24 @@
 //! after its registers, and the result goes to the future the function holds when the task ends
 //! (the `ext_task_*` functions, called at the task's boundary in `task.rs` and `mod.rs`).
 
-use std::any::TypeId;
+use std::any::Any;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 
+use puy_ext::Vm as _;
 use puy_ext::{
-    AbandonToken, Body, CallCtx, CancelMode, DroppedTask, ErrorExtra, ExtensionSet, HostSet,
-    PasError, PasRef, PasStr, RefKind, ReleaseQueue, TaskCall, TaskShared, Value,
+    AbandonToken, ArgView, Body, CallCtx, CancelMode, Class, DroppedTask, ErrorExtra, ExtensionSet,
+    ForeignBody, ForeignOutcome, ForeignStates, ForeignWait, HostSet, PasError, PasRef, PasStr,
+    RefKind, ReferenceArg, ReleaseQueue, TaskCall, TaskShared, Value,
 };
 
 use super::heap::{self, PStr};
 use super::host::{Deliver, WAIT_IN_CALLBACK};
-use super::task::{Frame, NumberHash, TASK_REGS, TaskId};
+use super::task::{Frame, HostCall, NumberHash, TASK_REGS, TaskId};
 use super::{Extra, IsolateError, RtError, Slot, Step, Unwound, exc, oom, rt, slot_f32, slot_f64};
 use super::{Isolate, f32_slot, f64_slot};
 use crate::bytecode::MAX_STRING_LEN;
@@ -52,8 +54,8 @@ pub(super) struct ExtState {
     /// (`docs/spec/tasks.md` 5.4), and whether the warning of a long operation watches its waits
     /// (5.5).
     fns: Vec<(Body, CancelMode, bool)>,
-    /// Each extension class: its type index, and the type of the Rust value its instances hold.
-    classes: Vec<(u32, TypeId)>,
+    /// Each extension class: its type index, and what its instances hold.
+    classes: Vec<(u32, Class)>,
     /// The references Rust let go of, let go of by the VM when it can.
     pub(super) queue: Rc<ReleaseQueue>,
     /// The number of callbacks running.
@@ -73,7 +75,24 @@ pub(super) struct ExtState {
     /// The tasks started with `spawn_call` / `spawn_detached` that have not finished
     /// (`docs/spec/extensions.md` 5.7).
     spawned: HashMap<TaskId, Spawned, NumberHash>,
+    /// The states of the shared libraries whose functions the isolate called.
+    pub(super) foreign: ForeignStates,
+    /// The records of the log the extensions wrote (`ext_log.rs`).
+    pub(super) log: super::ext_log::ExtLog,
 }
+
+/// The entry a wait of a foreign function is polled with: it reads no arguments
+/// (`docs/spec/c-abi.md` 6).
+static NO_ARGS: ExtEntry = ExtEntry {
+    name: String::new(),
+    unit: 0,
+    params: Vec::new(),
+    ret: ext_kind::NONE,
+    ret_type: bytecode::NONE_INDEX,
+    ret_range: bytecode::FULL_RANGE,
+    sigs: Vec::new(),
+    shapes: Vec::new(),
+};
 
 /// A task an extension started, until it finishes.
 struct Spawned {
@@ -106,6 +125,8 @@ pub(super) struct CallWait {
     /// The tasks the call started (`spawn_call` / `spawn_detached`), which its future may wait
     /// for ([`Isolate::note_awaited`]).
     pub(super) spawned: Vec<TaskId>,
+    /// See [`HostWait::waker`](super::task::HostWait::waker).
+    pub(super) waker: Option<Waker>,
 }
 
 /// The failure of turning a value of an extension into a Pascal value.
@@ -144,7 +165,7 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
                     u.name
                 )));
             };
-            classes.push((*ty, (c.type_id)()));
+            classes.push((*ty, *c));
         }
         exts.push(ext);
     }
@@ -173,6 +194,8 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
         fatal: RefCell::new(None),
         raised_fatal: None,
         spawned: HashMap::default(),
+        foreign: ForeignStates::default(),
+        log: super::ext_log::ExtLog::default(),
     })
 }
 
@@ -372,10 +395,6 @@ impl puy_ext::Vm for ExtCall<'_> {
         self.counted(v, kind, tag)
     }
 
-    fn host(&mut self) -> &mut HostSet {
-        &mut self.iso.host
-    }
-
     fn object_ref_count(&self, handle: i64) -> u32 {
         // A freed or invalid handle has no references to share (the extension holds a counted
         // reference, so this does not happen)
@@ -384,6 +403,135 @@ impl puy_ext::Vm for ExtCall<'_> {
 
     fn wall_clock(&mut self) -> Option<i64> {
         self.iso.clock.now(&mut self.iso.host).ok()
+    }
+
+    fn random_fill(&mut self, buf: &mut [u8]) -> Result<(), PasError> {
+        let host = &mut self.iso.host;
+        let absent = host.absent.random;
+        let random = host
+            .random
+            .as_deref_mut()
+            .ok_or_else(|| absent.error("the source of random numbers"))?;
+        random.fill(buf).map_err(|e| PasError::Fatal {
+            message: puy_host::random_failure(&e),
+        })
+    }
+
+    fn env_var(&mut self, name: &str) -> Result<Option<String>, PasError> {
+        self.iso
+            .env
+            .get(&mut self.iso.host, name)
+            .map_err(PasError::from)
+    }
+
+    fn set_env_var(&mut self, name: &str, value: Option<&str>) -> Result<(), PasError> {
+        self.iso.env.set(&self.iso.host, name, value)
+    }
+
+    fn env_vars(&mut self) -> Result<Vec<(String, String)>, PasError> {
+        self.iso
+            .env
+            .vars(&mut self.iso.host)
+            .map_err(PasError::from)
+    }
+
+    fn offload(&mut self, job: Box<dyn FnOnce() + Send>) -> puy_host::HostFuture<()> {
+        match &self.iso.host.offload {
+            Some(offload) => offload.run(job),
+            None => {
+                job();
+                puy_host::ready(Ok(()))
+            }
+        }
+    }
+
+    fn lane(&mut self) -> Result<Box<dyn puy_host::Lane>, PasError> {
+        match &self.iso.host.offload {
+            Some(offload) => offload
+                .lane()
+                .map_err(|e| PasError::host(&e, e.to_string())),
+            None => Ok(Box::new(puy_host::InlineLane)),
+        }
+    }
+
+    fn log_enabled(&mut self, level: puy_ext::LogLevel, logger: &str) -> bool {
+        self.iso.ext_log_enabled(level, logger)
+    }
+
+    fn log(&mut self, record: puy_ext::LogRecord) {
+        self.iso.ext_log(record);
+    }
+
+    fn call(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError> {
+        // Pascal can change the scheduler hint while the nested extension needs its inline
+        // hint again as soon as control returns to Rust.
+        self.iso.host_call(|iso| iso.call_back(f, args))
+    }
+
+    fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
+        // Starting a task can also change the scheduler hint before returning to Rust.
+        self.iso
+            .host_call(|iso| iso.spawn_call(f, args, detached))
+            .unwrap_or_else(TaskCall::failed)
+    }
+
+    fn abandon_token(&mut self) -> AbandonToken {
+        self.iso
+            .sched
+            .call_wait
+            .abandon
+            .get_or_insert_with(AbandonToken::new)
+            .clone()
+    }
+
+    fn set_wait_target(&mut self, target: String) {
+        self.iso.sched.call_wait.target = Some(target);
+    }
+
+    fn isolate(&mut self) -> &mut dyn puy_ext::IsolateVm {
+        self
+    }
+
+    fn isolate_ref(&self) -> &dyn puy_ext::IsolateVm {
+        self
+    }
+
+    fn foreign(&mut self) -> &mut dyn puy_ext::ForeignVm {
+        self
+    }
+}
+
+impl puy_ext::IsolateVm for ExtCall<'_> {
+    fn arg_view(&self, i: usize) -> Result<ArgView<'_>, PasError> {
+        let Some(&kind) = self.entry.params.get(i) else {
+            return Err(self.arg_mismatch(i, "a value"));
+        };
+        let v = self.iso.task.regs[self.base + i];
+        Ok(match kind {
+            ext_kind::INT => ArgView::Int(v),
+            ext_kind::SINGLE => ArgView::Float(f64::from(slot_f32(v))),
+            ext_kind::DOUBLE => ArgView::Float(slot_f64(v)),
+            ext_kind::STRING => ArgView::Str(self.arg_str(i)?),
+            ext_kind::UTF8 => match self.arg_utf8(i)? {
+                Cow::Borrowed(s) => ArgView::Utf8(s),
+                Cow::Owned(s) => ArgView::Copied(Value::Str(s)),
+            },
+            ext_kind::BYTES => match self.arg_bytes(i)? {
+                Cow::Borrowed(b) => ArgView::Bytes(b),
+                Cow::Owned(b) => ArgView::Copied(Value::Bytes(b)),
+            },
+            ext_kind::RECORD | ext_kind::ARRAY => ArgView::Copied(self.arg_value(i)?),
+            _ if v == 0 => ArgView::Nil,
+            _ => ArgView::Reference,
+        })
+    }
+
+    fn has_result(&self) -> bool {
+        self.entry.ret != ext_kind::NONE
+    }
+
+    fn host(&mut self) -> &mut HostSet {
+        &mut self.iso.host
     }
 
     fn runtime_warning(&mut self, warning: puy_ext::ExtWarning) {
@@ -416,38 +564,8 @@ impl puy_ext::Vm for ExtCall<'_> {
         self.iso.heap.live_block_bytes()
     }
 
-    fn env(&mut self) -> (&mut puy_ext::EnvTable, &mut HostSet) {
-        (&mut self.iso.env, &mut self.iso.host)
-    }
-
-    fn call(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError> {
-        // Pascal can change the scheduler hint while the nested extension needs its inline
-        // hint again as soon as control returns to Rust.
-        self.iso.host_call(|iso| iso.call_back(f, args))
-    }
-
-    fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
-        // Starting a task can also change the scheduler hint before returning to Rust.
-        self.iso
-            .host_call(|iso| iso.spawn_call(f, args, detached))
-            .unwrap_or_else(TaskCall::failed)
-    }
-
     fn frames(&self) -> Vec<puy_ext::Frame> {
         self.iso.ext_frames()
-    }
-
-    fn abandon_token(&mut self) -> AbandonToken {
-        self.iso
-            .sched
-            .call_wait
-            .abandon
-            .get_or_insert_with(AbandonToken::new)
-            .clone()
-    }
-
-    fn set_wait_target(&mut self, target: String) {
-        self.iso.sched.call_wait.target = Some(target);
     }
 
     fn shutdown_grace(&self) -> std::time::Duration {
@@ -490,6 +608,58 @@ impl puy_ext::Vm for ExtCall<'_> {
     }
 }
 
+impl puy_ext::ForeignVm for ExtCall<'_> {
+    fn states(&mut self) -> &mut ForeignStates {
+        &mut self.iso.ext.foreign
+    }
+
+    fn queue(&self) -> Rc<ReleaseQueue> {
+        Rc::clone(&self.iso.ext.queue)
+    }
+
+    fn arg_reference(&mut self, i: usize) -> Result<Option<ReferenceArg>, PasError> {
+        let v = self.arg(
+            i,
+            &[ext_kind::OBJECT, ext_kind::CALLABLE],
+            "a managed value",
+        )?;
+        let value = if v != 0 && self.entry.params[i] == ext_kind::OBJECT {
+            match self.iso.heap.obj_ext(v) {
+                Ok(value) => value,
+                Err(heap::BadHandle::Nil) => return Ok(None),
+                Err(heap::BadHandle::Freed) => {
+                    return Err(PasError::new(
+                        "EAccessViolation",
+                        super::FREED_ACCESS.to_string(),
+                    ));
+                }
+                Err(heap::BadHandle::Fatal(m)) => return Err(self.fatal(m)),
+            }
+        } else {
+            None
+        };
+        let r = puy_ext::Vm::arg_ref(self, i)?;
+        Ok(r.map(|reference| ReferenceArg { reference, value }))
+    }
+
+    fn retain(&mut self, r: &PasRef) -> Result<PasRef, PasError> {
+        let (raw, kind, tag) = r.raw();
+        let kept = self.counted(raw, kind, tag)?;
+        Ok(kept.expect("a reference is never to `nil`"))
+    }
+
+    fn instance_value(&self, r: &PasRef) -> Option<Rc<dyn Any>> {
+        match r.raw() {
+            (raw, RefKind::Object, _) => self.iso.heap.obj_ext(raw).ok().flatten(),
+            _ => None,
+        }
+    }
+
+    fn fatal_of_call(&self) -> Option<String> {
+        self.iso.ext.fatal.borrow().clone()
+    }
+}
+
 /// A short text of a value an extension gave, for the message of a value that does not fit its
 /// declaration: its first characters, without writing out the whole of a large value.
 fn value_text(v: &Value) -> String {
@@ -519,6 +689,19 @@ fn value_text(v: &Value) -> String {
     // An error only stops the writing at the limit
     let _ = write!(out, "{v:?}");
     out.text
+}
+
+/// Calls a function of a shared library. Out of line, to leave the calls of the static
+/// extensions as they are.
+#[inline(never)]
+fn call_foreign(
+    f: &ForeignBody,
+    ctx: &mut CallCtx<'_>,
+) -> Result<Result<Value, HostCall>, PasError> {
+    Ok(match f.0.call(ctx)? {
+        ForeignOutcome::Done(v) => Ok(v),
+        ForeignOutcome::Waits(w) => Err(HostCall::Foreign(w)),
+    })
 }
 
 /// The tag of a callable value Rust holds: the function whose argument it was, and which of its
@@ -559,6 +742,18 @@ impl Isolate {
         pc: u32,
         next: u32,
     ) -> Step {
+        if !self.ext.queue.is_empty() {
+            // What was let go of since the loop last looked (an instance the instruction before
+            // freed): the function sees it gone. A destructor it runs, or the handler of a record,
+            // comes before the call
+            if let Err(e) = self.drain_ext_queue() {
+                return Step::Fatal(e.message);
+            }
+            if self.heap.job_open() || !self.ext.queue.is_empty() {
+                self.set_top_pc(pc);
+                return Step::Entered;
+            }
+        }
         let entry = &module.exts[index];
         let (body, ..) = self.ext.fns[index];
         // While the function runs, the frame is at its return address, as a caller's frame is
@@ -577,7 +772,8 @@ impl Isolate {
             let mut ctx = CallCtx::new(&mut call);
             match body {
                 Body::Sync(f) => f(&mut ctx).map(Ok),
-                Body::Async(f) => f(&mut ctx).map(Err),
+                Body::Async(f) => f(&mut ctx).map(|f| Err(HostCall::Future(f))),
+                Body::Foreign(f) => call_foreign(f, &mut ctx),
             }
         });
         self.set_top_pc(pc);
@@ -588,13 +784,125 @@ impl Isolate {
             self.sched.update_inline();
         }
         self.sched.call_wait = outer;
-        // The references Rust let go of, the values it gave back included
-        if !self.ext.queue.is_empty()
+        // The references Rust let go of, the values it gave back included. The routine that writes
+        // the records of the log runs first, if it does: the loop lets go of them then
+        if !matches!(step, Step::Entered)
+            && !self.ext.queue.is_empty()
             && let Err(e) = self.drain_ext_queue()
         {
             return Step::Fatal(e.message);
         }
         step
+    }
+
+    /// Polls a call that may wait, which the caller took out of the task: a foreign one sees the
+    /// isolate.
+    pub(super) fn poll_call(
+        &mut self,
+        call: &mut HostCall,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Value, PasError>> {
+        match call {
+            HostCall::Future(f) => f.as_mut().poll(cx),
+            HostCall::Foreign(w) => self.with_foreign(w, |w, ctx| w.poll(ctx, cx)),
+        }
+    }
+
+    /// Runs `f` of the wait of a foreign function with the context it has outside its call.
+    pub(super) fn with_foreign<R>(
+        &mut self,
+        wait: &mut Box<dyn ForeignWait>,
+        f: impl FnOnce(&mut dyn ForeignWait, &mut CallCtx<'_>) -> R,
+    ) -> R {
+        self.with_context(|ctx| f(&mut **wait, ctx))
+    }
+
+    /// Runs `f` with the context a foreign extension has outside its calls: without arguments.
+    fn with_context<R>(&mut self, f: impl FnOnce(&mut CallCtx<'_>) -> R) -> R {
+        let mut call = ExtCall {
+            iso: self,
+            base: 0,
+            index: 0,
+            entry: &NO_ARGS,
+        };
+        f(&mut CallCtx::new(&mut call))
+    }
+
+    /// The end of the isolate for the shared libraries whose functions it called
+    /// (`docs/spec/c-abi.md` 3.3): their waits are dropped, then the instances left (the leaked
+    /// ones) let go of what they hold, then each library is told. Before the leaks are counted: a
+    /// value held only by a reference a library lets go of when told is not one. No Pascal runs
+    /// any more, so no destructor does. Nothing is left to do the second time.
+    pub(super) fn end_foreign(&mut self) -> Result<(), heap::BadRef> {
+        if self.ext.foreign.is_empty() {
+            return Ok(());
+        }
+        let foreign = |call: &HostCall| matches!(call, HostCall::Foreign(_));
+        self.task.pending.take_if(|p| foreign(&p.call));
+        for id in self.sched.tasks_where(|_| true) {
+            if id != self.sched.current {
+                let task = self.sched.parked_mut(id);
+                task.pending.take_if(|p| foreign(&p.call));
+            }
+        }
+        self.sched.abandoned.retain(|c| !foreign(c));
+        self.drop_held_logs();
+        self.run_foreign_drops();
+        drop(self.heap.take_foreign_instances());
+        self.run_foreign_drops();
+        // What the leaked instances held is a leak too, as with a static extension
+        let _leaked = self.ext.queue.take();
+        let states: Vec<_> = self.ext.foreign.iter().map(Rc::clone).collect();
+        for state in states {
+            self.with_context(|ctx| state.end(ctx));
+        }
+        self.ext.foreign = ForeignStates::default();
+        // An instance freed here may let go of more in turn
+        loop {
+            let refs = self.ext.queue.take();
+            if refs.is_empty() {
+                return Ok(());
+            }
+            for (r, _) in refs {
+                self.release_undestroyed(r)?;
+            }
+        }
+    }
+
+    /// Runs what waits for the isolate of the prebuilt extensions' waits and instances dropped.
+    fn run_foreign_drops(&mut self) {
+        loop {
+            let dropped = self.ext.queue.take_foreign();
+            if dropped.is_empty() {
+                return;
+            }
+            for f in dropped {
+                self.with_context(f);
+            }
+        }
+    }
+
+    /// Lets go of the reference `r` when no Pascal runs any more: an instance that loses its last
+    /// one is freed without its destructor.
+    fn release_undestroyed(&mut self, r: Slot) -> Result<(), heap::BadRef> {
+        self.heap.release(r)?;
+        if !self.heap.job_open() {
+            return Ok(());
+        }
+        self.heap.stamp_job(heap::JobOrigin::Halt, 0);
+        loop {
+            match self.heap.run_job()? {
+                heap::JobStep::Destroy(h) => {
+                    if let Ok(remains) = self.heap.end_destroy(h) {
+                        self.heap.job_push_fields(&remains);
+                    }
+                }
+                heap::JobStep::Done => {
+                    self.heap.pop_job();
+                    return Ok(());
+                }
+            }
+        }
     }
 
     fn set_top_pc(&mut self, pc: u32) {
@@ -608,7 +916,7 @@ impl Isolate {
     fn ext_returned(
         &mut self,
         module: &Module,
-        result: Result<Result<Value, puy_ext::ExtFuture>, PasError>,
+        result: Result<Result<Value, HostCall>, PasError>,
         index: usize,
         ra: u32,
         next: u32,
@@ -616,45 +924,96 @@ impl Isolate {
         if let Some(m) = self.ext.fatal.take() {
             return Step::Fatal(m);
         }
-        if std::mem::take(&mut self.ext.halting) {
-            // A callback ran `Halt`: it goes on from this call, whatever the function returned
-            return Step::Halt(None);
+        if !self.ext.halting && self.ext.log.is_empty() {
+            // The most common end, without moving the value through what follows
+            // (`notes/benchmark-m7c/M7-46.md`)
+            match result {
+                Ok(Ok(v)) => return self.ext_done(module, v, index, ra, next),
+                Err(e) => return self.ext_failure(e, Some(index)),
+                waits => return self.ext_called(module, waits, index, ra, next),
+            }
         }
-        match result {
-            Err(e) => self.ext_failure(e, Some(index)),
-            Ok(Ok(v)) => self.ext_done(module, v, index, ra, next),
-            Ok(Err(mut fut)) => {
-                let waker = self.task.cold.waker.clone();
-                let mut cx = Context::from_waker(&waker);
-                match self.host_call(|_| fut.as_mut().poll(&mut cx)) {
-                    Poll::Ready(Ok(v)) => self.ext_done(module, v, index, ra, next),
-                    Poll::Ready(Err(e)) => self.ext_failure(e, Some(index)),
-                    Poll::Pending if self.ext.depth > 0 => {
-                        Step::Error(rt(exc::INVALID_OPERATION, WAIT_IN_CALLBACK))
-                    }
-                    Poll::Pending => {
-                        let mut wait = std::mem::take(&mut self.sched.call_wait);
-                        let (_, mode, watch) = self.ext.fns[index];
-                        wait.unwatched = !watch;
-                        self.set_pending(
-                            fut,
-                            Deliver::Ext {
-                                reg: ra,
-                                index: index as u32,
-                            },
-                            next,
-                            mode,
-                            || {
-                                let e = &module.exts[index];
-                                format!("{}.{}", module.ext_units[e.unit as usize].name, e.name)
-                            },
-                            wait,
-                        );
-                        Step::Waiting
+        self.ext_called(module, result, index, ra, next)
+    }
+
+    /// [`Isolate::ext_returned`] of a call that may wait, ran `Halt` in a callback, or wrote records
+    /// of the log.
+    #[inline(never)]
+    fn ext_called(
+        &mut self,
+        module: &Module,
+        result: Result<Result<Value, HostCall>, PasError>,
+        index: usize,
+        ra: u32,
+        next: u32,
+    ) -> Step {
+        let result = if std::mem::take(&mut self.ext.halting) {
+            // A callback ran `Halt`: it goes on from this call, whatever the function returned
+            Err(PasError::Halt)
+        } else {
+            match result {
+                Err(e) => Err(e),
+                Ok(Ok(v)) => Ok(v),
+                Ok(Err(mut call)) => {
+                    let own = self.new_call_waker(&call);
+                    let waker = own.as_ref().unwrap_or(&self.task.cold.waker).clone();
+                    let mut cx = Context::from_waker(&waker);
+                    match self.host_call(|iso| iso.poll_call(&mut call, &mut cx)) {
+                        Poll::Ready(r) => r,
+                        Poll::Pending if self.ext.depth > 0 => {
+                            Err(PasError::invalid_operation(WAIT_IN_CALLBACK))
+                        }
+                        Poll::Pending => {
+                            self.sched.call_wait.waker = own;
+                            self.ext_waits(module, call, index, ra, next);
+                            return if self.ext.log.is_empty() || !self.hold_pending() {
+                                Step::Waiting
+                            } else {
+                                Step::Entered
+                            };
+                        }
                     }
                 }
             }
+        };
+        let result = if self.ext.log.is_empty() {
+            result
+        } else {
+            // The records it wrote come before its result
+            let deliver = Deliver::Ext {
+                reg: ra,
+                index: index as u32,
+            };
+            match self.hold_result(result, deliver, next) {
+                None => return Step::Entered,
+                Some(result) => result,
+            }
+        };
+        match result {
+            Ok(v) => self.ext_done(module, v, index, ra, next),
+            Err(e) => self.ext_failure(e, Some(index)),
         }
+    }
+
+    /// The running task waits for the call `call` of the extension function `index`.
+    fn ext_waits(&mut self, module: &Module, call: HostCall, index: usize, ra: u32, next: u32) {
+        let mut wait = std::mem::take(&mut self.sched.call_wait);
+        let (_, mode, watch) = self.ext.fns[index];
+        wait.unwatched = !watch;
+        self.set_pending(
+            call,
+            Deliver::Ext {
+                reg: ra,
+                index: index as u32,
+            },
+            next,
+            mode,
+            || {
+                let e = &module.exts[index];
+                format!("{}.{}", module.ext_units[e.unit as usize].name, e.name)
+            },
+            wait,
+        );
     }
 
     /// An extension function `index` gave back `v`: it goes to register `ra` and the frame goes
@@ -762,9 +1121,9 @@ impl Isolate {
                         "extension function `{name}` gave a new object for a result that is not an extension class"
                     )));
                 };
-                if (*value).type_id() != *want {
+                if !want.takes(&*value) {
                     return Err(ValueFail::Fatal(format!(
-                        "extension function `{name}` gave an object of another Rust type than its class holds"
+                        "extension function `{name}` gave an object of another type than its class holds"
                     )));
                 }
                 let h = match self.heap.alloc_obj(ty) {
@@ -1187,7 +1546,11 @@ impl Isolate {
 
     /// Lets go of the references Rust let go of (`docs/design/extensions.md` 3.9).
     pub(super) fn drain_ext_queue(&mut self) -> Result<(), heap::BadRef> {
-        while !self.ext.queue.is_empty() {
+        while !self.ext.queue.is_taken() {
+            // What a prebuilt extension let go of: it may let go of references in turn
+            for f in self.ext.queue.take_foreign() {
+                self.with_context(f);
+            }
             // The futures first: the exceptions they never gave out are queued after them
             for t in self.ext.queue.take_tasks() {
                 self.task_call_dropped(t)?;
@@ -1286,14 +1649,13 @@ impl Isolate {
     /// (`docs/spec/tasks.md` 9; [`HostWait::awaits`](super::task::HostWait)). While one of them
     /// runs, the call does not count as a wait for something outside the isolate.
     pub(super) fn note_awaited(&mut self) {
-        let Some(w) = self.task.cold.host_wait.as_mut() else {
-            return;
-        };
-        if w.spawned.is_empty() {
+        let spawns = |w: &super::task::HostWait| !w.spawned.is_empty();
+        if !self.task.cold.host_wait.as_deref().is_some_and(spawns) {
             return;
         }
-        let waker = &self.task.cold.waker;
+        let waker = &self.waker_of_call();
         let spawned = &self.ext.spawned;
+        let w = self.task.cold.host_wait.as_mut().expect("seen above");
         // The tasks that finished are let go of
         w.spawned.retain(|id| spawned.contains_key(id));
         w.awaits.clear();
@@ -1445,6 +1807,13 @@ impl Isolate {
                 format!("callbacks from extensions nested more than {MAX_CALLBACK_DEPTH} deep"),
             ));
         }
+        if !self.ext.log.is_empty() {
+            // Before the callback, as the function wrote them before it called
+            self.write_logs_in_call();
+            if self.ext.halting {
+                return Err(PasError::Halt);
+            }
+        }
         let (slots, owned) = self.callback_args(args, sig)?;
         // The boundary frame after the top frame's registers: its first register takes the
         // result (and the closure or `Self`), the arguments follow
@@ -1495,13 +1864,32 @@ impl Isolate {
         }
     }
 
+    /// Runs the routine entered above the boundary frame at `depth` until it returns, as a callback
+    /// without a result; how it ends goes with the function's call.
+    pub(super) fn run_nested_call(&mut self, depth: usize) {
+        self.ext.depth += 1;
+        let ended = self.run_nested(depth);
+        self.ext.depth -= 1;
+        self.task.frames.truncate(depth);
+        if let Err(m) = ended {
+            self.ext.fatal.borrow_mut().get_or_insert(m);
+            self.ext.halting = true;
+        }
+        match self.ext.exit.take() {
+            // The routine keeps the exceptions of the handler
+            Some(Exit::Exception(x)) => self.release_slots(&[x]),
+            Some(Exit::Halt) => self.ext.halting = true,
+            None => {}
+        }
+    }
+
     /// The number of callbacks from extensions running.
     pub(super) fn ext_depth(&self) -> u32 {
         self.ext.depth
     }
 
     /// The first register after the top frame's (`docs/design/vm.md` 3.14: past its window).
-    fn frame_top(&self) -> usize {
+    pub(super) fn frame_top(&self) -> usize {
         self.task.frames.last().map_or(0, |fr| {
             let regs = self.frame_regs(fr);
             super::frame_end(fr.base as usize, regs)
@@ -1614,8 +2002,13 @@ impl Isolate {
     /// Handles a step of a callback's loop as `run` does, the boundary taking the place of the
     /// end of the program.
     fn nested_step(&mut self, step: Step, depth: usize) -> Result<(), String> {
+        let step = match step {
+            Step::LogsWritten => self.logs_written(),
+            step => step,
+        };
         let done = match step {
-            Step::Continue | Step::Boundary => None,
+            Step::Continue | Step::Boundary | Step::Entered => None,
+            Step::LogsWritten => return Err("the routine of the log ended twice".into()),
             Step::Error(e) => match self.exception_of(e) {
                 Ok(x) => self.throw_after_releases(x),
                 Err(b) => return Err(b.message),

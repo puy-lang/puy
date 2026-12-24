@@ -2,6 +2,7 @@
 
 use super::hash::HashKeys;
 use super::sort;
+use super::task::TaskId;
 use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{
     SLOT_OBJ, SLOT_PLAIN, SLOT_REF, STDLIB_EXCEPTIONS, TYPE_ARRAY, TYPE_CLASS, TYPE_DYNARRAY,
@@ -1005,7 +1006,7 @@ impl ExcExtra {
     #[inline(never)]
     fn size(&self) -> usize {
         self.suppressed.len() * 8
-            + self.trace.as_ref().map_or(0, |t| t.frames.len() * 8)
+            + self.trace.as_ref().map_or(0, Trace::size)
             + values_size(&self.values)
     }
 }
@@ -1059,6 +1060,33 @@ impl Body {
 pub struct Trace {
     pub frames: Vec<(u32, u32)>,
     pub omitted: usize,
+    /// The variables of the frames, when they are shown (one word otherwise: most exceptions
+    /// are caught, and pay for the trace).
+    pub vars: Option<Box<TraceVars>>,
+}
+
+/// The variables of the frames of a [`Trace`], for the report of an uncaught exception
+/// (`docs/spec/exceptions.md` 7.3): an element for each of its `frames`, or none yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TraceVars {
+    pub frames: Vec<Option<super::report::FrameVars>>,
+    /// The handler that is going to keep the exception, while it is on its way there: the task
+    /// and the position of the frame (`vardump.rs`).
+    pub keeper: Option<(TaskId, usize)>,
+}
+
+impl TraceVars {
+    /// Bytes counted toward usage.
+    pub fn size(&self) -> usize {
+        self.frames.iter().flatten().map(|v| v.size()).sum()
+    }
+}
+
+impl Trace {
+    /// Bytes counted toward usage.
+    fn size(&self) -> usize {
+        self.frames.len() * 8 + self.vars.as_ref().map_or(0, |v| v.size())
+    }
 }
 
 /// One location lent to a `var` / `out` parameter (`Lend`, `LendPlace`;
@@ -1939,6 +1967,19 @@ impl Heap {
             Some(Body::Obj { extra, .. }) => extra.as_ref().and_then(|x| x.ext.clone()),
             _ => None,
         })
+    }
+
+    /// Takes what the instances of the classes of prebuilt extensions hold from all of them.
+    pub fn take_foreign_instances(&mut self) -> Vec<Rc<dyn Any>> {
+        self.blocks
+            .iter_mut()
+            .filter_map(|b| match &mut b.body {
+                Some(Body::Obj { extra: Some(x), .. }) => {
+                    x.ext.take_if(|v| (**v).is::<puy_ext::ForeignInstance>())
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Starts the destruction of the instance a handle refers to (`docs/spec/objects.md` 3.3, step
@@ -5445,6 +5486,15 @@ impl Heap {
         self.jobs.last().map(|j| (j.origin, j.depth))
     }
 
+    /// Whether an exception of the job run at the position `frame` of the frames goes nowhere
+    /// further out: the job, or one it is nested in, was made by the unwinding of `Halt` or by the
+    /// end of a task.
+    pub fn job_ends_exception(&self, frame: usize) -> bool {
+        self.jobs.iter().any(|j| {
+            j.depth as usize <= frame && matches!(j.origin, JobOrigin::Halt | JobOrigin::TaskEnd)
+        })
+    }
+
     /// Stamps the open job with its origin and the number of frames it runs at.
     pub fn stamp_job(&mut self, origin: JobOrigin, depth: u32) {
         if let Some(job) = self.jobs.last_mut().filter(|_| self.open) {
@@ -5872,13 +5922,58 @@ impl Heap {
     /// Records the stack trace of an exception object (counted toward usage without the limit,
     /// like the objects of VM exceptions).
     pub fn set_exc_trace(&mut self, h: i64, t: Trace) -> Result<(), BadRef> {
-        let after = t.frames.len() * 8;
+        let after = t.size();
         let old = match self.exc_mut(h)? {
             Body::Obj { extra, .. } => extra.get_or_insert_with(Box::default).trace.replace(t),
             _ => unreachable!("exc_mut returns instances"),
         };
         // A trace replaced (`TaskRethrowTrace`) is uncounted
-        self.change_used(old.map_or(0, |o| o.frames.len() * 8), after);
+        self.change_used(old.map_or(0, |o| o.size()), after);
+        Ok(())
+    }
+
+    /// Puts the variables `vars` (each with the position of its frame) in the stack trace of an
+    /// exception object, where a frame has none (counted toward usage without the limit, like
+    /// the trace).
+    pub fn set_exc_vars(
+        &mut self,
+        h: i64,
+        vars: Vec<(usize, super::report::FrameVars)>,
+    ) -> Result<(), BadRef> {
+        let trace = match self.exc_mut(h)? {
+            Body::Obj { extra, .. } => extra.as_mut().and_then(|x| x.trace.as_mut()),
+            _ => unreachable!("exc_mut returns instances"),
+        };
+        let Some(t) = trace else {
+            return Ok(());
+        };
+        let before = t.size();
+        let kept = &mut t.vars.get_or_insert_default().frames;
+        kept.resize(t.frames.len(), None);
+        for (k, v) in vars {
+            kept[k].get_or_insert(v);
+        }
+        let after = t.size();
+        self.change_used(before, after);
+        Ok(())
+    }
+
+    /// Sets the handler an exception object with a stack trace is on its way to
+    /// ([`TraceVars::keeper`]).
+    pub fn set_exc_keeper(
+        &mut self,
+        h: i64,
+        keeper: Option<(TaskId, usize)>,
+    ) -> Result<(), BadRef> {
+        let trace = match self.exc_mut(h)? {
+            Body::Obj { extra, .. } => extra.as_mut().and_then(|x| x.trace.as_mut()),
+            _ => unreachable!("exc_mut returns instances"),
+        };
+        match trace {
+            Some(t) if keeper.is_some() => t.vars.get_or_insert_default().keeper = keeper,
+            Some(Trace { vars: Some(v), .. }) => v.keeper = None,
+            _ => {}
+        }
         Ok(())
     }
 

@@ -1,0 +1,2 @@
+error: `--profile-waits-out` writes the profile of one package; at the root of a workspace, run `puy test --profile --profile-waits-out` in each member
+Try `puy test --help` for more information.

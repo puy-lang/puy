@@ -1,0 +1,14 @@
+waiting
+[js] setWall(2030-06-01): now {"wall":1906502400000,"monotonic":0}, next timer 1000
+[js] setWall(2020-01-01): now {"wall":1577836800000,"monotonic":0}, next timer 1000
+[js] advance(-1): RangeError: puy: invalid time to advance the clock by: -1
+[js] advance(NaN): RangeError: puy: invalid time to advance the clock by: NaN
+[js] advance('1'): RangeError: puy: invalid time to advance the clock by: 1
+[js] advanceTo(-1): RangeError: puy: invalid monotonic time to advance the clock to: -1
+[js] advance(1e300): RangeError: puy: the clock cannot be moved past its range (to 1e+300)
+[js] setWall('x'): RangeError: puy: invalid wall time: x
+[js] setWall(1e300): RangeError: puy: the clock cannot be set past its range (to 1e+300)
+[js] refused: now {"wall":1577836800000,"monotonic":0}, next timer 1000
+[js] advanceTo(nextTimer())
+woke at 2020-01-01T00:00:01Z after 1000 ms
+[js] now {"wall":1577836801000,"monotonic":1000}, next timer null

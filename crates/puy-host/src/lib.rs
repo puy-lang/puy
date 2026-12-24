@@ -18,8 +18,10 @@ use std::task::{Context, Poll};
 
 mod fs;
 mod handle;
+mod input_pipe;
 mod io;
 mod macos_payload;
+mod manual_clock;
 mod memfs;
 mod os;
 pub mod payload;
@@ -31,15 +33,17 @@ mod windows_manifest;
 
 pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenOptions, SeekFrom};
 pub use handle::{BorrowedOsHandle, OsHandlePin, OsHandleSource, OwnedOsHandle, RawOsHandle};
+pub use input_pipe::{InputPipe, InputReader, InputWriter};
 pub use io::{
     ByteStream, Child, ClientVerification, DEFAULT_TCP_OPTIONS, ExitStatus, KillHow,
     MAX_UNIX_SOCKET_PATH, NamedPipeListener, Net, PASSED_LISTENERS_VAR, PipeEnds, PipeNamespace,
     PollHandle, PollSets, PollSource, Process, Readiness, ServerVerification, Signal, SignalWatch,
-    SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec,
+    Signals, SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec,
     TcpListener, TcpStream, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings,
     TlsVerifyError, UdpSocket, UnixListener, UnixStream, signal_watch_closed,
 };
 pub use macos_payload::{MACOS_PAYLOAD_RESERVED, link_macos_payload_section};
+pub use manual_clock::{ClockOutOfRange, ClockSubscription, ManualClock, ManualClockView};
 pub use memfs::MemoryFs;
 pub use os::{Os, OsVersion, UserInfo, distinct_language_tags};
 pub use resources::{
@@ -265,6 +269,16 @@ pub enum OutStream {
 ///   `docs/design/stdlib.md` 3.7). `max` is at least 1.
 pub trait Console {
     fn write(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()>;
+
+    /// `write` where the isolate cannot go on with anything else until it is done: the last
+    /// output of a run, the output written out before a warning, a callback from an extension.
+    /// The VM polls the future in place, in a loop or only once. A host whose writes wait for the
+    /// event loop of the same thread (a pipe of the browser) takes the bytes here without
+    /// waiting, and reports a failure of theirs itself at the end of the run.
+    fn write_in_place(&mut self, stream: OutStream, bytes: &[u8]) -> HostFuture<()> {
+        self.write(stream, bytes)
+    }
+
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>>;
 }
 
@@ -317,6 +331,22 @@ pub trait Clock {
     fn wall_nanos(&mut self) -> Result<i64, HostError>;
     /// Monotonic clock. Nanoseconds since an arbitrary origin.
     fn monotonic_nanos(&mut self) -> Result<u64, HostError>;
+    /// The monotonic clock of real time the VM watches with (the long call of the host, W0029;
+    /// the grace period at the end; `docs/spec/tasks.md` 5.5, 8.3), in nanoseconds since an
+    /// arbitrary origin. By default the monotonic clock itself; a clock moved on by hand
+    /// ([`ManualClock`]) gives real time here. A clock that moves on by itself
+    /// ([`Clock::advances_by_itself`]) keeps the two on one time line (the same origin and
+    /// pace): the VM then compares the program's timers with this clock too
+    /// (`Isolate::next_timer`).
+    fn watch_nanos(&mut self) -> Result<u64, HostError> {
+        self.monotonic_nanos()
+    }
+    /// Whether the monotonic clock moves on by itself (`true` by default). When it does not
+    /// ([`ManualClock`]), the runtime does not wait for the program's timers in real time
+    /// (`Isolate::next_timer` leaves them out; `Isolate::next_program_timer` gives them).
+    fn advances_by_itself(&self) -> bool {
+        true
+    }
     /// The offset of the local time from UTC, in seconds (east positive), at the instant
     /// `utc_nanos` (nanoseconds since the UNIX epoch): asked for each instant, since daylight
     /// saving time changes it. A runtime computes it in the zone of [`Clock::local_zone`] with
@@ -707,6 +737,12 @@ pub struct HostSet {
     /// Where the records of the log go (`docs/design/logging.md` 4.2). `None`: they go to the
     /// standard error of `console`, and without a console nowhere.
     pub log: Option<Box<dyn LogSink>>,
+    /// How `TSignals.Watch` receives signals. `None`: watching succeeds and nothing arrives
+    /// ([`SilentSignalWatch`]). Not a capability a program can ask about (`TCapabilities.Process`
+    /// tells whether it can start children). While the program watches a signal, the signal's
+    /// default action is not taken (Ctrl+C no longer ends the process): an embedder that does not
+    /// want that leaves this `None`, whatever `process` is.
+    pub signals: Option<Box<dyn Signals>>,
     pub absent: AbsentSet,
     /// The test runner's side of the isolate of a test (`puy test`); `None` elsewhere. Not a
     /// capability the embedder grants: what `Puy.Testing` asks the runner.
@@ -760,6 +796,11 @@ impl HostExtras {
         self.values.iter_mut().find_map(|v| v.downcast_mut())
     }
 }
+
+/// Why this run has no [`Process`], for the user: a runtime that knows better than "not available
+/// on this target" adds it to [`HostSet::extras`] (the browser's, whose page may say why).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessUnavailable(pub String);
 
 /// What the VM hands the host to start an isolate with (`docs/spec/isolates.md` 12.2): opaque
 /// to the host, which gives it back to the VM on the thread the isolate runs on
@@ -936,12 +977,15 @@ impl HostSet {
         }
     }
 
-    /// Process control, or the error of its absence.
+    /// Process control, or the error of its absence: the reason the runtime gave
+    /// ([`ProcessUnavailable`]), if it gave one.
     pub fn process(&mut self) -> Result<&mut dyn Process, HostError> {
-        let absent = self.absent.process;
         match self.process.as_deref_mut() {
             Some(process) => Ok(process),
-            None => Err(absent.error("process control")),
+            None => Err(match self.extras.get::<ProcessUnavailable>() {
+                Some(reason) => HostError::unsupported(reason.0.clone()),
+                None => self.absent.process.error("process control"),
+            }),
         }
     }
 
@@ -1084,6 +1128,21 @@ mod tests {
         });
         assert_eq!(inner, (true, true));
         assert!(!alloc::in_fallible());
+    }
+
+    // A runtime that says why it has no `Process` has its words in the error; the capability
+    // stays missing.
+    #[test]
+    fn missing_process_tells_the_reason_of_the_runtime() {
+        let mut host = HostSet::empty();
+        host.absent = AbsentSet::unsupported();
+        host.extras.insert(ProcessUnavailable("not here".into()));
+        assert_eq!(host.absent(Capability::Process), Some(Absent::Unsupported));
+        let error = host.process().err().expect("there is no process");
+        assert_eq!(
+            (error.kind, error.message.as_str()),
+            (HostErrorKind::Unsupported, "not here")
+        );
     }
 
     // A `None` capability fails with the kind its `absent` says; `empty()` marks every one as

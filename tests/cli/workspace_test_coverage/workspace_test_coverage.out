@@ -1,0 +1,14 @@
+member `core`
+running 0 tests (seed 1)
+
+test result: ok. 0 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+coverage: 0.0% of lines (0 of 1)
+  src/Acme/Core.pas    0.0%  0/1  not run: 11
+
+member `cli`
+running 0 tests (seed 1)
+
+test result: ok. 0 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+coverage: no lines to measure

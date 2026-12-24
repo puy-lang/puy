@@ -1,0 +1,7 @@
+create: EOutOfMemory: out of memory
+clone: EOutOfMemory: out of memory
+crop: EOutOfMemory: out of memory
+rotate: EOutOfMemory: out of memory
+flip: EOutOfMemory: out of memory
+small crop: no error
+8

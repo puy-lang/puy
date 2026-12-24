@@ -1,0 +1,7 @@
+error[E2513]: missing `name` in `[package]`
+  --> puy.toml:1:2
+   |
+ 1 | [package]
+   |  ^^^^^^^
+
+error: aborting due to 1 error

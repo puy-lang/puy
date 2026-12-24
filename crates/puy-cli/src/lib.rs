@@ -15,11 +15,13 @@ mod config;
 mod custom;
 mod deps;
 mod diff;
+mod doc;
 mod edit;
 mod extensions;
 mod fmt;
 mod git;
 mod glob;
+mod help_diff;
 mod http;
 mod i18n;
 mod init;
@@ -29,6 +31,7 @@ mod licenses;
 mod manifest;
 mod output;
 mod pkg;
+mod prebuilt;
 mod publish;
 mod resolve;
 mod resources;
@@ -121,22 +124,34 @@ fn runtime_settings(
         output: opts.log_output.clone(),
         json_by_default: opts.format == Format::Json,
     };
-    let program = |line_by_default, runtime_info| runtime::SettingsFor::Program {
-        stdout_buffering: opts.stdout_buffering,
-        line_by_default,
-        log: log.clone(),
-        runtime_info,
-    };
+    let variable_dump = runtime::VariableDumpArg::Read(opts.variable_dump);
+    // The programs embedded in puy (`puy serve`, the fetching) show no variables and no profile
+    let program =
+        |line_by_default, runtime_info, variable_dump, profile| runtime::SettingsFor::Program {
+            stdout_buffering: opts.stdout_buffering,
+            line_by_default,
+            log: log.clone(),
+            runtime_info,
+            variable_dump,
+            profile,
+        };
+    let ignored = runtime::VariableDumpArg::Ignored;
     let run = match command {
         // Only `puy run` writes the runtime information, and not on WASI
         // (`docs/spec/stdlib/Puy.Runtime/README.md` 5.6)
         Command::Run { .. } if cfg!(target_os = "wasi") => {
-            program(false, runtime::RuntimeInfoArg::Ignored)
+            // Nor the profile: there is no thread for its clock
+            program(false, runtime::RuntimeInfoArg::Ignored, variable_dump, None)
         }
-        Command::Run { .. } => program(false, runtime::RuntimeInfoArg::Read(opts.runtime_info)),
+        Command::Run { .. } => program(
+            false,
+            runtime::RuntimeInfoArg::Read(opts.runtime_info),
+            variable_dump,
+            Some(opts.profile.clone()),
+        ),
         // A server's log is seen line by line (`docs/spec/serve.md` 3)
-        Command::Serve(_) => program(true, runtime::RuntimeInfoArg::Ignored),
-        Command::Fetch(_) => program(false, runtime::RuntimeInfoArg::Ignored),
+        Command::Serve(_) => program(true, runtime::RuntimeInfoArg::Ignored, ignored, None),
+        Command::Fetch(_) => program(false, runtime::RuntimeInfoArg::Ignored, ignored, None),
         Command::Test(args) => {
             let (seed, from_argument) = match args.seed {
                 Some(seed) => (seed, true),
@@ -156,6 +171,13 @@ fn runtime_settings(
                     json_by_default: false,
                     ..log
                 },
+                // The benchmarks are not slowed down by it (`docs/spec/exceptions.md` 7.3)
+                variable_dump: if args.bench.is_some() {
+                    ignored
+                } else {
+                    variable_dump
+                },
+                profile: opts.profile.clone(),
             }
         }
         _ => return Ok(None),
@@ -230,6 +252,9 @@ fn dispatch(parsed: args::Parsed) -> u8 {
         Command::Fix { file } => fix(&file, &opts),
         Command::Fmt(args) => fmt::fmt(&args, &opts),
         Command::Explain { code } => explain(&code),
+        Command::Doc { name } => doc::doc(&name, &opts),
+        Command::ApiDump => doc::api_dump(&opts),
+        Command::HelpDiff(words) => help_diff::run(&words),
         Command::Test(args) => test::test(
             &args,
             package,
@@ -265,6 +290,16 @@ fn dispatch(parsed: args::Parsed) -> u8 {
         Command::Toolchain(command) => toolchain::run(&command, &opts),
         Command::Licenses { with_text } => licenses::licenses(with_text, &opts),
         Command::Extensions => extensions::list(&opts),
+        #[cfg(not(target_os = "wasi"))]
+        Command::ExtensionsPack(args) => prebuilt::pack::pack(&args, &opts),
+        #[cfg(not(target_os = "wasi"))]
+        Command::DescribeExtension(path) => prebuilt::pack::describe(&path),
+        // WASI loads no libraries (`docs/spec/build.md` 6.10)
+        #[cfg(target_os = "wasi")]
+        Command::ExtensionsPack(_) | Command::DescribeExtension(_) => {
+            eprintln!("error: `extensions pack` is not available on this target");
+            2
+        }
         #[cfg(not(target_os = "wasi"))]
         Command::Build(args) => build::build(&args, &opts),
         // A command the target cannot run is a usage error (`docs/spec/diagnostics.md` 10.1)
@@ -320,6 +355,16 @@ fn read_source(
     Ok((path, bytes, script_name))
 }
 
+/// What a file is compiled with ([`compile_options_with`]).
+struct Compilation {
+    options: CompileOptions,
+    provider: deps::PackageProvider,
+    /// Where the files of the program are ([`resource_plan`])
+    plan: Option<resources::Plan>,
+    /// The prebuilt extensions of the project (`docs/spec/build.md` 6.9)
+    prebuilt: Vec<prebuilt::Prebuilt>,
+}
+
 fn compile_options(
     path: &str,
     bytes: &[u8],
@@ -328,8 +373,7 @@ fn compile_options(
 ) -> Result<(CompileOptions, deps::PackageProvider), Unprepared> {
     // `puy.toml` or the inline metadata (E2507, E2513, E2514)
     let loaded = manifest::load_for_file(path, bytes);
-    compile_options_with(path, bytes, script_name, loaded, opts)
-        .map(|(co, provider, _)| (co, provider))
+    compile_options_with(path, bytes, script_name, loaded, opts).map(|c| (c.options, c.provider))
 }
 
 /// The dependencies that could not be prepared (E2512, E2510): their diagnostics, which point
@@ -361,6 +405,7 @@ fn deps_options(opts: &Options) -> deps::Options {
         fetch: true,
         dependency_warnings: opts.dependency_warnings,
         report: opts.format == Format::Text,
+        record_extensions: false,
         defer_lock: false,
         refresh: false,
         offline: opts.offline || config::offline_by_environment(),
@@ -378,20 +423,14 @@ fn compile_options_with(
     script_name: Option<String>,
     mut loaded: manifest::Loaded,
     opts: &Options,
-) -> Result<
-    (
-        CompileOptions,
-        deps::PackageProvider,
-        Option<resources::Plan>,
-    ),
-    Unprepared,
-> {
+) -> Result<Compilation, Unprepared> {
     let mut package = manifest::find_package_root(path).map(|mut root| {
         root.unit_prefix = loaded.unit_prefix();
         root
     });
     let mut provider = deps::PackageProvider::default();
     let mut all_packages = Vec::new();
+    let mut prebuilt = Vec::new();
     // A file of a workspace root sees every member (`docs/spec/packages.md` 8.3)
     let at_root = loaded.at_workspace_root();
     if let (Some(root), Some(m)) = (&mut package, &loaded.manifest)
@@ -406,6 +445,7 @@ fn compile_options_with(
                 root.script = at_root;
                 provider = p.provider;
                 all_packages = p.all;
+                prebuilt = p.prebuilt;
             }
             Err(f) => {
                 return Err(Unprepared {
@@ -465,7 +505,7 @@ fn compile_options_with(
             .diagnostics
             .extend(plan.unmatched_overrides(overrides));
     }
-    let co = CompileOptions {
+    let options = CompileOptions {
         build: puy_core::directives::BuildConfig {
             release: false,
             test: false,
@@ -478,11 +518,18 @@ fn compile_options_with(
         extra_files: loaded.files,
         package,
         run: false,
-        extensions: runtime::extensions(),
+        extensions: prebuilt::extension_set(&prebuilt),
         build_info: None,
         resources: None,
+        variable_dump: false,
+        coverage: false,
     };
-    Ok((co, provider, plan))
+    Ok(Compilation {
+        options,
+        provider,
+        plan,
+        prebuilt,
+    })
 }
 
 /// Where the files of the program `path` are and the patterns that name them
@@ -545,6 +592,7 @@ fn script_root(
 fn compile_options_for_package(
     package: Option<puy_core::driver::PackageRoot>,
     warnings: Vec<(Code, puy_core::directives::WarnState)>,
+    prebuilt: &[prebuilt::Prebuilt],
     opts: &Options,
 ) -> CompileOptions {
     CompileOptions {
@@ -560,9 +608,11 @@ fn compile_options_for_package(
         extra_files: Vec::new(),
         package,
         run: false,
-        extensions: runtime::extensions(),
+        extensions: prebuilt::extension_set(prebuilt),
         build_info: None,
         resources: None,
+        variable_dump: false,
+        coverage: false,
     }
 }
 
@@ -600,16 +650,27 @@ fn run(
         loaded,
     } = program;
     let build_info = build_info(source, &loaded, false);
-    let (mut co, mut provider, plan) =
-        match compile_options_with(&path, &bytes, script_name, loaded, opts) {
-            Ok(x) => x,
-            Err(u) => return u.emit(&path, &bytes, opts, false),
-        };
+    let Compilation {
+        options: mut co,
+        mut provider,
+        plan,
+        prebuilt,
+    } = match compile_options_with(&path, &bytes, script_name, loaded, opts) {
+        Ok(c) => c,
+        Err(u) => return u.emit(&path, &bytes, opts, false),
+    };
+    // A program that uses a prebuilt extension does not run (`docs/spec/build.md` 6.9)
+    let refuse = |module: &puy_core::bytecode::Module| {
+        let d = prebuilt::cannot_run(&prebuilt, module, prebuilt::host_target())?;
+        output::emit_standalone_with_notes(&d, opts);
+        Some(1)
+    };
     // `puy run` reads the files from the disk (`docs/spec/build.md` 5.3)
     let mut settings = settings;
     settings.resources =
         plan.map(|p| std::sync::Arc::new(p.disk()) as std::sync::Arc<dyn puy_host::Resources>);
     co.run = true;
+    co.variable_dump = settings.variable_dump;
     co.build_info = Some(build_info);
     if let Some(args) = self_arguments(source, opts) {
         runtime::set_self_arguments(args);
@@ -631,6 +692,9 @@ fn run(
         })
     };
     if let Some(module) = entry.as_ref().and_then(|e| e.lookup(&mut provider)) {
+        if let Some(code) = refuse(&module) {
+            return code;
+        }
         let module = std::sync::Arc::new(module);
         return runtime::launch::run_program(module, argv, &output::reporter(opts), settings);
     }
@@ -657,6 +721,9 @@ fn run(
         && e.store(recorder, &bytes)
     {
         cache::clean_automatically();
+    }
+    if let Some(code) = out.stages.module.as_ref().and_then(refuse) {
+        return code;
     }
     runtime::launch::execute(&bytes, argv, &output::reporter(opts), settings)
 }
@@ -821,6 +888,8 @@ fn run_embedded(
         extensions: runtime::extensions(),
         build_info: None,
         resources: None,
+        variable_dump: false,
+        coverage: false,
     };
     let mut provider = runtime::FileSourceProvider;
     let out = compile(name, program.as_bytes().to_vec(), &mut provider, &co);
@@ -846,11 +915,15 @@ fn check(source: Source, dump: Option<args::Dump>, opts: &Options) -> u8 {
         Err(code) => return code,
     };
     let loaded = manifest::load_for_file(&path, &bytes);
-    let (mut co, mut provider, plan) =
-        match compile_options_with(&path, &bytes, script_name, loaded, opts) {
-            Ok(x) => x,
-            Err(u) => return u.emit(&path, &bytes, opts, true),
-        };
+    let Compilation {
+        options: mut co,
+        mut provider,
+        plan,
+        ..
+    } = match compile_options_with(&path, &bytes, script_name, loaded, opts) {
+        Ok(c) => c,
+        Err(u) => return u.emit(&path, &bytes, opts, true),
+    };
     if let Some(plan) = &plan {
         check_translations(&path, plan, &mut co);
     }
@@ -1034,6 +1107,7 @@ fn sync_options(command: &str, upgrade: deps::Upgrade, opts: &Options) -> deps::
         fetch: command == "sync",
         dependency_warnings: false,
         report: opts.format == Format::Text,
+        record_extensions: command == "lock",
         defer_lock: false,
         refresh: true,
         offline: opts.offline || config::offline_by_environment(),
@@ -1162,11 +1236,7 @@ fn emit_sync(
         Format::Text => {
             output::emit_diagnostics(diagnostics, sources, opts, false, None);
             if let Some(p) = prepared {
-                let n = p.locked.len();
-                eprintln!(
-                    "resolved {n} package{} in `{lock}`",
-                    if n == 1 { "" } else { "s" },
-                );
+                eprintln!("{}", p.resolved(lock));
             }
         }
     }

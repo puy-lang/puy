@@ -1,0 +1,2 @@
+error: `--coverage-lcov` needs a value
+Try `puy test --help` for more information.

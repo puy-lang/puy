@@ -64,8 +64,14 @@ jobs:
     with: {crate: puy-ext-macros}
     secrets: inherit
 
+  puy-ext-abi:
+    needs: [version]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-ext-abi}
+    secrets: inherit
+
   puy-ext:
-    needs: [puy-host, puy-ext-macros]
+    needs: [puy-ext-abi, puy-ext-macros, puy-host]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-ext}
     secrets: inherit
@@ -83,7 +89,7 @@ jobs:
     secrets: inherit
 
   puy-core:
-    needs: [puy-ext, puy-host, puy-po, puy-stdlib]
+    needs: [puy-ext, puy-host, puy-markdown, puy-po, puy-stdlib]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-core}
     secrets: inherit
@@ -119,7 +125,7 @@ jobs:
     secrets: inherit
 
   puy-runtime-native:
-    needs: [puy-core, puy-host, puy-stdlib-ext, puy-tls-roots]
+    needs: [puy-core, puy-ext-abi, puy-host, puy-stdlib-ext, puy-tls-roots]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-runtime-native}
     secrets: inherit
@@ -155,7 +161,7 @@ jobs:
     secrets: inherit
 
   puy:
-    needs: [puy-core, puy-exe, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib-ext, puy-toml]
+    needs: [puy-core, puy-exe, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib, puy-stdlib-ext, puy-toml]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy}
     secrets: inherit

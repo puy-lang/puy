@@ -1,0 +1,2 @@
+error: uncaught exception Exception: second failed
+  at FirstUnit.TKept.Destroy (src/FirstUnit.pas:22)

@@ -18,6 +18,13 @@ pub fn reporter(opts: &Options) -> crate::runtime::launch::Reporter {
     }
 }
 
+/// Writes a long text to the standard output. A reader that stops early (`| head`) is no error.
+pub fn write_stdout(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+}
+
 /// Emits compile diagnostics. `to_stdout` is for `puy check` JSON (stdout). `fix_files` are the
 /// files `puy fix` would rewrite (`CompileOutput::files`), when a file was given: the `puy fix`
 /// hint counts the fixes in them.

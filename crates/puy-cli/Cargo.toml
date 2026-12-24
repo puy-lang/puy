@@ -15,6 +15,7 @@ puy-host.workspace = true
 puy-exe.workspace = true
 puy-fmt.workspace = true
 puy-po.workspace = true
+puy-stdlib.workspace = true
 puy-toml.workspace = true
 # gzip for the package archives (docs/design/packages.md 6.4)
 puy-stdlib-ext.workspace = true
@@ -42,6 +43,10 @@ shiguredo_zstd.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
 rustls.workspace = true
+
+# The C compiler for the prebuilt extension of the tests (tests/cli/prebuilt.rs)
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+cc.workspace = true
 
 # Stops the process group of a `puy` that went past its time limit in the tests
 [target.'cfg(unix)'.dev-dependencies]

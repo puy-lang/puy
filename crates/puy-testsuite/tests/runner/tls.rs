@@ -189,6 +189,15 @@ fn accept(listener: TcpListener) -> std::io::Result<TcpStream> {
     }
 }
 
+/// The bytes a `records-<length>` server sends.
+const RECORDS_TOTAL: usize = 300_000;
+
+/// The plaintext length of each record that a `records-<length>` server sends.
+fn record_length(mode: &str) -> Option<usize> {
+    let length = mode.strip_prefix("records-")?.parse().ok()?;
+    (1..=16384).contains(&length).then_some(length)
+}
+
 fn serve(listener: TcpListener, mode: &str, config: Arc<ServerConfig>) -> std::io::Result<bool> {
     let mut client = accept(listener)?;
     if mode == "silent" {
@@ -217,6 +226,25 @@ fn serve(listener: TcpListener, mode: &str, config: Arc<ServerConfig>) -> std::i
         }
         stream.flush()?;
         return Ok(false);
+    }
+
+    if let Some(length) = record_length(mode) {
+        while stream.conn.is_handshaking() {
+            stream.conn.complete_io(&mut stream.sock)?;
+        }
+        // One write is one record, whose payload is the bytes 0..=250 repeated.
+        let payload: Vec<u8> = (0..=250).cycle().take(RECORDS_TOTAL).collect();
+        let mut ciphertext = Vec::new();
+        for record in payload.chunks(length) {
+            stream.conn.writer().write_all(record)?;
+            while stream.conn.wants_write() {
+                stream.conn.write_tls(&mut ciphertext)?;
+            }
+        }
+        // Send all the records at once, so that the client's reads of the socket are full ones.
+        stream.sock.write_all(&ciphertext)?;
+        stream.conn.send_close_notify();
+        stream.flush()?;
     }
 
     let mut buf = [0; 4096];
@@ -261,7 +289,8 @@ pub(super) mod server_ext {
                 | "hello-truncate"
                 | "silent"
                 | "starttls"
-        ) {
+        ) && record_length(&mode).is_none()
+        {
             return Err(PasError::argument(format!(
                 "unknown test TLS server mode: {mode}"
             )));

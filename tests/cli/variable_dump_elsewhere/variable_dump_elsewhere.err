@@ -1,0 +1,2 @@
+error: `--variable-dump` is only available with `run`, `test` and `build`
+Try `puy bench --help` for more information.

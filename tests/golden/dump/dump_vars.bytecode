@@ -1,0 +1,114 @@
+; puyc format 0
+.const
+  0: str "\n"
+.type
+  64: record dump_vars.TPoint slots=2
+  65: class System.Classes.Native.TFileHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  66: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  67: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  68: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  69: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+.debug
+  dt1: record flat=2 X:dt2@0 Y:dt2@1
+  dt2: int
+  dt3: class
+.vars
+  func 1
+    P: dt1 unassigned 0000..0001
+  func 2
+    N: dt2
+    Result: dt2 unassigned 0000..0005
+  func 3
+    P: dt1 ref
+    By: dt2
+    Old: dt1 unassigned 0000..0001
+    E: dt3 scoped unassigned 0000..000e,0012..001f
+    E: dt3 scoped unassigned 0000..0010,0012..0016,001d..001f
+    except t14 again, t0
+.global
+.host
+  0: Console.Write params=1 ret=0
+.extunit
+  0: System.Classes.Native fingerprint=b5d4964d57102b1c classes=[TFileHandle=ty65]
+  1: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
+  2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
+  3: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
+.unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
+.unit System.FileSystem.Native file="<ext>/System.FileSystem.Native.pas" init=- fini=- entry=-
+.unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils.Native file="<ext>/System.SysUtils.Native.pas" init=- fini=- entry=-
+.unit System.SysUtils file="<stdlib>/System.SysUtils.pas" init=- fini=0 entry=-
+.unit dump_vars file="dump_vars.pas" init=- fini=- entry=1
+.func 0 System.SysUtils.<fini> params=0 regs=1
+  .line 82
+  0000  RetVoid
+.func 1 dump_vars.<main> params=0 regs=3
+  .local r0 P
+  .line 35
+  0000  Release      r0
+  .line 36
+  0001  MakeRef      r1, r0
+  0002  LoadInt      r2, 1
+  0003  Call         r1, f3
+  .line 37
+  0004  RetVoid
+.finally r0
+.func 2 dump_vars.Twice params=1 regs=4
+  .local r0 N
+  .local r1 Result
+  .line 16
+  0000  Move         r2, r0
+  0001  LoadInt      r3, 2
+  0002  MulInt       r2, r2, r3
+  0003  NarrowOvf    r2, r2, 4
+  0004  Move         r1, r2
+  .line 17
+  0005  Ret          r1
+.func 3 dump_vars.Shift params=2 regs=12
+  .local r0 P
+  .local r1 By
+  .local r2 Old
+  .local r3 E
+  .local r4 E
+  .try 0001..000a except 000a..001e r5
+  .line 23
+  0000  LoadRefRef   r2, r0
+  .line 25
+  0001  FieldGet     r9, r2, 0
+  0002  Move         r11, r1
+  0003  Call         r11, f2
+  0004  Move         r10, r11
+  0005  AddInt       r9, r9, r10
+  0006  NarrowOvf    r9, r9, 4
+  0007  RefFieldSet  r0, 0, r9, ty64
+  .line 24
+  0009  Jmp          -> 001e
+  .line 27
+  000a  Move         r9, r5
+  000b  IsClass      r9, ty14
+  000c  JmpIfFalse   r9, -> 0012
+  000d  Move         r3, r5
+  .line 28
+  000e  AssignRef    r6, r5
+  000f  Raise        r6
+  .line 24
+  0010  Release      r5
+  0011  Jmp          -> 001e
+  .line 29
+  0012  Move         r9, r5
+  0013  IsClass      r9, ty0
+  0014  JmpIfFalse   r9, -> 001d
+  0015  Move         r4, r5
+  .line 30
+  0016  ObjGetRef    r7, r4, 0
+  0017  LoadConst    r8, k0
+  0018  ConcatStr    r7, r7, r8
+  0019  CallHost     r7, h0
+  001a  Release      r7
+  .line 24
+  001b  Release      r5
+  001c  Jmp          -> 001e
+  001d  Raise        r5
+  .line 32
+  001e  RetVoid
+.finally r2, r5, r6, r7, r8

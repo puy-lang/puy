@@ -1,0 +1,4 @@
+error: 1 task did not finish within the 200 ms grace period
+  task 1 waiting in Sleep
+    at System.SysUtils.Sleep (<stdlib>/System.SysUtils/DateTime.Implementation.inc:397)
+    at ClockInterrupt.<main>.<anon1> (clock_interrupt.pas:17)

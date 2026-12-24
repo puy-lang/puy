@@ -1,0 +1,2 @@
+error: no package (`puy.toml`) was found
+Try `puy api-dump --help` for more information.

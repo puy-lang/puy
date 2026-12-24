@@ -960,7 +960,7 @@ async function layout(browser, base) {
     );
     const expectedGroups = [
       "OPTGROUP:Basics: Hello, FizzBuzz, Primes, Strings, Arrays, Closures, Exceptions",
-      "OPTGROUP:Types and classes: Records, Enumerations and sets, Classes, Interfaces, Generics, Operator overloading, Vectors, A tree, Collections",
+      "OPTGROUP:Types and classes: Records, Enumerations and sets, Classes, Interfaces, Generics, Operator overloading, Vectors, A tree, Collections, Reflection",
       "OPTGROUP:Library: Tasks, Files, SQLite, Translations",
       "OPTGROUP:Projects: To-do list (units)",
       "OPTGROUP:Servers: Guestbook (HTTP server), Text statistics (Web app)",
@@ -1181,13 +1181,16 @@ async function serverPreview(browser, base) {
       outputShown && href === opened.url && tabText.includes("Ada: Hello from the preview"),
       JSON.stringify({ outputShown, href, tabText }),
     );
-    // Stop: the button of the port goes, and the preview's requests are answered 503
+    // Stop: the server ends as HandleSignals stops it (exit code 0), the button of the port goes,
+    // and the preview's requests are answered 503
     await page.click("#stop");
     await page.waitForFunction(() => document.getElementById("output").dataset.exitCode !== undefined, null, {
       timeout: TIMEOUT_MS,
     });
     await idle(page);
     await portShown(page, null);
+    const stoppedCode = await page.$eval("#output", (output) => output.dataset.exitCode);
+    check("stop lets a server that handles signals end by itself", stoppedCode === "0", stoppedCode);
     await frame.goto(opened.url);
     const stopped = await framed(page);
     check(
@@ -1401,7 +1404,8 @@ async function webAppPreview(browser, base, work) {
       broken.status === "The program does not compile: the page was not opened." && (await page.textContent("#output")).includes("E0700"),
       JSON.stringify(broken),
     );
-    // Without web/index.html: the template's page, which gets the memory limit of the page
+    // Without web/index.html: the template's page, which gets the memory limit of the page and may
+    // start no child processes
     await choose(page, "web/index.html");
     await fileAction(page, "#delete", true);
     await choose(page, "src/main.pas");
@@ -1410,7 +1414,7 @@ async function webAppPreview(browser, base, work) {
     const options = await frame.evaluate(() => document.getElementById("puy-options").textContent);
     check(
       "the template's page gets the memory limit of the page",
-      template.text.includes("from the template") && options === '{"memoryLimit":268435456}',
+      template.text.includes("from the template") && options === '{"memoryLimit":268435456,"process":null}',
       JSON.stringify({ template, options }),
     );
     // The zip: web/ after the data and dist/ without standalone.html; it imports back

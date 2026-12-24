@@ -4,7 +4,9 @@
 //! (`IsolateConfig::settings`; `docs/design/logging.md` 7.2).
 //!
 //! [`SETTINGS`] lists them once: the environment variables and the keys of `[runtime]`
-//! (`docs/spec/packages.md` 2.2) are both made from it.
+//! (`docs/spec/packages.md` 2.2) are both made from it. Only [`VARIABLE_DUMP_VAR`],
+//! [`PROFILE_VAR`], [`PROFILE_OUT_VAR`] and [`PROFILE_WAITS_OUT_VAR`] are not in it: `[runtime]`
+//! does not take them.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -20,8 +22,9 @@ use puy_host::{RuntimeSettings, SettingSource};
 
 use crate::io_backend::{self, IO_BACKEND_VAR, IoBackendSetting};
 use crate::log::LogOutput;
+use crate::profile::{PROFILE_OUT_VAR, PROFILE_VAR, PROFILE_WAITS_OUT_VAR, ProfileOutput};
 use crate::runtime_info::{
-    RUNTIME_INFO_FILE_VAR, RUNTIME_INFO_VAR, RuntimeInfoOutput, RuntimeInfoWhen,
+    RUNTIME_INFO_FILE_VAR, RUNTIME_INFO_VAR, RuntimeInfoOutput, RuntimeInfoWhen, open_to_overwrite,
     runtime_info_when_from,
 };
 
@@ -43,6 +46,11 @@ pub const LOG_TIME_VAR: &str = "PUY_LOG_TIME";
 /// the warning of a long operation (W0029), and the warnings turned off.
 pub const LONG_HOST_OPERATION_VAR: &str = "PUY_LONG_HOST_OPERATION";
 pub const RUNTIME_WARNINGS_VAR: &str = "PUY_RUNTIME_WARNINGS";
+
+/// The environment variable that shows the arguments and local variables of the frames in the
+/// report of an uncaught exception (`docs/spec/exceptions.md` 7.3). Not in [`SETTINGS`]: the
+/// values may be secrets, so `[runtime]` cannot turn it on for everyone who runs the program.
+pub const VARIABLE_DUMP_VAR: &str = "PUY_VARIABLE_DUMP";
 
 /// The grace period without [`SHUTDOWN_GRACE_VAR`].
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
@@ -372,6 +380,27 @@ pub enum RuntimeInfoArg {
     Read(Option<RuntimeInfoWhen>),
 }
 
+/// Whether the command shows the variables in the report of an uncaught exception
+/// (`docs/spec/exceptions.md` 7.3): `puy run`, `puy test` and the executables of `puy build` can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VariableDumpArg {
+    /// `PUY_VARIABLE_DUMP` is not read: no row in the table, and nothing is shown.
+    Ignored,
+    /// Read, unless `--variable-dump` is given (`true`).
+    Read(bool),
+}
+
+/// The profile the command asks for (`docs/spec/profile.md`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileArgs {
+    /// `--profile`.
+    pub on: bool,
+    /// `--profile-out`, the path of a file.
+    pub out: Option<String>,
+    /// `--profile-waits-out`, the path of a file.
+    pub waits_out: Option<String>,
+}
+
 /// What the runtime is started for: the settings that come from the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsFor {
@@ -384,6 +413,11 @@ pub enum SettingsFor {
         log: LogArgs,
         /// `puy run` reads the runtime information's settings; `puy serve` does not.
         runtime_info: RuntimeInfoArg,
+        variable_dump: VariableDumpArg,
+        /// `puy run` and the executables of `puy build` read `PUY_PROFILE`, `PUY_PROFILE_OUT` and
+        /// `PUY_PROFILE_WAITS_OUT` below the arguments; with `None` (`puy serve`) nothing is
+        /// read or measured.
+        profile: Option<ProfileArgs>,
     },
     /// The tests of `puy test` (`docs/spec/test.md`): standard output is captured whole, and the
     /// random seed is the run's (`--seed`, else from the random source), so
@@ -396,6 +430,11 @@ pub enum SettingsFor {
         from_argument: bool,
         /// The level and the form of the records (the output is not used).
         log: LogArgs,
+        /// `puy test` reads it; `puy bench` does not.
+        variable_dump: VariableDumpArg,
+        /// The arguments only: the environment variables are not read, and have no row in the
+        /// table.
+        profile: ProfileArgs,
     },
 }
 
@@ -417,8 +456,14 @@ pub struct StartupSettings {
     /// The level, the form and the time of the records of the log, and the runtime warnings
     /// turned off (`IsolateConfig::log`).
     pub log: LogConfig,
+    /// The report of an uncaught exception shows the variables of its frames
+    /// (`IsolateConfig::variable_dump`), when the module was compiled for it
+    /// (`CompileOptions::variable_dump`).
+    pub variable_dump: bool,
     /// Where and when the runtime information is written (`None`: it is not).
     pub runtime_info: Option<RuntimeInfoOutput>,
+    /// The run is profiled, and where the profile is written.
+    pub profile: Option<ProfileOutput>,
     /// Where the records go (`None`: standard error, as for `puy test`, whose isolates write to
     /// their test's).
     log_output: Option<LogOutput>,
@@ -659,6 +704,7 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         None => RuntimeWarnings::default(),
     };
     table.env(lookup, RUNTIME_WARNINGS_VAR, warnings.to_string());
+    let variable_dump = read_variable_dump(lookup, run, &mut table)?;
     // The log, last: it opens its file
     let (mut log, log_output) = read_log_settings(lookup, run, &mut table)?;
     log.warnings = warnings;
@@ -670,6 +716,7 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         } => read_runtime_info_settings(lookup, argument, &mut table)?,
         _ => None,
     };
+    let profile = read_profile_settings(lookup, run, &mut table)?;
     Ok(StartupSettings {
         table: Arc::new(table.0),
         stdout_buffering,
@@ -678,7 +725,9 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         long_host_operation,
         reap_orphans,
         log,
+        variable_dump,
         runtime_info,
+        profile,
         log_output,
         #[cfg(not(target_family = "wasm"))]
         io_threads,
@@ -691,6 +740,118 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         tzdata,
         resources: None,
     })
+}
+
+/// Whether the reports show the variables (`docs/spec/exceptions.md` 7.3): the argument over
+/// `PUY_VARIABLE_DUMP`; `[runtime]` is not looked at.
+fn read_variable_dump<F: Fn(&str) -> Option<OsString>>(
+    lookup: &Lookup<'_, F>,
+    run: &SettingsFor,
+    table: &mut Table,
+) -> Result<bool, String> {
+    let (SettingsFor::Program { variable_dump, .. } | SettingsFor::Tests { variable_dump, .. }) =
+        run;
+    let VariableDumpArg::Read(argument) = *variable_dump else {
+        return Ok(false);
+    };
+    let (on, source) = if argument {
+        (true, SettingSource::Argument)
+    } else {
+        match flag_from(
+            VARIABLE_DUMP_VAR,
+            (lookup.env)(VARIABLE_DUMP_VAR).as_deref(),
+        )? {
+            Some(on) => (on, SettingSource::Environment),
+            None => (false, SettingSource::Default),
+        }
+    };
+    table.0.set(
+        &setting_name(VARIABLE_DUMP_VAR),
+        if on { "1" } else { "0" },
+        source,
+    );
+    Ok(on)
+}
+
+/// Whether the run is profiled (`docs/spec/profile.md`): the arguments over `PUY_PROFILE`,
+/// `PUY_PROFILE_OUT` and `PUY_PROFILE_WAITS_OUT`; `[runtime]` is not looked at. The files are opened
+/// only when the run is profiled (one that cannot be opened, or one file for both, is F0006).
+fn read_profile_settings<F: Fn(&str) -> Option<OsString>>(
+    lookup: &Lookup<'_, F>,
+    run: &SettingsFor,
+    table: &mut Table,
+) -> Result<Option<ProfileOutput>, String> {
+    let (args, env) = match run {
+        SettingsFor::Program { profile: None, .. } => return Ok(None),
+        SettingsFor::Program {
+            profile: Some(args),
+            ..
+        } => (args, true),
+        SettingsFor::Tests { profile, .. } => (profile, false),
+    };
+    let var = |name: &str| (lookup.env)(name).filter(|_| env);
+    let (on, on_source) = if args.on {
+        (true, SettingSource::Argument)
+    } else {
+        match flag_from(PROFILE_VAR, var(PROFILE_VAR).as_deref())? {
+            Some(on) => (on, SettingSource::Environment),
+            None => (false, SettingSource::Default),
+        }
+    };
+    // The path of a file, and the option or the variable it came from
+    let file_of = |argument: &Option<String>, option, variable| match (argument, var(variable)) {
+        (Some(path), _) => (Some(OsString::from(path)), option, SettingSource::Argument),
+        (None, Some(path)) => (Some(path), variable, SettingSource::Environment),
+        (None, None) => (None, variable, SettingSource::Default),
+    };
+    let out = file_of(&args.out, "--profile-out", PROFILE_OUT_VAR);
+    let waits = file_of(
+        &args.waits_out,
+        "--profile-waits-out",
+        PROFILE_WAITS_OUT_VAR,
+    );
+    let shown = |path: &OsString| path.to_string_lossy().into_owned();
+    if env {
+        table.0.set(
+            &setting_name(PROFILE_VAR),
+            if on { "1" } else { "0" },
+            on_source,
+        );
+        for (variable, (path, _, source)) in
+            [(PROFILE_OUT_VAR, &out), (PROFILE_WAITS_OUT_VAR, &waits)]
+        {
+            table.0.set(
+                &setting_name(variable),
+                path.as_ref().map(shown).unwrap_or_default(),
+                *source,
+            );
+        }
+    }
+    if !on {
+        return Ok(None);
+    }
+    let open = |(path, name, _): &(Option<OsString>, &str, _)| match path {
+        Some(path) => {
+            let file = open_to_overwrite(path).map_err(|e| invalid_setting(name, e))?;
+            Ok::<_, String>(Some((shown(path), file)))
+        }
+        None => Ok(None),
+    };
+    let output = ProfileOutput {
+        paths: open(&out)?,
+        waits: open(&waits)?,
+    };
+    // Each would be written over the other (but not in a device)
+    if let (Some((_, file)), Some((path, _))) = (&output.paths, &output.waits)
+        && let (Some(a), Some(b)) = (&out.0, &waits.0)
+        && let (Ok(a), Ok(b)) = (std::fs::canonicalize(a), std::fs::canonicalize(b))
+        && a == b
+        && file.metadata().is_ok_and(|m| m.is_file())
+    {
+        let why = format!("`{path}` is the file of `{}` too", out.1);
+        return Err(invalid_setting(waits.1, why));
+    }
+    Ok(Some(output))
 }
 
 /// The settings of the log (`docs/design/logging.md` 5.3): the arguments over the environment
@@ -833,6 +994,16 @@ fn invalid(var: &str, expected: &str, found: &OsStr) -> String {
     )
 }
 
+/// The value of a setting that is on or off: `1` on, `0` off; `None` without the variable.
+pub(crate) fn flag_from(var: &str, value: Option<&OsStr>) -> Result<Option<bool>, String> {
+    match value.map(|v| (v, v.to_str())) {
+        None => Ok(None),
+        Some((_, Some("1"))) => Ok(Some(true)),
+        Some((_, Some("0"))) => Ok(Some(false)),
+        Some((v, _)) => Err(invalid(var, "expected `0` or `1`", v)),
+    }
+}
+
 /// The buffering from the value of `PUY_STDOUT_BUFFERING`.
 fn stdout_buffering_from(v: &OsStr) -> Result<BufferingSetting, String> {
     v.to_str().and_then(BufferingSetting::parse).ok_or_else(|| {
@@ -928,6 +1099,8 @@ mod tests {
         line_by_default: false,
         log: NO_LOG_ARGS,
         runtime_info: RuntimeInfoArg::Read(None),
+        variable_dump: VariableDumpArg::Read(false),
+        profile: None,
     };
 
     /// Reads the settings from the environment variables `vars` only.
@@ -976,9 +1149,199 @@ mod tests {
             line_by_default: false,
             log: NO_LOG_ARGS,
             runtime_info: RuntimeInfoArg::Read(None),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
         };
         let settings = read_with(&[], &config, &argument).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
+    }
+
+    /// The settings of a run of `puy test` with `variable_dump`.
+    fn tests_with(variable_dump: VariableDumpArg) -> SettingsFor {
+        SettingsFor::Tests {
+            seed: 1,
+            from_argument: false,
+            log: NO_LOG_ARGS,
+            variable_dump,
+            profile: ProfileArgs::default(),
+        }
+    }
+
+    // `--variable-dump` goes over `PUY_VARIABLE_DUMP`, and without both it is off
+    // (docs/spec/exceptions.md 7.3).
+    #[test]
+    fn variable_dump_argument_goes_over_the_environment() {
+        for (vars, argument, on, shown) in [
+            (&[][..], false, false, "0 (default)"),
+            (
+                &[(VARIABLE_DUMP_VAR, "1")][..],
+                false,
+                true,
+                "1 (environment)",
+            ),
+            (&[(VARIABLE_DUMP_VAR, "0")][..], true, true, "1 (argument)"),
+        ] {
+            let settings = read(vars, &tests_with(VariableDumpArg::Read(argument))).unwrap();
+            assert_eq!(settings.variable_dump, on, "{shown}");
+            assert_eq!(row(&settings, "variable-dump"), shown);
+        }
+    }
+
+    // `[runtime]` cannot turn the values of the variables on (docs/spec/exceptions.md 7.3).
+    #[test]
+    fn variable_dump_is_not_read_from_config() {
+        let settings = read_with(&[], &[("variable-dump", "1")], &PROGRAM).unwrap();
+        assert!(!settings.variable_dump);
+        assert_eq!(row(&settings, "variable-dump"), "0 (default)");
+        assert!(setting_spec("variable-dump").is_none());
+    }
+
+    // `PUY_VARIABLE_DUMP` takes `0` and `1` only.
+    #[test]
+    fn invalid_variable_dump_is_an_error() {
+        assert_eq!(
+            read(&[(VARIABLE_DUMP_VAR, "yes")], &PROGRAM).unwrap_err(),
+            "invalid runtime setting `PUY_VARIABLE_DUMP`: expected `0` or `1`, found `yes`"
+        );
+    }
+
+    // A command that shows no variables (`puy bench`) does not look at the value, and has no row.
+    #[test]
+    fn variable_dump_ignored_by_the_command() {
+        let env = [(VARIABLE_DUMP_VAR, "yes")];
+        let settings = read(&env, &tests_with(VariableDumpArg::Ignored)).unwrap();
+        assert!(!settings.variable_dump);
+        assert!(settings.table.iter().all(|s| s.name != "variable-dump"));
+    }
+
+    fn program_with(profile: Option<ProfileArgs>) -> SettingsFor {
+        SettingsFor::Program {
+            stdout_buffering: None,
+            line_by_default: false,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Ignored,
+            variable_dump: VariableDumpArg::Ignored,
+            profile,
+        }
+    }
+
+    // `--profile` goes over `PUY_PROFILE`, and `[runtime]` does not turn it on
+    // (docs/spec/profile.md 1).
+    #[test]
+    fn profile_argument_goes_over_the_environment() {
+        for (vars, argument, on, shown) in [
+            (&[][..], false, false, "0 (default)"),
+            (&[(PROFILE_VAR, "1")][..], false, true, "1 (environment)"),
+            (&[(PROFILE_VAR, "0")][..], true, true, "1 (argument)"),
+        ] {
+            let run = program_with(Some(ProfileArgs {
+                on: argument,
+                ..Default::default()
+            }));
+            let settings = read_with(vars, &[("profile", "1")], &run).unwrap();
+            assert_eq!(settings.profile.is_some(), on, "{shown}");
+            assert_eq!(row(&settings, "profile"), shown);
+            assert_eq!(row(&settings, "profile-out"), " (default)", "{shown}");
+            assert_eq!(row(&settings, "profile-waits-out"), " (default)", "{shown}");
+        }
+        for name in ["profile", "profile-out", "profile-waits-out"] {
+            assert!(setting_spec(name).is_none(), "{name}");
+        }
+    }
+
+    // The files are opened only for a run that is profiled; one that cannot be opened names the
+    // argument or the variable it came from.
+    #[test]
+    fn profile_file_is_opened_when_asked_for() {
+        let path = "no-such-directory/profile.txt";
+        let env = (PROFILE_OUT_VAR, path);
+        let waits_env = (PROFILE_WAITS_OUT_VAR, path);
+        let run = program_with(Some(ProfileArgs::default()));
+        let settings = read(&[env, waits_env], &run).unwrap();
+        assert!(settings.profile.is_none());
+        for name in ["profile-out", "profile-waits-out"] {
+            assert_eq!(row(&settings, name), format!("{path} (environment)"));
+        }
+        let asked = program_with(Some(ProfileArgs {
+            on: true,
+            out: Some(path.to_string()),
+            waits_out: None,
+        }));
+        let asked_waits = program_with(Some(ProfileArgs {
+            on: true,
+            out: None,
+            waits_out: Some(path.to_string()),
+        }));
+        let on = (PROFILE_VAR, "1");
+        for (vars, run, name) in [
+            (&[on, env][..], &run, PROFILE_OUT_VAR),
+            (&[], &asked, "--profile-out"),
+            (&[on, waits_env], &run, PROFILE_WAITS_OUT_VAR),
+            (&[], &asked_waits, "--profile-waits-out"),
+        ] {
+            let error = read(vars, run).unwrap_err();
+            let expected = format!("invalid runtime setting `{name}`: cannot open `{path}`: ");
+            assert!(error.starts_with(&expected), "{error}");
+        }
+    }
+
+    // One file for the calls and the waits is refused, wherever each path came from; a device takes
+    // both.
+    #[test]
+    fn profile_files_are_two_files() {
+        let name = format!("puy-profile-{}", std::process::id());
+        let path = std::env::temp_dir().join(&name);
+        let path = path.to_str().expect("a UTF-8 path").to_string();
+        // The same file by another path
+        let around = std::env::temp_dir().join(".").join(&name);
+        let around = around.to_str().expect("a UTF-8 path").to_string();
+        let asked = |path: &str| {
+            program_with(Some(ProfileArgs {
+                on: true,
+                out: None,
+                waits_out: Some(path.to_string()),
+            }))
+        };
+        for waits in [&path, &around] {
+            let error = read(&[(PROFILE_OUT_VAR, &path)], &asked(waits)).unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "invalid runtime setting `--profile-waits-out`: `{waits}` is the file of \
+                     `PUY_PROFILE_OUT` too"
+                )
+            );
+        }
+        std::fs::remove_file(&path).expect("the file was made");
+        #[cfg(unix)]
+        {
+            let device = "/dev/null";
+            let settings = read(&[(PROFILE_OUT_VAR, device)], &asked(device)).unwrap();
+            assert!(settings.profile.is_some());
+        }
+    }
+
+    // `PUY_PROFILE` takes `0` and `1` only; the commands that do not read it (`puy serve`,
+    // `puy test`) do not look at it, and have no row.
+    #[test]
+    fn profile_variable_is_checked_where_it_is_read() {
+        let env = [(PROFILE_VAR, "yes")];
+        assert_eq!(
+            read(&env, &program_with(Some(ProfileArgs::default()))).unwrap_err(),
+            "invalid runtime setting `PUY_PROFILE`: expected `0` or `1`, found `yes`"
+        );
+        let tests = tests_with(VariableDumpArg::Ignored);
+        for (idx, run) in [program_with(None), tests].iter().enumerate() {
+            let settings = read(&env, run).unwrap();
+            assert!(settings.profile.is_none(), "{idx}");
+            assert!(
+                settings
+                    .table
+                    .iter()
+                    .all(|s| !s.name.starts_with("profile")),
+                "{idx}"
+            );
+        }
     }
 
     // The settings of the runtime warnings: the time of W0029 (10 s by default, in milliseconds
@@ -1035,13 +1398,14 @@ mod tests {
     }
 
     // `SETTINGS` lists, in the order of their names, the settings the runtime reads: the rows of
-    // the table of `puy run` (which reads them all).
+    // the table of `puy run` (which reads them all), but for the one `[runtime]` does not take.
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn settings_list_the_rows_of_the_table() {
         let settings = read(&[], &PROGRAM).unwrap();
         let rows: Vec<String> = settings.table.iter().map(|r| r.name.clone()).collect();
-        let listed: Vec<String> = SETTINGS.iter().map(SettingSpec::name).collect();
+        let mut listed: Vec<String> = SETTINGS.iter().map(SettingSpec::name).collect();
+        listed.push("variable-dump".into());
         assert_eq!(listed, rows);
     }
 
@@ -1098,6 +1462,8 @@ mod tests {
             line_by_default: false,
             log: NO_LOG_ARGS,
             runtime_info: RuntimeInfoArg::Read(None),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
         };
         let env = [(STDOUT_BUFFERING_VAR, "line")];
         for (idx, (vars, run, expected, mode)) in [
@@ -1133,6 +1499,8 @@ mod tests {
             line_by_default: false,
             log: NO_LOG_ARGS,
             runtime_info: RuntimeInfoArg::Read(None),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
         };
         let settings = read(&[(STDOUT_BUFFERING_VAR, "fast")], &argument).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
@@ -1152,6 +1520,8 @@ mod tests {
             line_by_default: true,
             log: NO_LOG_ARGS,
             runtime_info: RuntimeInfoArg::Read(None),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
         };
         let settings = read(&[], &serve).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "line (argument)");
@@ -1245,6 +1615,8 @@ mod tests {
                 seed: -5,
                 from_argument,
                 log: NO_LOG_ARGS,
+                variable_dump: VariableDumpArg::Read(false),
+                profile: ProfileArgs::default(),
             };
             let settings = read(&vars, &run).unwrap();
             assert_eq!(row(&settings, "random-seed"), expected, "{idx}");
@@ -1287,6 +1659,8 @@ mod tests {
             stdout_buffering: None,
             line_by_default: false,
             runtime_info: RuntimeInfoArg::Read(None),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
             log: LogArgs {
                 level: LogLevels::parse("error"),
                 format: Some(LogFormat::Text),
@@ -1302,6 +1676,8 @@ mod tests {
             stdout_buffering: None,
             line_by_default: false,
             runtime_info: RuntimeInfoArg::Read(None),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
             log: LogArgs {
                 json_by_default: true,
                 ..LogArgs::default()
@@ -1343,6 +1719,8 @@ mod tests {
             line_by_default: false,
             log: NO_LOG_ARGS,
             runtime_info: RuntimeInfoArg::Read(Some(RuntimeInfoWhen::Both)),
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
         };
         let bogus = [(RUNTIME_INFO_VAR, "bogus")];
         let settings = read(&bogus, &argument).unwrap();
@@ -1378,11 +1756,15 @@ mod tests {
             line_by_default: true,
             log: NO_LOG_ARGS,
             runtime_info: RuntimeInfoArg::Ignored,
+            variable_dump: VariableDumpArg::Read(false),
+            profile: None,
         };
         let tests = SettingsFor::Tests {
             seed: 1,
             from_argument: false,
             log: NO_LOG_ARGS,
+            variable_dump: VariableDumpArg::Read(false),
+            profile: ProfileArgs::default(),
         };
         for (idx, run) in [serve, tests].iter().enumerate() {
             let settings = read(&[(RUNTIME_INFO_VAR, "bogus"), missing], run).unwrap();
@@ -1400,6 +1782,8 @@ mod tests {
             seed: 1,
             from_argument: false,
             log: NO_LOG_ARGS,
+            variable_dump: VariableDumpArg::Read(false),
+            profile: ProfileArgs::default(),
         };
         let vars = [
             (LOG_LEVEL_VAR, "error"),

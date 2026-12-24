@@ -155,6 +155,7 @@ fn resolve(
         fetch,
         dependency_warnings: false,
         report: fetch && opts.format == Format::Text,
+        record_extensions: false,
         defer_lock: true,
         refresh: true,
         offline: opts.offline || crate::config::offline_by_environment(),
@@ -226,12 +227,7 @@ fn finish(
             output::emit_diagnostics(diags, &sources, opts, false, None);
             if let (Some(p), Some(done)) = (&prepared, &done) {
                 eprintln!("{done}");
-                let n = p.locked.len();
-                eprintln!(
-                    "resolved {n} package{} in `{}`",
-                    if n == 1 { "" } else { "s" },
-                    deps::LOCK_FILE
-                );
+                eprintln!("{}", p.resolved(deps::LOCK_FILE));
             }
         }
     }

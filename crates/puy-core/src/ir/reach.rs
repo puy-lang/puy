@@ -7,8 +7,9 @@
 //! operand (`New`, `IsClass`, `AsClass`, a class reference), the extension classes, the exception
 //! classes of the extension units, the classes of the extension functions' results, and the
 //! parents of each. These are the classes codegen puts in the type section, so every function a
-//! table there names is kept. From the entries, a function reaches the functions it calls, loads
-//! as a value (a routine value, a closure, a method pointer) and the one it is nested in.
+//! table there names is kept. For `puy test --coverage`, the routines of the measured units are
+//! entries too (`Program::measured`). From the entries, a function reaches the functions it calls,
+//! loads as a value (a routine value, a closure, a method pointer) and the one it is nested in.
 //!
 //! The kept functions keep their order; the host functions and the extension functions are
 //! renumbered in order of first use in the kept functions (function table order, then block and
@@ -43,6 +44,9 @@ pub fn drop_unreachable(m: &mut Module, p: &crate::sema::hir::Program) {
         .filter(|(_, r)| **r)
         .map(|(f, _)| f)
         .collect();
+    let mut kept = reached.iter();
+    m.name_lines
+        .retain(|_| *kept.next().expect("a line for each function"));
     let func = |f: u32| new_index[f as usize];
     let mut hosts = Renumber::new(m.hosts.len());
     let mut exts = Renumber::new(m.exts.len());
@@ -221,6 +225,9 @@ fn reachable(m: &Module, p: &crate::sema::hir::Program) -> (Vec<bool>, Vec<super
     }
     for t in &m.tests {
         walk.func(t.func);
+    }
+    for r in &p.measured {
+        walk.func(m.func_index[r.0 as usize]);
     }
     for u in &m.ext_units {
         for t in u.classes.iter().map(|(_, t)| t).chain(&u.exceptions) {

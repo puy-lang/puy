@@ -1,0 +1,2 @@
+error: `--variable-dump` needs `--debug`
+Try `puy build --help` for more information.

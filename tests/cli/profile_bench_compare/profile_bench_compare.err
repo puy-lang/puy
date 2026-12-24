@@ -1,0 +1,2 @@
+error: `--profile` and `--compare` cannot be combined
+Try `puy bench --help` for more information.

@@ -8,3 +8,9 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+# Unpacks the sources, which `build.rs` compresses (the crate is also the one of
+# `puy build --compress`)
+shiguredo_zstd.workspace = true
+
+[build-dependencies]
+shiguredo_zstd.workspace = true

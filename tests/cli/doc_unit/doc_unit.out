@@ -1,0 +1,140 @@
+# Acme.Geo
+
+Points and the distance between them.
+
+## Notes
+
+The coordinates are in metres.
+
+```pascal
+const UnitName = 'm';
+const Origins: array[0..1] of Integer = (0, 1);
+const Limit = 10;
+resourcestring SBad = 'bad %s';
+type TKind = (kStraight, kRoad = 3);
+type IShape = interface ['{5B0C1B0E-3F0B-4B7E-9C39-0E3C2C4A3B11}']
+  function Area: Double;
+end;
+type [Table('points')] TPoint = class(TObject)
+protected
+  class var FCount: Integer;
+public
+  type TPair = record
+    A, B: TPoint;
+  end;
+  constructor Create(X: Double = 0; Y: Double = 0);
+  class function Count: Integer; static;
+  procedure Move(const DX: Double; var Moved: Boolean); virtual;
+  [Column('norm')] property Norm: Double read GetNorm;
+  property X: Double read FX write FX;
+end;
+type TPointHelper = class helper for TPoint
+  function Twice: Double;
+end;
+type TList<T: class> = record
+  Items: TArray<T>;
+end;
+type TVisit = reference to procedure(P: TPoint);
+function Distance(A, B: TPoint; Kind: TKind = kStraight): Double; overload;
+function Distance(A: TPoint): Double; overload; deprecated 'use the other one';
+```
+
+## UnitName
+
+```pascal
+const UnitName = 'm';
+```
+
+The name of the unit of length.
+
+## Limit
+
+```pascal
+const Limit = 10;
+```
+
+On the line of the keyword.
+
+## TKind
+
+```pascal
+type TKind = (kStraight, kRoad = 3);
+```
+
+The kinds of path.
+
+## TKind.kStraight
+
+```pascal
+kStraight
+```
+
+As the crow flies.
+
+## IShape.Area
+
+```pascal
+function Area: Double;
+```
+
+The area.
+
+## TPoint
+
+```pascal
+type [Table('points')] TPoint = class(TObject)
+```
+
+A point.
+
+## TPoint.TPair
+
+```pascal
+type TPair = record
+```
+
+A pair of points.
+
+## TPoint.Create
+
+```pascal
+constructor Create(X: Double = 0; Y: Double = 0);
+```
+
+Creates a point.
+
+### Parameters
+
+- `X`: the first coordinate,
+  from the west.
+- `Y`: the second.
+
+### Raises
+
+- `EArgumentException`: `X` is not a number.
+
+### Examples
+
+```pascal
+var P := TPoint.Create(1, 2);
+```
+
+## TPoint.Norm
+
+```pascal
+[Column('norm')] property Norm: Double read GetNorm;
+```
+
+The distance from the origin.
+
+## Distance
+
+```pascal
+function Distance(A, B: TPoint; Kind: TKind = kStraight): Double; overload;
+```
+
+The distance.
+
+### Returns
+
+The distance in metres.

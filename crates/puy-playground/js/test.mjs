@@ -287,11 +287,11 @@ for (const example of EXAMPLES.filter((e) => e.serves)) {
     const response = await run.network.fetch(port, `http://localhost:${port}/`);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /<!DOCTYPE html>/);
-    // The interrupt of the browser is a SIGINT that no watcher sees (docs/spec/web.md 4.8): Run
-    // ends with EInterrupted, not as HandleSignals stops it
+    // The interrupt reaches the watcher of HandleSignals (docs/spec/web.md 4.8): Run stops the
+    // server and returns
     run.interrupt();
     const { exitCode } = await run;
-    assert.equal(exitCode, 130, JSON.stringify(output));
+    assert.equal(exitCode, 0, JSON.stringify(output));
     assert.deepEqual(told, [[8080], []]);
   });
 }

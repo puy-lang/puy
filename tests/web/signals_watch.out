@@ -1,0 +1,13 @@
+process control: FALSE
+ready
+received SIGUSR1
+queued SIGWINCH
+queued SIGHUP
+queued SIGCHLD
+queued SIGQUIT
+queued SIGUSR2
+the other watcher: SIGHUP
+selecting
+selected SIGTERM
+serving
+stopping on SIGINT

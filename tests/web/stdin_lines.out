@@ -1,0 +1,10 @@
+ready
+[js] write "hel"
+[js] write "lo\nwor"
+line: hello (5 chars)
+[js] write the bytes of "ld 日" and the first byte of "本"
+[js] write the rest of "本" and "\n"
+line: world 日本 (8 chars)
+[js] close
+end of input
+[js] after the end: Error: puy: the program has ended

@@ -1,0 +1,23 @@
+# core 0.3.0
+
+## Core
+
+```pascal
+const Answer = 42;
+```
+
+# cli 0.3.0
+
+## Cli
+
+```pascal
+procedure Start;
+```
+
+### Start
+
+```pascal
+procedure Start;
+```
+
+Starts.

@@ -1,0 +1,17 @@
+# Acme.Geo.Distance
+
+```pascal
+function Distance(A, B: TPoint; Kind: TKind = kStraight): Double; overload;
+```
+
+The distance.
+
+## Returns
+
+The distance in metres.
+
+# Acme.Geo.Distance
+
+```pascal
+function Distance(A: TPoint): Double; overload; deprecated 'use the other one';
+```

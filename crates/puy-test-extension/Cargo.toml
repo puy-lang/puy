@@ -1,0 +1,20 @@
+[package]
+name = "puy-test-extension"
+description = "The test extensions as a shared library behind the C ABI (not published)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+# `puy-testsuite/tests/shared_ext.rs` builds it with the feature `shared` of `puy-ext`, in a target
+# directory of its own; without the feature it is a library that exports nothing
+[lib]
+# `lib` for the targets that have no shared libraries (musl linked statically)
+crate-type = ["lib", "cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+puy-ext.workspace = true

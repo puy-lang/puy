@@ -167,8 +167,7 @@ begin
   Server.Listen(TIPEndPoint.Create(TIPAddress.Loopback, Port));
   WriteLn('serving on http://localhost:', Port, '/ (stop it to end)');
   // Run serves until SIGINT or SIGTERM (HandleSignals), then lets the requests in progress finish
-  // and returns. The Stop of the Playground ends the program instead (as a SIGINT that nothing
-  // watches), so it does not write the last line.
+  // and returns. The Stop of the Playground is a SIGINT too.
   Server.Run;
   WriteLn('server stopped');
 end.

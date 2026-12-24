@@ -39,7 +39,8 @@ pub fn delegate(parsed: &Parsed) -> Option<u8> {
     let (path, runtime, compress) = match &parsed.command {
         Cmd::Run { source, .. } | Cmd::Check { source, .. } => (source_path(source), false, false),
         Cmd::Fix { file } => (file.as_str(), false, false),
-        Cmd::Test(_) | Cmd::Extensions => ("<eval>", false, false),
+        Cmd::Doc { name } if crate::doc::names_library_unit(name) => return None,
+        Cmd::Test(_) | Cmd::Extensions | Cmd::Doc { .. } => ("<eval>", false, false),
         Cmd::Build(args) => {
             let path = match &args.what {
                 Some(what) if what.ends_with(".pas") => what.as_str(),

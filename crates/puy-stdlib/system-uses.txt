@@ -21,7 +21,7 @@ Puy.Json/TJsonSerialWriter: TInstant
 Puy.Jwt: TInstant TValue
 Puy.Logging/TLogField: TValue
 Puy.Logging/TLogHandler: TInstant TValue
-Puy.Logging/TLogger: TValue
+Puy.Logging/TLogger: TInstant TValue
 Puy.Net.AuthTickets/TAuthTickets: TInstant TStringHelper TValue
 Puy.Net.Http/HttpDates: TInstant
 Puy.Net.HttpClient/TCookieManager: TInstant TStringHelper
@@ -39,6 +39,12 @@ Puy.Serialization/TSerialRtti: TGUID TInstant TTimeSpan TValue
 Puy.Serialization/TSerialRules: TGUID TTimeSpan
 Puy.Serialization/TSerialWriter: TInstant
 Puy.Service: IntegerHelpers
+Puy.Templates/Filters: TCharHelper TStringHelper
+Puy.Templates/Loaders: TStringHelper
+Puy.Templates/Nodes: TCharHelper TStringHelper
+Puy.Templates/Parser: TCharHelper TStringHelper
+Puy.Templates/TTemplateEngine: TValue
+Puy.Templates/Values: TCharHelper TStringHelper
 Puy.Testing/TMemoryFileSystem: TInstant TStringHelper
 Puy.Testing/TTestClock: TInstant
 Puy.Time: TInstant TTimeSpan

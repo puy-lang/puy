@@ -1,0 +1,33 @@
+error[E2513]: extension `both` has both `prebuilt` and `path`
+  --> puy.toml:7:40
+   |
+ 7 | both = { prebuilt = "ext/both.puyext", path = "native/both" }
+   |                                        ^^^^
+
+error[E2513]: expected a string for `prebuilt` of extension `typed`, found an integer
+  --> puy.toml:8:22
+   |
+ 8 | typed = { prebuilt = 1 }
+   |                      ^
+
+error[E2513]: unknown key `sha` in extension `extra`
+  --> puy.toml:9:42
+   |
+ 9 | extra = { prebuilt = "ext/extra.puyext", sha = "00" }
+   |                                          ^^^
+
+error[E2513]: unknown key `prebuild` in extension crate `typo`
+   --> puy.toml:10:10
+    |
+ 10 | typo = { prebuild = "ext/typo.puyext" }
+    |          ^^^^^^^^
+    |
+    = suggestion: replace with `prebuilt`
+
+error[E2513]: `prebuilt` of extension `empty` is empty
+   --> puy.toml:11:22
+    |
+ 11 | empty = { prebuilt = "" }
+    |                      ^^
+
+error: aborting due to 5 errors

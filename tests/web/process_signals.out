@@ -1,0 +1,10 @@
+SIGTERM: cleaned up; signal SIGTERM
+SIGKILL: ; signal SIGKILL
+SIGKILL while it computes: ; signal SIGKILL
+SIGHUP: ; signal SIGHUP
+SIGTERM at once: ready; signal SIGTERM
+watched: got 9, got 14; exit code 5
+19: ENotSupportedException: cannot signal child: not supported
+64: ENotSupportedException: cannot signal child: not supported
+group: ; signal SIGKILL
+SIGCHLD: TRUE, signal SIGKILL

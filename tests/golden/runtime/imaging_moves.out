@@ -1,0 +1,35 @@
+image 3x2 24
+  1 2 3
+  4 5 6
+rotate 90 2x3 24
+  4 1
+  5 2
+  6 3
+rotate 180 3x2 24
+  6 5 4
+  3 2 1
+rotate 270 2x3 24
+  3 6
+  2 5
+  1 4
+flip horizontal 3x2 24
+  3 2 1
+  6 5 4
+flip vertical 3x2 24
+  4 5 6
+  1 2 3
+crop 2x1 at (1, 1) 2x1 8
+  5 6
+crop 1x2 at (0, 0) 1x2 8
+  1
+  4
+image 3x2 24
+  1 2 3
+  4 5 6
+own pixels: 1
+four turns 3x2 24
+  1 2 3
+  4 5 6
+there and back 3x2 24
+  1 2 3
+  4 5 6

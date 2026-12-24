@@ -1,0 +1,7 @@
+error: uncaught exception EDivByZero: division by zero
+  at Main.Average (main.pas:12)
+      Total = 10
+      Items = []
+      Result = <not assigned>
+  at Main.<main> (main.pas:19)
+      S = (Name: 'variable-dump'; Value: '1'; Source: rsArgument)

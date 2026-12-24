@@ -1,0 +1,6 @@
+info: EImageError: TPixelImage.ReadInfo: invalid JPEG: reading JPEG is not supported yet
+decode: EImageError: TPixelImage.Decode: invalid JPEG: reading JPEG is not supported yet
+cut: EImageError: TPixelImage.Decode: the data is not in a known image format
+save: ENotSupportedException: writing JPEG is not supported yet
+stream: ENotSupportedException: writing JPEG is not supported yet
+0

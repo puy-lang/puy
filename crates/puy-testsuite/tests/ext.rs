@@ -631,6 +631,51 @@ fn run_guarded(stmt: &str) -> (Option<puy_core::vm::VmError>, String) {
     run_program(&src, None)
 }
 
+/// A console whose writes complete only from the event loop, as a stream of the browser; what is
+/// written in place (`Console::write_in_place`) it takes without a wait.
+struct LoopConsole(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl puy_host::Console for LoopConsole {
+    fn write(&mut self, _: puy_host::OutStream, _: &[u8]) -> puy_host::HostFuture<()> {
+        Box::pin(std::future::pending())
+    }
+    fn write_in_place(&mut self, _: puy_host::OutStream, bytes: &[u8]) -> puy_host::HostFuture<()> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        puy_host::ready(Ok(()))
+    }
+    fn read(&mut self, _: usize) -> puy_host::HostFuture<Vec<u8>> {
+        puy_host::ready(Ok(Vec::new()))
+    }
+}
+
+// A callback from an extension cannot wait (`docs/spec/extensions.md` 5.2): what it writes to
+// standard output and standard error is written in place, instead of raising an exception on a
+// console whose writes wait.
+#[test]
+fn callback_writes_in_place() {
+    use puy_core::vm::{RunOutcome, StdoutBuffering};
+    let src = "program P;\nuses TestExt;\nbegin\n  Apply(function(X: Integer): Integer\n  \
+               begin\n    WriteLn('out ', X);\n    WriteLn(ErrOutput, 'err ', X);\n    \
+               Result := X;\n  end, 7);\nend.\n";
+    let out = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut host = puy_host::HostSet::empty();
+    host.console = Some(Box::new(LoopConsole(out.clone())));
+    let config = IsolateConfig {
+        hash_seed: HashSeed::Fixed(0),
+        stdout_buffering: StdoutBuffering::None,
+        extensions: puy_testsuite::ext::extensions(),
+        ..Default::default()
+    };
+    let mut iso = Isolate::new(Arc::new(module(src)), host, config).expect("isolate");
+    iso.start_main(vec!["p".into()]).unwrap();
+    let RunOutcome::Finished(status) = iso.run(10_000) else {
+        panic!("the program did not end");
+    };
+    assert_eq!(status.exit_code(), 0);
+    let text = String::from_utf8(out.borrow().clone()).expect("UTF-8 output");
+    assert_eq!(text, "out 7\nerr 7\n");
+}
+
 // A failure of the source of random numbers in `TRandom.Create` ends the isolate with F0001
 // (requirements §8.9; `docs/spec/extensions.md` 5.3): no `except` or `finally` runs, and the
 // message names the extension function, not an internal error.

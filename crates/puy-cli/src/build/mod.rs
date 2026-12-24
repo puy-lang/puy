@@ -117,13 +117,12 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
         },
         None => None,
     };
-    let windows = target.is_some_and(|t| t.starts_with("windows-"));
     // Every program is compiled before any is written: one error writes nothing
     // (`docs/spec/build.md` 2.1)
     let mut built = Vec::new();
     let mut failed = false;
     for job in &plan.jobs {
-        match compile_job(job, args, windows, opts) {
+        match compile_job(job, args, target, opts) {
             Ok(Some(b)) => built.push(b),
             Ok(None) => failed = true,
             Err(code) => return code,
@@ -304,7 +303,7 @@ fn check_target(given: Option<&str>) -> Result<&'static str, Box<Diagnostic>> {
         // The runtimes for glibc come with the GUI (requirements §8.7)
         Some(t @ ("linux-x64-gnu" | "linux-arm64-gnu")) => {
             return Err(Box::new(error(format!(
-                "the target `{t}` is not supported yet (planned for M7)"
+                "the target `{t}` is not supported yet (planned for M8)"
             ))));
         }
         Some(t) => TARGETS
@@ -1107,9 +1106,10 @@ fn embed(
 fn compile_job(
     job: &Job,
     args: &BuildArgs,
-    windows: bool,
+    target: Option<&str>,
     opts: &Options,
 ) -> Result<Option<Built>, u8> {
+    let windows = target.is_some_and(|t| t.starts_with("windows-"));
     let source = Source::File(job.source.clone());
     let (path, bytes, script_name) = crate::read_source(&source, opts, false)?;
     let loaded = manifest::load_for_file(&path, &bytes);
@@ -1142,14 +1142,18 @@ fn compile_job(
     let release = !args.debug;
     let info = crate::build_info(&source, &loaded, release);
     let settings = info.settings.clone();
-    let (mut co, mut provider, plan) =
-        match crate::compile_options_with(&path, &bytes, script_name, loaded, opts) {
-            Ok(x) => x,
-            Err(u) => {
-                u.emit(&path, &bytes, opts, false);
-                return Ok(None);
-            }
-        };
+    let crate::Compilation {
+        options: mut co,
+        mut provider,
+        plan,
+        prebuilt,
+    } = match crate::compile_options_with(&path, &bytes, script_name, loaded, opts) {
+        Ok(c) => c,
+        Err(u) => {
+            u.emit(&path, &bytes, opts, false);
+            return Ok(None);
+        }
+    };
     let (section, resources) = match embed(plan.as_ref()) {
         Ok(x) => x,
         Err(d) => {
@@ -1159,6 +1163,8 @@ fn compile_job(
     };
     co.run = true;
     co.build.release = release;
+    // The executable shows the values only with `PUY_VARIABLE_DUMP=1`
+    co.variable_dump = opts.variable_dump;
     co.build_info = Some(info);
     co.resources = section;
     let out = compile(&path, bytes, &mut provider, &co);
@@ -1173,6 +1179,15 @@ fn compile_job(
         );
     }
     if resources_failed {
+        return Ok(None);
+    }
+    // The bytecode holds no library, and is for no target (`docs/spec/build.md` 6.9)
+    if let Some(target) = target
+        && !has_errors
+        && let Some(module) = &out.stages.module
+        && let Some(d) = crate::prebuilt::cannot_run(&prebuilt, module, Some(target))
+    {
+        output::emit_standalone_with_notes(&d, opts);
         return Ok(None);
     }
     Ok(out.module.filter(|_| !has_errors).map(|puyc| Built {

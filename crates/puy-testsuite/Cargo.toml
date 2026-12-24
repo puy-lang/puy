@@ -35,6 +35,8 @@ puy-runtime-web = { path = "../puy-runtime-web", default-features = false }
 puy-runtime-native.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The C compiler for the prebuilt extensions of `tests/c_abi.rs`
+cc.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 rustls.workspace = true

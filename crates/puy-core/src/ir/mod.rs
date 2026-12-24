@@ -389,6 +389,16 @@ pub struct TryEntry {
     pub reg: Reg,
     /// `finally`: the exception being propagated.
     pub exc: Option<Reg>,
+    /// `except`: the `on` clauses in order, the `else` part last.
+    pub clauses: Vec<Clause>,
+}
+
+/// An `on` clause of a `try..except` ([`TryEntry::clauses`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Clause {
+    /// The class (`None`: every exception).
+    pub class: Option<Ty>,
+    pub then: crate::bytecode::vars::Then,
 }
 
 #[derive(Debug, Clone)]
@@ -431,6 +441,9 @@ pub struct Function {
     pub tries: Vec<TryEntry>,
     /// A constructor or a destructor: never inlined (`docs/design/inlining.md` 3.3).
     pub lifecycle: bool,
+    /// Of a unit measured for coverage (`docs/spec/test.md` 16): it holds the markers of its
+    /// statements (`Nop`), and codegen neither inlines (it or into it) nor optimizes it.
+    pub measured: bool,
     /// The calls inlined into the function ([`inline`]; empty in what `lower` makes), outer
     /// entries before the entries inside them.
     pub inlines: Vec<InlineSite>,
@@ -536,6 +549,8 @@ pub struct Module {
     /// The function index of each HIR routine (the entries of the virtual method tables;
     /// `docs/spec/objects.md` 14.1). An abstract method has none (its entry is unused).
     pub func_index: Vec<u32>,
+    /// The line of the name of each of `funcs`.
+    pub name_lines: Vec<u32>,
     /// The test table of a test unit's module (`docs/spec/bytecode.md` 3.2, section 13): empty
     /// for any other module.
     pub tests: Vec<crate::bytecode::TestEntry>,
@@ -543,6 +558,10 @@ pub struct Module {
     /// found; empty when the module has no type information section (1.6). Set by
     /// `reach::drop_unreachable`.
     pub rtti: Vec<RttiType>,
+    /// Compiled for showing the variables of the frames in the report of an uncaught exception
+    /// (`docs/spec/exceptions.md` 7.3): every variable keeps its value in its register, so
+    /// codegen neither inlines nor optimizes, and it writes the variable information section.
+    pub variable_dump: bool,
 }
 
 /// A type of the type information section (`docs/spec/rtti.md` 1.1, 7.2) and, at the member

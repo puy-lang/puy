@@ -36,7 +36,7 @@ pub(crate) fn module(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
 
 /// Expands the module `m` in place, and returns it with the generated items, and the unit's
 /// source.
-fn expand(attr: TokenStream, m: &mut ItemMod) -> syn::Result<(TokenStream, String)> {
+fn expand(attr: TokenStream, m: &mut ItemMod) -> syn::Result<(TokenStream, Source)> {
     let args = ModuleArgs::parse(attr)?;
     let Some((_, items)) = m.content.as_mut() else {
         return Err(syn::Error::new(
@@ -247,13 +247,61 @@ fn write_doc(out: &mut String, doc: &[String], indent: &str) {
     }
 }
 
+/// An absent predicate means the item is unconditional.
+#[derive(Clone, Default)]
+struct Cfg(Option<TokenStream>);
+
+impl Cfg {
+    fn read(attrs: &[Attribute]) -> syn::Result<Self> {
+        let mut cfg = Self::default();
+        for attr in attrs.iter().filter(|a| a.path().is_ident("cfg")) {
+            let tokens = attr.parse_args::<TokenStream>()?;
+            // A single predicate can have a trailing comma.
+            cfg = cfg.and(&Self(Some(quote!(all(#tokens)))));
+        }
+        Ok(cfg)
+    }
+
+    fn and(&self, other: &Self) -> Self {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Self(Some(quote!(all(#a, #b)))),
+            _ => Self(self.0.clone().or_else(|| other.0.clone())),
+        }
+    }
+
+    fn any<'a>(items: impl Iterator<Item = &'a Self>) -> Self {
+        let predicates: Option<Vec<_>> = items.map(|c| c.0.as_ref()).collect();
+        Self(predicates.map(|ps| quote!(any(#(#ps),*))))
+    }
+}
+
+impl quote::ToTokens for Cfg {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        if let Some(p) = &self.0 {
+            tokens.extend(quote!(#[cfg(#p)]));
+        }
+    }
+}
+
+#[derive(Default)]
+struct Source(Vec<(Cfg, String)>);
+
+impl Source {
+    fn part(&mut self, cfg: &Cfg) -> &mut String {
+        self.0.push((cfg.clone(), String::new()));
+        &mut self.0.last_mut().expect("just pushed").1
+    }
+}
+
 struct Const {
+    cfg: Cfg,
     doc: Vec<String>,
     name: String,
     value: String,
 }
 
 struct Exception {
+    cfg: Cfg,
     doc: Vec<String>,
     name: String,
     parent: String,
@@ -262,6 +310,7 @@ struct Exception {
 }
 
 struct Enum {
+    cfg: Cfg,
     doc: Vec<String>,
     name: String,
     rust: syn::Ident,
@@ -270,6 +319,7 @@ struct Enum {
 }
 
 struct Record {
+    cfg: Cfg,
     doc: Vec<String>,
     name: String,
     rust: syn::Ident,
@@ -278,6 +328,7 @@ struct Record {
 }
 
 struct Callback {
+    cfg: Cfg,
     doc: Vec<String>,
     name: String,
     params: String,
@@ -285,16 +336,18 @@ struct Callback {
 }
 
 struct Class {
+    cfg: Cfg,
     doc: Vec<String>,
     name: String,
     rust: syn::Ident,
-    members: Vec<(Vec<String>, String)>,
+    members: Vec<(Cfg, Vec<String>, String)>,
     scope: Scope,
     properties: Vec<Property>,
 }
 
 /// A property of a class, from the methods marked `getter` / `setter`.
 struct Property {
+    cfg: Cfg,
     name: String,
     ty: String,
     getter: Option<String>,
@@ -303,13 +356,35 @@ struct Property {
 
 /// A `native` routine: its registration and the function that calls the Rust one.
 struct Routine {
+    cfg: Cfg,
     /// The name in the registration table (`Crc32`, `TZipArchive.EntryCount`).
     name: String,
     wrapper: syn::Ident,
     is_async: bool,
+    /// Whether the body takes the `CallCtx`, and so may call back into Pascal: the runtime of a
+    /// shared library copies its strings then (`docs/spec/c-abi.md` 3.2).
+    calls_back: bool,
     cancel: TokenStream,
     /// Whether the warning of a long operation watches the waits of the call.
     watch: bool,
+}
+
+struct ForeignClass {
+    unit: String,
+    name: String,
+    cfg: Cfg,
+    references: Vec<Cfg>,
+}
+
+impl ForeignClass {
+    fn visible(&self) -> Cfg {
+        // An alias declared on its own still imports its unit.
+        if self.references.is_empty() {
+            self.cfg.clone()
+        } else {
+            self.cfg.and(&Cfg::any(self.references.iter()))
+        }
+    }
 }
 
 #[derive(Default)]
@@ -324,10 +399,10 @@ struct Unit {
     callbacks: Vec<Callback>,
     classes: Vec<Class>,
     /// The units of the classes of other extensions the module names (`uses`), in the order
-    /// they are first written.
-    uses: Vec<String>,
+    /// the aliases are written, including repeated units.
+    uses: Vec<ForeignClass>,
     /// The declarations of the routines outside classes.
-    routines: Vec<(Vec<String>, String)>,
+    routines: Vec<(Cfg, Vec<String>, String)>,
     registered: Vec<Routine>,
     wrappers: Vec<TokenStream>,
 }
@@ -414,6 +489,7 @@ impl Unit {
                 self.known
                     .insert(s.ident.to_string(), Known::Class(name.clone()));
                 self.classes.push(Class {
+                    cfg: Cfg::read(&s.attrs)?,
                     doc,
                     name,
                     rust: s.ident.clone(),
@@ -447,6 +523,7 @@ impl Unit {
                 // Never constructed: the marker only names the class
                 s.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
                 self.exceptions.push(Exception {
+                    cfg: Cfg::read(&s.attrs)?,
                     doc,
                     name,
                     parent,
@@ -486,6 +563,12 @@ impl Unit {
         let mut fields = Vec::new();
         for f in named.named.iter_mut() {
             let ident = f.ident.clone().expect("a named field");
+            if let Some(attr) = f.attrs.iter().find(|a| a.path().is_ident("cfg")) {
+                return Err(syn::Error::new(
+                    attr.span(),
+                    "`#[cfg]` on a field of a `#[pascal_record]` is not supported",
+                ));
+            }
             let fname = match take_attr(&mut f.attrs, "pascal")? {
                 Some(a) => ItemArgs::parse(&a, &[])?
                     .name_or(|| pascal_case(&ident.to_string()), f.span())?,
@@ -506,6 +589,7 @@ impl Unit {
         self.known
             .insert(s.ident.to_string(), Known::Record(name.clone()));
         self.records.push(Record {
+            cfg: Cfg::read(&s.attrs)?,
             doc: doc_lines(&s.attrs),
             name,
             rust: s.ident.clone(),
@@ -537,6 +621,12 @@ impl Unit {
                     "the values of a `#[pascal_enum]` have neither fields nor discriminants",
                 ));
             }
+            if let Some(attr) = v.attrs.iter().find(|a| a.path().is_ident("cfg")) {
+                return Err(syn::Error::new(
+                    attr.span(),
+                    "`#[cfg]` on a variant of a `#[pascal_enum]` is not supported",
+                ));
+            }
             let vname = match take_attr(&mut v.attrs, "pascal")? {
                 Some(a) => ItemArgs::parse(&a, &[])?.name_or(|| v.ident.to_string(), v.span())?,
                 None => {
@@ -557,6 +647,7 @@ impl Unit {
         self.known
             .insert(e.ident.to_string(), Known::Enum(name.clone()));
         self.enums.push(Enum {
+            cfg: Cfg::read(&e.attrs)?,
             doc: doc_lines(&e.attrs),
             name,
             rust: e.ident.clone(),
@@ -581,12 +672,24 @@ impl Unit {
         check_ident(&name, attr.span())?;
         check_unit_name(&unit.value(), unit.span())?;
         self.scope.declare(&name, "the name", attr.span())?;
-        self.known.insert(t.ident.to_string(), Known::Class(name));
-        let unit = unit.value();
-        if !self.uses.iter().any(|u| u.eq_ignore_ascii_case(&unit)) {
-            self.uses.push(unit);
-        }
+        self.known
+            .insert(t.ident.to_string(), Known::Class(name.clone()));
+        self.uses.push(ForeignClass {
+            unit: unit.value(),
+            name,
+            cfg: Cfg::read(&t.attrs)?,
+            references: Vec::new(),
+        });
         Ok(())
+    }
+
+    /// Class instances occur in routine and callback signatures, not in record fields.
+    fn reference_class(&mut self, ty: &Ty, cfg: &Cfg) {
+        if let Ty::Obj { class, .. } | Ty::NewObj { class, .. } = ty
+            && let Some(alias) = self.uses.iter_mut().find(|a| a.name == *class)
+        {
+            alias.references.push(cfg.clone());
+        }
     }
 
     fn read_callback(&mut self, t: &ItemType, attr: &Attribute) -> syn::Result<()> {
@@ -613,6 +716,7 @@ impl Unit {
             .insert(t.ident.to_string(), Known::Callback(name.clone()));
         let mut scope = Scope::default();
         let mut params = Vec::new();
+        let cfg = Cfg::read(&t.attrs)?;
         for (i, arg) in f.inputs.iter().enumerate() {
             let ty = classify(&arg.ty, &self.known, None)?;
             if !callback_type(&ty) || matches!(ty, Ty::Unit) {
@@ -627,6 +731,7 @@ impl Unit {
                 None => format!("Arg{}", i + 1),
             };
             param_name(&pname, arg.span(), &mut scope)?;
+            self.reference_class(&ty, &cfg);
             params.push(param_text(&pname, &ty));
         }
         let (ret, _) = classify_return(&f.output, &self.known, None)?;
@@ -637,7 +742,9 @@ impl Unit {
                  (`docs/spec/extensions.md` 3)",
             ));
         }
+        self.reference_class(&ret, &cfg);
         self.callbacks.push(Callback {
+            cfg,
             doc: doc_lines(&t.attrs),
             name,
             params: params.join("; "),
@@ -652,6 +759,7 @@ impl Unit {
         self.scope.declare(&name, "the name", attr.span())?;
         let value = pascal_literal(&c.expr)?;
         self.consts.push(Const {
+            cfg: Cfg::read(&c.attrs)?,
             doc: doc_lines(&c.attrs),
             name,
             value,
@@ -696,8 +804,9 @@ impl Unit {
                 refuse_attrs(&f.attrs, "a function (only `#[pascal_function]`)")?;
                 let args = ItemArgs::parse(&attr, &["cancel", "watch"])?;
                 let doc = doc_lines(&f.attrs);
-                let decl = self.routine(&f.sig, &args, None, false, attr.span())?;
-                self.routines.push((doc, decl));
+                let cfg = Cfg::read(&f.attrs)?;
+                let decl = self.routine(&cfg, &f.sig, &args, None, false, attr.span())?;
+                self.routines.push((cfg, doc, decl));
                 Ok(())
             }
             Item::Impl(i) => {
@@ -770,8 +879,12 @@ impl Unit {
                 (None, None) => continue,
             };
             let doc = doc_lines(&f.attrs);
-            let decl = self.routine(&f.sig, &args, Some(&class), is_ctor, span)?;
-            self.classes[ci].members.push((doc, decl));
+            let cfg = self.classes[ci]
+                .cfg
+                .and(&Cfg::read(&i.attrs)?)
+                .and(&Cfg::read(&f.attrs)?);
+            let decl = self.routine(&cfg, &f.sig, &args, Some(&class), is_ctor, span)?;
+            self.classes[ci].members.push((cfg, doc, decl));
         }
         Ok(())
     }
@@ -780,6 +893,7 @@ impl Unit {
     /// declaration (without `///` lines and indentation).
     fn routine(
         &mut self,
+        cfg: &Cfg,
         sig: &Signature,
         args: &ItemArgs,
         class: Option<&(syn::Ident, String)>,
@@ -938,12 +1052,15 @@ impl Unit {
             ));
         }
 
+        self.reference_class(&ret, cfg);
+
         // The Pascal declaration
         let mut scope = Scope::default();
         let mut texts = Vec::new();
         for p in &params {
             if let Some(n) = &p.pascal {
                 param_name(n, span, &mut scope)?;
+                self.reference_class(&p.ty, cfg);
                 texts.push(param_text(n, &p.ty));
             }
         }
@@ -977,7 +1094,7 @@ impl Unit {
                 .declare(&name, "the member", sig.ident.span())?;
             for (key, g) in [(&args.getter, true), (&args.setter, false)] {
                 if let Some(p) = key {
-                    self.property(ci, p, g, &name, instance, &params, &ret)?;
+                    self.property(cfg, ci, p, g, &name, instance, &params, &ret)?;
                 }
             }
         } else {
@@ -1112,6 +1229,7 @@ impl Unit {
             quote!(::puy_ext::Value)
         };
         self.wrappers.push(quote! {
+            #cfg
             #[doc(hidden)]
             #[allow(clippy::all, non_snake_case)]
             fn #wrapper(
@@ -1121,9 +1239,11 @@ impl Unit {
             }
         });
         self.registered.push(Routine {
+            cfg: cfg.clone(),
             name: reg_name,
             wrapper,
             is_async: suspends,
+            calls_back: takes_ctx,
             cancel,
             watch,
         });
@@ -1134,6 +1254,7 @@ impl Unit {
     #[allow(clippy::too_many_arguments)]
     fn property(
         &mut self,
+        cfg: &Cfg,
         ci: usize,
         prop: &LitStr,
         getter: bool,
@@ -1179,6 +1300,7 @@ impl Unit {
             None => {
                 class.scope.declare(&name, "the member", span)?;
                 class.properties.push(Property {
+                    cfg: Cfg::default(),
                     name: name.clone(),
                     ty: ty.clone(),
                     getter: None,
@@ -1187,6 +1309,7 @@ impl Unit {
                 class.properties.last_mut().expect("just pushed")
             }
         };
+        p.cfg = p.cfg.and(cfg);
         if p.ty != ty {
             return Err(syn::Error::new(
                 span,
@@ -1211,21 +1334,55 @@ impl Unit {
     }
 
     /// The unit's source: its `interface` part and an empty `implementation` part.
-    fn source(&self, unit: &str) -> syn::Result<String> {
-        let mut s = format!("unit {unit};\n\ninterface\n");
-        if let Some(own) = self.uses.iter().find(|u| u.eq_ignore_ascii_case(unit)) {
+    fn source(&self, unit: &str) -> syn::Result<Source> {
+        let mut source = Source::default();
+        let always = Cfg::default();
+        source
+            .part(&always)
+            .push_str(&format!("unit {unit};\n\ninterface\n"));
+        let uses: Vec<_> = self
+            .uses
+            .iter()
+            .map(|alias| (alias.unit.as_str(), alias.visible()))
+            .collect();
+        if let Some((own, _)) = uses.iter().find(|(u, _)| u.eq_ignore_ascii_case(unit)) {
             return Err(syn::Error::new(
                 Span::call_site(),
                 format!("a class of the module's own unit `{own}` is a `#[pascal_class]` struct"),
             ));
         }
-        if !self.uses.is_empty() {
-            s.push_str(&format!("\nuses\n  {};\n", self.uses.join(", ")));
+        if !uses.is_empty() {
+            let used = |n| Cfg::any(uses[..n].iter().map(|(_, cfg)| cfg));
+            let section = used(uses.len());
+            source.part(&section).push_str("\nuses\n  ");
+            for (i, (name, cfg)) in uses.iter().enumerate() {
+                // The first enabled alias determines both position and spelling.
+                let mut earlier = uses[..i]
+                    .iter()
+                    .filter(|(u, _)| u.eq_ignore_ascii_case(name))
+                    .map(|(_, cfg)| cfg)
+                    .peekable();
+                let mut visible = cfg.clone();
+                if earlier.peek().is_some() {
+                    let Some(previous) = Cfg::any(earlier).0 else {
+                        continue; // An earlier alias is unconditional.
+                    };
+                    visible = visible.and(&Cfg(Some(quote!(not(#previous)))));
+                }
+                if i != 0 {
+                    source.part(&visible.and(&used(i))).push_str(", ");
+                }
+                source.part(&visible).push_str(name);
+            }
+            source.part(&section).push_str(";\n");
         }
         if !self.consts.is_empty() {
-            s.push_str("\nconst\n");
+            source
+                .part(&Cfg::any(self.consts.iter().map(|c| &c.cfg)))
+                .push_str("\nconst\n");
             for c in &self.consts {
-                write_doc(&mut s, &c.doc, "  ");
+                let s = source.part(&c.cfg);
+                write_doc(s, &c.doc, "  ");
                 s.push_str(&format!("  {} = {};\n", c.name, c.value));
             }
         }
@@ -1235,31 +1392,44 @@ impl Unit {
             && self.callbacks.is_empty()
             && self.classes.is_empty());
         if has_types {
-            s.push_str("\ntype\n");
+            let types = self
+                .exceptions
+                .iter()
+                .map(|e| &e.cfg)
+                .chain(self.enums.iter().map(|e| &e.cfg))
+                .chain(self.records.iter().map(|r| &r.cfg))
+                .chain(self.callbacks.iter().map(|c| &c.cfg))
+                .chain(self.classes.iter().map(|c| &c.cfg));
+            source.part(&Cfg::any(types)).push_str("\ntype\n");
             for e in &self.exceptions {
-                write_doc(&mut s, &e.doc, "  ");
+                let s = source.part(&e.cfg);
+                write_doc(s, &e.doc, "  ");
                 s.push_str(&format!("  {} = class({});\n", e.name, e.parent));
             }
             for e in &self.enums {
-                write_doc(&mut s, &e.doc, "  ");
+                let s = source.part(&e.cfg);
+                write_doc(s, &e.doc, "  ");
                 let values: Vec<&str> = e.values.iter().map(|(_, n)| n.as_str()).collect();
                 s.push_str(&format!("  {} = ({});\n", e.name, values.join(", ")));
             }
             for r in &self.records {
-                write_doc(&mut s, &r.doc, "  ");
+                let s = source.part(&r.cfg);
+                write_doc(s, &r.doc, "  ");
                 s.push_str(&format!("  {} = record\n", r.name));
                 for (doc, _, n, t) in &r.fields {
-                    write_doc(&mut s, doc, "    ");
+                    write_doc(s, doc, "    ");
                     s.push_str(&format!("    {n}: {t};\n"));
                 }
                 s.push_str("  end;\n");
             }
             // Declared ahead, so that callbacks and classes can name any class
             for c in &self.classes {
+                let s = source.part(&c.cfg);
                 s.push_str(&format!("  {} = class;\n", c.name));
             }
             for c in &self.callbacks {
-                write_doc(&mut s, &c.doc, "  ");
+                let s = source.part(&c.cfg);
+                write_doc(s, &c.doc, "  ");
                 let params = if c.params.is_empty() {
                     String::new()
                 } else {
@@ -1276,17 +1446,20 @@ impl Unit {
                 }
             }
             for c in &self.classes {
+                let s = source.part(&c.cfg);
                 s.push('\n');
-                write_doc(&mut s, &c.doc, "  ");
+                write_doc(s, &c.doc, "  ");
                 s.push_str(&format!(
                     "  {} = class sealed(TRefObject)\n  public\n",
                     c.name
                 ));
-                for (doc, decl) in &c.members {
-                    write_doc(&mut s, doc, "    ");
+                for (cfg, doc, decl) in &c.members {
+                    let s = source.part(cfg);
+                    write_doc(s, doc, "    ");
                     s.push_str(&format!("    {decl}\n"));
                 }
                 for p in &c.properties {
+                    let s = source.part(&p.cfg);
                     let mut line = format!("    property {}: {}", p.name, p.ty);
                     if let Some(g) = &p.getter {
                         line.push_str(&format!(" read {g}"));
@@ -1297,43 +1470,53 @@ impl Unit {
                     s.push_str(&line);
                     s.push_str(";\n");
                 }
-                s.push_str("  end;\n");
+                source.part(&c.cfg).push_str("  end;\n");
             }
         }
         if !self.routines.is_empty() {
-            s.push('\n');
-            for (doc, decl) in &self.routines {
-                write_doc(&mut s, doc, "");
+            source
+                .part(&Cfg::any(self.routines.iter().map(|r| &r.0)))
+                .push('\n');
+            for (cfg, doc, decl) in &self.routines {
+                let s = source.part(cfg);
+                write_doc(s, doc, "");
                 s.push_str(decl);
                 s.push('\n');
             }
         }
-        s.push_str("\nimplementation\n\nend.\n");
-        Ok(s)
+        source.part(&always).push_str("\nimplementation\n\nend.\n");
+        Ok(source)
     }
 
     /// The items added to the module: the registration table, the calls, the conversions.
-    fn generate(&self, args: &ModuleArgs, source: &str) -> Vec<Item> {
+    fn generate(&self, args: &ModuleArgs, source: &Source) -> Vec<Item> {
+        let parts = source.0.iter().map(|(cfg, text)| quote!(#cfg #text));
         let unit = &args.unit;
         let functions = self.registered.iter().map(|r| {
+            let cfg = &r.cfg;
             let (name, w, cancel) = (&r.name, &r.wrapper, &r.cancel);
-            if r.is_async && !r.watch {
-                quote!(::puy_ext::Function::suspendable(#name, #w, #cancel).unwatched())
-            } else if r.is_async {
-                quote!(::puy_ext::Function::suspendable(#name, #w, #cancel))
+            let (kind, function) = if r.is_async {
+                let f = quote!(::puy_ext::Function::suspendable(#name, #w, #cancel));
+                let unwatched = (!r.watch).then(|| quote!(.unwatched()));
+                (quote!(suspendable), quote!(#f #unwatched))
             } else {
-                quote!(::puy_ext::Function::sync(#name, #w))
-            }
+                (quote!(sync), quote!(::puy_ext::Function::sync(#name, #w)))
+            };
+            let calls_back = r.calls_back;
+            quote!(#cfg ::puy_ext::__function!(#function, #kind, #name, #w, #calls_back))
         });
         let classes = self.classes.iter().map(|c| {
             let (r, n) = (&c.rust, &c.name);
-            quote!(::puy_ext::Class::of::<#r>(#n))
+            let cfg = &c.cfg;
+            quote!(#cfg ::puy_ext::Class::of::<#r>(#n))
         });
         let caps = &args.capabilities;
         let wrappers = &self.wrappers;
         let class_values = self.classes.iter().map(|c| {
             let r = &c.rust;
+            let cfg = &c.cfg;
             quote! {
+                #cfg
                 impl ::core::convert::From<#r> for ::puy_ext::Value {
                     fn from(v: #r) -> ::puy_ext::Value {
                         ::puy_ext::Value::object(v)
@@ -1343,7 +1526,9 @@ impl Unit {
         });
         let exceptions = self.exceptions.iter().map(|e| {
             let (r, n) = (&e.rust, &e.name);
+            let cfg = &e.cfg;
             quote! {
+                #cfg
                 impl ::puy_ext::PascalException for #r {
                     const NAME: &'static str = #n;
                 }
@@ -1353,7 +1538,9 @@ impl Unit {
             let (r, n) = (&e.rust, &e.name);
             let idents: Vec<&syn::Ident> = e.values.iter().map(|(i, _)| i).collect();
             let ords: Vec<i64> = (0..idents.len() as i64).collect();
+            let cfg = &e.cfg;
             quote! {
+                #cfg
                 impl ::puy_ext::__private::FromArg for #r {
                     fn from_arg(
                         ctx: &mut ::puy_ext::CallCtx<'_>,
@@ -1365,6 +1552,7 @@ impl Unit {
                         }
                     }
                 }
+                #cfg
                 impl ::core::convert::From<#r> for ::puy_ext::Value {
                     fn from(v: #r) -> ::puy_ext::Value {
                         ::puy_ext::Value::Int(match v {
@@ -1372,6 +1560,7 @@ impl Unit {
                         })
                     }
                 }
+                #cfg
                 impl ::puy_ext::__private::FromValue for #r {
                     fn from_value(
                         v: ::puy_ext::Value,
@@ -1382,6 +1571,7 @@ impl Unit {
                         }
                     }
                 }
+                #cfg
                 impl ::puy_ext::__private::IntoValue for #r {
                     fn into_value(self) -> ::puy_ext::Value {
                         self.into()
@@ -1393,7 +1583,9 @@ impl Unit {
             let rust = &r.rust;
             let idents: Vec<&syn::Ident> = r.fields.iter().map(|(_, i, _, _)| i).collect();
             let n = idents.len();
+            let cfg = &r.cfg;
             quote! {
+                #cfg
                 impl ::puy_ext::__private::FromValue for #rust {
                     fn from_value(
                         v: ::puy_ext::Value,
@@ -1405,6 +1597,7 @@ impl Unit {
                         })
                     }
                 }
+                #cfg
                 impl ::puy_ext::__private::IntoValue for #rust {
                     fn into_value(self) -> ::puy_ext::Value {
                         ::puy_ext::Value::Record(::std::vec![
@@ -1412,11 +1605,13 @@ impl Unit {
                         ])
                     }
                 }
+                #cfg
                 impl ::core::convert::From<#rust> for ::puy_ext::Value {
                     fn from(v: #rust) -> ::puy_ext::Value {
                         ::puy_ext::__private::IntoValue::into_value(v)
                     }
                 }
+                #cfg
                 impl ::puy_ext::__private::FromArg for #rust {
                     fn from_arg(
                         ctx: &mut ::puy_ext::CallCtx<'_>,
@@ -1429,7 +1624,15 @@ impl Unit {
         });
         let tokens = quote! {
             /// The source of the unit the attributes generated: its `interface` part.
-            pub const SOURCE: &str = #source;
+            pub const SOURCE: &str = {
+                const PARTS: &[&str] = &[#(#parts),*];
+                const LEN: usize = ::puy_ext::__private::source_len(PARTS);
+                const BYTES: [u8; LEN] = ::puy_ext::__private::join_source(PARTS);
+                match ::core::str::from_utf8(&BYTES) {
+                    ::core::result::Result::Ok(s) => s,
+                    ::core::result::Result::Err(_) => panic!("concatenated strings are UTF-8"),
+                }
+            };
 
             /// The registration table of the unit.
             pub static EXTENSION: ::puy_ext::Extension = ::puy_ext::Extension {
@@ -1578,7 +1781,7 @@ mod tests {
     fn source(attr: TokenStream, item: TokenStream) -> String {
         let mut m: ItemMod = syn::parse2(item).expect("a module");
         match expand(attr, &mut m) {
-            Ok((_, s)) => s,
+            Ok((_, s)) => s.0.into_iter().map(|(_, text)| text).collect(),
             Err(e) => format!("error: {e}"),
         }
     }
@@ -1600,6 +1803,7 @@ mod tests {
         })
         .expect("a module");
         let (tokens, source) = expand(quote!(unit = "Demo.Fs"), &mut m).expect("expands");
+        let source: String = source.0.into_iter().map(|(_, text)| text).collect();
         assert!(
             source.contains("function Exists(const Path: string): Boolean; native;"),
             "{source}"
@@ -1939,6 +2143,30 @@ end.
     #[test]
     fn refuses_what_pascal_cannot_see() {
         for (item, msg) in [
+            (
+                quote!(
+                    mod m {
+                        #[pascal_record(name = "TPoint")]
+                        pub struct Point {
+                            #[cfg(any())]
+                            pub x: i32,
+                        }
+                    }
+                ),
+                "`#[cfg]` on a field of a `#[pascal_record]` is not supported",
+            ),
+            (
+                quote!(
+                    mod m {
+                        #[pascal_enum(name = "TColor")]
+                        pub enum Color {
+                            #[cfg(any())]
+                            Red,
+                        }
+                    }
+                ),
+                "`#[cfg]` on a variant of a `#[pascal_enum]` is not supported",
+            ),
             (
                 quote!(
                     mod m {

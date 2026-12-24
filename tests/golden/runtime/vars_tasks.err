@@ -1,0 +1,16 @@
+error: uncaught exception EDivByZero: division by zero
+  at vars_tasks.Work (vars_tasks.pas:16)
+      N = 3
+      Result = <not assigned>
+      Left = 0
+  at vars_tasks.Start.<anon1> (vars_tasks.pas:32)
+      Result = <not assigned>
+      Mine = 3
+      Base = 2
+      Title = 'changed'
+  --- task boundary ---
+  at vars_tasks.Start (vars_tasks.pas:34)
+      Base = 2
+      F = TFutureTask<Integer>@6
+      Title = 'changed'
+  at vars_tasks.<main> (vars_tasks.pas:38)

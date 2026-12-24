@@ -1,0 +1,127 @@
+error: uncaught exception EDivByZero: division by zero
+  at vars_limits.Many (vars_limits.pas:12)
+      A1 = 1
+      A2 = <not assigned>
+      A3 = <not assigned>
+      A4 = <not assigned>
+      A5 = <not assigned>
+      A6 = <not assigned>
+      A7 = <not assigned>
+      A8 = <not assigned>
+      A9 = <not assigned>
+      A10 = <not assigned>
+      A11 = <not assigned>
+      A12 = <not assigned>
+      A13 = <not assigned>
+      A14 = <not assigned>
+      A15 = <not assigned>
+      A16 = <not assigned>
+      A17 = <not assigned>
+      B1 = <not assigned>
+      B2 = <not assigned>
+      B3 = <not assigned>
+      B4 = <not assigned>
+      B5 = <not assigned>
+      B6 = <not assigned>
+      B7 = <not assigned>
+      B8 = <not assigned>
+      B9 = <not assigned>
+      B10 = <not assigned>
+      B11 = <not assigned>
+      B12 = <not assigned>
+      B13 = <not assigned>
+      B14 = <not assigned>
+      B15 = <not assigned>
+      ... 2 more variables
+  at vars_limits.Deep (vars_limits.pas:23)
+      N = 0
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 1
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 2
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 3
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 4
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 5
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 6
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 7
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 8
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 9
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 10
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 11
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 12
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 13
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 14
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcd…
+  ... 5 more frames
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 20
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 21
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 22
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 23
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 24
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 25
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 26
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 27
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 28
+      Text = 'abcdeabcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 29
+      Text = 'abcdeabcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 30
+      Text = 'abcdeabcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 31
+      Text = 'abcdeabcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 32
+      Text = 'abcdeabcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 33
+      Text = 'abcde'
+  at vars_limits.Deep (vars_limits.pas:25)
+      N = 34
+      Text = ''
+  at vars_limits.<main> (vars_limits.pas:29)

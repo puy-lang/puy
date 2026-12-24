@@ -17,6 +17,7 @@ mod frozen;
 mod tvalue;
 
 use super::*;
+use crate::bytecode::vars::Then;
 use crate::bytecode::{self, op, random_op};
 use crate::directives::DirectiveOutput;
 use crate::sema::hir::*;
@@ -38,6 +39,7 @@ pub fn lower(
     files: &[(&DirectiveOutput, FileId)],
     sources: &SourceMap,
     paths: &[String],
+    variable_dump: bool,
 ) -> Module {
     // Function table order (`docs/spec/units.md` 6.1): unit by unit in initialization order,
     // `<main>` (the program), `<init>`, `<fini>`, then the routines in declaration order
@@ -146,6 +148,7 @@ pub fn lower(
         sources,
         paths,
         included,
+        variable_dump,
         unit: 0,
         hosts: Vec::new(),
         exts: Vec::new(),
@@ -163,7 +166,21 @@ pub fn lower(
     // some is lowered from a copy of its HIR rewritten for them
     let expanded: Vec<Option<super::expand::Expanded>> = order
         .iter()
-        .map(|(r, _)| super::expand::expand(r, &p.types, !cell_vars(p, r).is_empty()))
+        .map(|(r, _)| {
+            // Not when the variables are shown: the record is one of them. Nor in a measured
+            // unit, whose statements are kept as written
+            if variable_dump || p.units[r.unit as usize].measured {
+                return None;
+            }
+            super::expand::expand(r, &p.types, !cell_vars(p, r).is_empty())
+        })
+        .collect();
+    let name_lines = order
+        .iter()
+        .map(|(r, _)| {
+            ml.unit = r.unit as usize;
+            ml.line_of(r.name_span)
+        })
         .collect();
     let funcs = order
         .into_iter()
@@ -224,8 +241,10 @@ pub fn lower(
         included: ml.included,
         entry,
         func_index: ml.func_index,
+        name_lines,
         rtti: Vec::new(),
         tests,
+        variable_dump,
     };
     // Only the functions an entry reaches go in the module (`docs/spec/units.md` 8.3), and the
     // types they ask type information for (`docs/spec/rtti.md` 1.5)
@@ -290,6 +309,37 @@ fn ext_units(p: &Program) -> (Vec<super::ExtUnit>, Vec<Option<u32>>) {
     (units, of)
 }
 
+/// What an extension unit of a program declares for its extension to register
+/// (`docs/spec/extensions.md` 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredExtension {
+    pub unit: String,
+    /// The `native` routines, by the names they are bound by (`Crc32`, `TArchive.Count`)
+    pub functions: Vec<String>,
+    /// The classes with `native` methods
+    pub classes: Vec<String>,
+}
+
+/// What the extension units of the program declare, whether the program uses it or not: a
+/// package of a prebuilt extension is checked with it (`docs/spec/build.md` 6.9).
+pub fn declared_extensions(p: &Program) -> Vec<DeclaredExtension> {
+    let (units, of) = ext_units(p);
+    let mut declared: Vec<DeclaredExtension> = units
+        .into_iter()
+        .map(|u| DeclaredExtension {
+            unit: u.name,
+            functions: Vec::new(),
+            classes: u.classes.into_iter().map(|(name, _)| name).collect(),
+        })
+        .collect();
+    for r in p.routines.iter().filter(|r| r.native) {
+        if let Some(i) = of[r.unit as usize] {
+            declared[i as usize].functions.push(r.name.clone());
+        }
+    }
+    declared
+}
+
 struct ModuleLower<'a> {
     /// Directives and source file of each unit.
     files: &'a [(&'a DirectiveOutput, FileId)],
@@ -298,6 +348,8 @@ struct ModuleLower<'a> {
     paths: &'a [String],
     /// The paths of the included files of the units (`Module::included`).
     included: Vec<String>,
+    /// `Module::variable_dump`.
+    variable_dump: bool,
     /// The unit of the function being lowered.
     unit: usize,
     hosts: Vec<HostEntry>,
@@ -465,6 +517,13 @@ struct FuncLower<'m, 'a> {
     /// The number of `try..except` and `try..finally` bodies written in the source around the
     /// statement (not the implicit `try..finally` of `for..in` and the like).
     guarded: u32,
+    /// The routine is of a unit measured for coverage (`ir::Function::measured`).
+    measured: bool,
+    /// Some statement has its marker ([`FuncLower::mark_line`]).
+    marked: bool,
+    /// The `on` clauses being lowered, outermost first: what each does with the exception
+    /// so far.
+    clauses: Vec<Then>,
     /// `{$Q}` at the position of the current statement.
     current_overflow: bool,
     /// The variables whose cell has a register of its own, after the named variables
@@ -498,6 +557,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 r.name
             );
         }
+        // Where the variables are shown, the report reads them after an exception, as the
+        // handler of a `try` around the whole routine would
+        let guarded = u32::from(ml.variable_dump);
         FuncLower {
             ml,
             r,
@@ -514,7 +576,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             loops: Vec::new(),
             cleanup: Vec::new(),
             tries: Vec::new(),
-            guarded: 0,
+            guarded,
+            measured: program.units[r.unit as usize].measured,
+            marked: false,
+            clauses: Vec::new(),
             current_overflow: false,
             cells: cell_vars(program, r),
             expand,
@@ -552,6 +617,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
         // Final Ret / RetVoid
         self.line = self.ml.line_of(self.r.end_span);
+        // A body without statements is seen by its `end`
+        if !self.marked {
+            self.mark_line();
+        }
         self.emit_return();
         let index: Vec<Option<BlockId>> = {
             let mut index = vec![None; self.blocks.len()];
@@ -628,7 +697,18 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             blocks: laid_out,
             lifecycle: self.r.dtor_of.is_some()
                 || self.id.is_some_and(|id| self.ml.ctors.contains(&id)),
+            measured: self.measured,
             inlines: Vec::new(),
+        }
+    }
+
+    /// The marker of a statement of a measured unit at the current line: the lines of the
+    /// coverage and their counts are those of the markers (`docs/spec/test.md` 16.2). A loop has
+    /// one more at the start of each iteration.
+    fn mark_line(&mut self) {
+        if self.measured {
+            self.marked = true;
+            self.plain(op::NOP, Vec::new());
         }
     }
 
@@ -1570,6 +1650,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let first_owned = self.owned.len();
         let saved_overflow = self.current_overflow;
         self.current_overflow = self.ml.dir().switches.at(s.span.start()).overflow_checks;
+        if !matches!(s.kind, StmtKind::Block(_) | StmtKind::Nop) {
+            self.mark_line();
+        }
         match &s.kind {
             StmtKind::Assign {
                 target,
@@ -1700,6 +1783,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // The condition's temporaries are let go before the body and after the loop
                 let cond_regs = self.release_owned(first);
                 self.loops.push((end, top, self.cleanup.len()));
+                self.mark_line();
                 self.stmt(body);
                 self.loops.pop();
                 self.jump(top);
@@ -1712,6 +1796,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let end = self.new_block();
                 self.bind(top);
                 self.loops.push((end, cont, self.cleanup.len()));
+                self.mark_line();
                 for x in body {
                     self.stmt(x);
                 }
@@ -1927,18 +2012,27 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             StmtKind::Raise(Some(x)) => {
                 // `Raise` takes the reference the temporary holds
+                // Anything but a new instance may be an exception a clause around took (its
+                // variable, a copy of it, `ExceptObject`, the result of a function)
+                if !matches!(x.kind, ExprKind::New { .. }) {
+                    for k in 0..self.clauses.len() {
+                        self.clause_does(k, Then::RaisesAgain);
+                    }
+                }
                 let t = self.alloc(x.ty);
                 self.expr(x, t);
                 self.terminate(Term::Raise(t));
             }
             StmtKind::Raise(None) => {
                 // `raise;`: a new reference of the exception of the innermost `except` block
+                self.clause_does(self.clauses.len() - 1, Then::RaisesAgain);
                 let exc = self.current_exception();
                 let t = self.alloc(Ty::Class(EXCEPTION));
                 self.op2(op::ASSIGN_REF, t, exc);
                 self.terminate(Term::Raise(t));
             }
             StmtKind::RaiseOuter(x) => {
+                self.clause_does(self.clauses.len() - 1, Then::Wraps);
                 let exc = self.current_exception();
                 let t = self.alloc(x.ty);
                 self.expr(x, t);
@@ -2040,6 +2134,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             .expect("semantic analysis allows `raise;` only inside an `except` block")
     }
 
+    /// Notes what a statement of the clause `k` does with the exception. One that wraps it stays
+    /// so: what goes on from the clause may be another exception.
+    fn clause_does(&mut self, k: usize, then: Then) {
+        let c = &mut self.clauses[k];
+        if *c != Then::Wraps {
+            *c = then;
+        }
+    }
+
     /// The layout position the next bound block gets.
     fn next_position(&self) -> BlockId {
         self.order.len() as BlockId
@@ -2061,6 +2164,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let dispatch = self.new_block();
         self.bind(dispatch);
         self.cleanup.push(Cleanup::Except(exc));
+        let mut clauses = Vec::with_capacity(handlers.len() + usize::from(else_body.is_some()));
         for h in handlers {
             let old = self.set_line(h.span);
             let next = self.new_block();
@@ -2079,18 +2183,22 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 }
             }
             self.line = old;
+            self.clauses.push(Then::Keeps);
             if let Some(b) = &h.body {
                 self.stmt(b);
             }
+            clauses.push(self.end_clause(Some(h.class)));
             self.op1(op::RELEASE, exc);
             self.jump(after);
             self.bind(next);
         }
         match else_body {
             Some(list) => {
+                self.clauses.push(Then::Keeps);
                 for s in list {
                     self.stmt(s);
                 }
+                clauses.push(self.end_clause(None));
                 self.op1(op::RELEASE, exc);
                 self.jump(after);
             }
@@ -2105,8 +2213,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             handler: (handler_first, handler_last),
             reg: exc,
             exc: None,
+            clauses,
         });
         self.bind(after);
+    }
+
+    /// Ends the clause of the class `class` begun last.
+    fn end_clause(&mut self, class: Option<Ty>) -> super::Clause {
+        let then = self.clauses.pop().expect("the clause begun last");
+        super::Clause { class, then }
     }
 
     fn try_finally(&mut self, body: &[Stmt], fin: &[Stmt]) {
@@ -2185,6 +2300,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             handler: (handler_first, handler_last_pos),
             reg: scope.state,
             exc: Some(scope.exc),
+            clauses: Vec::new(),
         });
     }
 
@@ -4338,6 +4454,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.op2(op::STORE_REF, self.reg_of(v), counter);
         }
         self.loops.push((brk, cont, self.cleanup.len()));
+        self.mark_line();
         self.stmt(body);
         self.loops.pop();
         self.bind(cont);
@@ -4414,6 +4531,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.branch(past_end, len, Some(i), done);
         self.load_loop_elem(f);
         self.loops.push((brk, cont, self.cleanup.len()));
+        self.mark_line();
         self.stmt(body);
         self.loops.pop();
         self.bind(cont);
@@ -4491,6 +4609,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 unreachable!("sema gives a global loop variable `last`")
             }
         };
+        // Not a statement of the source: the iteration is marked below
+        let measured = std::mem::replace(&mut self.measured, false);
         self.stmt(&Stmt {
             kind: StmtKind::Assign {
                 target,
@@ -4500,10 +4620,12 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             },
             span: en.current.span,
         });
+        self.measured = measured;
         if let (Some(g), Some((_, r))) = (global, last) {
             self.store_place(&Place::Global(g), r);
         }
         self.loops.push((end, cont, self.cleanup.len()));
+        self.mark_line();
         self.stmt(body);
         self.loops.pop();
         self.bind(cont);
@@ -4592,6 +4714,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.op2(op::MOVE, i, next);
         self.load_loop_elem(f);
         self.loops.push((brk, cont, self.cleanup.len()));
+        self.mark_line();
         self.stmt(body);
         self.loops.pop();
         self.bind(cont);

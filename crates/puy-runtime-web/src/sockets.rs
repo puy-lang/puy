@@ -32,6 +32,7 @@ use puy_host::{
 };
 
 pub(crate) use page::PageNet;
+pub(crate) use stream::GlueStream;
 
 // The bits of the export `puy_network`: what the glue's `network` has (only the browser sets them)
 #[cfg_attr(

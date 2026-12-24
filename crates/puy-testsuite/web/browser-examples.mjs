@@ -2,13 +2,15 @@
 // the example's chat server serves them (`check-web-build`; docs/guide/web.md): the pages and the
 // server share one origin, so the WebSocket's Origin and fetch pass without CORS.
 //
-// Usage: node browser-examples.mjs <base URL of the chat server>
+// Usage: node browser-examples.mjs <base URL of the chat server> <output of notify_fixed>
 //
 // The server serves the folders `puy build --target web` wrote: `chat_client/` and
-// `fetch_members/`, whose pages have the server's URL as their argument in their options, and
-// `call_from_js/` (whose index.html and call_from_js.mjs come from examples/web/). The chat
-// client has already said two lines twice (in Node and natively) by then. Prints one line per
-// check, and exits with 1 when one fails.
+// `fetch_members/`, whose pages have the server's URL as their argument in their options,
+// `call_from_js/` (whose index.html and call_from_js.mjs come from examples/web/), `notify/`
+// (whose index.html is examples/web/notify.html), `share_work/` (whose page has its arguments) and
+// `notify_fixed/` (notify.pas again, with the template page whose options fix its input; the
+// second argument is what it writes). The chat client has already said two lines twice (in Node and
+// natively) by then. Prints one line per check, and exits with 1 when one fails.
 
 import { createRequire } from "node:module";
 
@@ -44,7 +46,85 @@ async function open(browser, base, program) {
   return { ...result, errors };
 }
 
+// Clicks the button `id` of the page of notify.html and waits for the page to have done what it
+// asks (the log's data-done counts the actions done).
+async function act(page, id) {
+  const done = await page.evaluate(() => Number(document.getElementById("log").dataset.done ?? 0));
+  await page.click(`#${id}`);
+  await page.waitForFunction(
+    (before) => Number(document.getElementById("log").dataset.done ?? 0) > before,
+    done,
+    { timeout: TIMEOUT_MS },
+  );
+}
+
+// The program's output on the page of notify.html
+const notifyOutput = (page) => page.evaluate(() => document.getElementById("output").textContent);
+
+// Drives the page of notify.html through the scenario of docs/design/host-control.md 1 (the
+// buttons a user would press) and returns what the program wrote, the log of the page, how many
+// clicks its own button counted while ReadLn waited, and the errors of the page. With
+// `realSecond`, 1 s of real time passes first, which must not wake the task sleeping 1 s.
+async function notifyScenario(browser, base, realSecond) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const seen = {};
+  await page.goto(`${base}/notify/index.html`);
+  // ReadLn waits: the prompt was flushed before it
+  await page.waitForFunction(() => document.getElementById("output").textContent === "name? ", null, {
+    timeout: TIMEOUT_MS,
+  });
+  // A button of the page works while ReadLn waits
+  for (let i = 0; i < 3; i++) {
+    await page.click("#click");
+  }
+  seen.clicks = await page.evaluate(() => document.getElementById("clicks").textContent);
+  if (realSecond) {
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    seen.afterRealSecond = await notifyOutput(page);
+  }
+  // 999 ms wake nothing; 1 ms more wakes the reminder once, while ReadLn still waits
+  await act(page, "advance-999");
+  seen.after999 = await notifyOutput(page);
+  seen.clock999 = await page.evaluate(() => document.getElementById("clock").textContent);
+  await act(page, "advance-1");
+  // A part of a line: ReadLn still waits; the rest with the newline ends it
+  await page.fill("#text", "Al");
+  await act(page, "send-part");
+  // No timer waits: this only runs the program until it waits again (for the rest of the line)
+  await act(page, "advance-next");
+  seen.afterPart = await notifyOutput(page);
+  await page.fill("#text", "ice");
+  await act(page, "send");
+  await page.fill("#text", "first");
+  await act(page, "send");
+  await page.waitForFunction(() => document.getElementById("output").textContent.endsWith("line: first\n"), null, {
+    timeout: TIMEOUT_MS,
+  });
+  // Eof waits on the empty pipe; the lines before the close (the last without a newline) are
+  // read before the end
+  seen.afterFirst = await notifyOutput(page);
+  await page.fill("#text", "second");
+  await act(page, "send");
+  await page.fill("#text", "third");
+  await act(page, "send-part");
+  await act(page, "close");
+  await page.waitForFunction(() => document.getElementById("output").dataset.exitCode !== undefined, null, {
+    timeout: TIMEOUT_MS,
+  });
+  const r = await page.evaluate(() => ({
+    exitCode: Number(document.getElementById("output").dataset.exitCode),
+    output: document.getElementById("output").textContent,
+    log: document.getElementById("log").textContent,
+    clock: document.getElementById("clock").textContent,
+  }));
+  await page.close();
+  return { ...r, ...seen, errors };
+}
+
 const base = process.argv[2];
+const notifyFixed = process.argv[3];
 const ws = `${base.replace(/^http:/, "ws:")}/chat`;
 const browser = await chromium.launch();
 try {
@@ -62,6 +142,15 @@ try {
     const r = await open(browser, base, "fetch_members");
     const expected = "lines said: 6\nnobody is in the room\n";
     check("fetch_members: the page fetches", r.exitCode === 0 && r.text === expected && r.errors.length === 0, JSON.stringify(r));
+  }
+  // The children of the page are Workers. The times are shown, not checked: they depend on the
+  // machine (docs/notes/web-processes.md)
+  {
+    const r = await open(browser, base, "share_work");
+    const count = "primes below 200000: 17984\\n";
+    const expected = new RegExp(`^${count}alone: \\d+ ms\\n${count}with 2 children: \\d+ ms\\n$`);
+    check("share_work: the page shares the work", r.exitCode === 0 && expected.test(r.text) && r.errors.length === 0, JSON.stringify(r));
+    console.log(`  ${r.text.trim().split("\n").join(", ")}`);
   }
   // The page of the example itself (call_from_js.html), which shows what JavaScript got
   {
@@ -88,6 +177,60 @@ try {
       "call_from_js: the page calls Pascal",
       r.calls === calls && r.output === output && errors.length === 0,
       JSON.stringify({ ...r, errors }),
+    );
+  }
+  // The demonstration of the clock and the standard input moved from the page (notify.html;
+  // docs/design/host-control.md 1): the same output with or without 1 s of real time first
+  {
+    const output =
+      "name? reminder: 1 second passed\n" +
+      "hello, Alice\n" +
+      "line: first\n" +
+      "line: second\n" +
+      "line: third\n" +
+      "end of input\n";
+    const log =
+      "advance(999)\n" +
+      "advance(1)\n" +
+      'write "Al"\n' +
+      "advanceTo(nextTimer())\n" +
+      'write "ice\\n"\n' +
+      'write "first\\n"\n' +
+      'write "second\\n"\n' +
+      'write "third"\n' +
+      "close\n" +
+      "the program ended with 0\n";
+    for (const realSecond of [true, false]) {
+      const r = await notifyScenario(browser, base, realSecond);
+      const ok =
+        r.exitCode === 0 &&
+        r.output === output &&
+        r.log === log &&
+        r.clicks === "3 clicks" &&
+        (!realSecond || r.afterRealSecond === "name? ") &&
+        r.after999 === "name? " &&
+        r.clock999 === "999 ms (2026-01-01T00:00:00.999Z), next timer: 1000 ms" &&
+        r.afterPart === "name? reminder: 1 second passed\n" &&
+        r.afterFirst === "name? reminder: 1 second passed\nhello, Alice\nline: first\n" &&
+        r.clock === "1000 ms (2026-01-01T00:00:01.000Z), next timer: none" &&
+        r.errors.length === 0;
+      check(
+        `notify: the page moves the clock and writes the input${realSecond ? " (after 1 s of real time)" : ""}`,
+        ok,
+        JSON.stringify(r),
+      );
+    }
+  }
+  // The same program with the input fixed in the options of the template page: as before, the
+  // reminder comes after 1 s of real time
+  {
+    const begun = Date.now();
+    const r = await open(browser, base, "notify_fixed");
+    const elapsed = Date.now() - begun;
+    check(
+      "notify_fixed: the template page with a fixed input",
+      r.exitCode === 0 && r.text === notifyFixed && r.errors.length === 0 && elapsed >= 1000,
+      JSON.stringify({ ...r, elapsed }),
     );
   }
 } finally {

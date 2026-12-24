@@ -147,6 +147,14 @@ pub mod native {
             self.inner.monotonic_nanos()
         }
 
+        fn watch_nanos(&mut self) -> Result<u64, HostError> {
+            self.inner.watch_nanos()
+        }
+
+        fn advances_by_itself(&self) -> bool {
+            self.inner.advances_by_itself()
+        }
+
         fn local_offset(&mut self, utc_nanos: i64) -> Result<Option<i32>, HostError> {
             let secs = utc_nanos.div_euclid(1_000_000_000);
             Ok(Some(self.zone.local_type_at(secs).utc_offset))

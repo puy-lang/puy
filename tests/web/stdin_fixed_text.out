@@ -1,0 +1,6 @@
+[js] write: Error: puy: the standard input is not a pipe: start with stdin: { pipe: true }
+[js] close: resolved
+[js] writable: Error: puy: the standard input is not a pipe: start with stdin: { pipe: true }
+line: fixed
+line: text 日本
+end of input

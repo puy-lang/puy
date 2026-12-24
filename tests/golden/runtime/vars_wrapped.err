@@ -1,0 +1,15 @@
+error: uncaught exception EApp: bad config
+  at vars_wrapped.Load (vars_wrapped.pas:32)
+      Line = 7
+      Port = 14
+      E = EConvertError@3
+  at vars_wrapped.<main> (vars_wrapped.pas:39)
+  caused by: EConvertError: 'x' is not a valid integer
+    at vars_wrapped.ReadPort (vars_wrapped.pas:14)
+        Text = 'x'
+        Result = <not assigned>
+    at vars_wrapped.Load.Init (vars_wrapped.pas:24)
+    at vars_wrapped.Load (vars_wrapped.pas:29)
+        Line = 7
+        Port = 14
+    at vars_wrapped.<main> (vars_wrapped.pas:39)

@@ -1,0 +1,1 @@
+doc TMemoryStream.Memory

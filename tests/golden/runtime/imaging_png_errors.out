@@ -1,0 +1,63 @@
+good: 2 x 2
+after the end: 2 x 2
+no window: 2 x 2
+split: 1234
+-- the file
+empty: EImageError: TPixelImage.Decode: the data is not in a known image format
+text: EImageError: TPixelImage.Decode: the data is not in a known image format
+signature only: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+no end: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+end cut: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+header changed: EImageError: TPixelImage.Decode: invalid PNG: a checksum does not match
+large cut: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+end changed: EImageError: TPixelImage.Decode: invalid PNG: a checksum does not match
+length too large: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+-- the header
+width 0: EImageError: TPixelImage.Decode: invalid PNG: the header is not valid
+height too large: EImageError: TPixelImage.Decode: invalid PNG: the header is not valid
+type 1: EImageError: TPixelImage.Decode: invalid PNG: the header is not valid
+depth 3: EImageError: TPixelImage.Decode: invalid PNG: the header is not valid
+rgb of 4 bits: EImageError: TPixelImage.Decode: invalid PNG: the header is not valid
+header too short: EImageError: TPixelImage.Decode: invalid PNG: the header is not valid
+-- the chunks
+no header: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+two headers: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+no data: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+data in two places: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+unknown and optional: 2 x 2
+unknown and critical: EImageError: TPixelImage.Decode: invalid PNG: a chunk it depends on is not known
+-- the palette
+good: 2 x 2
+no palette: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+palette after the data: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+two palettes: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+not a multiple of 3: EImageError: TPixelImage.Decode: invalid PNG: the palette is not valid
+too many colors: EImageError: TPixelImage.Decode: invalid PNG: the palette is not valid
+too few colors: EImageError: TPixelImage.Decode: invalid PNG: a pixel is outside the palette
+opacities first: EImageError: TPixelImage.Decode: invalid PNG: a chunk is missing, repeated or out of place
+too many opacities: EImageError: TPixelImage.Decode: invalid PNG: the transparent color is not valid
+transparent gray of 1 byte: EImageError: TPixelImage.Decode: invalid PNG: the transparent color is not valid
+-- the data
+one row: EImageError: TPixelImage.Decode: invalid PNG: the data is too short for the size of the image
+three rows: EImageError: TPixelImage.Decode: invalid PNG: the data goes on after the last row
+filter 5: EImageError: TPixelImage.Decode: invalid PNG: the filter of a row is not known
+not zlib: EImageError: TPixelImage.Decode: invalid PNG: the compressed data is damaged
+a byte of data: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+data cut: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+no checksum: EImageError: TPixelImage.Decode: invalid PNG: the data ends too early
+checksum changed: EImageError: TPixelImage.Decode: invalid PNG: a checksum does not match
+damaged block: EImageError: TPixelImage.Decode: invalid PNG: the compressed data is damaged
+-- the limits
+default side: EImageTooLargeError: TPixelImage.Decode: the image of 32769 x 1 is over the limits (32768 a side, 50000000 pixels)
+largest side: EImageError: TPixelImage.Decode: invalid PNG: the data is too short for the size of the image
+default pixels: EImageTooLargeError: TPixelImage.Decode: the image of 10000 x 5001 is over the limits (32768 a side, 50000000 pixels)
+too short for its size: EImageError: TPixelImage.Decode: invalid PNG: the data is too short for the size of the image
+side 1: EImageTooLargeError: TPixelImage.Decode: the image of 2 x 2 is over the limits (1 a side, 50000000 pixels)
+side 2: 2 x 2
+3 pixels: EImageTooLargeError: TPixelImage.Decode: the image of 2 x 2 is over the limits (32768 a side, 3 pixels)
+4 pixels: 2 x 2
+over one array: EImageTooLargeError: TPixelImage.Decode: the pixels of 2147483647 x 2147483647 do not fit in one TBytes
+negative side: EArgumentOutOfRangeException: TPixelImage.Decode: the limits (-1 a side, 0 pixels) are negative
+negative pixels: EArgumentOutOfRangeException: TPixelImage.Decode: the limits (0 a side, -1 pixels) are negative
+Png 100000 x 90000, orientation 1
+TPixelImage.ReadInfo: the data is not in a known image format

@@ -3,11 +3,12 @@
 //!
 //! When `<main>` ends (or `Halt` runs in a task other than the program task), every other task is
 //! canceled (`cancel.rs`) and runs on until it finishes; the program finishes after the last one.
-//! From then on, a grace period runs on the host's monotonic clock (real time, whatever the
-//! program's clock): past it, the tasks still left are reported and the program ends without its
-//! finishing stage. The time is one of the times the runtime wakes the isolate at
+//! From then on, a grace period runs on the host's watch clock (real time, whatever the program's
+//! clock; `clock::watch_now`): past it, the tasks still left are reported and the program ends
+//! without its finishing stage. The time is one of the times the runtime wakes the isolate at
 //! ([`Isolate::next_timer`]), and is looked at whenever `run` starts.
 
+use super::clock::watch_now;
 use super::report::{ShutdownReport, TaskReport};
 use super::task::{TaskId, TaskState, TokenWait};
 use super::{ExceptionReport, ExitKind, ExitStatus, Isolate, Phase, RunOutcome, exc};
@@ -51,12 +52,7 @@ impl Isolate {
         if self.sched.grace_due.is_some() || self.sched.grace == std::time::Duration::MAX {
             return;
         }
-        let Some(now) = self
-            .host
-            .clock
-            .as_mut()
-            .and_then(|c| c.monotonic_nanos().ok())
-        else {
+        let Some(now) = watch_now(&mut self.host) else {
             return;
         };
         let grace = u64::try_from(self.sched.grace.as_nanos()).unwrap_or(u64::MAX);
@@ -70,7 +66,7 @@ impl Isolate {
         let over = self.sched.grace_over && self.ends_program();
         if !over {
             let due = self.sched.grace_due?;
-            let now = self.host.clock.as_mut()?.monotonic_nanos().ok()?;
+            let now = watch_now(&mut self.host)?;
             if now < due {
                 return None;
             }

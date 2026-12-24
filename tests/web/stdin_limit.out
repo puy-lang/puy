@@ -1,0 +1,9 @@
+ready
+[js] write 26 letters and "\n" with the limit 4
+[js] resolved before the program read: false
+read: abcdefghijklmnopqrstuvwxyz
+[js] the write resolved: true
+[js] pipe "one\n" and "two\n" through writable, then write "three\n" and close
+read: one
+read: two
+read: three

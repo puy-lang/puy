@@ -1,0 +1,27 @@
+# Layout
+
+````pascal
+const Page = '''
+    ```text
+    x
+    ```
+    ''';
+type TCounter = class
+  class var Total: Integer;
+  var Value: Integer;
+end;
+procedure Count(C: TCounter);
+````
+
+## Count
+
+```pascal
+procedure Count(C: TCounter);
+```
+
+Counts.
+
+### Parameters
+
+- `C`: the counter,
+ after an em space.

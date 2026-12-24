@@ -589,9 +589,18 @@ impl Packer<'_> {
                 let trace = match trace {
                     Some(t) => {
                         self.count(std::mem::size_of_val(&t.frames[..]))?;
+                        if let Some(v) = &t.vars {
+                            self.count(v.size())?;
+                        }
                         Some(Trace {
                             frames: copy(&t.frames)?,
                             omitted: t.omitted,
+                            vars: t.vars.as_ref().map(|v| {
+                                Box::new(super::heap::TraceVars {
+                                    frames: v.frames.clone(),
+                                    keeper: None,
+                                })
+                            }),
                         })
                     }
                     None => None,
@@ -841,6 +850,9 @@ pub fn unpack(
                 if let Some(mut t) = trace {
                     t.frames
                         .push(super::task::trace_boundary(ISOLATE_BOUNDARY, t.omitted));
+                    if let Some(v) = &mut t.vars {
+                        v.frames.push(None);
+                    }
                     heap.set_exc_trace(r, t)?;
                 }
                 for s in suppressed {

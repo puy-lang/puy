@@ -14,9 +14,8 @@ use puy_core::vm::{
 };
 use puy_host::{
     Absent, ByteStream, Child, HostError, HostErrorKind, HostFuture, HostSet, InlineHint,
-    NamedPipeListener, Net, OutStream, PipeEnds, PipeNamespace, Process, Signal, SignalWatch,
-    SilentSignalWatch, SpawnSpec, TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream,
-    ready,
+    NamedPipeListener, Net, OutStream, PipeEnds, PipeNamespace, Process, Signals, SpawnSpec,
+    TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream, ready,
 };
 use puy_testsuite::loopback::Loopback;
 use puy_testsuite::pipes::TestPipes;
@@ -245,13 +244,6 @@ impl Process for TestProcess {
         }
     }
 
-    fn watch_signals(&mut self, signals: &[Signal]) -> Result<Box<dyn SignalWatch>, HostError> {
-        match &mut self.native {
-            Some(native) => native.watch_signals(signals),
-            None => Ok(Box::new(SilentSignalWatch::default())),
-        }
-    }
-
     fn reap_orphans(&mut self, on: bool) -> Result<(), HostError> {
         match &mut self.native {
             Some(native) => native.reap_orphans(on),
@@ -320,6 +312,17 @@ fn test_process(
     }))
 }
 
+/// The signals of a case: none where it has no process control.
+fn test_signals(
+    cfg: &CaseConfig,
+    reactor: Option<&Rc<puy_runtime_native::Reactor>>,
+) -> Option<Box<dyn Signals>> {
+    if cfg.no_process {
+        return None;
+    }
+    puy_runtime_native::host_signals(reactor)
+}
+
 /// The isolates a case starts (`docs/spec/isolates.md` 12.8), with the case's console,
 /// environment, random source, process control and network, and the stopped clock of the case
 /// when it has one (they share its time, and tell `waits` how they wait, so that the runner moves
@@ -347,6 +350,7 @@ fn isolates(
             clock: time.as_ref().map(|time| fixed_clock(&cfg, time)),
             random: puy_testsuite::random_source(&cfg),
             process: test_process(&cfg, reactor, &loopback),
+            signals: test_signals(&cfg, reactor),
             net: test_net(&cfg, reactor, &inline, &loopback),
             offload: Some(puy_runtime_native::host_offload(inline.clone())),
             inline,
@@ -518,10 +522,21 @@ fn test_env(cfg: &CaseConfig) -> Vec<(String, String)> {
     env
 }
 
+/// Units that take the place of the test extensions of the same names (`tests/shared_ext.rs`).
+pub static INSTEAD: std::sync::OnceLock<Vec<&'static puy_core::ext::Extension>> =
+    std::sync::OnceLock::new();
+
 /// The extensions a case is compiled and run with (`test-ext`; `docs/design/testing.md` 3.2).
 fn test_extensions(cfg: &CaseConfig) -> puy_core::ext::ExtensionSet {
     if cfg.test_ext {
-        let extensions = puy_testsuite::ext::extensions();
+        let mut extensions = puy_core::ext::ExtensionSet::new();
+        for e in INSTEAD.get().into_iter().flatten() {
+            extensions.add(e);
+        }
+        // The first of a name stays
+        for e in puy_testsuite::ext::extensions().iter() {
+            extensions.add(e);
+        }
         #[cfg(not(target_family = "wasm"))]
         if cfg.tls {
             return extensions.with(tls::server_ext::extension());
@@ -951,6 +966,7 @@ fn execute(
             .test_fs
             .then(|| mem.os(cfg.os.as_deref().unwrap_or("linux"))),
         process: test_process(cfg, Some(&reactor), &loopback),
+        signals: test_signals(cfg, Some(&reactor)),
         net: test_net(cfg, Some(&reactor), &inline, &loopback),
         offload: Some(puy_runtime_native::host_offload(inline.clone())),
         inline,
@@ -979,6 +995,7 @@ fn execute(
             _ => StdoutBuffering::Full,
         },
         leak_check: true,
+        variable_dump: cfg.variable_dump,
         extensions: test_extensions(cfg),
         long_host_operation: std::time::Duration::from_millis(
             cfg.long_host_operation_ms.unwrap_or(0),
@@ -1008,6 +1025,7 @@ fn execute(
         random_seed: (!cfg.no_random_seed).then(|| cfg.random_seed.unwrap_or(0) as u64),
         settings: Default::default(),
         resources: example_resources(case),
+        probe: None,
     };
     let mut iso = Isolate::new(module, host, config).expect("isolate");
     #[cfg(not(target_arch = "wasm32"))]

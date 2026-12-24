@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<!--
+  The page of notify.pas (docs/guide/web.md). After `puy build --target web notify.pas`, copy
+  this file over notify/index.html, then serve the folder (for example with chat_server.pas
+  --root). It starts the program with a clock that only its buttons move (the option clock) and
+  with standard input as a pipe its input field writes to (the option stdin: { pipe: true }).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>notify</title>
+<style>
+  body { margin: 1rem; font-family: system-ui, sans-serif; }
+  fieldset { margin: 0 0 1rem; }
+  pre { margin: 0 0 1rem; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+  #output .stderr { color: #b3261e; }
+</style>
+</head>
+<body>
+<fieldset>
+  <legend>Standard input</legend>
+  <input id="text" autocomplete="off" value="Alice">
+  <button id="send">Send line</button>
+  <button id="send-part">Send without newline</button>
+  <button id="close">Close input</button>
+</fieldset>
+<fieldset>
+  <legend>Clock</legend>
+  <button id="advance-999">+999 ms</button>
+  <button id="advance-1">+1 ms</button>
+  <button id="advance-next">To the next timer</button>
+  <span id="clock"></span>
+</fieldset>
+<fieldset>
+  <legend>The page</legend>
+  <button id="click">Click</button>
+  <span id="clicks">0 clicks</span>
+</fieldset>
+<h2>What the program wrote</h2>
+<pre id="output"></pre>
+<h2>What the page did</h2>
+<pre id="log"></pre>
+<script type="module">
+  import { start } from "./puy.js";
+
+  const $ = (id) => document.getElementById(id);
+  const output = $("output");
+  const log = (text) => $("log").append(`${text}\n`);
+  // Each call gets one line (or the rest of one) of standard output or standard error
+  const sink = (kind) => (text) => {
+    const span = document.createElement("span");
+    span.className = kind;
+    span.textContent = text;
+    output.append(span);
+  };
+
+  const run = start({
+    wasm: new URL("notify.wasm", import.meta.url),
+    payload: new URL("notify.puyc", import.meta.url),
+    stdin: { pipe: true },
+    // The clock starts at this wall time, and moves only when the page moves it
+    clock: { wall: Date.parse("2026-01-01T00:00:00Z") },
+    onStdout: sink("stdout"),
+    onStderr: sink("stderr"),
+  });
+
+  const showClock = () => {
+    const { wall, monotonic } = run.clock.now();
+    const next = run.clock.nextTimer();
+    $("clock").textContent =
+      `${monotonic} ms (${new Date(wall).toISOString()}), ` +
+      `next timer: ${next === null ? "none" : `${next} ms`}`;
+  };
+  showClock();
+
+  // Does what a button asks, then shows the clock; a refusal goes to the log. The log's
+  // data-done counts the actions done (the tests of the example wait on it)
+  let done = 0;
+  const act = (id, what, f) => {
+    $(id).addEventListener("click", async () => {
+      const text = what();
+      log(text);
+      try {
+        await f();
+      } catch (e) {
+        log(`${text}: ${e}`);
+      }
+      showClock();
+      done += 1;
+      $("log").dataset.done = String(done);
+    });
+  };
+  act("send", () => `write ${JSON.stringify(`${$("text").value}\n`)}`, () => run.stdin.write(`${$("text").value}\n`));
+  act("send-part", () => `write ${JSON.stringify($("text").value)}`, () => run.stdin.write($("text").value));
+  act("close", () => "close", () => run.stdin.close());
+  // Each move resolves once the tasks it woke have run and wait again
+  act("advance-999", () => "advance(999)", () => run.clock.advance(999));
+  act("advance-1", () => "advance(1)", () => run.clock.advance(1));
+  act("advance-next", () => "advanceTo(nextTimer())", () => run.clock.advanceTo(run.clock.nextTimer()));
+
+  // A button of the page alone: it works while the program waits for input
+  let clicks = 0;
+  $("click").addEventListener("click", () => {
+    clicks += 1;
+    $("clicks").textContent = `${clicks} click${clicks === 1 ? "" : "s"}`;
+  });
+
+  try {
+    const { exitCode } = await run;
+    output.dataset.exitCode = String(exitCode);
+    log(`the program ended with ${exitCode}`);
+  } catch (e) {
+    output.dataset.exitCode = String(e?.exitCode ?? 101);
+    log(`${e}`);
+  }
+  showClock();
+  for (const button of document.querySelectorAll("fieldset button:not(#click)")) {
+    button.disabled = true;
+  }
+</script>
+</body>
+</html>

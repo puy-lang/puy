@@ -1,0 +1,7 @@
+# `Acme.Text` is a dependency of `@acme/geo` only
+[package]
+name = "app"
+edition = "2027"
+
+[dependencies]
+"@acme/geo" = { path = "geo" }

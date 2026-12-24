@@ -1,4 +1,4 @@
-error[E2513]: `subsystem = "gui"` is not supported yet (planned for M7)
+error[E2513]: `subsystem = "gui"` is not supported yet (planned for M8)
   --> tool.pas:3:13
    |
  3 | subsystem = "gui"

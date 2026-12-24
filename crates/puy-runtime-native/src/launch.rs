@@ -9,9 +9,9 @@ use std::sync::Arc;
 use puy_core::bytecode::Module;
 use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage, json, render};
 use puy_core::source::SourceMap;
-use puy_core::vm::{EndReport, HashSeed, IsolateConfig, end_reports};
+use puy_core::vm::{EndReport, HashSeed, IsolateConfig, IsolateError, VerifiedModule, end_reports};
 
-use crate::{RunResult, RuntimeInfoOutput, StartupSettings};
+use crate::{Profiler, RunResult, RuntimeInfoOutput, StartupSettings};
 
 /// When to color the text written to standard error (`--color`; `docs/spec/diagnostics.md`
 /// 10.1).
@@ -299,6 +299,11 @@ pub fn startup_settings(
     Ok(settings)
 }
 
+/// The line after the report of an exception that has no values although they were asked for
+/// (`docs/spec/exceptions.md` 7.3).
+const NO_VARIABLES: &str = "note: the values of the variables are not available: \
+     the program was not built with `puy build --debug --variable-dump`";
+
 /// Runs a decoded module and reports its end; the caller writes the line of the end of the
 /// runtime information.
 fn execute_module(
@@ -308,7 +313,25 @@ fn execute_module(
     settings: StartupSettings,
     mut info: Option<&mut RuntimeInfoOutput>,
 ) -> u8 {
+    // The values were asked for, but the module has nothing to find them with
+    let missing_variables = settings.variable_dump && module.vars.is_none();
+    let module = match VerifiedModule::new(module) {
+        Ok(module) => module,
+        Err(e) => {
+            let e = IsolateError::InvalidModule(e);
+            reporter.fatal(e.fatal_code(), &e.to_string());
+            return 101;
+        }
+    };
+    let profiler = match &settings.profile {
+        None => None,
+        Some(output) => match start_profiler(&module, reporter) {
+            Ok(profiler) => Some((profiler, output)),
+            Err(code) => return code,
+        },
+    };
     let config = IsolateConfig {
+        probe: profiler.as_ref().map(|(p, _)| p.probe()),
         shutdown_grace: settings.shutdown_grace,
         long_host_operation: settings.long_host_operation,
         stdout_buffering: settings.stdout_buffering,
@@ -318,6 +341,7 @@ fn execute_module(
         extensions: crate::extensions(),
         // The runtime warnings are records of the log (`docs/spec/tasks.md` 10)
         log: settings.log,
+        variable_dump: settings.variable_dump,
         resources: settings.resources,
         ..Default::default()
     };
@@ -337,8 +361,8 @@ fn execute_module(
     let run_info = info.take();
     #[cfg(not(target_os = "wasi"))]
     let run_info = info.as_deref_mut();
-    match crate::run_module(
-        module,
+    match crate::run_verified(
+        &module,
         host,
         reactor,
         config,
@@ -348,8 +372,21 @@ fn execute_module(
     ) {
         Ok(RunResult::Exit { program, last }) => {
             // Order of `docs/spec/units.md` 5.4
+            let mut exceptions = false;
             for report in end_reports(&program, &last) {
                 reporter.end_report(&report);
+                exceptions |= matches!(
+                    report,
+                    EndReport::Exception(_) | EndReport::HaltException(_)
+                );
+            }
+            // In the JSON form, the frames without `variables` tell it
+            if missing_variables && exceptions && !reporter.json {
+                reporter.write_text(format!("{NO_VARIABLES}\n"));
+            }
+            // The isolate of the program is gone, so that its probe is in the profile
+            if let Some((profiler, output)) = profiler {
+                profiler.finish(output, reporter);
             }
             // Interrupted by a signal: the process ends by it (`docs/design/process.md` 7.2)
             #[cfg(not(target_os = "wasi"))]
@@ -375,6 +412,16 @@ fn execute_module(
             101
         }
     }
+}
+
+/// Starts the profiler of a run of `module`, or reports why it cannot be (`Err` with the exit
+/// code).
+pub fn start_profiler(module: &VerifiedModule, reporter: &Reporter) -> Result<Profiler, u8> {
+    Profiler::start(module).map_err(|e| {
+        let message = format!("internal error: cannot start the profiler: {e}");
+        reporter.fatal("F0001", &message);
+        101
+    })
 }
 
 /// Installs the default end of the program (`docs/design/process.md` 7): an unwatched SIGINT /

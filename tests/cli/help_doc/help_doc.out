@@ -1,0 +1,12 @@
+Usage: puy doc [options] <name>
+
+Show the declarations and the documentation comments of a unit (`System.Classes`), a type,
+a routine or a member (`TStringList`, `Acme.Json.TReader.Next`): of the standard library,
+the package, its direct dependencies and the extensions.
+
+Options:
+  --locked                Fail instead of changing the lock file
+  --offline               Use only the cache, never the network, for the dependencies (also `PUY_OFFLINE=1`)
+  --rebuild-extensions    Build the custom puy of `[extensions]` with Cargo even when it is up to date
+
+Run `puy --help` for the options common to every command.

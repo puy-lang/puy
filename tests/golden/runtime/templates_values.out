@@ -1,0 +1,12 @@
+{{ a.name }} {{ a.NAME }} {{ a.title }} {{ a.where }} {{ a.where.x }} {{ a.friend }} {{ a.friend.title }} {{ a.friend.name }} => Ann Ann Dr. Ann 3/0 3 worker Dr. Bob 5
+[{{ a.fname }}{{ a.gettitle }}{{ a.pin }}{{ a.friend.friend.name }}{{ a.age }}{{ a.0 }}]{% if a.age is None %} no age{% endif %} => [] no age
+{{ w.where }} {{ w.title }} => here Dr. W
+{{ b.age }} {{ b.age|add:1 }} => 30 31
+{{ l.1 }}[{{ l.2 }}] {{ l.count }} {{ l|length }} {{ o.0.name }} {{ h|join:"" }} {{ s.0 }} {{ s|length }} {{ g|join:"" }} {{ g|length }} {{ t.1.0 }} => q[] 2 2 Ann 4 line 1 78 2 😀
+{{ d.one }}[{{ d.ONE }}]{{ d.Count }}{{ d.count }} {{ d|length }} {{ d|join:"," }} {% for k, v in d.items %}{{ k }}={{ v }} {% endfor %}{{ d.keys|join:"," }} {{ d.values|join:"," }} {% for p in d.items %}{{ p.key }}{{ p.value }}{% endfor %} {% if "one" in d %}has{% endif %} {{ d|json_script }} => 1[]22 2 one,Count one=1 Count=2 one,Count 1,2 one1Count2 has <script type="application/json">{"one":1,"Count":2}</script>
+{{ n.5.name }}[{{ n.6 }}{{ n.x }}] {{ b.5 }}[{{ b.300 }}] => Ann[] five[]
+{{ j.id }} {{ j.big }} {{ j.rate }} {{ j.on }} [{{ j.no }}] {{ j.tags.1 }} {{ j.in.k }} {{ j.items }} {{ j.tags|length }} {{ j.tags }} {{ j.in }} {% for k, v in j.in.items %}{{ k }}:{{ v }} {% endfor %}{{ j|length }} {% if j.id == 7 and "a" in j.tags %}ok{% endif %} => 7 1.2345678901234567E19 1.5 True [] b &lt; 3 2 [&quot;a&quot;,&quot;b&quot;] {&quot;k-v&quot;:1,&quot;k&quot;:&quot;&lt;&quot;} k-v:1 k:&lt; 8 ok
+{{ e }} {{ s }} {{ c }} {{ f }} {{ m }} {{ t }} {{ p }} {{ arr }} {{ i }} => High1 [High1] z 2 1.1 True TPerson (array of System.string) -3
+23[]2TRUE
+Ann 3 1 &lt;
+over Dr. Ann

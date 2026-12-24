@@ -66,6 +66,10 @@ pub struct Program {
     /// the calls of `TrN`; `docs/spec/i18n.md` 2), in the order they were analyzed, for
     /// `puy i18n extract`.
     pub texts: Vec<TranslatableText>,
+    /// The routines written in the measured units ([`UnitHir::measured`]) that have a function,
+    /// and those of the instantiations copied from one: the module keeps them whether an entry
+    /// reaches them or not (`docs/spec/units.md` 6.1).
+    pub measured: Vec<RoutineId>,
 }
 
 /// A text to translate (`docs/spec/i18n.md` 2): a `resourcestring` (its full name as the context,
@@ -183,6 +187,9 @@ pub struct UnitHir {
     /// A unit of the standard library (its types are not found by name through the type
     /// information unless reached otherwise; `docs/spec/rtti.md` 1.3).
     pub stdlib: bool,
+    /// Compiled for the coverage of its lines (`docs/spec/test.md` 16): all its routines are
+    /// kept, as written, with a marker at each statement.
+    pub measured: bool,
 }
 
 /// A declared type for the `hir` dump (`docs/spec/semantics.md` chapter 9).

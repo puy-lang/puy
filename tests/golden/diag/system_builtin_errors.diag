@@ -1,28 +1,28 @@
-error[E3200]: `SizeOf(string)` is not supported yet (planned for M8)
+error[E3200]: `SizeOf(string)` is not supported yet (planned for a later release)
    --> system_builtin_errors.pas:24:8
     |
  24 |   N := SizeOf(string);
     |        ^^^^^^^^^^^^^^
 
-error[E3200]: `SizeOf(TInts)` is not supported yet (planned for M8)
+error[E3200]: `SizeOf(TInts)` is not supported yet (planned for a later release)
    --> system_builtin_errors.pas:25:8
     |
  25 |   N := SizeOf(A);
     |        ^^^^^^^^^
 
-error[E3200]: `SizeOf(TArr)` is not supported yet (planned for M8)
+error[E3200]: `SizeOf(TArr)` is not supported yet (planned for a later release)
    --> system_builtin_errors.pas:26:8
     |
  26 |   N := SizeOf(TArr);
     |        ^^^^^^^^^^^^
 
-error[E3200]: `SizeOf(TPoint)` is not supported yet (planned for M8)
+error[E3200]: `SizeOf(TPoint)` is not supported yet (planned for a later release)
    --> system_builtin_errors.pas:27:8
     |
  27 |   N := SizeOf(P);
     |        ^^^^^^^^^
 
-error[E3200]: `SizeOf(TSet)` is not supported yet (planned for M8)
+error[E3200]: `SizeOf(TSet)` is not supported yet (planned for a later release)
    --> system_builtin_errors.pas:28:8
     |
  28 |   N := SizeOf(TSet);

@@ -24,6 +24,8 @@ use crate::log::{LogField, LogFormat, LogLevel, LogRecord, LogValue};
 /// The operations of `LogScope` (`I211`).
 const SCOPE_GET: i64 = 0;
 const SCOPE_SET: i64 = 1;
+/// The scope of the record of an extension the routine reads (`ext_log.rs`).
+const SCOPE_OF_RECORD: i64 = 2;
 
 /// The operations of `LogEmit` (`I212`), the first element of its `Head`.
 const EMIT_TASK: i64 = 0;
@@ -31,6 +33,13 @@ const EMIT_WRITE: i64 = 1;
 const EMIT_FAILED: i64 = 2;
 const EMIT_TIME: i64 = 3;
 const EMIT_FORMAT_JSON: i64 = 4;
+/// The records of extensions (`ext_log.rs`): they go through the routine from now on; the next
+/// one; a number of it; a text of it. An empty `Head`, which takes no memory, is the end of the
+/// routine.
+const EMIT_EXT_HOOK: i64 = 5;
+const EMIT_EXT_NEXT: i64 = 6;
+const EMIT_EXT_INT: i64 = 7;
+const EMIT_EXT_TEXT: i64 = 8;
 
 /// The forms `LogEmit` writes a record in: that of the settings of the log, text, JSON Lines.
 const FORM_SETTINGS: i64 = 0;
@@ -60,6 +69,11 @@ pub(super) struct LogScopes {
 }
 
 impl Isolate {
+    /// The running task's scope.
+    pub(super) fn log_scope(&self) -> Option<Slot> {
+        self.log_scopes.tasks.get(&self.sched.current).copied()
+    }
+
     /// The task `child`, started by the running task, starts with its scope.
     pub(super) fn log_scope_started(&mut self, child: TaskId) -> Result<(), BadRef> {
         if self.log_scopes.tasks.is_empty() {
@@ -99,7 +113,10 @@ impl Isolate {
         let r = match id {
             intr::LOG_THRESHOLD => self.op_log_threshold(ra, rb),
             intr::LOG_WRITE => self.op_log_write(ra, rb),
-            intr::LOG_EMIT => self.op_log_emit(ra, rb),
+            intr::LOG_EMIT => match self.op_log_emit(ra, rb) {
+                Ok(true) => return Step::LogsWritten,
+                r => r.map(|_| ()),
+            },
             _ => self.op_log_scope(ra, rb),
         };
         match r {
@@ -119,14 +136,18 @@ impl Isolate {
     }
 
     /// `LogScope(Op, Scope)` (`I211`): for 0, `rA :=` the running task's scope (`nil`: none;
-    /// counted); for 1, the running task's scope becomes `r(B+1)` (counted; `nil`: none) and
+    /// counted), and for 2 that of the record of an extension being read; for 1, the running task's scope becomes `r(B+1)` (counted; `nil`: none) and
     /// `rA := nil`.
     fn op_log_scope(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
         let (op, scope) = (self.task.regs[rb], self.task.regs[rb + 1]);
         let id = self.sched.current;
         match op {
-            SCOPE_GET => {
-                let s = self.log_scopes.tasks.get(&id).copied().unwrap_or(0);
+            SCOPE_GET | SCOPE_OF_RECORD => {
+                let s = if op == SCOPE_GET {
+                    self.log_scope().unwrap_or(0)
+                } else {
+                    self.ext_log_scope()?
+                };
                 self.heap.add_ref_obj(s)?;
                 let old = std::mem::replace(&mut self.task.regs[ra], s);
                 self.heap.release_obj(old)?;
@@ -238,8 +259,10 @@ impl Isolate {
     /// keys and level names; the fields as for `LogWrite`); `EMIT_FAILED` writes W0035 for the
     /// handler of the class named `Texts[0]` that raised `Error` on a record of the task `Head[1]`.
     /// Both writing operations set `rA := 0`. `EMIT_FORMAT_JSON` returns the JSON object without
-    /// writing it or adding a newline.
-    fn op_log_emit(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
+    /// writing it or adding a newline. The `EMIT_EXT_…` operations read the records of extensions,
+    /// with the piece in `Head[1]`. An empty `Head` is the end of their routine: the result is
+    /// `true` for it alone.
+    fn op_log_emit(&mut self, ra: usize, rb: usize) -> Result<bool, RefError> {
         let regs = &self.task.regs;
         let (head, texts, keys, values, shape, error) = (
             regs[rb],
@@ -264,12 +287,30 @@ impl Isolate {
         match head.first().copied() {
             Some(EMIT_TASK) => {
                 self.task.regs[ra] = self.task.cold.serial as i64;
-                return Ok(());
+                return Ok(false);
             }
             Some(EMIT_TIME) => {
                 self.task.regs[ra] = self.clock.now(&mut self.host).unwrap_or(0);
-                return Ok(());
+                return Ok(false);
             }
+            Some(EMIT_EXT_HOOK) => self.ext_log_hook(),
+            Some(EMIT_EXT_NEXT) => {
+                self.task.regs[ra] = i64::from(self.ext_log_next()?);
+                return Ok(false);
+            }
+            Some(op @ (EMIT_EXT_INT | EMIT_EXT_TEXT)) => {
+                let [_, i] = head[..] else {
+                    return Err(bad("a head of the wrong length"));
+                };
+                if op == EMIT_EXT_INT {
+                    self.task.regs[ra] = self.ext_log_int(i)?;
+                } else {
+                    let text = self.ext_log_text(i)?;
+                    self.put_text(ra, &text)?;
+                }
+                return Ok(false);
+            }
+            None => return Ok(true),
             Some(EMIT_WRITE | EMIT_FORMAT_JSON) => {
                 let [op, form, level, nanos, task, isolate] = head[..] else {
                     return Err(bad("a head of the wrong length"));
@@ -321,7 +362,7 @@ impl Isolate {
                         None => record.to_json_object(),
                     };
                     if op == EMIT_FORMAT_JSON {
-                        return self.put_text(ra, &json);
+                        return self.put_text(ra, &json).map(|()| false);
                     }
                     json.push('\n');
                     json
@@ -346,7 +387,7 @@ impl Isolate {
             op => return Err(bad(&format!("operation {op:?}"))),
         }
         self.task.regs[ra] = 0;
-        Ok(())
+        Ok(false)
     }
 
     /// The field at entry `*at` of the arrays of `LogWrite` (a group with its fields), moving

@@ -1,0 +1,1 @@
+run imaging_isolate_moves.pas

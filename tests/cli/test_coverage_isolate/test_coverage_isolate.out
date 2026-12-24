@@ -1,0 +1,13 @@
+running 1 test (seed 1)
+ERROR Spin_test.Waits (Nms)
+
+---- Spin_test.Waits ----
+error: the test did not finish within 2 seconds
+
+test result: FAILED. 0 ok; 0 failed; 1 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Spin_test.Waits' --exact
+
+coverage: 100.0% of lines (3 of 3)
+  src/Spin.pas  100.0%  3/3

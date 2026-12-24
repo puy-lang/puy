@@ -1,0 +1,14 @@
+30
+40
+2
+limit: EImageTooLargeError: TPixelImage.LoadFromFile: the image of 2 x 1 is over the limits (32768 a side, 1 pixels)
+text: EImageError: TPixelImage.LoadFromFile: the data is not in a known image format
+missing: EFileNotFoundException: cannot read file 'missing.png': file not found
+no extension: EArgumentException: TPixelImage.SaveToFile: no image format has the extension of 'c'
+unknown extension: EArgumentException: TPixelImage.SaveToFile: no image format has the extension of 'c.gif'
+empty: EInvalidOperation: TPixelImage.SaveToFile: the image is empty
+unknown before empty: EArgumentException: TPixelImage.SaveToFile: no image format has the extension of 'c.gif'
+not writable yet: ENotSupportedException: writing JPEG is not supported yet
+FALSE FALSE FALSE FALSE
+2
+FALSE

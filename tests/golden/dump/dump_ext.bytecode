@@ -22,7 +22,7 @@
 .host
   0: Console.Write params=1 ret=0
 .extunit
-  0: TestExt fingerprint=503a4a458bf1aeee classes=[TCounter=ty65,THolder=ty66,TTicket=ty67]
+  0: TestExt fingerprint=15c7e76c269abb50 classes=[TCounter=ty65,THolder=ty66,TTicket=ty67]
 .ext
   0: Add unit=0 params=[int,int] ret=int[-2147483648..2147483647]
   1: TCounter.Create unit=0 params=[int] ret=obj type=ty65

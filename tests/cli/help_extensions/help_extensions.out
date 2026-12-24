@@ -1,0 +1,14 @@
+Usage: puy extensions [options]
+
+List the extension units of this puy (with `[extensions]`, of the custom puy), and those
+of the prebuilt extensions of the package.
+
+Commands:
+  pack                    Make the package of a prebuilt extension
+
+Run `puy help extensions <command>` for the options of a command.
+
+Options:
+  --locked                Fail instead of changing the lock file
+  --offline               Use only the cache, never the network, for the dependencies (also `PUY_OFFLINE=1`)
+  --rebuild-extensions    Build the custom puy of `[extensions]` with Cargo even when it is up to date

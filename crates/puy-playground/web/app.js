@@ -1702,8 +1702,9 @@ async function importProject(file) {
   worker.postMessage({ type: "import", zip }, [zip.buffer]);
 }
 
-// Interrupts the program; a program still running a second later (it swallows EInterrupted,
-// or Rust is busy inside one call) ends with the Worker (docs/design/wasm.md 5.3)
+// Interrupts the program; a program still running a second later (it swallows EInterrupted, it
+// watches SIGINT and goes on or takes longer to stop, or Rust is busy inside one call) ends with
+// the Worker (docs/design/wasm.md 5.3, docs/spec/playground.md 6.4)
 function stop() {
   setState("stopping");
   status.textContent = "Stopping…";

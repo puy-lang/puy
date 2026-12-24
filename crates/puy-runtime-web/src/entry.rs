@@ -6,10 +6,12 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::task::Poll;
 
 use puy_core::bytecode::Module;
 use puy_core::diagnostics::fatal::{panic_message, write_fatal};
-use puy_core::vm::{ExitStatus, Isolate, IsolateConfig, RunOutcome, StdoutBuffering, end_reports};
+use puy_core::vm::{ExitStatus, Isolate, IsolateConfig, RunOutcome, end_reports};
+use puy_host::Signal;
 
 use crate::imports;
 
@@ -20,15 +22,33 @@ pub const RUN_IDLE: i32 = -2;
 /// `puy_run` / `puy_start`: the run ended, and `puy_exit` was called.
 pub const RUN_DONE: i32 = -3;
 
-/// The exit code of a program that [`puy_interrupt`] ended: 128 + 2, as a shell sees a process
-/// that SIGINT ended (`docs/spec/web.md` 4.3).
-const INTERRUPTED_EXIT_CODE: u32 = 130;
+/// The exit code of a program that a signal ended is this and the signal's number, as a shell
+/// sees such a process (`docs/spec/web.md` 4.3).
+const SIGNALED_EXIT_CODE: u32 = 128;
+
+/// `puy_signal`: the program took the signal, is ending by it, or ignores it.
+const SIGNAL_TAKEN: i32 = 0;
+/// `puy_signal`: no program runs, or it is not a signal that can be sent.
+const SIGNAL_REFUSED: i32 = 1;
+/// `puy_signal`: the signal ends the program at once; the glue drops the instance.
+const SIGNAL_ENDS: i32 = 2;
+
+/// `puy_interrupt`: a watcher took it, or it started the end of the program.
+const INTERRUPT_TAKEN: i32 = 1;
+
+/// SIGKILL, which no program can watch.
+const SIGKILL: u32 = 9;
 
 struct Run {
     iso: Isolate,
     /// The first `Finished`: how the program ended, before its finishing stage.
     program: Option<ExitStatus>,
     budget: u32,
+    /// The second `Finished` with the first: the run ends once the glue has written the output
+    /// the VM did not wait for (`crate::process::poll_unwaited`).
+    ended: Option<Box<(ExitStatus, ExitStatus)>>,
+    /// [`puy_interrupt`] was called.
+    interrupted: bool,
 }
 
 thread_local! {
@@ -66,7 +86,7 @@ pub unsafe extern "C" fn puy_free(ptr: *mut u8, len: usize) {
 /// # Safety
 ///
 /// `ptr` and `len` are those of one [`puy_alloc`].
-unsafe fn take(ptr: *mut u8, len: usize) -> Box<[u8]> {
+pub(crate) unsafe fn take(ptr: *mut u8, len: usize) -> Box<[u8]> {
     unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) }
 }
 
@@ -129,8 +149,8 @@ pub unsafe extern "C" fn puy_start(
     };
     drop(payload);
     let config = IsolateConfig {
-        // The glue hands the output on line by line (`docs/spec/web.md` 4.1)
-        stdout_buffering: StdoutBuffering::Line,
+        // By lines for the sinks of the glue, in blocks for a stream (`docs/spec/web.md` 4.1)
+        stdout_buffering: crate::process::stdout_buffering(),
         extensions: crate::extensions(),
         ..Default::default()
     };
@@ -153,7 +173,9 @@ pub unsafe extern "C" fn puy_start(
     RUN.set(Some(Run {
         iso,
         program: None,
+        ended: None,
         budget,
+        interrupted: false,
     }));
     RUN_MORE
 }
@@ -180,6 +202,19 @@ enum Step {
     Fatal(String),
 }
 
+/// The step of a program that has ended: it ends the run once its last output is written. A
+/// failure of that is one of standard output at the end (`docs/spec/semantics.md` 7.2).
+fn written_out(run: &mut Run) -> Step {
+    let Poll::Ready(written) = crate::process::poll_unwaited() else {
+        return Step::Again(RUN_IDLE);
+    };
+    let mut ended = run.ended.take().expect("the program has ended");
+    if let Err(e) = written {
+        ended.1.stdout_error.get_or_insert(e);
+    }
+    Step::Ended(ended)
+}
+
 /// Runs the isolate for one budget: [`RUN_MORE`], [`RUN_IDLE`], [`RUN_DONE`], or the
 /// milliseconds after which to run again for the next timer (the isolate waits).
 #[unsafe(no_mangle)]
@@ -188,6 +223,9 @@ pub extern "C" fn puy_run() -> i32 {
         let Some(run) = slot.as_mut() else {
             return Step::Fatal("internal error: no program runs".to_string());
         };
+        if run.ended.is_some() {
+            return written_out(run);
+        }
         match run.iso.run(run.budget) {
             RunOutcome::Finished(st) if run.program.is_none() => {
                 run.program = Some(st);
@@ -196,7 +234,8 @@ pub extern "C" fn puy_run() -> i32 {
             }
             RunOutcome::Finished(last) => {
                 let program = run.program.take().expect("checked by the arm above");
-                Step::Ended(Box::new((program, last)))
+                run.ended = Some(Box::new((program, last)));
+                written_out(run)
             }
             RunOutcome::BudgetExhausted => Step::Again(RUN_MORE),
             RunOutcome::Waiting => Step::Again(match crate::next_run_delay(&mut run.iso) {
@@ -216,12 +255,13 @@ pub extern "C" fn puy_run() -> i32 {
             for r in end_reports(&program, &last) {
                 report.push_str(&r.render());
             }
-            let code = if last.signal.or(program.signal).is_some() {
-                INTERRUPTED_EXIT_CODE
-            } else {
-                u32::from(last.exit_code())
-            };
-            exit(code, &report)
+            match last.signal.or(program.signal) {
+                Some(signal) => {
+                    let number = crate::signals::number(signal);
+                    exit_by(SIGNALED_EXIT_CODE + number, number, &report)
+                }
+                None => exit(u32::from(last.exit_code()), &report),
+            }
         }
         Step::Fatal(message) => {
             RUN.set(None);
@@ -230,17 +270,75 @@ pub extern "C" fn puy_run() -> i32 {
     }
 }
 
-/// Interrupts the program that runs, as an unwatched SIGINT does on the other targets
-/// (`docs/spec/tasks.md` 8.4, `docs/spec/web.md` 4.3): the first call makes its tasks raise
-/// `EInterrupted` where they wait and the program end, `finally` and `finalization` run, within
-/// the grace period; a later call ends it at once. The isolate takes it at its next run, which
-/// this schedules. Returns 1 when a program runs and this was the first call, else 0.
+/// Interrupts the program that runs with SIGINT (`docs/spec/web.md` 4.8). The first call hands
+/// it to the watchers of SIGINT (`TSignals.Watch`), if there are any and no signal ends the
+/// program yet. Otherwise (no watcher, a signal already ends the program, or a later call) it is
+/// the unwatched SIGINT of the other targets (`docs/spec/tasks.md` 8.4): the tasks raise
+/// `EInterrupted` where they wait and the program ends, `finally` and `finalization` run, within
+/// the grace period; when it is ending already, it ends at once. The isolate takes it at its next
+/// run, which this schedules. Returns [`INTERRUPT_TAKEN`] when a watcher took it or it started the
+/// end of the program, [`SIGNAL_ENDS`] when the program has ended and only its last output waits
+/// to be written, else 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn puy_interrupt() -> i32 {
-    RUN.with_borrow(|slot| match slot {
-        Some(run) => i32::from(run.iso.handle().interrupt(puy_host::Signal::Int)),
-        None => 0,
+    RUN.with_borrow_mut(|slot| {
+        let Some(run) = slot else {
+            return 0;
+        };
+        if run.ended.is_some() {
+            return SIGNAL_ENDS;
+        }
+        let handle = run.iso.handle();
+        let first = !std::mem::replace(&mut run.interrupted, true);
+        let taken = first && handle.signal().is_none() && crate::signals::deliver(Signal::Int);
+        if taken || handle.interrupt(Signal::Int) {
+            INTERRUPT_TAKEN
+        } else {
+            0
+        }
     })
+}
+
+/// Sends the program that runs the signal `number` (Linux's; `docs/spec/web.md` 4.8): to its
+/// watchers, or, without any, its default action. SIGINT and SIGTERM then end the program as
+/// [`puy_interrupt`] does, SIGCHLD and SIGWINCH do nothing, and the others end it at once, as
+/// SIGKILL always does. A program that has ended and only waits for its last output to be written
+/// watches nothing any more: every signal but SIGCHLD and SIGWINCH ends it at once. Returns
+/// [`SIGNAL_TAKEN`], [`SIGNAL_REFUSED`] or [`SIGNAL_ENDS`].
+#[unsafe(no_mangle)]
+pub extern "C" fn puy_signal(number: u32) -> i32 {
+    RUN.with_borrow(|slot| {
+        let Some(run) = slot else {
+            return SIGNAL_REFUSED;
+        };
+        if number == SIGKILL {
+            return SIGNAL_ENDS;
+        }
+        let Some(signal) = crate::signals::from_number(number) else {
+            return SIGNAL_REFUSED;
+        };
+        let ended = run.ended.is_some();
+        if !ended && crate::signals::deliver(signal) {
+            return SIGNAL_TAKEN;
+        }
+        match signal {
+            Signal::Int | Signal::Term if ended => SIGNAL_ENDS,
+            Signal::Int | Signal::Term => {
+                run.iso.handle().interrupt(signal);
+                SIGNAL_TAKEN
+            }
+            // `SIGNALS_IGNORED` of js/puy.js has the same ones
+            Signal::Chld | Signal::Winch => SIGNAL_TAKEN,
+            Signal::Hup | Signal::Quit | Signal::Usr1 | Signal::Usr2 => SIGNAL_ENDS,
+        }
+    })
+}
+
+/// The first timer of the program that runs, on its monotonic clock in nanoseconds
+/// (`Isolate::next_program_timer`): what `run.clock.nextTimer()` gives (the section `clock`).
+/// `None` when no task waits on a clock moved by hand, or no program runs.
+pub(crate) fn next_program_timer() -> Option<u64> {
+    RUN.with_borrow_mut(|slot| slot.as_mut()?.iso.next_program_timer())
 }
 
 /// The glue completed the operation `op` with `status` and the `len` bytes at `ptr`
@@ -266,13 +364,19 @@ fn fatal(code: &str, message: &str) -> i32 {
     exit(101, &text)
 }
 
-/// Writes the reports of the end to standard error and tells the glue the exit code.
+/// Ends the run with an exit code, by no signal.
 fn exit(code: u32, report: &str) -> i32 {
+    exit_by(code, 0, report)
+}
+
+/// Writes the reports of the end to standard error and tells the glue the exit code and the
+/// signal that ended the program (0: none).
+fn exit_by(code: u32, signal: u32, report: &str) -> i32 {
     if !report.is_empty() {
         // SAFETY: the glue reads `len` bytes at the pointer during the call
         unsafe { imports::puy_write(2, report.as_ptr(), report.len()) };
     }
     // SAFETY: the glue reads `len` bytes at the pointer during the call
-    unsafe { imports::puy_exit(code, report.as_ptr(), report.len()) };
+    unsafe { imports::puy_exit(code, signal, report.as_ptr(), report.len()) };
     RUN_DONE
 }

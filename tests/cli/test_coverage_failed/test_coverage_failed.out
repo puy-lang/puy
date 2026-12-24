@@ -1,0 +1,16 @@
+running 1 test (seed 1)
+FAIL  Alone_test.Fails (Nms)
+
+---- Alone_test.Fails ----
+error: uncaught exception EAssertionFailed: assertion failed: One = 2
+    One = 1
+  at Alone_test.Fails (tests/Alone_test.pas:13)
+  at Alone_test.<test:Fails> (tests/Alone_test.pas:11)
+
+test result: FAILED. 0 ok; 1 failed; 0 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Alone_test.Fails' --exact
+
+coverage: 100.0% of lines (1 of 1)
+  src/Alone.pas  100.0%  1/1

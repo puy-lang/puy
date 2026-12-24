@@ -1,0 +1,12 @@
+Usage: puy extensions pack [options] <library|package>...
+
+Make the package (`.puyext`) of a prebuilt extension from a shared library built for this
+computer, or join packages made for other targets into one.
+
+Options:
+  --name NAME             The name of the extension (needed for a library)
+  --version VERSION       The version of the extension (needed for a library)
+  --units DIR             The folder of the declarations a library does not carry (one written in C)
+  -o, --output FILE       The package to write (default: `<name>-<version>.puyext`)
+
+Run `puy --help` for the options common to every command.

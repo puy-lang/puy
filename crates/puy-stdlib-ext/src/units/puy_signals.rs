@@ -62,8 +62,8 @@ pub mod native {
                 .map(|index| Signal::ALL[index])
                 .ok_or_else(|| PasError::argument(format!("TSignals.Watch: invalid signal {value}")))
         }).collect::<Result<Vec<_>, _>>()?;
-        let watch = match ctx.host().process.as_deref_mut() {
-            Some(process) => process.watch_signals(&signals).map_err(|error| {
+        let watch = match ctx.host().signals.as_deref_mut() {
+            Some(host) => host.watch(&signals).map_err(|error| {
                 PasError::host(&error, format!("cannot watch signals: {}", error.fixed_text()))
             })?,
             None => Box::new(SilentSignalWatch::default()),

@@ -1,2 +1,2 @@
-error: `--subsystem gui` is not supported yet (planned for M7)
+error: `--subsystem gui` is not supported yet (planned for M8)
 Try `puy build --help` for more information.

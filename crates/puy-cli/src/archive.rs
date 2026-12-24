@@ -54,7 +54,7 @@ fn octal(header: &[u8], at: usize, len: usize) -> Option<u64> {
 }
 
 /// Whether `path` stays inside the package: relative, without `.`, `..` or empty parts.
-fn safe_path(path: &str) -> bool {
+pub(crate) fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains('\\')
@@ -142,7 +142,8 @@ impl Archive {
     }
 
     /// Writes the archive as a `.tar.gz`: the files in name order, with fixed times, owners and
-    /// modes, so that the same files give the same bytes (`docs/spec/packages.md` 6.3).
+    /// modes, so that the same files give the same bytes in versions of `puy` with the same
+    /// compressor (`docs/spec/packages.md` 6.3).
     pub fn write(&self) -> Result<Vec<u8>, String> {
         let mut tar = Vec::new();
         for (path, data) in &self.files {

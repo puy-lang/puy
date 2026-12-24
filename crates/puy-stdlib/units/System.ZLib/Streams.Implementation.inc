@@ -137,7 +137,9 @@ procedure TZCompressionStream.WriteBlock(FinalBlock: Boolean);
 begin
   UpdateTrailerState(FFormat, FChecksum, FMemberSize, FBuffer, FUsed);
   var Compressed := FEncoder.EncodeBlock(FBuffer, FUsed, FinalBlock);
-  FDest.WriteBuffer(Compressed, Length(Compressed));
+  // The encoder may keep all of it for a later block.
+  if Length(Compressed) > 0 then
+    FDest.WriteBuffer(Compressed, Length(Compressed));
   FUsed := 0;
 end;
 

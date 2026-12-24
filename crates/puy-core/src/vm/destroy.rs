@@ -365,6 +365,10 @@ impl Isolate {
     /// until one needs a frame for a destruction (pushed; `Continue`), or there is nothing to do
     /// at this depth (`Continue`), or the end of a job changes the course of execution (raises its
     /// exception, finishes the frames, …).
+    // The compiler inlined it by itself while the execution loop was its only caller; now that
+    // the loop is compiled twice, it would be a call on each release of an instance
+    // (`docs/notes/benchmark-m7c/M7-47.md`)
+    #[inline(always)]
     pub(super) fn run_jobs(&mut self) -> Step {
         loop {
             let Some((origin, depth)) = self.heap.top_job() else {
@@ -416,7 +420,7 @@ impl Isolate {
         if let JobOrigin::Globals { .. } = origin {
             // The end of the isolate: reported like an uncaught exception of a `<fini>`
             if x != 0 {
-                match self.build_report(x, 0) {
+                match self.uncaught_report(x) {
                     Ok(report) => self.fini_exceptions.push(report),
                     Err(b) => return Some(Step::Fatal(b.message)),
                 }
@@ -424,10 +428,8 @@ impl Isolate {
                     return Some(Step::Fatal(b.message));
                 }
             }
-            return Some(match self.advance_finishing() {
-                Some(o) => Step::Done(Box::new(o)),
-                None => Step::Continue,
-            });
+            // Keep running jobs if finishing started the next unit's global releases.
+            return self.advance_finishing().map(|o| Step::Done(Box::new(o)));
         }
         match origin {
             JobOrigin::Instr { pc } => {
@@ -481,7 +483,7 @@ impl Isolate {
                 // `Halt` goes on; an exception is reported like one leaving a `finally` block
                 // during `Halt` (`docs/spec/exceptions.md` 5.3)
                 if x != 0 {
-                    match self.build_report(x, 0) {
+                    match self.uncaught_report(x) {
                         Ok(report) => self.halt_exceptions.push(report),
                         Err(b) => return Some(Step::Fatal(b.message)),
                     }

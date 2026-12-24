@@ -220,6 +220,7 @@ pub const CODES: &[CodeInfo] = &[
     e(2514, 5),
     e(2515, 5),
     e(2516, 5),
+    e(2517, 7),
     // 4.7 Removed features
     e(3000, 1),
     e(3001, 1),
@@ -304,6 +305,11 @@ pub const CODES: &[CodeInfo] = &[
     w(44, 5, "debug-runtime"),
     // Given by `puy check` on the translations of `[translations]` (`docs/spec/packages.md` 10.4)
     w(45, 5, "invalid-translation"),
+    // The documentation comments (`docs/spec/doc-comments.md` 7)
+    w(46, 7, "unknown-doc-parameter"),
+    w(47, 7, "unknown-doc-exception"),
+    w(48, 7, "xml-doc-comment"),
+    w(49, 7, "unused-doc-comment"),
     // 4.9 Fatal errors
     f(1, 1),
     f(2, 1),
@@ -313,6 +319,7 @@ pub const CODES: &[CodeInfo] = &[
     f(6, 1),
     f(7, 5),
     f(8, 5),
+    f(9, 7),
 ];
 
 /// Warnings disabled by default (chapter 5).

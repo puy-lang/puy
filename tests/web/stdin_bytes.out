@@ -1,0 +1,8 @@
+ready
+[js] write the bytes 00 01 FF
+read 3 bytes: 00 01 FF 
+[js] write the bytes 80 7F and "rest\n"
+read 7 bytes: 80 7F 72 65 73 74 0A 
+[js] write "line\n" and close
+line: line
+at the end: 0

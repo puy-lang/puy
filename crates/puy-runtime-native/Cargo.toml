@@ -8,13 +8,14 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-puy-core.workspace = true
+puy-core = { workspace = true, features = ["instrument"] }
 puy-host.workspace = true
 puy-stdlib-ext.workspace = true
 getrandom.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mio.workspace = true
+puy-ext-abi.workspace = true
 puy-stdlib-ext = { workspace = true, features = ["sqlite", "tls"] }
 rustls.workspace = true
 rustls-webpki.workspace = true
@@ -50,3 +51,9 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
+
+# Compares the usage of the whole process exactly, so no other thread may allocate meanwhile: the
+# main thread of the test harness does, while a test runs on a thread of its own
+[[test]]
+name = "allocator_usage"
+harness = false

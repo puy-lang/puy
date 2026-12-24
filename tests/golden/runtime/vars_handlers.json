@@ -1,0 +1,159 @@
+[
+  {
+    "schema": "puy.exception/1",
+    "class": "EConvertError",
+    "message": "'z' is not a valid integer",
+    "stack": [
+      {
+        "function": "vars_handlers.Parse",
+        "file": "vars_handlers.pas",
+        "line": 18,
+        "variables": [
+          {
+            "name": "Text",
+            "value": "'z'"
+          },
+          {
+            "name": "Value",
+            "value": "<not assigned>"
+          }
+        ],
+        "omitted_variables": 0
+      },
+      {
+        "function": "vars_handlers.Alias",
+        "file": "vars_handlers.pas",
+        "line": 64,
+        "variables": [
+          {
+            "name": "Depth",
+            "value": "2"
+          },
+          {
+            "name": "Saved",
+            "value": "<not assigned>"
+          }
+        ],
+        "omitted_variables": 0
+      },
+      {
+        "function": "vars_handlers.<main>",
+        "file": "vars_handlers.pas",
+        "line": 78,
+        "variables": [],
+        "omitted_variables": 0
+      }
+    ],
+    "omitted": 0,
+    "properties": {
+      "Value": "z"
+    },
+    "suppressed": [
+      {
+        "class": "EConvertError",
+        "message": "'x' is not a valid integer",
+        "stack": [
+          {
+            "function": "vars_handlers.Parse",
+            "file": "vars_handlers.pas",
+            "line": 18,
+            "variables": [
+              {
+                "name": "Text",
+                "value": "'x'"
+              },
+              {
+                "name": "Value",
+                "value": "<not assigned>"
+              }
+            ],
+            "omitted_variables": 0
+          },
+          {
+            "function": "vars_handlers.Logged",
+            "file": "vars_handlers.pas",
+            "line": 25,
+            "variables": [
+              {
+                "name": "Depth",
+                "value": "11"
+              }
+            ],
+            "omitted_variables": 0
+          },
+          {
+            "function": "vars_handlers.KeepIt",
+            "file": "vars_handlers.pas",
+            "line": 54,
+            "variables": [
+              {
+                "name": "Depth",
+                "value": "11"
+              },
+              {
+                "name": "I",
+                "value": "3"
+              }
+            ],
+            "omitted_variables": 0
+          },
+          {
+            "function": "vars_handlers.<main>",
+            "file": "vars_handlers.pas",
+            "line": 76,
+            "variables": [],
+            "omitted_variables": 0
+          }
+        ],
+        "omitted": 0,
+        "properties": {
+          "Value": "x"
+        },
+        "suppressed": [
+          {
+            "class": "EConvertError",
+            "message": "'y' is not a valid integer",
+            "stack": [
+              {
+                "function": "vars_handlers.Parse",
+                "file": "vars_handlers.pas",
+                "line": 18
+              },
+              {
+                "function": "vars_handlers.KeepIt",
+                "file": "vars_handlers.pas",
+                "line": 44,
+                "variables": [
+                  {
+                    "name": "Depth",
+                    "value": "10"
+                  },
+                  {
+                    "name": "I",
+                    "value": "3"
+                  }
+                ],
+                "omitted_variables": 0
+              },
+              {
+                "function": "vars_handlers.<main>",
+                "file": "vars_handlers.pas",
+                "line": 76,
+                "variables": [],
+                "omitted_variables": 0
+              }
+            ],
+            "omitted": 0,
+            "properties": {
+              "Value": "y"
+            },
+            "suppressed": [],
+            "inner": null
+          }
+        ],
+        "inner": null
+      }
+    ],
+    "inner": null
+  }
+]

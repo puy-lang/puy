@@ -9,6 +9,7 @@ mod destroy;
 mod display;
 mod exec;
 mod ext;
+mod ext_log;
 mod format;
 mod frozen;
 pub mod hash;
@@ -19,6 +20,10 @@ mod lend;
 mod local;
 mod logging;
 mod pool;
+#[cfg(any(test, feature = "instrument"))]
+mod probe;
+#[cfg(any(test, feature = "instrument"))]
+mod profile;
 mod random;
 pub mod report;
 mod resstr;
@@ -46,6 +51,10 @@ use destroy::DTOR_FN;
 use heap::{BadRef, Heap, OutOfMemory, PStr, Piece, Trace, try_join};
 pub use isolate::IsolateHandle;
 pub use local::LocalIsolates;
+#[cfg(any(test, feature = "instrument"))]
+pub use probe::{ProbeCounts, ProbeTotals};
+#[cfg(any(test, feature = "instrument"))]
+pub use profile::{Profile, ProfiledFunction, WaitedPlace};
 use puy_ext::IsolateTypeUsage;
 use puy_host::{HostError, HostFuture, HostSet, OutStream};
 pub use report::{
@@ -238,6 +247,10 @@ pub struct IsolateConfig {
     /// Count the blocks left on the heap when the isolate finishes, and never reuse the indexes of freed
     /// blocks so that releasing too often is an internal error (`docs/design/lifetime.md` 3.12).
     pub leak_check: bool,
+    /// Show the arguments and local variables of the frames in the report of an uncaught
+    /// exception (`docs/spec/exceptions.md` 7.3), if the module was compiled for it
+    /// (`CompileOptions::variable_dump`). Off by default: the values may be secrets.
+    pub variable_dump: bool,
     /// The extensions the module's `native` routines are bound to (`docs/spec/extensions.md` 4).
     pub extensions: crate::ext::ExtensionSet,
     /// How long a call of the host may wait, on the host's monotonic clock, before the warning
@@ -267,6 +280,10 @@ pub struct IsolateConfig {
     /// `docs/spec/build.md` 5.3): the disk for `puy run`. `None`: the program has no files. The
     /// isolates the program starts share their parent's.
     pub resources: Option<std::sync::Arc<dyn puy_host::Resources>>,
+    /// Run the isolate, and those the program starts, in the instrumented loop with a probe that
+    /// adds what it counted here (`docs/design/instrumentation.md` 3.1). `None`: the plain loop.
+    #[cfg(any(test, feature = "instrument"))]
+    pub probe: Option<Arc<ProbeTotals>>,
 }
 
 impl Default for IsolateConfig {
@@ -278,6 +295,7 @@ impl Default for IsolateConfig {
             budget_default: 100_000,
             stdout_buffering: StdoutBuffering::Full,
             leak_check: false,
+            variable_dump: false,
             extensions: crate::ext::ExtensionSet::new(),
             long_host_operation: std::time::Duration::from_secs(10),
             log: crate::log::LogConfig::default(),
@@ -286,6 +304,8 @@ impl Default for IsolateConfig {
             random_seed: None,
             settings: std::sync::Arc::default(),
             resources: None,
+            #[cfg(any(test, feature = "instrument"))]
+            probe: None,
         }
     }
 }
@@ -613,6 +633,9 @@ pub struct Isolate {
     link: Box<isolate::IsolateLink>,
     /// The isolates a root runs in turns with itself (`local.rs`): `None` while it runs none.
     turns: Option<Box<local::Turns>>,
+    /// What the instrumented loop shows the code it runs to (`probe.rs`): `None` in the plain one.
+    #[cfg(any(test, feature = "instrument"))]
+    probe: Option<Box<probe::Probe>>,
 }
 
 const FULL_BUFFER: usize = 8192;
@@ -630,6 +653,16 @@ struct Settings {
     budget: u32,
     stdout_buffering: StdoutBuffering,
     leak_check: bool,
+    variable_dump: bool,
+}
+
+/// A prebuilt extension is told of the end of an isolate that did not finish, too.
+impl Drop for Isolate {
+    fn drop(&mut self) {
+        // What it finds wrong with the heap is of no use any more
+        let _ = self.end_foreign();
+        self.drop_held_logs();
+    }
 }
 
 fn noop_waker() -> Waker {
@@ -781,6 +814,7 @@ mod channel;
 mod clock;
 mod host;
 mod shutdown;
+mod vardump;
 mod warn;
 
 /// Whether `v` is in the range of the `NarrowOvf` / `NarrowRng` width `c`
@@ -920,6 +954,11 @@ impl Isolate {
             rtti_owners: None,
             link,
             turns: None,
+            #[cfg(any(test, feature = "instrument"))]
+            probe: config
+                .probe
+                .as_ref()
+                .map(|totals| probe::Probe::new(totals, &module)),
             module,
             host,
             env: puy_ext::EnvTable::default(),
@@ -930,6 +969,7 @@ impl Isolate {
                 budget: config.budget_default,
                 stdout_buffering: config.stdout_buffering,
                 leak_check: config.leak_check,
+                variable_dump: config.variable_dump,
             },
         })
     }
@@ -1055,7 +1095,15 @@ impl Isolate {
         // Running again, woken or not (a runtime runs it again when its timer comes): another
         // isolate counts it as running
         self.sched.wakes.clear_stopped();
+        #[cfg(any(test, feature = "instrument"))]
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.resume();
+        }
         let o = self.run_tasks(budget);
+        #[cfg(any(test, feature = "instrument"))]
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.look_at_clock();
+        }
         // What an isolate canceled from outside does, for the report past the grace period
         self.report_tasks_outside();
         if matches!(o, RunOutcome::Waiting) {
@@ -1106,8 +1154,11 @@ impl Isolate {
             {
                 step = self.task_boundary();
             }
+            if let Step::LogsWritten = step {
+                step = self.logs_written();
+            }
             match step {
-                Step::Continue => {
+                Step::Continue | Step::Entered => {
                     if budget == 0 {
                         return RunOutcome::BudgetExhausted;
                     }
@@ -1170,8 +1221,9 @@ impl Isolate {
                     return RunOutcome::Fatal(self.vm_error(m));
                 }
                 Step::Done(o) => return *o,
-                // Only a callback's loop meets its boundary frame (`ext.rs`)
-                Step::Boundary => {
+                // Only a callback's loop meets its boundary frame (`ext.rs`), and the routine of the
+                // log ends once
+                Step::Boundary | Step::LogsWritten => {
                     self.flush_stdout().ok();
                     return RunOutcome::Fatal(VmError::internal(
                         "a callback's boundary frame outside its call",
@@ -1206,6 +1258,9 @@ impl Isolate {
     /// and the stage goes on with the next unit (`docs/spec/units.md` 5.4). `None` when another
     /// `<fini>` was started.
     fn frames_done(&mut self, mut kind: ExitKind) -> Option<RunOutcome> {
+        // What follows (the release of the global variables) is no function's
+        #[cfg(any(test, feature = "instrument"))]
+        self.probe_frames();
         let Phase::Fini(unit) = self.phase else {
             if self.sched.current == PROGRAM_TASK {
                 self.main_ended();
@@ -1315,8 +1370,10 @@ impl Isolate {
                 Err(e) => return Some(self.fatal(e)),
             }
         }
-        // References a Rust value let go of in the last destructions (`ext.rs`); a destruction
-        // they start runs before the stage completes
+        // References a Rust value let go of in the last destructions (`ext.rs`), and the results held
+        // where `Halt` ended a handler of the log (or a task that did not end waits in one); a
+        // destruction they start runs before the stage completes
+        self.drop_all_held();
         if !self.ext.queue.is_empty() {
             if let Err(e) = self.drain_ext_queue() {
                 return Some(self.fatal(e));
@@ -1383,6 +1440,10 @@ impl Isolate {
                 return RunOutcome::Fatal(VmError::internal(e.message));
             }
         }
+        if let Err(e) = self.end_foreign() {
+            return RunOutcome::Fatal(VmError::internal(e.message));
+        }
+        self.drop_held_logs();
         // `advance_finishing` let go of the references Rust held, running what they started
         debug_assert!(self.ext.queue.is_empty(), "the queue is empty at the end");
         // The table of short strings holds one reference of each it made, as the cache does
@@ -1451,6 +1512,8 @@ impl Isolate {
     /// internal error (tests `extension_fatal_*` of `puy-testsuite/tests/ext.rs`). A different
     /// text is an internal error that came after, and is not hidden.
     fn vm_error(&mut self, message: String) -> VmError {
+        // No Pascal runs any more: the records of extensions left go without the handler
+        self.drop_held_logs();
         let internal = self.ext.raised_fatal.take().is_none_or(|t| t != message);
         VmError { message, internal }
     }
@@ -1606,6 +1669,10 @@ impl Isolate {
             self.give_back(false)?;
             if fr.func == ext::CALLBACK_FN {
                 // The callback's call fails with it (`docs/spec/extensions.md` 5.2)
+                self.keeper_reached(x)?;
+                // The extension may call back again before the loop sees the boundary on top
+                #[cfg(any(test, feature = "instrument"))]
+                self.probe_frames();
                 return Ok(self.callback_unwound(x));
             }
             if fr.func == TASK_FN {
@@ -1630,7 +1697,7 @@ impl Isolate {
                     if state == FINALLY_HALT {
                         // An exception leaving a `finally` block during `Halt`: report it and go on
                         // with `Halt` after the block (5.3)
-                        let report = self.build_report(x, 0)?;
+                        let report = self.uncaught_report(x)?;
                         self.halt_exceptions.push(report);
                         self.heap.release(x)?;
                         return Ok(Unwound::Halt(h.handler_end));
@@ -1647,6 +1714,7 @@ impl Isolate {
                 }
                 if h.in_body(pc) {
                     if h.kind == bytecode::HANDLER_EXCEPT {
+                        self.keeper_reached(x)?;
                         self.put(r, x)?;
                     } else {
                         self.task.regs[r] = FINALLY_EXCEPTION;
@@ -1674,7 +1742,7 @@ impl Isolate {
                 return Ok(Unwound::Suspended);
             }
         }
-        let report = self.build_report(x, 0)?;
+        let report = self.uncaught_report(x)?;
         self.keep_uncaught(x)?;
         self.heap.release(x)?;
         Ok(Unwound::Uncaught(report))
@@ -1723,6 +1791,7 @@ impl Isolate {
         if self.heap.exc_reaches(y, x)? {
             return self.heap.release(y);
         }
+        self.keeper_reached(y)?;
         self.heap.exc_push_suppressed(x, y)
     }
 
@@ -1861,13 +1930,13 @@ impl Isolate {
     }
 
     /// Records the current frames as the stack trace of an exception that does not have one yet
-    /// (`docs/spec/exceptions.md` 5.1).
+    /// (`docs/spec/exceptions.md` 5.1), with their variables when they are shown (7.3).
     fn record_trace(&mut self, x: Slot) -> Result<(), BadRef> {
-        if self.heap.exc_trace(x)?.is_some() {
-            return Ok(());
+        if self.heap.exc_trace(x)?.is_none() {
+            let trace = self.current_trace();
+            self.heap.set_exc_trace(x, trace)?;
         }
-        let trace = self.current_trace();
-        self.heap.set_exc_trace(x, trace)
+        self.record_vars(x)
     }
 
     /// The stack trace of the running task here, innermost first: the 16 innermost and the 16
@@ -1893,7 +1962,11 @@ impl Isolate {
             .into_iter()
             .map(|(func, line)| (func, self.trace_line(line)))
             .collect();
-        Trace { frames, omitted }
+        Trace {
+            frames,
+            omitted,
+            vars: None,
+        }
     }
 
     /// The frames of a stack trace as a report shows them.
@@ -1917,6 +1990,7 @@ impl Isolate {
                         .to_string(),
                     line,
                     boundary: None,
+                    vars: None,
                 }
             })
             .collect()
@@ -1950,13 +2024,18 @@ impl Isolate {
         self.visible_frames()
             .iter()
             .rev()
-            .filter_map(|&(func, _)| {
-                let file = self.module.funcs[func as usize].file;
-                // A function of an included file is the standard library's (3.2)
-                self.module.units.get(file as usize).map(|u| u.package)
-            })
+            .map(|&(func, _)| self.package_of(func))
             .find(|&p| p != bytecode::NO_PACKAGE)
             .unwrap_or(0)
+    }
+
+    /// The package of the function `func` ([`bytecode::NO_PACKAGE`]: the standard library's or an
+    /// extension's).
+    fn package_of(&self, func: u32) -> u32 {
+        let file = self.module.funcs[func as usize].file;
+        // A function of an included file is the standard library's (3.2)
+        let unit = self.module.units.get(file as usize);
+        unit.map_or(bytecode::NO_PACKAGE, |u| u.package)
     }
 
     /// The files the program reads (`docs/spec/build.md` 5.3): the module's embedded files, or
@@ -2051,7 +2130,12 @@ impl Isolate {
                     .and_then(|d| d.entry(n))
                     .is_some() =>
             {
-                display::show(&self.heap, self.module.debug.as_ref(), v, n)
+                let memory = display::Memory {
+                    heap: &self.heap,
+                    regs: &self.task.regs,
+                    globals: &self.globals,
+                };
+                display::show(memory, self.module.debug.as_ref(), v, n)
             }
             _ => return Err(Step::Fatal(format!("debug type {ty} out of range"))),
         };
@@ -2119,8 +2203,19 @@ impl Isolate {
 
     /// The report of an exception and the exceptions attached to it (`docs/spec/exceptions.md` 7.1).
     /// `depth` is the nesting level (0 for the uncaught exception); deeper than
-    /// [`report::MAX_NESTING`] levels are left out.
+    /// [`report::MAX_NESTING`] levels are left out. The variables of the frames are not in it: it
+    /// may go to the log (7.3; [`Self::uncaught_report`]).
     fn build_report(&self, x: Slot, depth: usize) -> Result<ExceptionReport, BadRef> {
+        self.report_of(x, depth, false)
+    }
+
+    /// [`Self::build_report`] for an exception that ends the program or is dropped by `Halt`,
+    /// with the variables recorded for its frames (7.3).
+    fn uncaught_report(&self, x: Slot) -> Result<ExceptionReport, BadRef> {
+        self.report_of(x, 0, true)
+    }
+
+    fn report_of(&self, x: Slot, depth: usize, vars: bool) -> Result<ExceptionReport, BadRef> {
         let ty = self.heap.exc_type(x)?;
         let message = self
             .heap
@@ -2130,7 +2225,12 @@ impl Isolate {
                     .unwrap_or(0),
             )?
             .text();
-        let (stack, omitted) = self.trace_frames(x)?;
+        let (mut stack, omitted) = self.trace_frames(x)?;
+        if vars && let Some(v) = self.heap.exc_trace(x)?.and_then(|t| t.vars.as_ref()) {
+            for (frame, v) in stack.iter_mut().zip(&v.frames) {
+                frame.vars.clone_from(v);
+            }
+        }
         let mut properties = Vec::new();
         let extra = self
             .heap
@@ -2173,10 +2273,10 @@ impl Isolate {
             return Ok(report);
         }
         for s in suppressed {
-            report.suppressed.push(self.build_report(s, depth + 1)?);
+            report.suppressed.push(self.report_of(s, depth + 1, vars)?);
         }
         if inner != 0 {
-            report.inner = Some(Box::new(self.build_report(inner, depth + 1)?));
+            report.inner = Some(Box::new(self.report_of(inner, depth + 1, vars)?));
         }
         Ok(report)
     }
@@ -2278,13 +2378,19 @@ impl Isolate {
 
     /// Takes the standard output buffer and starts writing it through the host. `None` when it
     /// is empty, or when there is no `Console` (the buffer is dropped; §9.5).
-    fn take_stdout(&mut self) -> Option<HostFuture<()>> {
+    /// With `in_place`, nothing else runs until it is written (`Console::write_in_place`).
+    fn take_stdout(&mut self, in_place: bool) -> Option<HostFuture<()>> {
         if self.stdout_buf.is_empty() {
             return None;
         }
         let data = std::mem::take(&mut self.stdout_buf);
-        let console = self.host.console.as_mut()?;
-        Some(console.write(OutStream::Stdout, &data))
+        let console = self.host.console.as_deref_mut()?;
+        Some(host::write_console(
+            console,
+            in_place,
+            OutStream::Stdout,
+            &data,
+        ))
     }
 
     /// Writes out the standard output buffer and waits there until it is written: for the end of
@@ -2293,7 +2399,7 @@ impl Isolate {
     /// ([`Isolate::flush_out`]).
     fn flush_stdout(&mut self) -> Result<(), HostError> {
         // No task runs while it waits here (and the loop below would spin for a thread)
-        let Some(mut fut) = self.inline_now(Isolate::take_stdout) else {
+        let Some(mut fut) = self.inline_now(|iso| iso.take_stdout(true)) else {
             return Ok(());
         };
         let waker = noop_waker();
@@ -2408,13 +2514,29 @@ impl Isolate {
     /// change, the function's information is reloaded. Returns `Step::Continue` when the
     /// budget runs out, or after a step of the destruction procedure (`destroy.rs`; `run` calls
     /// it again).
+    ///
+    /// The loop is compiled twice from the same source (`docs/design/instrumentation.md` 3.1):
+    /// the plain one, and the one that shows the isolate's probe the frames and every instruction.
+    #[inline]
     fn run_loop(&mut self, budget: &mut u32) -> Step {
+        #[cfg(any(test, feature = "instrument"))]
+        if self.probe.is_some() {
+            return self.run_loop_in::<true>(budget);
+        }
+        self.run_loop_in::<false>(budget)
+    }
+
+    /// [`Isolate::run_loop`], instrumented if `PROBED`.
+    fn run_loop_in<const PROBED: bool>(&mut self, budget: &mut u32) -> Step {
         let module = Arc::clone(&self.module);
         loop {
             if !self.ext.queue.is_empty() {
                 // References an extension let go of outside a call (the `Drop` of a Rust value
-                // that held them; `ext.rs`)
+                // that held them; `ext.rs`), and the records it wrote there (`ext_log.rs`)
                 try_ref!(self.drain_ext_queue());
+                if !self.ext.log.is_empty() {
+                    self.write_stray_logs();
+                }
             }
             if self.heap.has_jobs() {
                 // Release jobs of the current frames first (`docs/design/objects.md` 3.8)
@@ -2422,6 +2544,10 @@ impl Isolate {
                     Step::Continue => {}
                     other => return other,
                 }
+            }
+            #[cfg(any(test, feature = "instrument"))]
+            if PROBED {
+                self.probe_frames();
             }
             let Some(frame) = self.task.frames.last().copied() else {
                 return self.step(budget);
@@ -2492,6 +2618,10 @@ impl Isolate {
                 // Every instruction passes here once, also those left to `step`
                 #[cfg(test)]
                 executed::add_one();
+                #[cfg(any(test, feature = "instrument"))]
+                if PROBED && let Some(p) = self.probe.as_deref_mut() {
+                    p.instruction(&self.task.frames, pc);
+                }
                 let opc = bytecode::word_op(word);
                 let next = pc + 1;
                 // The operands (`docs/spec/bytecode.md` 1.2), each read only in the arms that use
@@ -3219,6 +3349,72 @@ impl Isolate {
                 pc = next;
             }
         }
+    }
+
+    /// The isolate is about to end while it runs: its probe adds what it counted to the totals.
+    #[cfg(any(test, feature = "instrument"))]
+    fn end_probe(&mut self) {
+        if let Some(mut p) = self.probe.take() {
+            p.look_at_clock();
+        }
+    }
+
+    /// Shows the isolate's probe the frames of the running task.
+    #[cfg(any(test, feature = "instrument"))]
+    fn probe_frames(&mut self) {
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.frames(&self.task.frames);
+        }
+    }
+
+    /// Tells the isolate's probe that the running task waits from now on.
+    #[cfg(any(test, feature = "instrument"))]
+    fn probe_wait(&mut self) {
+        if self.probe.as_ref().is_some_and(|p| p.is_profiling()) {
+            self.probe_frames();
+            let place = self.wait_place();
+            if let (Some(p), Some(place)) = (self.probe.as_deref_mut(), place) {
+                p.wait_began(place);
+            }
+        }
+    }
+
+    /// Tells the isolate's probe that the running task, if it waited, goes on.
+    #[cfg(any(test, feature = "instrument"))]
+    fn probe_wait_over(&mut self) {
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.wait_over();
+        }
+    }
+
+    /// The function and the line the running task waits at, as the profile shows them
+    /// (`docs/spec/profile.md` 3): the innermost frame outside the standard library, or, in a task
+    /// without one, the outermost frame outside `Puy.Tasks` (with none but those, the innermost).
+    /// `None` without a frame.
+    #[cfg(any(test, feature = "instrument"))]
+    fn wait_place(&self) -> Option<(u32, u32)> {
+        let last = self.task.frames.len().checked_sub(1)?;
+        let mut library = None;
+        for (i, f) in self.task.frames.iter().enumerate().rev() {
+            if f.func >= TASK_FN {
+                continue;
+            }
+            for (func, line) in self
+                .visible_of(&[(f.func, frame_pos(f, i == last))])
+                .into_iter()
+                .rev()
+            {
+                if self.package_of(func) != bytecode::NO_PACKAGE {
+                    return Some((func, self.trace_line(line)));
+                }
+                if library.is_none()
+                    || !task::tasks_unit_function(&self.module.funcs[func as usize].name)
+                {
+                    library = Some((func, line));
+                }
+            }
+        }
+        library.map(|(func, line)| (func, self.trace_line(line)))
     }
 
     /// `run_loop`'s hand-off of the instruction at `pc` to `step` (kept out of the hot loop so its
@@ -6665,6 +6861,10 @@ enum Step {
     /// returned, or of a task (`task.rs`), whose procedure is to start or has returned. Also the
     /// end of the destructors a task's end ran, with no frame left.
     Boundary,
+    /// `Continue`, in a frame the instruction pushed: the loop reads the frame again.
+    Entered,
+    /// The routine that writes the records of extensions is done, its frame on top (`ext_log.rs`).
+    LogsWritten,
 }
 
 /// How the unwinding of an exception ended.
@@ -6813,9 +7013,9 @@ mod tests {
     use std::pin::Pin;
     use std::rc::Rc;
 
-    struct Run {
-        stdout: String,
-        status: ExitStatus,
+    pub(super) struct Run {
+        pub(super) stdout: String,
+        pub(super) status: ExitStatus,
     }
 
     // `CharClass` (`I105`) reads only the low 16 bits of its slot, a UTF-16 code unit, and gives
@@ -6874,12 +7074,22 @@ mod tests {
         config: IsolateConfig,
         stdlib: &[puy_stdlib::Unit],
     ) -> Run {
+        let module = compiled(src, &crate::driver::test_options(), stdlib);
+        run_module(module, stdin, args, config)
+    }
+
+    /// The module of `src`, compiled as `t.pas`.
+    pub(super) fn compiled(
+        src: &str,
+        options: &crate::driver::CompileOptions,
+        stdlib: &[puy_stdlib::Unit],
+    ) -> Arc<Module> {
         let mut provider = MemorySourceProvider::new();
         let out = crate::driver::compile_with_stdlib(
             "t.pas",
             src.as_bytes().to_vec(),
             &mut provider,
-            &crate::driver::test_options(),
+            options,
             stdlib,
         );
         assert!(
@@ -6888,7 +7098,16 @@ mod tests {
             out.diagnostics
         );
         let bytes = out.module.expect("module");
-        let module = Arc::new(Module::decode(&bytes, crate::VERSION).unwrap());
+        Arc::new(Module::decode(&bytes, crate::VERSION).unwrap())
+    }
+
+    /// Runs a program to the end of `<main>`, without the finishing stage.
+    pub(super) fn run_module(
+        module: Arc<Module>,
+        stdin: &str,
+        args: &[&str],
+        config: IsolateConfig,
+    ) -> Run {
         let stdout = Rc::new(RefCell::new(Vec::new()));
         let host = HostSet {
             console: Some(Box::new(CaptureConsole {
@@ -7208,7 +7427,8 @@ WriteLn(TCapabilities.ParallelThreads);
         name: "TestStd",
         files: &[puy_stdlib::File {
             path: "TestStd.pas",
-            text: "unit TestStd;
+            text: puy_stdlib::Text::Plain(
+                "unit TestStd;
 interface
 procedure MoveRange<T>(var A: TArray<T>; FromIndex, ToIndex, Count: Integer);
 procedure SortRange<T>(var A: TArray<T>; Index, Count: Integer);
@@ -7318,6 +7538,7 @@ begin
 end;
 end.
 ",
+            ),
         }],
         pieces: &[],
         parts: &[],
@@ -8223,7 +8444,8 @@ end.
             name: "BadStd",
             files: &[puy_stdlib::File {
                 path: "BadStd.pas",
-                text: "unit BadStd;
+                text: puy_stdlib::Text::Plain(
+                    "unit BadStd;
 interface
 type
   TBad = class
@@ -8261,6 +8483,7 @@ begin
 end;
 end.
 ",
+                ),
             }],
             pieces: &[],
             parts: &[],
@@ -8299,7 +8522,8 @@ end.
             name: "BadStd",
             files: &[puy_stdlib::File {
                 path: "BadStd.pas",
-                text: "unit BadStd;
+                text: puy_stdlib::Text::Plain(
+                    "unit BadStd;
 interface
 type
   TBad = class
@@ -8331,6 +8555,7 @@ begin
 end;
 end.
 ",
+                ),
             }],
             pieces: &[],
             parts: &[],
@@ -8366,7 +8591,8 @@ end.
         name: "RttiStd",
         files: &[puy_stdlib::File {
             path: "RttiStd.pas",
-            text: "unit RttiStd;
+            text: puy_stdlib::Text::Plain(
+                "unit RttiStd;
 interface
 function TypeField(P: PTypeInfo; Field, Index: Integer): Int64;
 function MemberField(Table, Index, Field: Integer): Int64;
@@ -8401,6 +8627,7 @@ begin
 end;
 end.
 ",
+            ),
         }],
         pieces: &[],
         parts: &[],
@@ -8699,7 +8926,8 @@ end.
             name: "BadStd",
             files: &[puy_stdlib::File {
                 path: "BadStd.pas",
-                text: "unit BadStd;
+                text: puy_stdlib::Text::Plain(
+                    "unit BadStd;
 interface
 type
   TBad = class
@@ -8750,6 +8978,7 @@ begin
 end;
 end.
 ",
+                ),
             }],
             pieces: &[],
             parts: &[],
@@ -8967,6 +9196,7 @@ end.
             ext_units: Vec::new(),
             tests: Vec::new(),
             debug: None,
+            vars: None,
             res_strs: Vec::new(),
             build: None,
             resources: None,
@@ -11533,7 +11763,7 @@ end.";
             // Line by line, so that a checkout with CRLF line ends reads the same
             files: Box::leak(Box::new([puy_stdlib::File {
                 path: unit.files[0].path,
-                text: Box::leak(
+                text: puy_stdlib::Text::Plain(Box::leak(
                     unit.source()
                         .split_inclusive('\n')
                         .map(|line| match line.trim() {
@@ -11542,7 +11772,7 @@ end.";
                         })
                         .collect::<String>()
                         .into_boxed_str(),
-                ),
+                )),
             }])),
             pieces: &[],
             parts: &[],
@@ -12671,6 +12901,7 @@ end.";
             ext_units: Vec::new(),
             tests: Vec::new(),
             debug: None,
+            vars: None,
             res_strs: Vec::new(),
             build: None,
             resources: None,
@@ -13395,6 +13626,50 @@ end.";
         waker: Arc<std::sync::Mutex<Option<Waker>>>,
     }
 
+    /// A console whose writes complete only from the event loop, which never runs while the VM
+    /// waits in place, as a stream of the browser: it takes those bytes without a wait.
+    struct LoopConsole(Rc<RefCell<Vec<(bool, String)>>>);
+
+    impl puy_host::Console for LoopConsole {
+        fn write(&mut self, _: OutStream, bytes: &[u8]) -> HostFuture<()> {
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            self.0.borrow_mut().push((false, text));
+            Box::pin(std::future::pending())
+        }
+        fn write_in_place(&mut self, _: OutStream, bytes: &[u8]) -> HostFuture<()> {
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            self.0.borrow_mut().push((true, text));
+            puy_host::ready(Ok(()))
+        }
+        fn read(&mut self, _: usize) -> HostFuture<Vec<u8>> {
+            puy_host::ready(Ok(Vec::new()))
+        }
+    }
+
+    // The output left in the buffer at the end of the run is written with `write_in_place`, so
+    // that a console that needs the event loop does not hang the run.
+    #[test]
+    fn last_output_is_written_in_place() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let host = HostSet {
+            console: Some(Box::new(LoopConsole(log.clone()))),
+            ..HostSet::empty()
+        };
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(0),
+            stdout_buffering: StdoutBuffering::Full,
+            ..IsolateConfig::default()
+        };
+        let module = Arc::new(compile_test_module("WriteLn('left');"));
+        let mut iso = Isolate::new(module, host, config).unwrap();
+        iso.start_main(vec!["t.pas".into()]).unwrap();
+        let RunOutcome::Finished(status) = iso.run(1000) else {
+            panic!("the program did not end");
+        };
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert_eq!(*log.borrow(), [(true, "left\n".to_string())]);
+    }
+
     impl std::future::Future for WaitForFlag {
         type Output = Result<(), HostError>;
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -13605,6 +13880,229 @@ end.",
             panic!("the deadline expires on the next turn");
         };
         assert_eq!(status.kind, ExitKind::Code(7));
+    }
+
+    /// An isolate on a manual clock, the real time it watches with, and what it writes.
+    type ManualClockRun = (Isolate, Rc<Cell<u64>>, Rc<RefCell<Vec<u8>>>);
+
+    /// What the console of [`manual_clock_isolate`] never finishes writing.
+    const STUCK: &str = "stuck";
+
+    /// An isolate on a view of `clock` (`docs/design/host-control.md` 3.2) whose real time (its
+    /// watch clock) reads the returned cell. Standard input never comes; standard output and
+    /// error go to the returned buffer, where a write of [`STUCK`] never completes.
+    fn manual_clock_isolate(src: &str, clock: &puy_host::ManualClock) -> ManualClockRun {
+        struct Real(Rc<Cell<u64>>);
+
+        impl puy_host::Clock for Real {
+            fn wall_nanos(&mut self) -> Result<i64, HostError> {
+                Ok(0)
+            }
+
+            fn monotonic_nanos(&mut self) -> Result<u64, HostError> {
+                Ok(self.0.get())
+            }
+        }
+
+        struct NoInput(Rc<RefCell<Vec<u8>>>);
+
+        impl puy_host::Console for NoInput {
+            fn write(&mut self, _: OutStream, bytes: &[u8]) -> HostFuture<()> {
+                self.0.borrow_mut().extend_from_slice(bytes);
+                // A write of `STUCK` never completes: a call of the host that is watched
+                if bytes == STUCK.as_bytes() {
+                    return Box::pin(std::future::pending());
+                }
+                puy_host::ready(Ok(()))
+            }
+
+            fn read(&mut self, _: usize) -> HostFuture<Vec<u8>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let module = compile_test_module(src);
+        let real = Rc::new(Cell::new(0));
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let host = HostSet {
+            console: Some(Box::new(NoInput(Rc::clone(&written)))),
+            clock: Some(Box::new(clock.view(Box::new(Real(Rc::clone(&real)))))),
+            ..HostSet::empty()
+        };
+        let config = IsolateConfig {
+            hash_seed: HashSeed::Fixed(0),
+            stdout_buffering: StdoutBuffering::Line,
+            extensions: crate::driver::test_options().extensions,
+            ..IsolateConfig::default()
+        };
+        let mut iso = Isolate::new(Arc::new(module), host, config).unwrap();
+        iso.start_main(vec!["t.pas".into()]).unwrap();
+        (iso, real, written)
+    }
+
+    const SLEEP_THEN_WRITE: &str = "program P;
+uses System.SysUtils;
+begin
+  Sleep(1000);
+  WriteLn('woke');
+end.";
+
+    // On a clock that does not move by itself, a timer is not a time the runtime waits for in
+    // real time: `next_timer` leaves it out and `next_program_timer` gives it.
+    #[test]
+    fn manual_clock_timers_stay_out_of_next_timer() {
+        let clock = puy_host::ManualClock::new(0);
+        let (mut iso, _, _) = manual_clock_isolate(SLEEP_THEN_WRITE, &clock);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), None);
+        assert_eq!(iso.until_next_timer(), None);
+        assert_eq!(iso.next_program_timer(), Some(1_000_000_000));
+    }
+
+    // Moving the manual clock on calls the notifier, and the timers it reaches wake on the next
+    // run; real time passing does not wake them.
+    #[test]
+    fn advancing_the_manual_clock_wakes_timers() {
+        let clock = puy_host::ManualClock::new(0);
+        let (mut iso, real, written) = manual_clock_isolate(SLEEP_THEN_WRITE, &clock);
+        let notified = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&notified);
+        let _subscription = clock.subscribe(Box::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+
+        real.set(5_000_000_000);
+        clock.advance(999_000_000).unwrap();
+        assert_eq!(notified.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(String::from_utf8_lossy(&written.borrow()), "");
+        assert_eq!(iso.next_program_timer(), Some(1_000_000_000));
+
+        clock.advance(1_000_000).unwrap();
+        let RunOutcome::Finished(status) = iso.run(100_000) else {
+            panic!("the timer wakes once the clock reaches it");
+        };
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert_eq!(String::from_utf8_lossy(&written.borrow()), "woke\n");
+    }
+
+    // The long call of the host (W0029) is watched in real time under a manual clock: its time
+    // is in `next_timer` on the watch clock, and moving the manual clock does not bring it.
+    #[test]
+    fn watches_read_real_time_under_a_manual_clock() {
+        let clock = puy_host::ManualClock::new(0);
+        let (mut iso, real, written) = manual_clock_isolate(
+            "program P;
+begin
+  Write('stuck');
+  Flush(Output);
+end.",
+            &clock,
+        );
+        real.set(7);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), Some(10_000_000_007));
+        assert_eq!(iso.next_program_timer(), None);
+
+        clock.advance(60_000_000_000).unwrap();
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(String::from_utf8_lossy(&written.borrow()), STUCK);
+        real.set(9_000_000_007);
+        assert_eq!(iso.until_next_timer(), Some(1_000_000_000));
+
+        real.set(10_000_000_007);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        let text = String::from_utf8_lossy(&written.borrow()).into_owned();
+        assert!(text.contains("code=W0029"), "{text}");
+    }
+
+    // Reading standard input waits for a person or a peer (a terminal, a pipe), so the warning
+    // of a long operation (W0029) does not watch it: no watch time, and no warning however long
+    // it waits (`docs/spec/tasks.md` 5.5).
+    #[test]
+    fn standard_input_is_not_watched() {
+        let clock = puy_host::ManualClock::new(0);
+        let (mut iso, real, written) = manual_clock_isolate(
+            "program P;
+var S: string;
+begin
+  ReadLn(S);
+end.",
+            &clock,
+        );
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), None);
+        real.set(60_000_000_000);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(String::from_utf8_lossy(&written.borrow()), "");
+    }
+
+    // `TTestClock.SetLocalZone` wraps the host's clock: the wrapper must keep it a manual clock,
+    // whose timers stay out of `next_timer` and whose watches read real time.
+    #[test]
+    fn local_zone_keeps_the_manual_clock() {
+        let clock = puy_host::ManualClock::new(0);
+        let (mut iso, real, _) = manual_clock_isolate(
+            "program P;
+uses System.SysUtils, Puy.Testing;
+begin
+  TTestClock.SetLocalZone('Asia/Tokyo');
+  Sleep(1000);
+end.",
+            &clock,
+        );
+        real.set(5);
+        assert!(matches!(iso.run(100_000), RunOutcome::Waiting));
+        assert_eq!(iso.next_timer(), None);
+        assert_eq!(iso.next_program_timer(), Some(1_000_000_000));
+        clock.advance(1_000_000_000).unwrap();
+        let RunOutcome::Finished(status) = iso.run(100_000) else {
+            panic!("the timer wakes once the clock reaches it");
+        };
+        assert_eq!(status.kind, ExitKind::Code(0));
+    }
+
+    // An isolate whose clock `TTestClock.Freeze` stopped does not see the manual clock move on:
+    // its timer stays out of `next_program_timer` and does not wake. Without the freeze, the
+    // same move ends the wait.
+    #[test]
+    fn frozen_isolate_ignores_the_manual_clock() {
+        let src = |freeze: &str| {
+            format!(
+                "program P;
+uses System.SysUtils, Puy.Tasks, Puy.Testing;
+var S: string;
+begin
+  {freeze}
+  try
+    TTask.WithTimeout(100, procedure begin ReadLn(S); end);
+  except
+    on E: ETimeoutError do Halt(7);
+  end;
+end."
+            )
+        };
+        for (idx, (freeze, next, ends)) in [
+            ("TTestClock.Freeze;", None, false),
+            ("", Some(100_000_000), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let clock = puy_host::ManualClock::new(0);
+            let (mut iso, _, _) = manual_clock_isolate(&src(freeze), &clock);
+            assert!(matches!(iso.run(100_000), RunOutcome::Waiting), "{idx}");
+            assert_eq!(iso.next_program_timer(), next, "{idx}");
+            clock.advance(1_000_000_000).unwrap();
+            match iso.run(100_000) {
+                RunOutcome::Finished(status) if ends => {
+                    assert_eq!(status.kind, ExitKind::Code(7), "{idx}");
+                }
+                RunOutcome::Waiting if !ends => {}
+                other => panic!("{idx}: {other:?}"),
+            }
+        }
     }
 
     // The recursion limit counts the registers and frames of each task alone (tasks.md 2.2): a

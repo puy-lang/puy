@@ -3831,7 +3831,7 @@ impl<'a, 's> Sema<'a, 's> {
                     let t = self.tn(ty);
                     self.error(
                         Code::E(3200),
-                        format!("`SizeOf({t})` is not supported yet (planned for M8)"),
+                        format!("`SizeOf({t})` is not supported yet (planned for a later release)"),
                         span,
                     );
                     err_expr(span)

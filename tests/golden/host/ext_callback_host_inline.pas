@@ -3,7 +3,7 @@ program ExtCallbackHostInline;
 
 // Host I/O inside an extension callback completes inline even with another task alive.
 uses
-  System.SysUtils, Puy.Tasks, TestExt;
+  System.SysUtils, Puy.Tasks, TestExt, TestExt.Host;
 
 begin
   var T := TTask.Future(

@@ -2,6 +2,7 @@ Usage: puy <command> [options] [args]
        puy [options] <file> [args...]        (same as `puy run`)
        puy [options] -e '<statements>' [args...]
        puy help [command]
+       puy help diff [words...]              (the differences from Delphi)
 
 Commands:
   run                     Compile and run a program
@@ -24,6 +25,8 @@ Commands:
   toolchain               Install or list the runtimes of the targets
   licenses                List the licenses of the package and its dependencies
   extensions              List the extension units of this puy
+  doc                     Show the documentation of a unit or a declaration
+  api-dump                Write the declarations of the package as Markdown
   explain                 Explain an error code
 
 Options:

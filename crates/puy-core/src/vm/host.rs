@@ -13,12 +13,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use puy_ext::{CancelMode, ExtFuture, PasError, Value};
-use puy_host::{HostFuture, HostSet, OutStream};
+use puy_ext::{CancelMode, PasError, Value};
+use puy_host::{Console, HostFuture, HostSet, OutStream};
 
 use super::ext::CallWait;
 use super::heap::{OutOfMemory, PStr};
-use super::task::{HostWait, Pending, Watch};
+use super::task::{HostCall, HostWait, Pending, Watch};
 use super::{Extra, HostFn, Isolate, PollError, RtError, Slot, Step, oom, rt};
 use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::exc;
@@ -55,6 +55,21 @@ impl<T: Into<Value>> Future for Erased<T> {
     }
 }
 
+/// Starts writing `bytes` to the console, `in_place` where nothing else can run until it is
+/// written (`Console::write_in_place`).
+pub(super) fn write_console(
+    console: &mut dyn Console,
+    in_place: bool,
+    stream: OutStream,
+    bytes: &[u8],
+) -> HostFuture<()> {
+    if in_place {
+        console.write_in_place(stream, bytes)
+    } else {
+        console.write(stream, bytes)
+    }
+}
+
 impl Isolate {
     /// `CallHost` (`docs/spec/bytecode.md` 2.5): the host function `index` with its argument in
     /// register `dst` (absolute position). `pc` is the instruction, `next` the one after it; the
@@ -87,7 +102,9 @@ impl Isolate {
     /// Writes out the standard output buffer through the host and goes on at `resume_pc` once it
     /// is written (at once when the buffer is empty or there is no `Console`; §9.5).
     pub(super) fn flush_out(&mut self, resume_pc: u32) -> Step {
-        match self.host_call(Isolate::take_stdout) {
+        // A callback from an extension cannot wait: the host takes the bytes in place
+        let in_place = self.ext_depth() > 0;
+        match self.host_call(|iso| iso.take_stdout(in_place)) {
             Some(fut) => self.await_host(fut, Deliver::Drop, resume_pc, "Console.Write"),
             None => {
                 self.set_pc(resume_pc);
@@ -118,9 +135,10 @@ impl Isolate {
             Step::Continue => {}
             step => return step,
         }
+        let in_place = self.ext_depth() > 0;
         let fut = self.host_call(|iso| {
-            let console = iso.host.console.as_mut()?;
-            Some(console.write(OutStream::Stderr, bytes))
+            let console = iso.host.console.as_deref_mut()?;
+            Some(write_console(console, in_place, OutStream::Stderr, bytes))
         });
         let Some(fut) = fut else {
             self.set_pc(next);
@@ -147,8 +165,21 @@ impl Isolate {
             });
         };
         // A deadline stops the wait at once: the read goes on, owned by the isolate, and its
-        // bytes are for the next read (`docs/spec/tasks.md` 11.1)
-        self.await_host_mode(fut, Deliver::Input, pc, "Console.Read", CancelMode::Drop)
+        // bytes are for the next read (`docs/spec/tasks.md` 11.1). The read waits for a person
+        // or a peer (a terminal, a pipe), so the warning of a long operation does not watch it
+        // (`docs/spec/tasks.md` 5.5)
+        let wait = CallWait {
+            unwatched: true,
+            ..CallWait::default()
+        };
+        self.await_host_mode(
+            fut,
+            Deliver::Input,
+            pc,
+            "Console.Read",
+            CancelMode::Drop,
+            wait,
+        )
     }
 
     /// The offset of the local time from UTC in seconds at the instant `nanos` (`LocalOffset`,
@@ -177,10 +208,18 @@ impl Isolate {
         resume_pc: u32,
         operation: &'static str,
     ) -> Step {
-        self.await_host_mode(fut, deliver, resume_pc, operation, CancelMode::Complete)
+        self.await_host_mode(
+            fut,
+            deliver,
+            resume_pc,
+            operation,
+            CancelMode::Complete,
+            CallWait::default(),
+        )
     }
 
-    /// [`Isolate::await_host`] with what a deadline does to the call (`mode`).
+    /// [`Isolate::await_host`] with what a deadline does to the call (`mode`) and how it waits
+    /// (`wait`).
     fn await_host_mode<T: Into<Value> + 'static>(
         &mut self,
         mut fut: HostFuture<T>,
@@ -188,6 +227,7 @@ impl Isolate {
         resume_pc: u32,
         operation: &'static str,
         mode: CancelMode,
+        wait: CallWait,
     ) -> Step {
         let waker = self.task.cold.waker.clone();
         let mut cx = Context::from_waker(&waker);
@@ -203,26 +243,26 @@ impl Isolate {
             }
             Poll::Pending => {
                 self.set_pending(
-                    Box::pin(Erased(fut)),
+                    HostCall::Future(Box::pin(Erased(fut))),
                     deliver,
                     resume_pc,
                     mode,
                     || operation.to_string(),
-                    CallWait::default(),
+                    wait,
                 );
                 Step::Waiting
             }
         }
     }
 
-    /// The running task keeps the call `fut` while it waits for it, watched for the warning of
+    /// The running task keeps the call `call` while it waits for it, watched for the warning of
     /// a long operation unless that is off (`IsolateConfig::long_host_operation`, or
     /// `LogConfig::warnings`), the host has no clock, or the call waits for a peer or an event
     /// (`wait.unwatched`; `docs/spec/tasks.md` 5.5). An unwatched call adds no time to wake the
     /// isolate at.
     pub(super) fn set_pending(
         &mut self,
-        fut: ExtFuture,
+        call: HostCall,
         deliver: Deliver,
         resume_pc: u32,
         mode: CancelMode,
@@ -247,16 +287,17 @@ impl Isolate {
             isolate: None,
             spawned: wait.spawned,
             awaits: Vec::new(),
+            waker: wait.waker,
         }));
         self.task.pending = Some(Pending {
-            fut,
+            call,
             deliver,
             resume_pc,
         });
     }
 
     /// A host call is done: delivers its result and goes on at `resume_pc`.
-    fn host_done(
+    pub(super) fn host_done(
         &mut self,
         result: Result<Value, PasError>,
         deliver: Deliver,
@@ -264,10 +305,7 @@ impl Isolate {
     ) -> Step {
         match self.deliver(result, deliver, resume_pc) {
             Ok(()) => Step::Continue,
-            Err(PollError::Rt(e)) => Step::Error(e),
-            Err(PollError::Throw(x)) => Step::Throw(x),
-            Err(PollError::Halt) => Step::Halt(None),
-            Err(PollError::Fatal(e)) => Step::Fatal(e.message),
+            Err(e) => super::ext_log::poll_step(e),
         }
     }
 
@@ -340,17 +378,37 @@ impl Isolate {
     /// Polls the host call the task waits for, if any. `Ok(true)` when there is none (any more):
     /// the result has been delivered and the frame goes on at the call's `resume_pc`.
     pub(super) fn poll_pending(&mut self) -> Result<bool, PollError> {
-        let Some(p) = self.task.pending.as_mut() else {
+        if self.task.pending.is_none() {
             return Ok(true);
-        };
-        let waker = self.task.cold.waker.clone();
-        let mut cx = Context::from_waker(&waker);
-        let Poll::Ready(result) = p.fut.as_mut().poll(&mut cx) else {
-            return Ok(false);
+        }
+        let Poll::Ready(mut result) = self.poll_running_call() else {
+            // The records it wrote (`ext_log.rs`) come before the wait
+            return Ok(!self.ext.log.is_empty() && self.hold_pending());
         };
         let p = self.task.pending.take().expect("a call is pending");
+        if !self.ext.log.is_empty() {
+            match self.hold_result(result, p.deliver, p.resume_pc) {
+                None => return Ok(true),
+                Some(r) => result = r,
+            }
+        }
         self.deliver(result, p.deliver, p.resume_pc)?;
         Ok(true)
+    }
+
+    /// Polls the call the running task waits for, which it keeps.
+    pub(super) fn poll_running_call(&mut self) -> Poll<Result<Value, PasError>> {
+        let waker = self.waker_of_call();
+        let mut cx = Context::from_waker(&waker);
+        let p = self.task.pending.as_mut().expect("a call is pending");
+        if let HostCall::Future(f) = &mut p.call {
+            return f.as_mut().poll(&mut cx);
+        }
+        // A foreign call sees the isolate, so it is out of the task meanwhile
+        let mut p = self.task.pending.take().expect("a call is pending");
+        let r = self.poll_call(&mut p.call, &mut cx);
+        self.task.pending = Some(p);
+        r
     }
 
     pub(super) fn set_pc(&mut self, pc: u32) {

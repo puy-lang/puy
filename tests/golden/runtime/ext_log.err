@@ -1,0 +1,9 @@
+INFO  test.ext: fields text="a b" int=-5 uint=18446744073709551615 double=-1.5 single=0.1 bool=true none=null http.method=GET http.inner.n=1
+WARN  test.ext: twice n=1
+WARN  test.ext: twice n=2
+WARN  test.ext: twice n=1
+WARN  test.ext: twice n=2
+INFO  test.ext: before
+INFO  test.ext: fields text=inner int=-5 uint=18446744073709551615 double=-1.5 single=0.1 bool=true none=null http.method=GET http.inner.n=1
+INFO  test.ext: after
+INFO  test.ext: waits

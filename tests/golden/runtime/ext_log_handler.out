@@ -1,0 +1,24 @@
+[2 fields task=0 text=x int=-5 uint=18446744073709551615 double=-1.5 single=0.1 bool=True none=(empty) http.method=GET http.inner.n=1]
+[3 twice task=0 n=1 request=7]
+[3 twice task=0 n=2 request=7]
+1
+[3 twice task=0 n=1]
+[3 twice task=0 n=2]
+negative
+[2 waits task=0]
+5
+[3 twice task=0 n=1]
+[3 twice task=0 n=2]
+negative
+[2 waits task=0]
+5
+other task
+[3 twice task=0 n=1]
+[3 twice task=1 n=1]
+[3 twice task=0 n=2]
+[3 twice task=1 n=2]
+2 3
+[2 before task=0]
+called
+[2 after task=0]
+1

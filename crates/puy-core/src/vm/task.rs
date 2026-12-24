@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 
-use puy_ext::{AbandonToken, CancelMode, ExtFuture};
+use puy_ext::{AbandonToken, CancelMode, ExtFuture, ForeignWait};
 
 use super::cancel::{Raised, Scope};
 use super::heap::{BadRef, JobOrigin, JobStack};
@@ -346,7 +346,10 @@ pub(super) struct Scheduler {
     pub(super) tasks_funcs: Vec<bool>,
     /// The calls of the host the tasks abandoned (`docs/spec/tasks.md` 5.4): polled when woken,
     /// dropped when done.
-    pub(super) abandoned: Vec<ExtFuture>,
+    pub(super) abandoned: Vec<HostCall>,
+    /// The tasks whose call is held while the records it wrote are written (`ext_log.rs`), and
+    /// whether it was woken meanwhile.
+    held_calls: Vec<(TaskId, bool)>,
     /// The number of tasks started so far (a task's number in the reports; the program task is
     /// 0).
     started: u64,
@@ -411,6 +414,7 @@ impl Scheduler {
             starts: HashMap::default(),
             tasks_funcs: Vec::new(),
             abandoned: Vec::new(),
+            held_calls: Vec::new(),
             started: 0,
             watch_due: None,
             long_host_operation: std::time::Duration::ZERO,
@@ -603,6 +607,30 @@ impl Scheduler {
             queue: Arc::clone(&self.wakes),
             id,
         }))
+    }
+
+    /// A `Waker` of the task `id` that also tells that it is its call that was woken.
+    pub(super) fn call_waker(&self, id: TaskId) -> Waker {
+        self.waker(-id)
+    }
+
+    /// The call of the task `id` is held.
+    pub(super) fn call_held(&mut self, id: TaskId) {
+        self.held_calls.push((id, false));
+    }
+
+    /// The calls of the task `id` that are held are to be polled when they are not any more.
+    pub(super) fn wake_held(&mut self, id: TaskId) {
+        for (_, woken) in self.held_calls.iter_mut().filter(|(t, _)| *t == id) {
+            *woken = true;
+        }
+    }
+
+    /// The call of the task `id` is not held any more: whether it was woken meanwhile.
+    pub(super) fn call_let_go(&mut self, id: TaskId) -> bool {
+        // One woken with the queue not looked at since wakes the task as any other does
+        let found = self.held_calls.iter().rposition(|(t, _)| *t == id);
+        found.is_some_and(|i| self.held_calls.remove(i).1)
     }
 
     /// Puts a task that does not run into its slot.
@@ -817,9 +845,10 @@ impl Scheduler {
     }
 
     /// Takes the tasks the `Waker`s woke: those still waiting for a host call become runnable
-    /// (a late or stale wake is dropped; `docs/spec/tasks.md` 12.1). A wake of an abandoned call
-    /// polls the abandoned calls.
-    pub(super) fn take_wakes(&mut self) {
+    /// (a late or stale wake is dropped; `docs/spec/tasks.md` 12.1). Returns whether one woke an
+    /// abandoned call: they are to be polled ([`Isolate::poll_abandoned`]).
+    #[must_use]
+    pub(super) fn take_wakes(&mut self) -> bool {
         let tokens = self.wakes.take_tokens();
         if !self.outer.is_empty() {
             for token in tokens {
@@ -829,33 +858,28 @@ impl Scheduler {
             }
         }
         // Without a wait in a body, a token that came late wakes nobody: it is dropped
-        if self.hosts == 0 && self.abandoned.is_empty() {
+        if self.hosts == 0 && self.abandoned.is_empty() && self.held_calls.is_empty() {
             // Nobody to wake; the queue is emptied all the same
             self.wakes.take();
-            return;
+            return false;
         }
         let mut abandoned = false;
         for id in self.wakes.take() {
             if id == ABANDONED {
                 abandoned = true;
-            } else if self.state(id) == Some(TaskState::Host) {
+                continue;
+            }
+            // Of the call of a task ([`Scheduler::call_waker`])
+            let (id, call) = (if id < 0 { -id } else { id }, id < 0);
+            if call {
+                // Or of a call the handler waits for meanwhile: the task looks at that one too
+                self.wake_held(id);
+            }
+            if self.state(id) == Some(TaskState::Host) {
                 self.make_ready(id);
             }
         }
-        if abandoned {
-            self.poll_abandoned();
-        }
-    }
-
-    /// Polls the abandoned calls, dropping those done with their results.
-    pub(super) fn poll_abandoned(&mut self) {
-        if self.abandoned.is_empty() {
-            return;
-        }
-        let waker = self.waker(ABANDONED);
-        let mut cx = Context::from_waker(&waker);
-        self.abandoned
-            .retain_mut(|f| f.as_mut().poll(&mut cx).is_pending());
+        abandoned
     }
 }
 
@@ -1012,13 +1036,21 @@ impl Frame {
 /// one shape every such call waits in (`docs/design/extensions.md` 3.7).
 pub(super) struct Pending {
     /// The call, its result made into an owned value (its failure, the exception to raise).
-    pub(super) fut: ExtFuture,
+    pub(super) call: HostCall,
     /// Where the result goes.
     pub(super) deliver: Deliver,
     /// The `pc` to go on at when done (the instruction after `CallHost`, or an instruction that
     /// runs again, such as an input instruction). On failure it is not advanced, so the report
     /// points at the instruction.
     pub(super) resume_pc: u32,
+}
+
+/// The work a [`Pending`] call waits for.
+pub(super) enum HostCall {
+    Future(ExtFuture),
+    /// Of a function of a shared library, polled with the isolate
+    /// ([`Isolate::poll_call`](super::Isolate::poll_call)).
+    Foreign(Box<dyn ForeignWait>),
 }
 
 /// What the deadlines, the cancellation and the warnings read of the task's [`Pending`] call,
@@ -1044,6 +1076,10 @@ pub(super) struct HostWait {
     /// Those of `spawned` its future waited for when last polled: the tasks the call waits for
     /// (`docs/spec/tasks.md` 9), set by [`Isolate::note_awaited`].
     pub(super) awaits: Vec<TaskId>,
+    /// The `Waker` the call is polled with when it is not the task's own
+    /// ([`Isolate::new_call_waker`]): the same as long as it waits, since what it waits for tells
+    /// the tasks by it.
+    pub(super) waker: Option<Waker>,
 }
 
 /// The watch of a host call for the warning of a long operation (W0029;
@@ -1237,6 +1273,7 @@ impl Isolate {
         self.stdin_left(id);
         self.sched.drop_lock_owner(id);
         self.res_strs.task_finished(id);
+        self.drop_task_logs(id);
         // Read when its future is let go of (W0030)
         if let Some(start) = self.task.cold.start.take() {
             self.sched.starts.insert(id, start);
@@ -1261,6 +1298,10 @@ impl Isolate {
             // The release jobs and the lending table go with their task (2.2)
             self.heap.swap_jobs(&mut prev.cold.jobs);
             self.heap.swap_jobs(&mut self.task.cold.jobs);
+            #[cfg(any(test, feature = "instrument"))]
+            if let Some(p) = self.probe.as_deref_mut() {
+                p.switch(self.task.cold.serial, self.sched.state(old).is_none());
+            }
             if self.sched.state(old).is_some() {
                 self.heap.park_loans(old);
                 self.sched.park(prev);
@@ -1297,6 +1338,8 @@ impl Isolate {
             let id = self.sched.current;
             self.wait_host(id, found.deadline);
         }
+        #[cfg(any(test, feature = "instrument"))]
+        self.probe_wait();
         self.schedule()
     }
 
@@ -1359,7 +1402,6 @@ impl Isolate {
     /// cancel mode says (`docs/spec/tasks.md` 5.4). Returns whether the task raises now (the call
     /// is dropped, abandoned, or done with its result dropped); `false` when it completes first.
     fn pending_canceled(&mut self, scope: &Scope) -> Result<bool, PollError> {
-        let p = self.task.pending.as_mut().expect("a call is pending");
         let mode = self
             .task
             .cold
@@ -1373,9 +1415,7 @@ impl Isolate {
             CancelMode::Detach => self.abandon_pending(),
             CancelMode::Complete if scope.abandon => self.abandon_pending(),
             CancelMode::Complete => {
-                let waker = self.task.cold.waker.clone();
-                let mut cx = Context::from_waker(&waker);
-                if p.fut.as_mut().poll(&mut cx).is_pending() {
+                if self.poll_running_call().is_pending() {
                     return Ok(false);
                 }
                 // Done: its result is dropped (a read of standard input waits as `Drop`, and its
@@ -1407,7 +1447,7 @@ impl Isolate {
 
     /// Moves the running task's host call to the abandoned calls, telling it through its token.
     fn abandon_pending(&mut self) {
-        let p = self.task.pending.take().expect("a call is pending");
+        let mut p = self.task.pending.take().expect("a call is pending");
         if let Some(t) = self
             .task
             .cold
@@ -1417,8 +1457,23 @@ impl Isolate {
         {
             t.abandon();
         }
-        self.sched.abandoned.push(p.fut);
-        self.sched.poll_abandoned();
+        if let HostCall::Foreign(w) = &mut p.call {
+            self.with_foreign(w, |w, ctx| w.abandoned(ctx));
+        }
+        self.sched.abandoned.push(p.call);
+        self.poll_abandoned();
+    }
+
+    /// Polls the abandoned calls, dropping those done with their results.
+    fn poll_abandoned(&mut self) {
+        let mut calls = std::mem::take(&mut self.sched.abandoned);
+        if calls.is_empty() {
+            return;
+        }
+        let waker = self.sched.waker(ABANDONED);
+        let mut cx = Context::from_waker(&waker);
+        calls.retain_mut(|c| self.poll_call(c, &mut cx).is_pending());
+        self.sched.abandoned = calls;
     }
 
     /// Runs the next runnable task (`None`: it is the running task now, and goes on), or tells
@@ -1435,7 +1490,9 @@ impl Isolate {
         // The real clock is read once for the whole choice
         let mut now = None;
         loop {
-            self.sched.take_wakes();
+            if self.sched.take_wakes() {
+                self.poll_abandoned();
+            }
             self.fire_timers_read(&mut now);
             let next = self.sched.ready.pop_front();
             if next.is_some_and(|id| self.sched.state(id) != Some(TaskState::Ready)) {
@@ -1473,19 +1530,27 @@ impl Isolate {
                 if let Some((scope, cause)) = found.cause
                     && !self.forward_cancel()
                 {
-                    match self.pending_canceled(&scope) {
-                        Ok(true) => {
-                            let e = self.cancel_error(scope, cause);
-                            return self.raise(e);
-                        }
-                        Ok(false) => {
-                            self.wait_host(id, None);
-                            continue;
-                        }
-                        Err(e) => return self.poll_failed(e),
+                    let canceled = self.pending_canceled(&scope);
+                    if let Ok(false) = canceled {
+                        self.wait_host(id, None);
+                        continue;
                     }
+                    #[cfg(any(test, feature = "instrument"))]
+                    self.probe_wait_over();
+                    return match canceled {
+                        Ok(_) => {
+                            let e = self.cancel_error(scope, cause);
+                            self.raise(e)
+                        }
+                        Err(e) => self.poll_failed(e),
+                    };
                 }
-                match self.poll_pending() {
+                let polled = self.poll_pending();
+                #[cfg(any(test, feature = "instrument"))]
+                if !matches!(polled, Ok(false)) {
+                    self.probe_wait_over();
+                }
+                match polled {
                     Ok(true) => return None,
                     Ok(false) => {
                         // A wake or an early run can poll the future before its timer fires.
@@ -1496,6 +1561,8 @@ impl Isolate {
                     Err(e) => return self.poll_failed(e),
                 }
             }
+            #[cfg(any(test, feature = "instrument"))]
+            self.probe_wait_over();
             if let Some(pc) = self.task.cold.resume_pc.take() {
                 let group = std::mem::take(&mut self.task.cold.group_wait);
                 if std::mem::take(&mut self.task.cold.all_waiting) {
@@ -1809,7 +1876,7 @@ pub(super) fn tasks_unit_function(name: &str) -> bool {
 }
 
 /// Whether an element of a stack trace is a boundary line (a task's, or an isolate's), not a frame.
-fn is_boundary(func: u32) -> bool {
+pub(super) fn is_boundary(func: u32) -> bool {
     func == TASK_FN || func == super::transfer::ISOLATE_BOUNDARY
 }
 
@@ -1822,20 +1889,33 @@ pub(super) fn trace_boundary(marker: u32, omitted: usize) -> (u32, u32) {
 /// outermost frames, and the number of frames left out (`docs/spec/diagnostics.md` chapter 8).
 /// Boundary lines are kept without counting toward the limit. A boundary in the gap shows there
 /// (`docs/spec/tasks.md` 4).
-fn keep_32_frames(mut trace: Vec<(u32, u32)>) -> (Vec<(u32, u32)>, usize) {
+/// `vars` are the variables of the elements, which go with them.
+fn keep_32_frames(
+    mut trace: Vec<(u32, u32)>,
+    vars: &mut Option<Box<super::heap::TraceVars>>,
+) -> (Vec<(u32, u32)>, usize) {
     let frames = trace.iter().filter(|f| !is_boundary(f.0)).count();
     let drop = frames.saturating_sub(32);
     let mut n = 0usize;
+    // Which elements stay, for `vars`
+    let mut kept: Vec<bool> = Vec::with_capacity(trace.len());
     trace.retain_mut(|frame| {
         if is_boundary(frame.0) {
             let inner_drop = n.saturating_sub(16).min(drop);
             let omitted = (frame.1 as usize).saturating_add(inner_drop);
             *frame = trace_boundary(frame.0, omitted);
+            kept.push(true);
             return true;
         }
         n += 1;
-        n <= 16 || n > 16 + drop
+        let keep = n <= 16 || n > 16 + drop;
+        kept.push(keep);
+        keep
     });
+    if let Some(vars) = vars {
+        let mut kept = kept.into_iter();
+        vars.frames.retain(|_| kept.next().unwrap_or(false));
+    }
     (trace, drop)
 }
 
@@ -1862,9 +1942,9 @@ impl Isolate {
         if x == 0 {
             return Ok(());
         }
-        let (mut frames, mut omitted) = match self.heap.exc_trace(x)? {
-            Some(t) => (t.frames.clone(), t.omitted),
-            None => (Vec::new(), 0),
+        let (mut frames, mut omitted, mut vars) = match self.heap.exc_trace(x)? {
+            Some(t) => (t.frames.clone(), t.omitted, t.vars.clone()),
+            None => (Vec::new(), 0, None),
         };
         // A task's boundary is the first one after the last isolate boundary (`docs/spec/tasks.md`
         // 4; what comes before that is the sending isolate's, `docs/spec/isolates.md` 4.4); an
@@ -1912,15 +1992,22 @@ impl Isolate {
             })
             .count();
         wait.drain(..skip);
+        let task_part = frames.len();
         frames.push(trace_boundary(marker, omitted));
         frames.extend(wait);
-        let (out, drop) = keep_32_frames(frames);
+        // The frames that wait get their variables when the exception is raised there
+        if let Some(v) = &mut vars {
+            v.frames.truncate(task_part);
+            v.frames.resize(frames.len(), None);
+        }
+        let (out, drop) = keep_32_frames(frames, &mut vars);
         omitted += drop;
         self.heap.set_exc_trace(
             x,
             super::heap::Trace {
                 frames: out,
                 omitted,
+                vars,
             },
         )
     }
@@ -1942,7 +2029,7 @@ mod tests {
         trace.extend((21..=38).map(|l| (0, l)));
         trace.push((ISOLATE_BOUNDARY, 0));
         trace.extend((39..=40).map(|l| (0, l)));
-        let (out, drop) = keep_32_frames(trace);
+        let (out, drop) = keep_32_frames(trace, &mut None);
         assert_eq!(drop, 8);
         let mut want: Vec<(u32, u32)> = (1..=16).map(|l| (0, l)).collect();
         want.push((TASK_FN, 4));
@@ -1959,7 +2046,7 @@ mod tests {
         trace.push((TASK_FN, 0));
         trace.push((ISOLATE_BOUNDARY, 0));
         trace.push((0, 32));
-        let (out, drop) = keep_32_frames(trace.clone());
+        let (out, drop) = keep_32_frames(trace.clone(), &mut None);
         assert_eq!((out, drop), (trace, 0));
     }
 

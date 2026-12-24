@@ -1,0 +1,9 @@
+at the end: TRUE, long: TRUE
+from the position: TRUE
+at the end: TRUE
+without seeking: TRUE
+TPixelImage.LoadFromStream: the image of 150 x 150 is over the limits (149 a side, 50000000 pixels)
+TPixelImage.LoadFromStream: the data is not in a known image format
+the stream has more bytes than fit in one TBytes
+TPixelImage.SaveToStream: the format is Unknown
+TPixelImage.SaveToStream: the image is empty

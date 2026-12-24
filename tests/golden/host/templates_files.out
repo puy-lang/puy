@@ -1,0 +1,20 @@
+Bé1
+Bé2
+[base.html] TRUE 28
+[none.html] FALSE 0
+[mail] FALSE 0
+[] FALSE 0
+[.] FALSE 0
+[../secret.html] FALSE 0
+[mail/../base.html] FALSE 0
+[/base.html] FALSE 0
+[mail//x.html] FALSE 0
+[mail\x.html] FALSE 0
+[c:base.html] FALSE 0
+[base.html#0] FALSE 0
+[none/x.html] FALSE 0
+[base.html/x] FALSE 0
+[mail/x.html/y/z] FALSE 0
+100003
+memory
+memory

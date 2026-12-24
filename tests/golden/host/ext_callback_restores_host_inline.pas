@@ -3,7 +3,7 @@ program ExtCallbackRestoresHostInline;
 
 // Starting a task in a nested Pascal callback must leave inline I/O available to its caller.
 uses
-  Puy.Tasks, TestExt;
+  Puy.Tasks, TestExt, TestExt.Host;
 
 begin
   WriteLn(Apply(function(X: Integer): Integer

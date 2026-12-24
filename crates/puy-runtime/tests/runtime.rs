@@ -43,10 +43,18 @@ impl Drop for TestDir {
 /// its own: the directory, and the path of the file.
 fn puyc(name: &str, source: &str, build: Option<BuildSection>) -> (TestDir, String) {
     let options = CompileOptions {
-        extensions: puy_runtime_native::extensions(),
         build_info: build,
-        run: true,
         ..Default::default()
+    };
+    puyc_with(name, source, options)
+}
+
+/// [`puyc`] with the options of the compilation (the extensions are the runtime's).
+fn puyc_with(name: &str, source: &str, options: CompileOptions) -> (TestDir, String) {
+    let options = CompileOptions {
+        extensions: puy_runtime_native::extensions(),
+        run: true,
+        ..options
     };
     let mut provider = MemorySourceProvider::new();
     let out = compile(
@@ -77,6 +85,9 @@ fn runtime(args: &[&str], env: &[(&str, &str)]) -> Output {
         "PUY_RUNTIME_INFO_FILE",
         "PUY_LONG_HOST_OPERATION",
         "PUY_RUNTIME_WARNINGS",
+        "PUY_VARIABLE_DUMP",
+        "PUY_PROFILE",
+        "PUY_PROFILE_OUT",
     ] {
         command.env_remove(var);
     }
@@ -311,6 +322,96 @@ fn runtime_information_is_written_on_request() {
     );
     let out = runtime(&["run", &path], &[]);
     assert_eq!(text(&out.stderr), "");
+}
+
+/// A program that ends with an uncaught exception in a routine with an argument.
+const FAILS: &str = "procedure Fail(Code: Integer);
+begin
+  WriteLn(1 div (Code - Code));
+end;
+
+Fail(3);
+";
+
+/// The report of [`FAILS`] without the values of the variables.
+const FAILS_REPORT: &str = "error: uncaught exception EDivByZero: division by zero
+  at Script.Fail (main.pas:3)
+  at Script.<main> (main.pas:6)
+";
+
+// A program built with `--variable-dump` shows the variables of an uncaught exception only when
+// `PUY_VARIABLE_DUMP=1` is set where it runs (`docs/spec/exceptions.md` 7.3).
+#[test]
+fn variables_are_shown_on_request() {
+    let options = CompileOptions {
+        variable_dump: true,
+        ..Default::default()
+    };
+    let (_dir, path) = puyc_with("variables", FAILS, options);
+    let shown = "error: uncaught exception EDivByZero: division by zero
+  at Script.Fail (main.pas:3)
+      Code = 3
+  at Script.<main> (main.pas:6)
+";
+    for (value, expected) in [("0", FAILS_REPORT), ("1", shown)] {
+        let out = runtime(&["run", &path], &[("PUY_VARIABLE_DUMP", value)]);
+        assert_eq!(text(&out.stderr), expected, "{value}");
+        assert_eq!(out.status.code(), Some(1), "{value}");
+    }
+    assert_eq!(
+        text(&runtime(&["run", &path], &[]).stderr),
+        FAILS_REPORT,
+        "not set"
+    );
+}
+
+// A program built without `--variable-dump` says after the report why it shows no variables, when
+// they were asked for (`docs/spec/exceptions.md` 7.3).
+#[test]
+fn note_explains_the_missing_variables() {
+    let (_dir, path) = puyc("no-variables", FAILS, None);
+    let out = runtime(&["run", &path], &[("PUY_VARIABLE_DUMP", "1")]);
+    let note = "note: the values of the variables are not available: the program was not built \
+                with `puy build --debug --variable-dump`\n";
+    assert_eq!(text(&out.stderr), format!("{FAILS_REPORT}{note}"));
+    assert_eq!(text(&runtime(&["run", &path], &[]).stderr), FAILS_REPORT);
+}
+
+// Without the report of an exception there is nothing to explain.
+#[test]
+fn no_note_about_variables_without_an_exception() {
+    let (_dir, path) = puyc("no-exception", "WriteLn(1);", None);
+    let out = runtime(&["run", &path], &[("PUY_VARIABLE_DUMP", "1")]);
+    assert_eq!(text(&out.stderr), "");
+}
+
+// `PUY_PROFILE=1` profiles any program, after its other reports and before the runtime information
+// of the end; `PUY_PROFILE_OUT` alone does nothing (`docs/spec/profile.md`).
+#[test]
+fn profile_is_written_on_request() {
+    let (dir, path) = puyc("profile", FAILS, None);
+    let file = dir.file("paths.txt");
+    let out_only = [("PUY_PROFILE_OUT", file.as_str())];
+    let out = runtime(&["run", &path], &out_only);
+    assert_eq!(text(&out.stderr), FAILS_REPORT);
+    assert!(!std::path::Path::new(&file).exists());
+    let asked = [
+        out_only[0],
+        ("PUY_PROFILE", "1"),
+        ("PUY_RUNTIME_INFO", "exit"),
+    ];
+    let out = runtime(&["run", &path], &asked);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    let rest = stderr.strip_prefix(FAILS_REPORT).expect("the report first");
+    assert!(rest.starts_with("profile: "), "{stderr}");
+    assert!(rest.contains("  1  Script.Fail\n"), "{stderr}");
+    let last = stderr.lines().last().expect("a line");
+    assert!(
+        last.starts_with("{\"schema\":\"puy.runtime-info/1\""),
+        "{stderr}"
+    );
+    assert!(std::path::Path::new(&file).exists());
 }
 
 // Without a program and without arguments, the runtime says what it is; a command it does not

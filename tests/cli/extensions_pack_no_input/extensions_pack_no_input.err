@@ -1,0 +1,2 @@
+error: `extensions pack` needs a shared library or a package (`.puyext`)
+Try `puy extensions pack --help` for more information.

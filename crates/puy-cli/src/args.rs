@@ -13,7 +13,7 @@ use crate::manifest::ExecutableSource;
 
 /// A command of `puy`, or a command of a command (`i18n extract`).
 pub struct CommandSpec {
-    /// The name: one word, or two for a command of `i18n`, `cache` or `toolchain`
+    /// The name: one word, or two for a command of `i18n`, `cache`, `toolchain` or `extensions`
     pub name: &'static str,
     /// What follows the name in the usage line of its help
     pub operands: &'static str,
@@ -218,7 +218,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         "extensions",
         "[options]",
         "List the extension units of this puy",
-        "List the extension units of this puy (with `[extensions]`, of the custom puy).",
+        "List the extension units of this puy (with `[extensions]`, of the custom puy), and those\n\
+         of the prebuilt extensions of the package.",
+    ),
+    command(
+        "extensions pack",
+        "[options] <library|package>...",
+        "Make the package of a prebuilt extension",
+        "Make the package (`.puyext`) of a prebuilt extension from a shared library built for this\n\
+         computer, or join packages made for other targets into one.",
+    ),
+    command(
+        "doc",
+        "[options] <name>",
+        "Show the documentation of a unit or a declaration",
+        "Show the declarations and the documentation comments of a unit (`System.Classes`), a type,\n\
+         a routine or a member (`TStringList`, `Acme.Json.TReader.Next`): of the standard library,\n\
+         the package, its direct dependencies and the extensions.",
+    ),
+    command(
+        "api-dump",
+        "[options]",
+        "Write the declarations of the package as Markdown",
+        "Write the declarations and the documentation comments of every unit of the package as one\n\
+         Markdown document.",
     ),
     command(
         "explain",
@@ -238,7 +261,8 @@ pub enum Scope {
     Common,
     /// Only without a command (`--version`)
     Alone,
-    /// The commands named (a command of `i18n`, `cache` or `toolchain` with its two words)
+    /// The commands named (a command of `i18n`, `cache`, `toolchain` or `extensions` with its two
+    /// words)
     Only(&'static [&'static str]),
 }
 
@@ -279,10 +303,12 @@ const COMPILE: &[&str] = &["run", "check", "fix", "test", "bench", "build"];
 const BUILD: &[&str] = &["build"];
 const TEST: &[&str] = &["test"];
 const BENCH: &[&str] = &["bench"];
+const PROFILE: &[&str] = &["run", "test", "bench"];
 const SERVE: &[&str] = &["serve"];
 const ADD: &[&str] = &["add"];
 const INIT: &[&str] = &["init"];
 const PUBLISH: &[&str] = &["publish"];
+const PACK: &[&str] = &["extensions pack"];
 
 /// The options, in the order of the help.
 pub const OPTIONS: &[OptionSpec] = &[
@@ -335,6 +361,30 @@ pub const OPTIONS: &[OptionSpec] = &[
         Scope::Only(&["run"]),
     ),
     opt(
+        "--variable-dump",
+        "",
+        "Show the variables of each frame when an exception is not caught",
+        Scope::Only(&["run", "test"]),
+    ),
+    opt(
+        "--profile",
+        "",
+        "Report the time and the calls of each function, and the waits, at the end",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--profile-out",
+        "FILE",
+        "With --profile: write the call stacks for a flame graph to FILE",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--profile-waits-out",
+        "FILE",
+        "With --profile: write the call stacks of the waits to FILE",
+        Scope::Only(PROFILE),
+    ),
+    opt(
         "--dump",
         "tokens|cst|hir|ir|bytecode",
         "Print a stage of the compiler",
@@ -351,6 +401,12 @@ pub const OPTIONS: &[OptionSpec] = &[
         "",
         "A debug build (default: release)",
         Scope::Only(&["build", "bench"]),
+    ),
+    opt(
+        "--variable-dump",
+        "",
+        "With --debug: let `PUY_VARIABLE_DUMP=1` show the variables",
+        Scope::Only(BUILD),
     ),
     opt(
         "--emit",
@@ -424,7 +480,7 @@ pub const OPTIONS: &[OptionSpec] = &[
     opt(
         "--subsystem",
         "console",
-        "The subsystem of a Windows executable (`gui` is planned for M7)",
+        "The subsystem of a Windows executable (`gui` is planned for M8)",
         Scope::Only(BUILD),
     ),
     opt(
@@ -512,6 +568,18 @@ pub const OPTIONS: &[OptionSpec] = &[
         "--junit",
         "FILE",
         "Write a JUnit XML report to FILE",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--coverage",
+        "",
+        "Report which lines of the package's units the tests ran",
+        Scope::Only(TEST),
+    ),
+    opt(
+        "--coverage-lcov",
+        "FILE",
+        "Write the coverage to FILE in the LCOV format too (implies --coverage)",
         Scope::Only(TEST),
     ),
     opt(
@@ -683,6 +751,7 @@ pub const OPTIONS: &[OptionSpec] = &[
             "lock",
             "licenses",
             "extensions",
+            "doc",
         ]),
     ),
     opt(
@@ -702,6 +771,7 @@ pub const OPTIONS: &[OptionSpec] = &[
             "remove",
             "licenses",
             "extensions",
+            "doc",
         ]),
     ),
     opt(
@@ -734,7 +804,35 @@ pub const OPTIONS: &[OptionSpec] = &[
             "bench",
             "build",
             "extensions",
+            "doc",
         ]),
+    ),
+    opt(
+        "--name",
+        "NAME",
+        "The name of the extension (needed for a library)",
+        Scope::Only(PACK),
+    ),
+    opt(
+        "--version",
+        "VERSION",
+        "The version of the extension (needed for a library)",
+        Scope::Only(PACK),
+    ),
+    opt(
+        "--units",
+        "DIR",
+        "The folder of the declarations a library does not carry (one written in C)",
+        Scope::Only(PACK),
+    ),
+    short(
+        "-o",
+        opt(
+            "--output",
+            "FILE",
+            "The package to write (default: `<name>-<version>.puyext`)",
+            Scope::Only(PACK),
+        ),
     ),
     short(
         "-V",
@@ -750,7 +848,7 @@ fn command_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|c| c.name == name)
 }
 
-/// The commands of a command with commands (`i18n`, `cache`, `toolchain`).
+/// The commands of a command with commands (`i18n`, `cache`, `toolchain`, `extensions`).
 fn subcommands(family: &str) -> impl Iterator<Item = &'static CommandSpec> + '_ {
     COMMANDS.iter().filter(move |c| {
         c.name
@@ -767,8 +865,8 @@ fn option_spec(arg: &str) -> Option<&'static OptionSpec> {
         .find(|o| o.long == long || o.short == Some(arg))
 }
 
-/// Whether the option belongs to `command` (a command of `i18n`, `cache` or `toolchain` with its two words; a
-/// command with commands takes the options of each of them).
+/// Whether the option belongs to `command` (a command of `i18n`, `cache`, `toolchain` or
+/// `extensions` with its two words; a command with commands takes the options of each of them).
 fn belongs(o: &OptionSpec, command: &str) -> bool {
     match o.scope {
         Scope::Common => true,
@@ -784,18 +882,30 @@ fn belongs(o: &OptionSpec, command: &str) -> bool {
 /// Refuses the first option of `given` (long names) that does not belong to `command`. For a
 /// command of `i18n` or `cache`, the message names the commands of the same family only.
 fn check_options(given: &[&str], command: &str) -> Result<(), String> {
+    check_options_with(given, command, |o| belongs(o, command))
+}
+
+/// [`check_options`] with what belongs to the command.
+fn check_options_with(
+    given: &[&str],
+    command: &str,
+    belongs: impl Fn(&OptionSpec) -> bool,
+) -> Result<(), String> {
     for long in given {
         let rows = OPTIONS.iter().filter(|o| o.long == *long);
-        if rows.clone().any(|o| belongs(o, command)) {
+        if rows.clone().any(&belongs) {
             continue;
+        }
+        // Outside a command, `--version` is that of puy
+        if rows.clone().any(|o| matches!(o.scope, Scope::Alone)) {
+            return Err(format!("`{long}` cannot be used with a command"));
         }
         let family = command.split_once(' ').map(|(f, _)| f);
         let mut owners: Vec<&str> = Vec::new();
         for o in rows {
             if let Scope::Only(names) = o.scope {
                 for n in names {
-                    let same_family =
-                        family.is_none_or(|f| n.split_once(' ').is_some_and(|(g, _)| g == f));
+                    let same_family = family.is_none_or(|f| n.split(' ').next() == Some(f));
                     if same_family && !owners.contains(n) {
                         owners.push(n);
                     }
@@ -806,7 +916,7 @@ fn check_options(given: &[&str], command: &str) -> Result<(), String> {
         let list = match owners.split_last() {
             Some((last, [])) => last.clone(),
             Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-            // `--version`, which belongs to no command
+            // An option of other commands than those of the family
             None => return Err(format!("`{long}` cannot be used with a command")),
         };
         return Err(format!("`{long}` is only available with {list}"));
@@ -838,6 +948,13 @@ fn push_options(out: &mut String, rows: impl Iterator<Item = &'static OptionSpec
     }
 }
 
+/// The options that name `command` itself, not only one of its commands.
+fn own_options(command: &str) -> impl Iterator<Item = &'static OptionSpec> + '_ {
+    OPTIONS
+        .iter()
+        .filter(move |o| matches!(o.scope, Scope::Only(names) if names.contains(&command)))
+}
+
 /// The help of `puy` (`topic` `None`) or of a command (`docs/spec/diagnostics.md` 10.1).
 pub fn help(topic: Option<&CommandSpec>) -> String {
     let mut out = String::new();
@@ -846,7 +963,8 @@ pub fn help(topic: Option<&CommandSpec>) -> String {
             "Usage: puy <command> [options] [args]\n       \
              puy [options] <file> [args...]        (same as `puy run`)\n       \
              puy [options] -e '<statements>' [args...]\n       \
-             puy help [command]\n\nCommands:\n",
+             puy help [command]\n       \
+             puy help diff [words...]              (the differences from Delphi)\n\nCommands:\n",
         );
         for c in COMMANDS.iter().filter(|c| !c.name.contains(' ')) {
             push_row(&mut out, c.name, c.summary);
@@ -876,12 +994,14 @@ pub fn help(topic: Option<&CommandSpec>) -> String {
             "\nRun `puy help {} <command>` for the options of a command.\n",
             c.name
         ));
+        // A command that also does something without one of its commands has options
+        if own_options(c.name).next().is_some() {
+            out.push_str("\nOptions:\n");
+            push_options(&mut out, own_options(c.name));
+        }
         return out;
     }
-    let mut own = OPTIONS
-        .iter()
-        .filter(|o| matches!(o.scope, Scope::Only(names) if names.contains(&c.name)))
-        .peekable();
+    let mut own = own_options(c.name).peekable();
     if own.peek().is_some() {
         out.push_str("\nOptions:\n");
         push_options(&mut out, own);
@@ -940,6 +1060,12 @@ pub struct Options {
     pub log_output: Option<String>,
     /// `--runtime-info` of `run` (over `PUY_RUNTIME_INFO`).
     pub runtime_info: Option<crate::runtime::RuntimeInfoWhen>,
+    /// `--variable-dump` of `run`, `test` and `build` (`docs/spec/exceptions.md` 7.3). For
+    /// `run` and `test`, read it from the settings, where `PUY_VARIABLE_DUMP` also counts.
+    pub variable_dump: bool,
+    /// `--profile`, `--profile-out` and `--profile-waits-out` of `run` (over `PUY_PROFILE`,
+    /// `PUY_PROFILE_OUT` and `PUY_PROFILE_WAITS_OUT`), `test` and `bench`.
+    pub profile: crate::runtime::ProfileArgs,
     pub keep_line_endings: bool,
     /// `--locked`: the lock file must not change (`docs/spec/packages.md` 7.2).
     pub locked: bool,
@@ -971,6 +1097,8 @@ impl Default for Options {
             log_format: None,
             log_output: None,
             runtime_info: None,
+            variable_dump: false,
+            profile: crate::runtime::ProfileArgs::default(),
             keep_line_endings: false,
             locked: false,
             dependency_warnings: false,
@@ -1002,6 +1130,13 @@ pub enum Command {
     Explain {
         code: String,
     },
+    /// `puy doc` (`docs/spec/doc-comments.md` 4).
+    Doc {
+        name: String,
+    },
+    ApiDump,
+    /// `puy help diff`, with the words of the headings to show.
+    HelpDiff(Vec<String>),
     Test(TestArgs),
     Serve(ServeArgs),
     I18n(I18nArgs),
@@ -1045,6 +1180,22 @@ pub enum Command {
     Build(Box<BuildArgs>),
     /// `puy extensions` (`docs/spec/build.md` 6.6).
     Extensions,
+    /// `puy extensions pack` (`docs/spec/build.md` 6.10).
+    ExtensionsPack(
+        #[cfg_attr(
+            target_os = "wasi",
+            expect(dead_code, reason = "WASI loads no libraries to pack")
+        )]
+        PackArgs,
+    ),
+    /// The hidden command that describes the shared library of an extension (`prebuilt::pack`).
+    DescribeExtension(
+        #[cfg_attr(
+            target_os = "wasi",
+            expect(dead_code, reason = "WASI loads no libraries to pack")
+        )]
+        String,
+    ),
     /// Subcommands for M5 and later.
     Unavailable(String),
     /// The hidden command that runs the embedded program fetching over HTTP, with its arguments
@@ -1087,6 +1238,24 @@ pub struct BuildArgs {
     /// 2.6): over those of `puy.toml` and inline metadata. `--icon` is a path from the working
     /// directory.
     pub executable: crate::manifest::ExecutableKeys,
+}
+
+/// The arguments of `puy extensions pack` (`docs/spec/build.md` 6.10).
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    target_os = "wasi",
+    expect(dead_code, reason = "WASI loads no libraries to pack")
+)]
+pub struct PackArgs {
+    /// The shared libraries and the packages (`.puyext`)
+    pub inputs: Vec<String>,
+    /// `-o` / `--output`
+    pub output: Option<String>,
+    /// `--name` and `--version`: there when an input is a library
+    pub name: Option<String>,
+    pub version: Option<String>,
+    /// `--units`
+    pub units: Option<String>,
 }
 
 /// The arguments of `puy fmt` (`docs/spec/fmt.md` 6).
@@ -1189,6 +1358,9 @@ pub struct TestArgs {
     pub shuffle: bool,
     pub show_output: bool,
     pub junit: Option<String>,
+    /// `--coverage`, or `--coverage-lcov`, which asks for it (`docs/spec/test.md` 16).
+    pub coverage: bool,
+    pub coverage_lcov: Option<String>,
     /// `--update`: the snapshots that differ or are missing are written (`docs/spec/test.md` 12).
     pub update: bool,
     /// `puy bench` (`docs/spec/test.md` 15): the tests are its benchmarks.
@@ -1269,6 +1441,14 @@ pub struct Parsed {
     pub options: Options,
 }
 
+/// The value of `option`, `--profile-out` or `--profile-waits-out`.
+fn profile_out(option: &str, v: &str) -> Result<String, String> {
+    if v.is_empty() || v.starts_with("--") {
+        return Err(usage_error(&format!("`{option}` needs a file name")));
+    }
+    Ok(v.to_string())
+}
+
 /// The value of `--runtime-info` (the same as `PUY_RUNTIME_INFO`).
 fn runtime_info_when(v: &str) -> Result<crate::runtime::RuntimeInfoWhen, String> {
     crate::runtime::RuntimeInfoWhen::parse(v).ok_or_else(|| {
@@ -1296,25 +1476,29 @@ fn to_str(a: &OsString) -> Result<String, String> {
 
 /// Parses the arguments. An error is the text of a usage error ([`usage_text`]).
 pub fn parse(argv: &[OsString]) -> Result<Parsed, String> {
-    // The command a usage error is about (two words for a command of `i18n`, `cache` or `toolchain`)
+    // The command a usage error is about (two words for a command of `i18n`, `cache`, `toolchain`
+    // or `extensions`)
     let mut topic: Option<String> = None;
     parse_with(argv, &mut topic).map_err(|message| usage_text(topic.as_deref(), &message))
 }
 
-/// The usage error for an unknown command of `family` (`i18n`, `cache`, `toolchain`), listing the commands of
-/// the table.
+/// The usage error for an unknown command of `family` (`i18n`, `cache`, `toolchain`,
+/// `extensions`), listing the commands of the table.
 fn unknown_subcommand(family: &str, sub: &str) -> String {
     let names: Vec<String> = subcommands(family)
         .map(|s| format!("`{}`", s.name.split_once(' ').map_or(s.name, |(_, n)| n)))
         .collect();
     let (last, rest) = names.split_last().expect("a command with commands");
+    if rest.is_empty() {
+        return format!("unknown `{family}` command `{sub}`: expected {last}");
+    }
     format!(
         "unknown `{family}` command `{sub}`: expected {} or {last}",
         rest.join(", ")
     )
 }
 
-/// `puy help [command [command]]`, or `--help` after a command with `names` its name (and the
+/// `puy help [command [command]]` and `puy help diff [words...]`, or `--help` after a command with `names` its name (and the
 /// first operand, which names the command of `i18n` or `cache`).
 fn help_for(names: &[String], topic: &mut Option<String>) -> Result<Command, String> {
     // `puy help --help` is the help of `puy`, as `puy help`
@@ -1324,6 +1508,14 @@ fn help_for(names: &[String], topic: &mut Option<String>) -> Result<Command, Str
     else {
         return Ok(Command::Help(help(None)));
     };
+    if first == "diff" {
+        if let Some(option) = names[1..].iter().find(|w| w.starts_with('-')) {
+            return Err(format!(
+                "`help diff` takes words, not the option `{option}`"
+            ));
+        }
+        return Ok(Command::HelpDiff(names[1..].to_vec()));
+    }
     if UNAVAILABLE.contains(&first.as_str()) {
         return Ok(Command::Unavailable(first.clone()));
     }
@@ -1345,7 +1537,8 @@ fn help_for(names: &[String], topic: &mut Option<String>) -> Result<Command, Str
     };
     if names.len() > 2 {
         return Err(
-            "`help` takes a command and, for `i18n`, `cache` and `toolchain`, one of its commands"
+            "`help` takes a command and, for `i18n`, `cache`, `toolchain` and `extensions`, one of \
+             its commands"
                 .into(),
         );
     }
@@ -1359,6 +1552,14 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
         return Ok(Parsed {
             options: opts,
             command: Command::Fetch(args),
+        });
+    }
+    if let [name, path] = argv
+        && name == crate::prebuilt::DESCRIBE_COMMAND
+    {
+        return Ok(Parsed {
+            options: opts,
+            command: Command::DescribeExtension(to_str(path)?),
         });
     }
     let mut i = 0;
@@ -1388,6 +1589,9 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
     // `-o` and `--dir` of `i18n`
     let mut i18n_output: Option<String> = None;
     let mut i18n_dir: Option<String> = None;
+    // `--version` and `--units` of `extensions pack`
+    let mut pack_version: Option<String> = None;
+    let mut pack_units: Option<String> = None;
     let mut upgrade = false;
     let mut add_path: Option<String> = None;
     // `--member` of `add` and `remove`
@@ -1441,6 +1645,16 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                     command: help_for(&names, topic)?,
                     options: opts,
                 });
+            }
+            // The version of the extension (`extensions pack`)
+            "--version" if command.as_deref() == Some("extensions") => {
+                pack_version = Some(next_value(argv, &mut i, "--version")?);
+            }
+            "-V" if command.as_deref() == Some("extensions") => {
+                return Err(usage_error("`-V` cannot be used with a command"));
+            }
+            "--units" => {
+                pack_units = Some(next_value(argv, &mut i, "--units")?);
             }
             "-V" | "--version" => {
                 // After a command, refused with the options of other commands (`check_options`)
@@ -1535,6 +1749,24 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             s if s.starts_with("--runtime-info=") => {
                 opts.runtime_info = Some(runtime_info_when(&s["--runtime-info=".len()..])?);
             }
+            "--variable-dump" => opts.variable_dump = true,
+            "--profile" => opts.profile.on = true,
+            "--profile-out" => {
+                let v = next_value(argv, &mut i, "--profile-out")?;
+                opts.profile.out = Some(profile_out("--profile-out", &v)?);
+            }
+            s if s.starts_with("--profile-out=") => {
+                let v = &s["--profile-out=".len()..];
+                opts.profile.out = Some(profile_out("--profile-out", v)?);
+            }
+            "--profile-waits-out" => {
+                let v = next_value(argv, &mut i, "--profile-waits-out")?;
+                opts.profile.waits_out = Some(profile_out("--profile-waits-out", &v)?);
+            }
+            s if s.starts_with("--profile-waits-out=") => {
+                let v = &s["--profile-waits-out=".len()..];
+                opts.profile.waits_out = Some(profile_out("--profile-waits-out", v)?);
+            }
             "--debug" => {
                 build.debug = true;
             }
@@ -1595,7 +1827,7 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                     // As `subsystem = "gui"` in `[executable]` (`docs/spec/build.md` 2.6)
                     "gui" => {
                         return Err(usage_error(
-                            "`--subsystem gui` is not supported yet (planned for M7)",
+                            "`--subsystem gui` is not supported yet (planned for M8)",
                         ));
                     }
                     _ => {
@@ -1733,6 +1965,17 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                 }
                 test.junit = Some(path);
             }
+            "--coverage" => {
+                test.coverage = true;
+            }
+            "--coverage-lcov" => {
+                let path = next_value(argv, &mut i, "--coverage-lcov")?;
+                if path.is_empty() || path.starts_with("--") {
+                    return Err(usage_error("`--coverage-lcov` needs a file name"));
+                }
+                test.coverage = true;
+                test.coverage_lcov = Some(path);
+            }
             "--seed" => {
                 let v = next_value(argv, &mut i, "--seed")?;
                 test.seed = Some(v.parse::<i64>().map_err(|_| {
@@ -1863,6 +2106,28 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
         return Err(usage_error(
             "`--runtime-info` is not available on this target",
         ));
+    }
+    if opts.profile.on {
+        // The clock of the profiler is a thread, which WASI does not have
+        if cfg!(target_os = "wasi") {
+            return Err(usage_error("`--profile` is not available on this target"));
+        }
+        // The times measured with it are not those of the benchmarks
+        if bench.compare.is_some() {
+            return Err(usage_error(
+                "`--profile` and `--compare` cannot be combined",
+            ));
+        }
+        // Each would slow down what the other measures
+        if test.coverage {
+            return Err(usage_error(
+                "`--profile` and `--coverage` cannot be combined",
+            ));
+        }
+    } else if opts.profile.out.is_some() {
+        return Err(usage_error("`--profile-out` needs `--profile`"));
+    } else if opts.profile.waits_out.is_some() {
+        return Err(usage_error("`--profile-waits-out` needs `--profile`"));
     }
     if cmd == "build" {
         build.output = i18n_output.take();
@@ -2032,6 +2297,25 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                 options: opts,
             })
         }
+        "doc" => {
+            let mut names = positional.into_iter().chain(rest);
+            let (Some(name), None) = (names.next(), names.next()) else {
+                return Err(usage_error("`doc` takes exactly one name"));
+            };
+            Ok(Parsed {
+                command: Command::Doc { name },
+                options: opts,
+            })
+        }
+        "api-dump" => {
+            if !positional.is_empty() || !rest.is_empty() {
+                return Err(usage_error("`api-dump` takes no arguments"));
+            }
+            Ok(Parsed {
+                command: Command::ApiDump,
+                options: opts,
+            })
+        }
         "test" => {
             test.paths = positional.into_iter().chain(rest).collect();
             Ok(Parsed {
@@ -2164,6 +2448,18 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                     "`--compress` cannot be used with `--emit bytecode`",
                 ));
             }
+            if opts.variable_dump {
+                // A release build has no values to show (`docs/spec/exceptions.md` 7.3)
+                if !build.debug {
+                    return Err(usage_error("`--variable-dump` needs `--debug`"));
+                }
+                // The browser has no environment variable to turn it on with
+                if let Some(t) = build.target.as_deref().filter(|t| t.starts_with("web")) {
+                    return Err(usage_error(&format!(
+                        "`--variable-dump` cannot be used with `--target {t}`"
+                    )));
+                }
+            }
             Ok(Parsed {
                 command: Command::Build(Box::new(build)),
                 options: opts,
@@ -2179,11 +2475,33 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             })
         }
         "extensions" => {
-            if !positional.is_empty() || !rest.is_empty() {
-                return Err(usage_error("`extensions` takes no arguments"));
+            let operands: Vec<String> = positional.into_iter().chain(rest).collect();
+            let Some((sub, inputs)) = operands.split_first() else {
+                // Not those of `extensions pack`
+                check_options_with(&given, cmd, |o| match o.scope {
+                    Scope::Only(names) => names.contains(&cmd),
+                    _ => belongs(o, cmd),
+                })?;
+                return Ok(Parsed {
+                    command: Command::Extensions,
+                    options: opts,
+                });
+            };
+            if sub != "pack" {
+                return Err(unknown_subcommand("extensions", sub));
             }
+            *topic = Some("extensions pack".to_string());
+            check_options(&given, "extensions pack")?;
+            let args = PackArgs {
+                inputs: inputs.to_vec(),
+                output: i18n_output,
+                name: init_name,
+                version: pack_version,
+                units: pack_units,
+            };
+            check_pack(&args)?;
             Ok(Parsed {
-                command: Command::Extensions,
+                command: Command::ExtensionsPack(args),
                 options: opts,
             })
         }
@@ -2353,6 +2671,43 @@ fn package_command(cmd: &str, operands: Vec<String>, o: PackageOptions) -> Resul
             }))
         }
     }
+}
+
+/// Checks the arguments of `puy extensions pack`.
+fn check_pack(args: &PackArgs) -> Result<(), String> {
+    if args.inputs.is_empty() {
+        return Err(usage_error(
+            "`extensions pack` needs a shared library or a package (`.puyext`)",
+        ));
+    }
+    if let Some(n) = args
+        .name
+        .as_ref()
+        .filter(|n| !crate::manifest::is_crate_name(n))
+    {
+        return Err(usage_error(&format!(
+            "invalid value `{n}` for `--name`: expected 1 to 64 ASCII letters, digits, `-` and \
+             `_`, starting with a letter"
+        )));
+    }
+    if let Some(v) = args
+        .version
+        .as_ref()
+        .filter(|v| crate::manifest::Version::parse(v).is_none())
+    {
+        return Err(usage_error(&format!(
+            "invalid value `{v}` for `--version`: expected a version such as `1.2.0`"
+        )));
+    }
+    let library = args.inputs.iter().find(|i| !crate::prebuilt::is_package(i));
+    if let Some(library) = library
+        && (args.name.is_none() || args.version.is_none())
+    {
+        return Err(usage_error(&format!(
+            "the library `{library}` needs `--name` and `--version`"
+        )));
+    }
+    Ok(())
 }
 
 /// The usage error of a value of `--target` that names no target.

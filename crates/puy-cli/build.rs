@@ -15,6 +15,20 @@ use std::path::PathBuf;
 mod build_identity;
 use build_identity::identity;
 
+/// Copies `docs/delphi-diff.md` for `puy help diff` (`docs/spec/doc-comments.md` 6): an empty file
+/// where the documents are not (the public repository, crates.io).
+fn embed_differences(root: &std::path::Path) {
+    let source = root.join("docs/delphi-diff.md");
+    let text = std::fs::read_to_string(&source).unwrap_or_default();
+    if !text.is_empty() {
+        println!("cargo:rerun-if-changed={}", source.display());
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
+    // A checkout on Windows may have CRLF
+    std::fs::write(out.join("delphi-diff.md"), text.replace("\r\n", "\n"))
+        .expect("the output directory is writable");
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
     let root = manifest.join("../..");
@@ -34,5 +48,6 @@ fn main() {
     // tests tell a `--target` build's directory `target/<triple>/` (`tests/cli.rs`)
     let triple = std::env::var("TARGET").expect("set by cargo");
     println!("cargo:rustc-env=PUY_BUILD_TARGET={triple}");
+    embed_differences(&root);
     puy_host::link_windows_manifest();
 }

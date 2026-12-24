@@ -4,7 +4,7 @@
 use crate::system_zlib::codec::{self, CHUNK, Deflater, InflateError, Inflater};
 
 /// Compresses `data` as one gzip member with a fixed header (no name, no time, OS "unknown"), so
-/// that the same bytes always give the same archive.
+/// that the same bytes give the same archive in every version with the same compressor.
 pub fn compress(data: &[u8]) -> Vec<u8> {
     compress_with(data, 2)
 }
@@ -18,14 +18,7 @@ pub fn compress_max(data: &[u8]) -> Vec<u8> {
 /// Compresses `data` at `level` (0 to 3, as `TZCompressionLevel`).
 fn compress_with(data: &[u8], level: u8) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
-    let mut deflater = Deflater::new(32 * 1024, level);
-    let mut chunks = data.chunks(CHUNK).peekable();
-    if chunks.peek().is_none() {
-        out.extend(deflater.block(&[], true));
-    }
-    while let Some(chunk) = chunks.next() {
-        out.extend(deflater.block(chunk, chunks.peek().is_none()));
-    }
+    Deflater::new(32 * 1024, level).write(data, true, &mut out);
     out.extend(codec::crc32(0, data).to_le_bytes());
     out.extend((data.len() as u32).to_le_bytes());
     out

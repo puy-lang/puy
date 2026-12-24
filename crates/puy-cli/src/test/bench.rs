@@ -32,11 +32,13 @@ use crate::runtime;
 const MAX_ITERATIONS: i64 = 1_000_000_000;
 
 /// What the runs of the benchmarks share.
-pub(super) struct Context {
+pub(super) struct Context<'a> {
     pub config: IsolateConfig,
     pub make_host: Arc<MakeTestHost>,
     /// The results of `--compare`, read before compiling.
     pub base: Option<Baseline>,
+    /// `--profile`: measures the isolates of `config`.
+    pub profile: Option<(runtime::Profiler, &'a runtime::ProfileOutput)>,
 }
 
 /// The timer of a measurement, which `TBenchmark` starts and stops through the runner.
@@ -182,7 +184,7 @@ pub(super) fn run(
     args: &BenchArgs,
     seed: i64,
     diagnostics: Option<&str>,
-    cx: Context,
+    cx: Context<'_>,
     opts: &Options,
 ) -> u8 {
     let base = cx.base;
@@ -233,6 +235,9 @@ pub(super) fn run(
             diagnostics,
             interrupted.as_ref(),
         ),
+    }
+    if let Some((profiler, output)) = cx.profile {
+        profiler.finish(output, &crate::output::reporter(opts));
     }
     #[cfg(not(target_os = "wasi"))]
     if let Some(info) = &interrupted {

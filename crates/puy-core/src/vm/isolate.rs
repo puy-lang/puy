@@ -18,12 +18,13 @@ use std::task::{Context, Poll, Waker};
 use puy_ext::{CancelMode, Value};
 use puy_host::{IsolateHost, Signal};
 
+use super::clock::watch_now;
 use super::heap::{OutOfMemory, PStr, Trace};
 use super::host::{Deliver, WAIT_IN_CALLBACK};
 use super::pool::{Job, Member, PoolLink};
 use super::random::SeedError;
 use super::report::{IsolateReport, RuntimeWarning, StackFrame, TaskReport, WarningField};
-use super::task::{HostWait, OUTSIDE, Pending, WakeQueue, tasks_unit_function};
+use super::task::{HostCall, HostWait, OUTSIDE, Pending, WakeQueue, tasks_unit_function};
 use super::transfer::{self, ISOLATE_BOUNDARY, PackError, Packet};
 use super::{
     ExitKind, Isolate, IsolateConfig, IsolateError, Phase, RtError, Slot, Step, VerifiedModule,
@@ -761,7 +762,10 @@ impl Isolate {
 
     /// The finishing stage of an isolate the program started is over: its result is placed
     /// (`docs/spec/isolates.md` 12.2 steps 7 and 8). Standard output was written out before.
+    /// What its probe counted is added to the totals first, for whoever waits for the result.
     pub(super) fn place_child_result(&mut self) -> Result<(), super::heap::BadRef> {
+        #[cfg(any(test, feature = "instrument"))]
+        self.end_probe();
         let Some(c) = self.link.child.take() else {
             return Ok(());
         };
@@ -819,7 +823,8 @@ impl Isolate {
             return Ok(Outcome::Done(None));
         };
         let room = self.process_room();
-        match transfer::pack(&mut self.heap, c.value, kind, false, room) {
+        // The caller lets go of the value next, so its contents may move (3.2)
+        match transfer::pack(&mut self.heap, c.value, kind, true, room) {
             Ok(p) => Ok(Outcome::Done(Some(p))),
             Err(PackError::OutOfMemory) => Ok(Outcome::Failed(self.out_of_memory_packet()?)),
             Err(PackError::Bad(b)) => Err(b),
@@ -1054,6 +1059,7 @@ impl Isolate {
                     file: String::new(),
                     line: 0,
                     boundary: None,
+                    vars: None,
                 })
                 .into_iter()
                 .collect();
@@ -1089,10 +1095,11 @@ impl Isolate {
                 watch: None,
                 isolate: Some(Arc::clone(&body)),
                 spawned: Vec::new(),
+                waker: None,
                 awaits: Vec::new(),
             }));
             self.task.pending = Some(Pending {
-                fut: Box::pin(fut),
+                call: HostCall::Future(Box::pin(fut)),
                 deliver: Deliver::Drop,
                 resume_pc: pc,
             });
@@ -1175,6 +1182,7 @@ impl Isolate {
             Trace {
                 frames: vec![(ISOLATE_BOUNDARY, 0)],
                 omitted: 0,
+                vars: None,
             },
         )
     }
@@ -1363,6 +1371,8 @@ impl Isolate {
     /// without its finishing stage, and places no result (`docs/spec/isolates.md` 13.6).
     fn abandoned(&mut self) -> super::RunOutcome {
         self.link.child = None;
+        #[cfg(any(test, feature = "instrument"))]
+        self.end_probe();
         let code = self.exit_code_byte();
         let st = super::ExitStatus {
             kind: ExitKind::Code(code),
@@ -1436,7 +1446,7 @@ impl Isolate {
 
     /// An isolate the program started writes what its tasks do for the report past the grace
     /// period, once it was canceled (`docs/spec/isolates.md` 13.6): at most once in
-    /// [`REPORT_INTERVAL`] while it runs on (every time without a clock).
+    /// [`REPORT_INTERVAL`] of the watch clock while it runs on (every time without a clock).
     pub(super) fn report_tasks_outside(&mut self) {
         if !self.link.canceled {
             return;
@@ -1444,11 +1454,7 @@ impl Isolate {
         let Some(body) = self.link.child.as_ref().map(|c| Arc::clone(&c.body)) else {
             return;
         };
-        let now = self
-            .host
-            .clock
-            .as_mut()
-            .and_then(|c| c.monotonic_nanos().ok());
+        let now = watch_now(&mut self.host);
         if let (Some(now), Some(last)) = (now, self.link.reported_at)
             && now.saturating_sub(last) < REPORT_INTERVAL
         {

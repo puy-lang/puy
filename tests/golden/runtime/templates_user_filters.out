@@ -1,0 +1,8 @@
+<em>*x* &lt;b&gt;</em>16 &lt;*x* &lt;b&gt;&gt; *a*
+&lt;a&gt; b
+A mine
+the filter `times` needs an argument at line 1, column 6
+the filter `markdown` takes no argument at line 1, column 14
+the name of a filter is empty
+invalid name of a filter: `a b`
+EInvalidOperation no

@@ -12,11 +12,15 @@ use std::time::{Duration, Instant};
 
 use puy_core::bytecode::Module;
 use puy_core::source::{MAX_SOURCE_SIZE, SourceProvider, TOO_LARGE_MESSAGE};
-use puy_core::vm::{ExitStatus, Isolate, IsolateConfig, IsolateError, RunOutcome, VmError};
+use puy_core::vm::{
+    ExitStatus, Isolate, IsolateConfig, IsolateError, RunOutcome, VerifiedModule, VmError,
+};
 use puy_host::{
     AbsentSet, HostError, HostErrorKind, HostFuture, HostSet, InlineHint, OutStream, ready,
 };
 
+#[cfg(all(not(target_family = "wasm"), target_pointer_width = "64"))]
+pub mod c_abi;
 mod fs;
 mod io_backend;
 pub mod launch;
@@ -27,6 +31,7 @@ mod os;
 /// The forms of the program attached to an executable (moved to `puy-host`, which `puy-stub` shares).
 pub use puy_host::payload;
 mod pool;
+mod profile;
 #[cfg(not(target_family = "wasm"))]
 mod reactor;
 mod runtime_info;
@@ -80,6 +85,7 @@ pub use log::{LogOutput, LogWriter, ProcessLog, set_log_output};
 pub use os::{StdOs, run_self_arguments, set_outer_executable, set_self_arguments};
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{IO_THREADS_VAR, io_threads, io_threads_setting, set_io_threads};
+pub use profile::{PROFILE_OUT_VAR, PROFILE_VAR, PROFILE_WAITS_OUT_VAR, ProfileOutput, Profiler};
 pub use puy_host::alloc::ProcessMemory;
 #[cfg(not(target_family = "wasm"))]
 pub use reactor::{Interest, Reactor, Registration, Source};
@@ -88,9 +94,10 @@ pub use runtime_info::{
 };
 pub use settings::{
     BufferingSetting, ConfigValue, LOG_FORMAT_VAR, LOG_LEVEL_VAR, LOG_OUTPUT_VAR, LOG_TIME_VAR,
-    LogArgs, RANDOM_SEED_VAR, RuntimeConfig, RuntimeInfoArg, SETTINGS, SHUTDOWN_GRACE_VAR,
-    STDOUT_BUFFERING_VAR, SettingSpec, SettingsFor, StartupSettings, config_of_module,
-    read_settings, setting_message_parts, setting_name, setting_spec,
+    LogArgs, ProfileArgs, RANDOM_SEED_VAR, RuntimeConfig, RuntimeInfoArg, SETTINGS,
+    SHUTDOWN_GRACE_VAR, STDOUT_BUFFERING_VAR, SettingSpec, SettingsFor, StartupSettings,
+    VARIABLE_DUMP_VAR, VariableDumpArg, config_of_module, read_settings, setting_message_parts,
+    setting_name, setting_spec,
 };
 
 #[cfg(any(unix, windows))]
@@ -119,15 +126,7 @@ pub const REAP_ORPHANS_VAR: &str = "PUY_REAP_ORPHANS";
 /// The reaping of orphans from the value of `PUY_REAP_ORPHANS`: `1` on, `0` off; `None` without
 /// the variable. Any other value is F0006.
 pub fn reap_orphans_setting(value: Option<&std::ffi::OsStr>) -> Result<Option<bool>, String> {
-    match value.map(|v| (v, v.to_str())) {
-        None => Ok(None),
-        Some((_, Some("1"))) => Ok(Some(true)),
-        Some((_, Some("0"))) => Ok(Some(false)),
-        Some((v, _)) => Err(settings::invalid_setting(
-            REAP_ORPHANS_VAR,
-            format!("expected `0` or `1`, found `{}`", v.to_string_lossy()),
-        )),
-    }
+    settings::flag_from(REAP_ORPHANS_VAR, value)
 }
 
 /// WASM has no native reactor. Its waiter sleeps until the next timer.
@@ -488,6 +487,7 @@ fn capabilities(reactor: Option<&Rc<Reactor>>) -> HostSet {
         // `Puy.Net.WebSocket` speaks the protocol itself over `net`
         websocket: None,
         log: Some(Box::new(ProcessLog)),
+        signals: host_signals(reactor),
         absent: AbsentSet::unsupported(),
         test: None,
         isolates: None,
@@ -536,6 +536,17 @@ pub fn host_net(
 pub fn host_process(reactor: Option<&Rc<Reactor>>) -> Option<Box<dyn puy_host::Process>> {
     #[cfg(any(unix, windows))]
     return reactor.map(|reactor| Box::new(pipe::NativeProcess(Rc::clone(reactor))) as _);
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = reactor;
+        None
+    }
+}
+
+/// The signals of the process for an isolate a reactor drives, when available.
+pub fn host_signals(reactor: Option<&Rc<Reactor>>) -> Option<Box<dyn puy_host::Signals>> {
+    #[cfg(any(unix, windows))]
+    return reactor.map(|_| Box::new(signals::NativeSignals) as _);
     #[cfg(not(any(unix, windows)))]
     {
         let _ = reactor;
@@ -1012,11 +1023,25 @@ pub fn run_module(
     config: IsolateConfig,
     args: Vec<String>,
     prepare: impl FnOnce(&Isolate),
+    info: Option<&mut RuntimeInfoOutput>,
+) -> Result<RunResult, IsolateError> {
+    let module = VerifiedModule::new(module).map_err(IsolateError::InvalidModule)?;
+    run_verified(&module, host, reactor, config, args, prepare, info)
+}
+
+/// [`run_module`] of a module verified before.
+pub fn run_verified(
+    module: &VerifiedModule,
+    host: HostSet,
+    reactor: Rc<Reactor>,
+    config: IsolateConfig,
+    args: Vec<String>,
+    prepare: impl FnOnce(&Isolate),
     mut info: Option<&mut RuntimeInfoOutput>,
-) -> Result<RunResult, puy_core::vm::IsolateError> {
+) -> Result<RunResult, IsolateError> {
     let budget = config.budget_default;
     set_running();
-    let mut iso = Isolate::new(module, host, config)?;
+    let mut iso = Isolate::from_verified(module, host, config)?;
     prepare(&iso);
     if let Some(info) = info.as_deref_mut().filter(|i| i.at_startup()) {
         info.write_startup(&puy_core::vm::runtime_info_json(&iso.runtime_info()));

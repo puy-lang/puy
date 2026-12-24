@@ -235,9 +235,9 @@ begin
   except
     // Canceled while waiting: the part can still connect for the next Connection, unless the
     // wait was canceled while a connection sent its first message. A connection already
-    // accepted is kept.
-    if not Accepting.IsDone then
-      CancelAndWait(Accepting);
+    // accepted is kept. The task may have ended by itself, its time limit being this one's:
+    // its exception is taken all the same.
+    CancelAndWait(Accepting);
     if Accepting.Status = TTaskStatus.Completed then
     begin
       FConnection := Accepting.Value;

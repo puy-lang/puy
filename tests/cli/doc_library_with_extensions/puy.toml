@@ -1,0 +1,7 @@
+# The custom puy, which cannot be built, is not needed for the standard library
+[package]
+name = "app"
+edition = "2027"
+
+[extensions]
+greet = { path = "native/greet" }
