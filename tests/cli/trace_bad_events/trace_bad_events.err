@@ -1,0 +1,2 @@
+error: invalid value `calls,call` for `--trace-events`: expected `calls`, `tasks`, `init` or `template`, separated by commas
+Try `puy run --help` for more information.

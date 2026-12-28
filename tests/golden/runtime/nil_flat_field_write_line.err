@@ -1,0 +1,2 @@
+error: uncaught exception EAccessViolation: access to a nil reference
+  at NilFlatFieldWriteLine.<main> (nil_flat_field_write_line.pas:18)

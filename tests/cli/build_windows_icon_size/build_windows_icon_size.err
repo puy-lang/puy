@@ -2,3 +2,4 @@ warning[W0041]: the icon `icon.png` is 32×16 pixels, not 256×256 (icon-size)
 building release for windows-<arch>
 built `app.exe`
   icon = "icon.png" (puy.toml [executable])
+note: to distribute it, add the notices that `puy licenses --with-text --include-toolchain` writes

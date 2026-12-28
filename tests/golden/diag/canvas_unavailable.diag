@@ -1,0 +1,49 @@
+error[E3022]: `Puy.Canvas.TCanvas.Brush` is not supported in Puy
+   --> canvas_unavailable.pas:11:10
+    |
+ 11 |   Canvas.Brush.Color := 0;
+    |          ^^^^^
+    |
+    = note: use `FillColor` or `FillPaint` instead
+
+error[E3022]: `Puy.Canvas.TCanvas.TextOut` is not supported in Puy
+   --> canvas_unavailable.pas:12:10
+    |
+ 12 |   Canvas.TextOut(10, 20, 'Hello');
+    |          ^^^^^^^
+    |
+    = note: use `FillText` (its `Y` is the baseline of the text) instead
+
+error[E3022]: `Puy.Canvas.TCanvas.MoveTo` is not supported in Puy
+   --> canvas_unavailable.pas:13:10
+    |
+ 13 |   Canvas.MoveTo(0, 0);
+    |          ^^^^^^
+    |
+    = note: use `Line` or `MoveTo` of a `TPath2D` instead
+
+error[E3022]: `Puy.Canvas.TCanvas.Pixels` is not supported in Puy
+   --> canvas_unavailable.pas:14:10
+    |
+ 14 |   Canvas.Pixels[0, 0] := 0;
+    |          ^^^^^^
+    |
+    = note: use `Colors` of a `TPixelImage` and `DrawImage` instead
+
+error[E3022]: `Puy.Canvas.TCanvas.FillStyle` is not supported in Puy
+   --> canvas_unavailable.pas:15:10
+    |
+ 15 |   Canvas.FillStyle := '#3366CC';
+    |          ^^^^^^^^^
+    |
+    = note: use `FillColor` or `FillPaint` instead
+
+error[E3022]: `Puy.Canvas.TCanvas.BeginPath` is not supported in Puy
+   --> canvas_unavailable.pas:16:10
+    |
+ 16 |   Canvas.BeginPath;
+    |          ^^^^^^^^^
+    |
+    = note: use `TPath2D.Create` instead
+
+error: aborting due to 6 errors

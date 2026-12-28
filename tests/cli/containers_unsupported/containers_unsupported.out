@@ -1,0 +1,13 @@
+cannot mount `box` on `/mnt`: mounts, host names and devices are only supported on Linux
+cannot bind `/a` on `/b`: mounts, host names and devices are only supported on Linux
+cannot unmount `/mnt`: mounts, host names and devices are only supported on Linux
+cannot mount `box` on `./x`: mounts, host names and devices are only supported on Linux
+cannot bind `/a` on `./x`: mounts, host names and devices are only supported on Linux
+cannot unmount `./x`: mounts, host names and devices are only supported on Linux
+cannot make the mounts under `/` private: mounts, host names and devices are only supported on Linux
+cannot list the mounts: mounts, host names and devices are only supported on Linux
+cannot escape a path for overlay: mounts, host names and devices are only supported on Linux
+cannot switch the root to `/mnt`: mounts, host names and devices are only supported on Linux
+cannot set the host name to `box`: mounts, host names and devices are only supported on Linux
+cannot create the device `/dev/x`: mounts, host names and devices are only supported on Linux
+cannot create the device `/dev/x`: mounts, host names and devices are only supported on Linux

@@ -5,5 +5,6 @@ error[E2514]: toolchain `99.0.0` is newer than this puy (`<version>`)
    |             ^^^^^^^^
    |
    = note: this package needs puy `99.0.0` or newer
+   = note: `puy +99.0.0 …` runs the command with puy `99.0.0`
 
 error: aborting due to 1 error

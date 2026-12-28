@@ -11,10 +11,10 @@ uses
   System.SysUtils, System.Classes, System.IOUtils, System.Zip;
 
 const
-  Unsafe: array[0..20] of string = (
+  Unsafe: array[0..22] of string = (
     '../a.txt', '/etc/x', 'C:\x', 'C:x', 'a/../../b', 'a\b', './c', 'a/./c', 'a//b', '',
     'a'#0'b', '/', 'up/../', '..', 'CON', 'a/nul.txt', 'Com1/x', 'lpt9 .log', 'a./b', 'b ',
-    'dir. /'
+    'dir. /', 'a/conin$', 'COM².txt'
   );
 
 procedure ShowTree(const Dir: string);

@@ -1,0 +1,2 @@
+error: `src/main.pas` is not a test file (`*_test.pas`)
+Try `puy test --help` for more information.

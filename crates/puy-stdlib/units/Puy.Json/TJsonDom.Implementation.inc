@@ -7,15 +7,13 @@ end;
 
 procedure TJSONValueSerialWriter.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid writer call: ' + Reason
-      )
-    ]
-  );
+  raise ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid writer call: ' + Reason
+    )
+  ]);
 end;
 
 // Puts V where the next value goes: the top-level value, the value of the name just written,
@@ -219,15 +217,13 @@ begin
   except
     on E: EJSONException do
       Exception.RaiseOuterException(
-        ESerializationError.Create(
-          [
-            TSerialError.Create(
-              Path,
-              TSerialErrorKind.sekInvalidValue,
-              'invalid writer call: ' + E.Message
-            )
-          ]
-        )
+        ESerializationError.Create([
+          TSerialError.Create(
+            Path,
+            TSerialErrorKind.sekInvalidValue,
+            'invalid writer call: ' + E.Message
+          )
+        ])
       );
   end;
   Add(Number);
@@ -542,6 +538,10 @@ end;
 class procedure TJsonDom.UseInRtti;
 begin
   TSerialRtti.JsonWrite := JsonDomRttiWrite;
-  TSerialRtti.JsonRead := JsonDomRttiRead;
   SerialJsonText := JsonRttiText;
+end;
+
+class procedure TJsonDom.ReadInRtti;
+begin
+  TSerialRtti.JsonRead := JsonDomRttiRead;
 end;

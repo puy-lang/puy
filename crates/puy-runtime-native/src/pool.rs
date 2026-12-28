@@ -443,14 +443,19 @@ pub use threads::{
     set_io_threads,
 };
 
-/// Does `f` on a thread of the pool, or at once when `inline` (the isolate has no other task;
-/// on WASI, always).
+/// Whether [`blocking`] does its work before it returns: when `inline` (the isolate has no other
+/// task), and on WASI, which has no threads, always.
+pub(crate) fn at_once(inline: bool) -> bool {
+    cfg!(target_family = "wasm") || inline
+}
+
+/// Does `f` on a thread of the pool, or before it returns ([`at_once`]).
 pub(crate) fn blocking<T: Send + 'static>(
     inline: bool,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Work<T> {
     #[cfg(not(target_family = "wasm"))]
-    if !inline {
+    if !at_once(inline) {
         let (run, done) = job(Ends::Surely, f);
         if let Err((_, run)) = threads::submit(run) {
             run();

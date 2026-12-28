@@ -186,6 +186,9 @@ impl FuncLower<'_, '_> {
     /// The type information number of the `TValue` of `ValueWrap(X, TypeInfo(T))` (`args`, `X`
     /// already in `x`): of `T`, or of the instance's class for an instance (3.3).
     pub(super) fn wrap_type(&mut self, args: &[Expr], x: Reg) -> Reg {
+        if !self.wraps.contains(&args[0].ty) {
+            self.wraps.push(args[0].ty);
+        }
         let ft = self.alloc_borrow(Ty::Integer);
         if matches!(args[0].ty, Ty::Class(_)) {
             // The class of the instance (`nil`: the type's own; `ValueOfObject`)

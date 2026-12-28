@@ -1,0 +1,2 @@
+error: `toolchain prune` takes no arguments
+Try `puy toolchain prune --help` for more information.

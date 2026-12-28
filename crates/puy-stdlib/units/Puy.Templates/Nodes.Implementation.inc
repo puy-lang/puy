@@ -18,8 +18,11 @@ type
 
   // A constant (Path is empty) or a variable.
   TTplOperand = record
+    Place: TTplPlace;
     Path: TArray<string>;
     Value: TValue;
+    // A `default` takes the value: nothing is missing without the variable.
+    IsOptional: Boolean;
   end;
 
   TTplFilterCall = record
@@ -112,7 +115,12 @@ type
     FFloor: Integer;
     FBlocks: TArray<TTplBlockChain>;
     FCycles: TArray<TTplCyclePosition>;
-    function FindVariable(const Name: string): TValue;
+    // The missing references are not written to the trace: known after the first.
+    FUntraced: Boolean;
+    // Those written. Nil before the first.
+    FTraced: TDictionary<string, Integer>;
+    function FindVariable(const Name: string; out Missing: Boolean): TValue;
+    procedure TraceMissing(const Operand: TTplOperand; Part: Integer; IsNil: Boolean);
     function ChainOf(const Name: string): TTplBlockChain;
   public
     constructor Create(const Engine: TTemplateEngine; const Context: TTemplateContext);
@@ -305,6 +313,7 @@ end;
 destructor TTplState.Destroy;
 begin
   FOut.Free;
+  FTraced.Free;
   inherited;
 end;
 
@@ -340,21 +349,64 @@ begin
   Push(Name, Value);
 end;
 
-function TTplState.FindVariable(const Name: string): TValue;
+// Empty, with Missing, when there is none.
+function TTplState.FindVariable(const Name: string; out Missing: Boolean): TValue;
 begin
+  Missing := False;
   for var I := FCount - 1 downto FFloor do
     if FNames[I] = Name then
       Exit(FValues[I]);
   Result := TValue.Empty;
-  if FContext <> nil then
-    FContext.Find(Name, Result);
+  Missing := (FContext = nil) or not FContext.Find(Name, Result);
+end;
+
+// Writes to the trace, if there is one (docs/spec/trace.md), that the part Part of a variable is
+// missing or, when IsNil, that the part before it has no value: once in a rendering for each. Not
+// called when FUntraced.
+procedure TTplState.TraceMissing(const Operand: TTplOperand; Part: Integer; IsNil: Boolean);
+begin
+  FUntraced := not TraceEnabled('template');
+  if FUntraced or Operand.IsOptional then
+    Exit;
+  var Message := 'not found';
+  // The last part of the path to write
+  var At := Part;
+  if IsNil then
+  begin
+    Message := 'no value';
+    At := Part - 1;
+  end;
+  var Place := Operand.Place;
+  var Id := Format('%d:%d:%d:%s:%s', [Place.Line, Place.Column, At, Message, Place.Name]);
+  if FTraced = nil then
+    FTraced := TDictionary<string, Integer>.Create;
+  if not FTraced.TryAdd(Id, At) then
+    Exit;
+  if Place.Name = '' then
+    Place.Name := '<template>';
+  WriteTrace(
+    'template',
+    Message,
+    Place.Name,
+    Place.Line,
+    Place.Column,
+    ['name', 'at'],
+    [TplJoinStrings(Operand.Path, '.'), TplJoinStrings(Copy(Operand.Path, 0, At + 1), '.')]
+  );
 end;
 
 function TTplState.Resolve(const Operand: TTplOperand): TValue;
 begin
   if Length(Operand.Path) = 0 then
     Exit(Operand.Value);
-  Result := FindVariable(Operand.Path[0]);
+  var IsMissing := False;
+  Result := FindVariable(Operand.Path[0], IsMissing);
+  if IsMissing then
+  begin
+    if not FUntraced then
+      TraceMissing(Operand, 0, False);
+    Exit;
+  end;
   if Length(Operand.Path) = 1 then
     Exit;
   if (Result.Kind = TTypeKind.tkClass) and (Result.AsObject is TTplBlockState) then
@@ -378,10 +430,23 @@ begin
         FOut := Outer;
         FBlocks := Blocks;
       end;
-    end;
+    end
+    else if FUntraced then
+      Exit
+    else if (Operand.Path[1] <> 'name') and (Operand.Path[1] <> 'super') then
+      TraceMissing(Operand, 1, False)
+    else if Length(Operand.Path) > 2 then
+      TraceMissing(Operand, 2, False);
+    // `super` without a parent is empty, not missing
     Exit;
   end;
-  Result := TplFollow(Result, Operand.Path, 1);
+  var Missing := 0;
+  Result := TplFollow(Result, Operand.Path, 1, Missing);
+  if Missing < 0 then
+    Exit;
+  if not FUntraced then
+    TraceMissing(Operand, Missing, Result.Kind = TTypeKind.tkUnknown);
+  Result := TValue.Empty;
 end;
 
 procedure TTplState.Write(const V: TValue);
@@ -629,7 +694,10 @@ begin
   end;
   var Loop := TTplForLoop.Create;
   Loop.Count := Length(Items);
-  Loop.Parent := S.FindVariable('forloop');
+  var IsOutermost := False;
+  var Outer := S.FindVariable('forloop', IsOutermost);
+  if not IsOutermost then
+    Loop.Parent := Outer;
   var Base := S.FCount;
   S.Push('forloop', Loop);
   for var Name in Names do

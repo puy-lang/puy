@@ -5,19 +5,24 @@
 //! declarations break the rules of `native` (for the diagnostics E0771–E0773; the attributes
 //! cannot write such declarations), `TestExt.OSHandle`, which uses the OS handles that
 //! streams lend and hand over (`docs/design/net.md` 10), `TestExt.Nullable`, which passes
-//! `Option` of value types as `Nullable<T>`, `TestExt.Host`, which reads the host, and `TestExt.Receiver`, a receiver of requests in
+//! `Option` of value types as `Nullable<T>`, `TestExt.Files`, which uses the files of
+//! the program, `TestExt.Host`, which reads the host, and `TestExt.Receiver`, a receiver of requests in
 //! memory that sends whole requests to `THttpServer` the way the Playground's page does
 //! (`docs/spec/stdlib/Puy.Net.HttpServer/README.md` 3.3).
 
 use puy_core::ext::{Extension, ExtensionSet, fingerprint};
 
 mod basic;
+mod files;
 mod nullable;
 mod offload;
+mod refused;
 
 use basic::test_ext;
+use files::{test_ext_files, test_ext_files_unsaid};
 use nullable::test_ext_nullable;
 use offload::test_ext_offload;
+use refused::test_ext_refused;
 pub use test_ext::{EXTENSION as TEST_EXT, SOURCE};
 
 /// The extensions of the test runtime: the standard library's, as every runtime registers them,
@@ -27,8 +32,11 @@ pub fn extensions() -> ExtensionSet {
         .with(&TEST_EXT)
         .with(test_ext_cfg::extension())
         .with(&TEST_EXT_BAD)
+        .with(test_ext_files::extension())
+        .with(test_ext_files_unsaid::extension())
         .with(test_ext_host::extension())
         .with(test_ext_offload::extension())
+        .with(test_ext_refused::extension())
         .with(test_ext_os_handle::extension())
         .with(test_ext_nullable::extension())
         .with(test_ext_receiver::extension())
@@ -180,7 +188,7 @@ mod test_ext_os_handle {
             #[cfg(windows)]
             BorrowedOsHandle::Handle(_) => Err(PasError::argument("not a socket")),
             #[cfg(not(any(unix, windows)))]
-            BorrowedOsHandle::None(_, never) => match never {},
+            BorrowedOsHandle::Host(..) => Err(PasError::argument("not a socket")),
         }
     }
 
@@ -237,6 +245,8 @@ mod test_ext_os_handle {
             }
             #[cfg(windows)]
             OwnedOsHandle::Handle(handle) => Box::new(std::fs::File::from(handle)),
+            #[cfg(not(any(unix, windows)))]
+            OwnedOsHandle::Host(_) => return Err(PasError::argument("not a socket or a pipe")),
         };
         writer.write_all(data).map_err(io_error)?;
         Ok(true)

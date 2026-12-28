@@ -1,0 +1,116 @@
+tree: ok
+  out/d 000111101101 0:0 old
+  out/d/f 000111101101 0:0 old "d/f" 2 names
+  out/d/hard 000111101101 0:0 old "d/f" 2 names
+  out/d/link 000111111111 0:0 new -> /outside
+  out/hardlink 000111111111 0:0 new -> /outside
+  out/made 000111101101 0:0 new
+  out/made/on 000111101101 0:0 new
+  out/made/on/the 000111101101 0:0 new
+  out/made/on/the/way 000111101101 0:0 old "made/on/the/way"
+root old: TRUE
+all permissions and the owner:
+  all/d 111111111111 5:6 old
+  all/d/f 111111111111 5:6 old "d/f" 2 names
+  all/d/hard 111111111111 5:6 old "d/f" 2 names
+  all/d/link 000111111111 5:6 new -> /outside
+  all/hardlink 000111111111 5:6 new -> /outside
+  all/made 000111101101 0:0 new
+  all/made/on 000111101101 0:0 new
+  all/made/on/the 000111101101 0:0 new
+  all/made/on/the/way 111111111111 5:6 old "made/on/the/way"
+a file for a link: ok
+a directory for a link: ok
+a link for a file: ok
+  out/d 000111101101 0:0 new
+  out/d/f 000111111111 0:0 new -> x
+  out/d/hard 000111101101 0:0 new "changed"
+  out/d/link 000111101101 0:0 old "d/link"
+  out/hardlink 000111101101 0:0 old
+  out/made 000111101101 0:0 new
+  out/made/on 000111101101 0:0 new
+  out/made/on/the 000111101101 0:0 new
+  out/made/on/the/way 000111101101 0:0 old "made/on/the/way"
+outside: safe
+hard links:
+one file: ok
+  links/x 000111101101 0:0 new
+  links/x/a 000111101101 0:0 old "x/a" 3 names
+  links/x/b 000111101101 0:0 old "x/a" 3 names
+  links/y 000111101101 0:0 new
+  links/y/c 000111101101 0:0 old "x/a" 3 names
+again: ok
+  links/x 000111101101 0:0 new
+  links/x/a 000111101101 0:0 old "x/a" 3 names
+  links/x/b 000111101101 0:0 old "x/a" 3 names
+  links/y 000111101101 0:0 new
+  links/y/c 000111101101 0:0 old "x/a" 3 names
+kept: old 1
+one there before: ok
+  links/before 000111101101 0:0 new "old" 2 names
+  links/new 000111101101 0:0 new "old" 2 names
+  links/new2 000111101101 0:0 new "old" 2 names
+  links/x 000111101101 0:0 new
+  links/x/a 000111101101 0:0 old "x/a" 3 names
+  links/x/b 000111101101 0:0 old "x/a" 3 names
+  links/y 000111101101 0:0 new
+  links/y/c 000111101101 0:0 old "x/a" 3 names
+kept: 2
+replaced: ok
+  replaced/x 000111101101 0:0 new
+  replaced/x/a 000111101101 0:0 old "x/a" 2 names
+  replaced/x/b 000111101101 0:0 old "x/b"
+  replaced/y 000111101101 0:0 new
+  replaced/y/c 000111101101 0:0 old "x/a" 2 names
+  copies/x 000111101101 0:0 new
+  copies/x/a 000111101101 0:0 old "x/a"
+  copies/x/b 000111101101 0:0 old "x/a"
+  copies/y 000111101101 0:0 new
+  copies/y/c 000111101101 0:0 old "x/a"
+parent: ETarError: cannot extract the entry "a/../../evil": the name contains a ".." part
+parent only: ETarError: cannot extract the entry "..": the name contains a ".." part
+absolute: ETarError: cannot extract the entry "/evil": the name is an absolute path
+link out: ETarError: cannot extract the entry "l/evil": "l" is a symbolic link
+link in: ETarError: cannot extract the entry "m/x": "m" is a symbolic link
+link after a directory: ETarError: cannot extract the entry "n": there is a directory of this name
+hard link out: ETarError: cannot extract the entry "h": the target contains a ".." part
+hard link through a link: ETarError: cannot extract the entry "h": "o" is a symbolic link
+hard link to nothing: ETarError: cannot extract the entry "h": there is no file "nothing" to link to
+hard link to a missing directory: ETarError: cannot extract the entry "h": "no" does not exist
+hard link to a directory: ETarError: cannot extract the entry "h": "in" is not a file to link to
+hard link to itself: ETarError: cannot extract the entry "h": the link is to itself
+a file for a directory: ETarError: cannot extract the entry "in": there is a directory of this name
+below a file: ETarError: cannot extract the entry "h/x": "h" is not a directory
+the root as a file: ETarError: cannot extract the entry ".": the name is that of the root
+fifo: ETarError: cannot extract the entry "fifo": FIFOs are not extracted
+device: ETarError: cannot extract the entry "sda": devices are not extracted
+backslash: ETarError: cannot extract the entry "..\evil": '..' leads out of the directory
+evil: FALSE FALSE
+not UTF-8: ETarError: cannot extract the entry "x�": the name or the target of the link is not UTF-8
+names: ok
+  q/App::Cpan.3 000111101101 0:0 old "App::Cpan.3"
+  q/aux 000111101101 0:0 old "aux"
+  q/dot. 000111101101 0:0 old "dot."
+failure: ETarError: cannot extract the entry "/b": the name is an absolute path
+  fail/r 000111101101 0:0 old
+  fail/r/a 000111101101 0:0 old "r/a"
+empty: ok
+none: FALSE
+the archive exceeds the size limit of 1 bytes
+the archive exceeds the limit of 2 entries
+  filter/keep 000111101101 0:0 old "top/keep"
+  filter/named 000100000000 0:0 old ""
+  1 top/d  5
+  0 top/d/f  5
+  3 top/d/hard top/d/f 5
+  2 top/d/link /outside 5
+  2 top/hardlink /outside 5
+  1 top/made  0
+  1 top/made/on  0
+  1 top/made/on/the  0
+  0 top/made/on/the/way  5
+  1 d  5
+  0 outside  0
+  2 renamed /outside 5
+EDirectoryNotFoundException: cannot list directory 'missing': directory not found
+EFileNotFoundException: cannot read the attributes of 'missing': file not found

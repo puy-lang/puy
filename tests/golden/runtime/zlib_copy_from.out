@@ -1,0 +1,7 @@
+15: FALSE 100000 TRUE 100000
+-15: FALSE 100000 TRUE 100000
+31: FALSE 100000 TRUE 100000
+99990 99990
+10 0123456789
+EStreamError: the decompression stream can only seek forward
+EZDecompressionError: unexpected end of compressed data

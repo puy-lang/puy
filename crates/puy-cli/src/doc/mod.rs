@@ -1,6 +1,8 @@
 //! `puy doc` and `puy api-dump` (`docs/spec/doc-comments.md` 4): the declarations of units with
 //! their documentation comments, as Markdown or JSON.
 
+mod builtin;
+mod lifetime;
 mod render;
 
 use puy_core::diagnostics::json::JsonWriter;
@@ -13,15 +15,18 @@ use puy_core::source::SourceProvider;
 use crate::args::{Format, Options};
 use crate::deps::PackageProvider;
 use crate::manifest;
+use lifetime::{Lifetimes, Package};
 use render::{Json, Origin, Shown, decl_markdown, unit_markdown};
 
 /// A unit that can be read.
+#[derive(Clone)]
 struct Candidate {
     name: String,
     origin: Origin,
     source: Source,
 }
 
+#[derive(Clone)]
 enum Source {
     /// The path of its file and the root of its package
     File { path: String, root: String },
@@ -34,7 +39,7 @@ impl Candidate {
         Candidate {
             name: unit.name.to_string(),
             origin: Origin::StandardLibrary,
-            source: Source::Text(unit.source()),
+            source: Source::Text(unit.documented_source().into()),
         }
     }
 
@@ -50,7 +55,10 @@ impl Candidate {
             },
             Source::Text(text) => (format!("<{}>", self.name), text.as_bytes().to_vec(), None),
         };
-        let unit = reader.read(&path, bytes, root, provider)?;
+        let mut unit = reader.read(&path, bytes, root, provider)?;
+        if self.origin == Origin::StandardLibrary && self.name == "System" {
+            builtin::add_members(&mut unit);
+        }
         Some(Shown {
             name: self.name.clone(),
             origin: self.origin.clone(),
@@ -111,6 +119,8 @@ fn units_of(
 struct Found {
     shown: Shown,
     decls: Option<Vec<(String, Decl)>>,
+    /// For a type built into the compiler, what the Markdown says of it before the declarations
+    intro: Option<String>,
 }
 
 /// `puy doc <name>`.
@@ -125,11 +135,24 @@ pub fn doc(name: &str, opts: &Options) -> u8 {
     let mut reader = Reader::new(opts.defines.clone());
     let mut provider = PackageProvider::default();
     let mut found = Vec::new();
+    // The members called `name`, when that is all that is given
+    let mut members = Vec::new();
     if let Some((unit, n)) = named_library_unit(&parts) {
-        found.extend(find_in(&unit, &parts[n..], &mut reader, &mut provider));
+        let mut lifetimes = Lifetimes::new(&opts.defines, Vec::new(), crate::runtime::extensions());
+        found.extend(find_in(
+            &unit,
+            &parts[n..],
+            &mut reader,
+            &mut provider,
+            &mut lifetimes,
+        ));
+        if found.is_empty() && unit.name == "System" {
+            let path = &parts[n..];
+            found = builtin::find(path, &mut reader, &mut provider, &mut lifetimes);
+        }
     } else {
-        let mut units = match visible_units(opts, &mut reader, &mut provider) {
-            Ok(units) => units,
+        let (mut units, mut lifetimes) = match visible_units(opts, &mut reader, &mut provider) {
+            Ok(visible) => visible,
             Err(code) => return code,
         };
         let named = (1..=parts.len()).rev().find_map(|n| {
@@ -140,31 +163,56 @@ pub fn doc(name: &str, opts: &Options) -> u8 {
             Some((i, n))
         });
         if let Some((i, n)) = named {
-            found.extend(find_in(&units[i], &parts[n..], &mut reader, &mut provider));
+            found.extend(find_in(
+                &units[i],
+                &parts[n..],
+                &mut reader,
+                &mut provider,
+                &mut lifetimes,
+            ));
         }
         if found.is_empty() && (named.is_none() || reader.errors.is_empty()) {
             units.extend(library_units_declaring(&parts[0]));
             for unit in &units {
-                found.extend(find_in(unit, &parts, &mut reader, &mut provider));
+                let Some(shown) = unit.read(&mut reader, &mut provider) else {
+                    continue;
+                };
+                if let [member] = &parts[..] {
+                    members_named(&shown, member, &mut members);
+                }
+                found.extend(select(shown, unit, &parts, &mut provider, &mut lifetimes));
             }
+            found.extend(builtin::find(
+                &parts,
+                &mut reader,
+                &mut provider,
+                &mut lifetimes,
+            ));
         }
         // The table of the standard library lists no values of enumerations
         if found.is_empty() && parts.len() == 1 && !is_built_in(&parts) {
             for unit in library_units() {
-                found.extend(find_in(&unit, &parts, &mut reader, &mut provider));
+                let Some(shown) = unit.read(&mut reader, &mut provider) else {
+                    continue;
+                };
+                members_named(&shown, &parts[0], &mut members);
+                found.extend(select(shown, &unit, &parts, &mut provider, &mut lifetimes));
             }
         }
     }
     if found.is_empty() {
+        let not_found = |reader: &mut Reader, provider: &mut PackageProvider| {
+            not_found(name, &parts, &members, reader, provider)
+        };
         // A unit with errors may be the one that declares it
         if !reader.errors.is_empty() {
             crate::output::emit_diagnostics(&reader.errors, &reader.sources, opts, false, None);
             if opts.format == Format::Text {
-                eprint!("{}", not_found(name, &parts, &mut reader, &mut provider));
+                eprint!("{}", not_found(&mut reader, &mut provider));
             }
             return 1;
         }
-        eprint!("{}", not_found(name, &parts, &mut reader, &mut provider));
+        eprint!("{}", not_found(&mut reader, &mut provider));
         return 2;
     }
     if opts.format == Format::Text {
@@ -176,15 +224,18 @@ pub fn doc(name: &str, opts: &Options) -> u8 {
         Format::Json => found_json(&found, &reader),
         Format::Text => found
             .iter()
-            .flat_map(|f| match &f.decls {
-                None => vec![unit_markdown(&f.shown, 1)],
-                Some(decls) => decls
-                    .chunk_by(is_plain_overload)
-                    .map(|chunk| {
-                        let decls: Vec<&Decl> = chunk.iter().map(|(_, d)| d).collect();
-                        decl_markdown(&f.shown, &chunk[0].0, &decls, 1)
-                    })
-                    .collect(),
+            .flat_map(|f| {
+                let shown: Vec<String> = match &f.decls {
+                    None => vec![unit_markdown(&f.shown, 1)],
+                    Some(decls) => decls
+                        .chunk_by(is_plain_overload)
+                        .map(|chunk| {
+                            let decls: Vec<&Decl> = chunk.iter().map(|(_, d)| d).collect();
+                            decl_markdown(&f.shown, &chunk[0].0, &decls, 1)
+                        })
+                        .collect(),
+                };
+                f.intro.clone().into_iter().chain(shown)
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -226,6 +277,15 @@ pub fn api_dump(opts: &Options) -> u8 {
     }
     let mut reader = Reader::new(opts.defines.clone());
     let mut provider = PackageProvider::default();
+    // The dependencies are not read: nothing is said of the classes with an ancestor there
+    let members = packages
+        .iter()
+        .map(|(root, loaded)| (root.clone(), loaded.unit_prefix()));
+    let mut lifetimes = Lifetimes::new(
+        &opts.defines,
+        Package::members(members.collect()),
+        crate::runtime::extensions(),
+    );
     let mut dumped = Vec::new();
     for (root, loaded) in &packages {
         let package = loaded.manifest.as_ref().and_then(|m| m.package.as_ref());
@@ -241,7 +301,11 @@ pub fn api_dump(opts: &Options) -> u8 {
             &mut provider,
         )
         .iter()
-        .filter_map(|c| c.read(&mut reader, &mut provider))
+        .filter_map(|c| {
+            let mut shown = c.read(&mut reader, &mut provider)?;
+            lifetimes.annotate(&c.name, &c.source, &mut shown.unit, &mut provider);
+            Some(shown)
+        })
         .collect();
         dumped.push((name, version, units));
     }
@@ -355,12 +419,13 @@ fn name_parts(name: &str) -> Option<Vec<String>> {
 
 /// The units a file of the package sees besides those of the standard library: its own, those of
 /// its direct dependencies (which are prepared as for `puy check`) and those of the extensions.
+/// With them, what finds the lifetimes of their classes.
 /// `Err` with the exit code when the manifest or the dependencies have errors.
 fn visible_units(
     opts: &Options,
     reader: &mut Reader,
     provider: &mut PackageProvider,
-) -> Result<Vec<Candidate>, u8> {
+) -> Result<(Vec<Candidate>, Lifetimes), u8> {
     let loaded = manifest::load_for_file("<eval>", b"");
     let name = loaded
         .manifest
@@ -381,8 +446,10 @@ fn visible_units(
         return Err(failed(options.extra_diagnostics, options.extra_files));
     }
     let mut out = Vec::new();
+    let mut packages = Vec::new();
     if let Some(p) = &options.package {
         let root = root_prefix("", p.levels);
+        packages = Package::with_dependencies(&root, p);
         if !p.script {
             out.extend(units_of(
                 &root,
@@ -415,7 +482,7 @@ fn visible_units(
                 source: Source::Text(e.source.into()),
             }),
     );
-    Ok(out)
+    Ok((out, Lifetimes::new(&opts.defines, packages, extensions)))
 }
 
 /// The units of the standard library a program can use.
@@ -451,17 +518,78 @@ fn find_in(
     path: &[String],
     reader: &mut Reader,
     provider: &mut dyn SourceProvider,
+    lifetimes: &mut Lifetimes,
 ) -> Option<Found> {
     let shown = unit.read(reader, provider)?;
-    if path.is_empty() {
-        return Some(Found { shown, decls: None });
+    select(shown, unit, path, provider, lifetimes)
+}
+
+/// The same from the unit already read.
+fn select(
+    mut shown: Shown,
+    unit: &Candidate,
+    path: &[String],
+    provider: &mut dyn SourceProvider,
+    lifetimes: &mut Lifetimes,
+) -> Option<Found> {
+    let find = |shown: &Shown| {
+        let mut decls = Vec::new();
+        find_decls(&shown.unit.decls, path, "", &mut decls);
+        decls
+    };
+    // The lifetimes are only looked for in the units that have the declaration
+    if !path.is_empty() && find(&shown).is_empty() {
+        return None;
     }
-    let mut decls = Vec::new();
-    find_decls(&shown.unit.decls, path, "", &mut decls);
-    (!decls.is_empty()).then_some(Found {
+    lifetimes.annotate(&unit.name, &unit.source, &mut shown.unit, provider);
+    let decls = (!path.is_empty()).then(|| find(&shown));
+    Some(Found {
         shown,
-        decls: Some(decls),
+        decls,
+        intro: None,
     })
+}
+
+/// Adds the names, as `puy doc` takes them, of the members of the types of a unit called `name`.
+fn members_named(shown: &Shown, name: &str, out: &mut Vec<String>) {
+    fn visit(d: &Decl, parents: &str, name: &str, out: &mut Vec<String>) {
+        for m in d.members.iter().filter(|m| !m.is_private()) {
+            for n in m.names.iter().filter(|n| n.eq_ignore_ascii_case(name)) {
+                let path = format!("{parents}.{n}");
+                // Once for the overloads, and for a unit read twice
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+            if m.kind == Kind::Type {
+                visit(m, &format!("{parents}.{}", m.names[0]), name, out);
+            }
+        }
+    }
+    for d in shown.unit.decls.iter().filter(|d| d.kind == Kind::Type) {
+        visit(d, builtin::type_of_helper(shown, d), name, out);
+    }
+}
+
+/// The note with the members a name alone may stand for.
+fn members_note(members: &[String]) -> String {
+    const SHOWN: usize = 10;
+    if members.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = members
+        .iter()
+        .take(SHOWN)
+        .map(|m| format!("`{m}`"))
+        .collect();
+    let more = match members.len().saturating_sub(SHOWN) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    format!(
+        "  = note: a member is looked up with its type: {}{more}\n",
+        names.join(", ")
+    )
 }
 
 /// Adds the declarations among `decls` (those of the type `parents`, or of the unit) under the
@@ -539,10 +667,12 @@ fn is_built_in(parts: &[String]) -> bool {
     system || sysutils
 }
 
-/// The error for a name that nothing has, with what is known about it.
+/// The error for a name that nothing has, with what is known about it. `members`: the members
+/// the name alone may stand for.
 fn not_found(
     name: &str,
     parts: &[String],
+    members: &[String],
     reader: &mut Reader,
     provider: &mut dyn SourceProvider,
 ) -> String {
@@ -565,6 +695,9 @@ fn not_found(
             }
         }
     }
+    if let Some(note) = builtin::no_member(parts) {
+        out.push_str(&note);
+    }
     // A member that an ancestor may declare
     if let [ty, _] = parts {
         for c in library_units_declaring(ty) {
@@ -585,6 +718,7 @@ fn not_found(
             }
         }
     }
+    out.push_str(&members_note(members));
     out
 }
 

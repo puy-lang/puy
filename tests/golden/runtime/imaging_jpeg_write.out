@@ -1,0 +1,29 @@
+1, factors 22, off by 0
+1, factors 11, off by 0
+8, factors 22, off by 15
+8, factors 11, off by 2
+16, factors 22, off by 9
+16, factors 11, off by 2
+17, factors 22, off by 7
+17, factors 11, off by 2
+100, factors 22, off by 4
+100, factors 11, off by 3
+05ae6dfd3035e90ae2e474861551d9adc183f58f3a6a74417112e16d7cf43edf
+ac5bda445a5168c111a918e7e5b3f56cc4b7747bdb688520bf3a76f1ab7eaa56
+TRUE
+TRUE
+TRUE
+TRUE
+TRUE
+on white: 255 255 255 255
+on red: 200 0 0 255
+half on red: 100 50 1 255
+the image itself: 0 100 0 128
+quality -1: EArgumentOutOfRangeException: TPixelImage.EncodeJpeg: the quality -1 is not 1 to 100
+quality 101: EArgumentOutOfRangeException: TPixelImage.EncodeJpeg: the quality 101 is not 1 to 100
+empty: EInvalidOperation: TPixelImage.EncodeJpeg: the image is empty
+65535 x 1
+1 x 65535
+too wide: EImageTooLargeError: TPixelImage.EncodeJpeg: a JPEG cannot hold an image of 65536 x 1 (65535 a side)
+too high: EImageTooLargeError: TPixelImage.EncodeJpeg: a JPEG cannot hold an image of 1 x 65536 (65535 a side)
+cut: EImageError: TPixelImage.Decode: the data is not in a known image format

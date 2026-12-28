@@ -8,6 +8,7 @@
 
 pub mod bundle;
 pub mod macho;
+pub mod parts;
 pub mod pe;
 
 use std::io::{Read, Seek, SeekFrom};

@@ -1,0 +1,9 @@
+running 6 tests (seed 1)
+ok    Example.Limit (example) (Nms)
+ok    Example.Twice (example) (Nms)
+ok    Example.Twice (example 3) (Nms)
+ok    Example.Whole (example) (Nms)
+ok    Example.Whole (example 2) (Nms)
+skip  Example.Whole (example 3): not here
+
+test result: ok. 5 ok; 0 failed; 0 errors; 1 skipped; 0 filtered out

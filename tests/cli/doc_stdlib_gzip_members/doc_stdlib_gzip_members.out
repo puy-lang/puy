@@ -1,0 +1,49 @@
+# System.ZLib.TZDecompressionStream
+
+```pascal
+type TZDecompressionStream = class(TStream) // reference counted: do not call Free
+protected
+  function GetCanSeek: Boolean; override;
+public
+  constructor Create(Source: TStream; WindowBits: Integer = 15);
+  function Read(var Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+  function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+  function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  procedure Close; override;
+end;
+```
+
+Expands the data of another stream, `Source`, while it is read. It neither owns nor closes
+`Source`. `WindowBits` chooses the format as for `TZCompressionStream`; the format is not
+detected. Damaged or cut data raises `EZDecompressionError` from the read that comes to it, so
+the data is whole only after a read has returned 0.
+
+With gzip, members that follow one another are all read, to the end of `Source`, as one run of
+data; anything else after a member is damaged data. The data of the other formats ends at its
+own end, and `Source` is then put right after it if it can seek.
+
+## TZDecompressionStream.Write
+
+```pascal
+function Write(const Buffer: TBytes; Offset, Count: Integer): Integer; overload; override;
+```
+
+Raises `EZDecompressionError`: the stream can only be read.
+
+## TZDecompressionStream.Seek
+
+```pascal
+function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+```
+
+Goes forward by expanding and dropping data, at most to the end. `Position` tells the place
+in the expanded data. Raises `EStreamError` for a move back or from the end. `CanSeek` is
+`False`, as the size is not known.
+
+## TZDecompressionStream.Close
+
+```pascal
+procedure Close; override;
+```
+
+Ends the reading. `Source` stays open.

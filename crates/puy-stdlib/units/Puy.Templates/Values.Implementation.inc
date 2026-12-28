@@ -628,26 +628,30 @@ begin
     Value := TplNormal(Args[1]);
 end;
 
-function TplForLoopMember(L: TTplForLoop; const Name: string): TValue;
+function TplForLoopMember(L: TTplForLoop; const Name: string; out Value: TValue): Boolean;
 begin
+  Result := True;
   if Name = 'counter' then
-    Result := L.Index + 1
+    Value := L.Index + 1
   else if Name = 'counter0' then
-    Result := L.Index
+    Value := L.Index
   else if Name = 'revcounter' then
-    Result := L.Count - L.Index
+    Value := L.Count - L.Index
   else if Name = 'revcounter0' then
-    Result := L.Count - L.Index - 1
+    Value := L.Count - L.Index - 1
   else if Name = 'first' then
-    Result := L.Index = 0
+    Value := L.Index = 0
   else if Name = 'last' then
-    Result := L.Index = L.Count - 1
+    Value := L.Index = L.Count - 1
   else if Name = 'length' then
-    Result := L.Count
+    Value := L.Count
   else if Name = 'parentloop' then
-    Result := L.Parent
+    Value := L.Parent
   else
-    Result := TValue.Empty;
+  begin
+    Value := TValue.Empty;
+    Result := False;
+  end;
 end;
 
 function TplIsIndex(const Name: string; out Index: Integer): Boolean;
@@ -666,10 +670,7 @@ begin
   Value := TValue.Empty;
   var IsObject := (V.Kind = TTypeKind.tkClass) and not V.IsEmpty;
   if IsObject and (V.AsObject is TTplForLoop) then
-  begin
-    Value := TplForLoopMember(TTplForLoop(V.AsObject), Name);
-    Exit(True);
-  end;
+    Exit(TplForLoopMember(TTplForLoop(V.AsObject), Name, Value));
   var IsJson := IsObject and (V.AsObject is TJSONValue);
   if IsJson and (V.AsObject is TJSONObject) then
   begin
@@ -728,15 +729,25 @@ begin
   Result := True;
 end;
 
-// The value at the end of Path (`name.0.key`) from V, Empty when a part is missing.
-function TplFollow(const V: TValue; const Path: TArray<string>; First: Integer): TValue;
+// The value at the end of Path (`name.0.key`) from V, from the part First on. Missing is -1, or the
+// index of a part that is missing; the result is then the value that does not have it.
+function TplFollow(
+  const V: TValue;
+  const Path: TArray<string>;
+  First: Integer;
+  out Missing: Integer
+): TValue;
 begin
+  Missing := -1;
   Result := V;
   var Next := TValue.Empty;
   for var I := First to High(Path) do
   begin
     if not TplMember(Result, Path[I], Next) then
-      Exit(TValue.Empty);
+    begin
+      Missing := I;
+      Exit;
+    end;
     Result := Next;
   end;
 end;

@@ -1,0 +1,74 @@
+outcome=3 exit=2
+[] 3 --part-size cannot be used with --verbose
+error: --part-size cannot be used with --verbose
+
+Usage: commandline_own_errors [OPTIONS] <FILE> [-- <REST>...]
+Try 'commandline_own_errors --help' for more information.
+outcome=3 exit=2
+[--part-size] 3 invalid value for '--part-size <BYTES>': must be even
+error: invalid value for '--part-size <BYTES>': must be even
+
+Usage: commandline_own_errors [OPTIONS] <FILE> [-- <REST>...]
+Try 'commandline_own_errors --help' for more information.
+outcome=3 exit=2
+[<FILE>] 3 invalid value for '<FILE>': is a directory
+error: invalid value for '<FILE>': is a directory
+
+Usage: commandline_own_errors [OPTIONS] <FILE> [-- <REST>...]
+Try 'commandline_own_errors --help' for more information.
+outcome=3 exit=2
+[--verbose] 3 invalid value for '--verbose': is too much
+error: invalid value for '--verbose': is too much
+
+Usage: commandline_own_errors [OPTIONS] <FILE> [-- <REST>...]
+Try 'commandline_own_errors --help' for more information.
+outcome=3 exit=2
+[<REST>] 3 invalid value for '[-- <REST>...]': has a duplicate
+error: invalid value for '[-- <REST>...]': has a duplicate
+
+Usage: commandline_own_errors [OPTIONS] <FILE> [-- <REST>...]
+Try 'commandline_own_errors --help' for more information.
+`TArgs` has no argument named `part-size`
+`TArgs` has no argument named `Hidden`
+`TArgs` has no argument named `HasRest`
+`TArgs` has no argument named ``
+== split
+outcome=3 exit=2
+[--quiet] 3 invalid value for '--quiet': is not allowed here
+error: invalid value for '--quiet': is not allowed here
+
+Usage: commandline_own_errors split [OPTIONS]
+Try 'commandline_own_errors split --help' for more information.
+outcome=3 exit=2
+[--size] 3 invalid value for '--size <SIZE>': must be even
+error: invalid value for '--size <SIZE>': must be even
+
+Usage: commandline_own_errors split [OPTIONS]
+Try 'commandline_own_errors split --help' for more information.
+== join --output x
+outcome=3 exit=2
+[--quiet] 3 invalid value for '--quiet': is not allowed here
+error: invalid value for '--quiet': is not allowed here
+
+Usage: commandline_own_errors join [OPTIONS] --output <OUTPUT>
+Try 'commandline_own_errors join --help' for more information.
+== 
+outcome=3 exit=2
+[--quiet] 3 invalid value for '--quiet': is not allowed here
+error: invalid value for '--quiet': is not allowed here
+
+Usage: commandline_own_errors [OPTIONS] [COMMAND]
+Try 'commandline_own_errors --help' for more information.
+outcome=3 exit=2
+[--base-port] 3 invalid value for '--base-port <BASE_PORT>': is in use
+error: invalid value for '--base-port <BASE_PORT>': is in use
+
+Usage: commandline_own_errors [OPTIONS] --host <HOST>
+Try 'commandline_own_errors --help' for more information.
+outcome=3 exit=2
+[--other] 3 invalid value for '--other <OTHER>': is unknown
+error: invalid value for '--other <OTHER>': is unknown
+
+Usage: commandline_own_errors [OPTIONS] --other <OTHER>
+Try 'commandline_own_errors --help' for more information.
+the value of the arguments is nil

@@ -1,0 +1,7 @@
+error[E2513]: expected an array of strings for `test.markdown`, found a string
+  --> puy.toml:7:12
+   |
+ 7 | markdown = "README.md"
+   |            ^^^^^^^^^^^
+
+error: aborting due to 1 error

@@ -156,7 +156,7 @@ pub(super) fn share(
             attr.make = func(attr.make);
         }
         for t in &mut rtti.types {
-            t.default_func = func(t.default_func);
+            t.value_func = func(t.value_func);
         }
     }
     m.entry = func(m.entry);

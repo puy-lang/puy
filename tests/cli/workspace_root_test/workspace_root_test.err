@@ -1,0 +1,9 @@
+error[E2513]: `[test]` is not allowed in the `puy.toml` of a workspace root
+  --> puy.toml:4:2
+   |
+ 4 | [test]
+   |  ^^^^
+   |
+   = note: write it in the `puy.toml` of a member
+
+error: aborting due to 1 error

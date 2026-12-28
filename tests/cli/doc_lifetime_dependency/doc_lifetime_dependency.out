@@ -1,0 +1,6 @@
+# Shapes.TSquare
+
+```pascal
+type TSquare = class(TShape) // reference counted: do not call Free
+end;
+```

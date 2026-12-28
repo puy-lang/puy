@@ -1,0 +1,9 @@
+# The notices of the extension crates are not among those puy knows
+[package]
+name = "app"
+edition = "2027"
+license = "MIT"
+
+[extensions]
+tar = "1.0"
+greet = { path = "native/greet" }

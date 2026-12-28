@@ -238,7 +238,7 @@ impl Isolate {
         let (v, kind) = match block {
             None => (0, bytecode::SLOT_PLAIN),
             Some(b) => {
-                let t = self.heap.any_slots(b)?.0;
+                let t = self.heap.any_shape(b)?.0;
                 self.heap.check_slot(b, place.pos as i64)?;
                 (
                     self.heap.any_slot(b, place.pos)?,
@@ -352,7 +352,7 @@ impl Isolate {
         if let Some(ty) = self.flat_elem_type(place.ty) {
             return self.agg_store(r, place.pos, ty, x, None);
         }
-        let t = self.heap.any_slots(r)?.0;
+        let t = self.heap.any_shape(r)?.0;
         let kind = self.heap.slot_kind(t, place.pos);
         self.heap.check_slot(r, place.pos as i64)?;
         // Only a counted value can be a record or static array holding a lent location (as
@@ -360,6 +360,7 @@ impl Isolate {
         if kind == bytecode::SLOT_REF {
             self.heap.check_share(x)?;
         }
+        self.own_elems(r)?;
         self.heap.add_ref_kind(x, kind)?;
         let old = self.heap.any_replace(r, place.pos, x);
         match old {
@@ -402,7 +403,7 @@ const METHOD_STATIC: u8 = 1;
 /// The tables `RttiBridge` reads (`I142`).
 const BRIDGE_PROPS: i64 = TABLE_PROPS as i64;
 const BRIDGE_METHODS: i64 = TABLE_METHODS as i64;
-const BRIDGE_DEFAULTS: i64 = 3;
+const BRIDGE_VALUES: i64 = 3;
 
 impl Isolate {
     /// The method value `TRttiMethod.Invoke` calls the method `index` through, for the instance,
@@ -596,10 +597,10 @@ impl Isolate {
                 let p = s.props.get(i).ok_or_else(bad)?;
                 if which != 0 { p.write } else { p.read }.bridge
             }
-            // The default value function of the type information number `index`
+            // The function of the values of the type information number `index`
             // (`docs/spec/rtti.md` 7.6); 0 when the type has none
-            BRIDGE_DEFAULTS => match self.rtti_entry(index) {
-                Some(e) => e.default_func,
+            BRIDGE_VALUES => match self.rtti_entry(index) {
+                Some(e) => e.value_func,
                 None => bytecode::NONE_INDEX,
             },
             _ => return Err(bad()),
@@ -648,7 +649,7 @@ impl Isolate {
             return Ok(0);
         }
         let width = self.heap.type_entry(ty).map_or(1, |t| t.width.max(1)) as usize;
-        let count = self.heap.any_slots(arr)?.1.len() / width;
+        let count = self.heap.len(arr)?;
         let i = usize::try_from(index)
             .ok()
             .filter(|i| *i < count)
@@ -656,6 +657,7 @@ impl Isolate {
         if width == 1 {
             self.heap.check_slot(arr, i as i64)?;
             self.heap.check_share(v)?;
+            self.own_elems(arr)?;
             self.heap.add_ref(v)?;
             let old = self.heap.any_replace(arr, i, v)?;
             self.heap.release(old)?;
@@ -967,7 +969,7 @@ impl Isolate {
                 continue;
             }
             let Ok((ty, slots)) = self.heap.any_slots(r) else {
-                // A dynamic array of bytes; any other block (a `UTF8String`, a method reference)
+                // A packed dynamic array; any other block (a `UTF8String`, a method reference)
                 // is not the default value
                 match self.heap.len(r) {
                     Ok(0) => continue,

@@ -52,6 +52,8 @@ error[E0703]: operator `=` cannot be applied to `TPoint` and `TPoint`
     |
  46 |   if P = P then WriteLn('eq');             // E0703
     |        ^
+    |
+    = note: compare the contents with `KeyEquals(A, B)`
 
 error[E0703]: operator `+` cannot be applied to `TArr` and `TArr`
    --> type_use_errors.pas:47:10

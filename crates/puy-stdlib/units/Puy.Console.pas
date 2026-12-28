@@ -17,9 +17,24 @@ uses
   System.SysUtils;
 
 type
-  // The streams of standard input, output and error: one of each per isolate.
+  // A standard stream (TConsole.IsTerminal).
+  TStandardStream = (Input, Output, Error);
+
+  // The size of a terminal in characters.
+  TConsoleSize = record
+    Columns: Integer;
+    Rows: Integer;
+  end;
+
+  // CtrlCAsByte: Ctrl+C is read as the byte 3 instead of interrupting the program.
+  TRawModeOption = (CtrlCAsByte);
+  TRawModeOptions = set of TRawModeOption;
+
+  // The streams of standard input, output and error (one of each per isolate), and the terminal
+  // they are.
   TConsole = class
   private
+    class function GetSize: TConsoleSize; static;
     class function GetInput: TStream; static;
     class function GetOutput: TStream; static;
     class function GetError: TStream; static;
@@ -35,12 +50,27 @@ type
     class property Output: TStream read GetOutput;
     // Writes to standard error at once. It cannot be read.
     class property Error: TStream read GetError;
+    // Whether the stream is a terminal, not a file, a pipe or the like.
+    class function IsTerminal(Stream: TStandardStream): Boolean; static;
+    // The size of the terminal now. ENotSupportedException if no standard stream is a terminal
+    // that tells it.
+    class property Size: TConsoleSize read GetSize;
+    // Calls Proc with the terminal of standard input in raw mode: the bytes of each key are read
+    // as it is typed, without waiting for Enter and without echo. The terminal is put back when
+    // Proc returns or raises, and when the program ends in it. Enter is #13, and the arrows and
+    // the like are escape sequences. ENotSupportedException if standard input is not a terminal
+    // (see IsTerminal).
+    class procedure WithRawMode(const Proc: TProc; Options: TRawModeOptions = []); static;
   end;
 
 implementation
 
+uses
+  // The Rust part of the unit (crates/puy-stdlib-ext): the terminal
+  Puy.Console.Native;
+
 // The streams read and write the VM's buffers with the intrinsics ConsoleRead, ConsoleWrite and
-// ConsoleWriteError (docs/spec/bytecode.md 2.22); the unit has no Rust part.
+// ConsoleWriteError (docs/spec/bytecode.md 2.22).
 
 type
   TConsoleKind = (ckInput, ckOutput, ckError);
@@ -97,6 +127,32 @@ end;
 class function TConsole.GetError: TStream;
 begin
   Result := Stream(TConsoleKind.ckError);
+end;
+
+class function TConsole.IsTerminal(Stream: TStandardStream): Boolean;
+begin
+  Result := StreamIsTerminal(Ord(Stream));
+end;
+
+class function TConsole.GetSize: TConsoleSize;
+begin
+  var Size := TerminalSize;
+  Result := Default(TConsoleSize);
+  Result.Columns := Size.Columns;
+  Result.Rows := Size.Rows;
+end;
+
+class procedure TConsole.WithRawMode(const Proc: TProc; Options: TRawModeOptions);
+begin
+  // As reading standard input (docs/spec/isolates.md 15.1)
+  if IsolateInfo(0) = 0 then
+    raise EInvalidOperation.Create('raw mode can only be used in the main isolate');
+  var Id := EnterRawMode(TRawModeOption.CtrlCAsByte in Options);
+  try
+    Proc();
+  finally
+    LeaveRawMode(Id);
+  end;
 end;
 
 { TConsoleStream }

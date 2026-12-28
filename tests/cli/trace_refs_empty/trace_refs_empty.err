@@ -1,0 +1,2 @@
+error: `--trace-refs` needs the name of a class
+Try `puy run --help` for more information.

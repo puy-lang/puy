@@ -1,0 +1,54 @@
+-- values that do not fit
+1 /Port: expected an integer but found a string
+1 /Enabled: expected a boolean but found a string
+1 /Ratio: expected a float but found a string
+2 /Price: 0.12345 cannot be represented as `Currency`
+2 /Big: -1 is out of range for `UInt64`
+3 /Color: 'Purple' is not a value of `TColor`
+1 /Tags: expected a sequence but found a string
+3 /Created: '2026-12-25 10:00:00' is not a valid date and time
+3 /Stamp: '2026-12-25' is not a valid RFC 3339 date and time
+3 /Data: invalid Base64: base64: invalid character at position 1
+1 /Address: expected a mapping but found a sequence
+1 /Version: expected a string but found a float
+2 /Port: 70000 is out of range for `Word`
+1 /Version: expected a string but found a boolean
+1 /Address/City: expected a string but found an integer
+1 /Tags/0: expected a string but found null
+1 /Tags/1: expected a string but found an integer
+-- the ranges of numbers
+2 /Small: 1.0e+39 is out of range for `Single`
+2 /Price: 922337203685478 is out of range for `Currency`
+2 /Price: .nan is out of range for `Currency`
+-9223372036854775808
+2 /Int: -9223372036854775809 is out of range for `Int64`
+-- dates
+2026-12-25T00:00:00 2026-12-25T00:00:00Z
+-- null
+1 /Text: expected a string but found null
+1 /Items: expected a sequence but found null
+1 /Address: expected a mapping but found null
+1 (root): expected a mapping but found null
+-- errors of the input
+0 (root): unterminated quoted scalar at line 1, column 7
+  from EYamlParseError
+0 (root): key `Text` is already defined at line 2, column 1
+  from EYamlParseError
+0 (root): expected one document but found another at line 2, column 1
+  from EYamlParseError
+8 (root): maximum nesting depth of 512 exceeded at line 1, column 513
+  from EYamlParseError
+no error
+8 /Next/Next: maximum nesting depth of 2 exceeded
+-- calls out of order
+3 (root): invalid writer call: a value in an object follows its name
+3 /a: invalid writer call: a name is written without its value
+3 (root): invalid writer call: the top-level value is already written
+3 (root): invalid reader call: the value is not read to its end
+3 (root): invalid reader call: an element is read only in an array, after the element before
+-- anchors and merge keys
+nginx:1.10 no
+-- the words of YAML 1.1
+1 /Debug: expected a boolean but found a string
+TRUE
+TRUE

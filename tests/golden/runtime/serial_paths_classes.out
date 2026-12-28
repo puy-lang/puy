@@ -19,6 +19,7 @@ WriteString ANN LEE
 EndObject
 members in TOML: TRUE
 members in CSV: TRUE
+members in YAML: TRUE
 omitted defaults: same {"Id":7,"fullName":"Ann Lee","e-mail":"a@example.com","phone_json":"123","country":"JP","note":"n","age":30,"upper":"ANN LEE"}
 members read: same {"Id":7,"fullName":"Ann Lee","e-mail":"a@example.com","phone_json":"123","country":"JP","note":"n","age":30,"nick":"","upper":"ANN LEE"}
 members read: same /country: missing required key "country"

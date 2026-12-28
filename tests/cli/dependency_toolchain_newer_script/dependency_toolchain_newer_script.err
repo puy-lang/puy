@@ -1,0 +1,10 @@
+error[E2514]: toolchain `99.0.0` is newer than this puy (`<version>`)
+  --> tools/util/puy.toml:5:13
+   |
+ 5 | toolchain = "99.0.0"
+   |             ^^^^^^^^
+   |
+   = note: this package needs puy `99.0.0` or newer
+   = note: `puy +99.0.0 lock tools/app.pas` writes puy `99.0.0` into `app.pas.lock`; run the command again after it
+
+error: aborting due to 1 error

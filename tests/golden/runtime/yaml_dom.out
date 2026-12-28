@@ -1,0 +1,113 @@
+name: web
+replicas: 3
+ready: true
+owner: null
+floats: [1.0, 0.1, -0.0, 1.0e+300, 1.5e-7, .nan, .inf, -.inf]
+none: []
+empty: {}
+steps:
+  - run: |
+      make
+        make test
+    with:
+      "on": push
+      "8080": "8080"
+  - - a
+    - b
+(parses back)
+-- strings
+- plain text
+- a:b, c#d
+- -x
+- http://localhost:80/
+- あ😀
+- ""
+- " a"
+- "a "
+- "-"
+- "- a"
+- "---"
+- "# a"
+- "a: b"
+- "a #b"
+- "a:"
+- "&a"
+- "\"q\""
+- a "q" \
+- "null"
+- "True"
+- "no"
+- "Y"
+- "~"
+- "<<"
+- "12"
+- "012"
+- "1:30"
+- "1_000"
+- "1.2.3"
+- "2026-12-25"
+- "0X1F"
+- "0x1F"
+- ".5"
+- ".inf"
+- beef
+- 1st
+- "a\tb"
+- "a\0\e\x85\u2028"
+(parses back)
+"a�"
+-- strings of many lines
+none: |-
+  a
+
+   b: c
+  # d
+one: |
+  a	b
+more: |+
+  a
+
+
+only: "\n"
+blank first: " a\nb"
+blank last: "a\n  "
+return: "a\r\nb"
+"key\nof two": x
+(parses back)
+|-
+  a
+  b
+(parses back)
+-- in brackets
+{"a,b": "x]", "really?": "a::b", c: "two\nlines", d: [x]}(parses back)
+
+? kk...kkkk
+: 1
+l: 2
+2
+---
+web
+---
+- x
+---
+null
+[]
+l: 2
+? "\u20
+-- editing
+- 1
+- 2
+2
+TRUE FALSE TRUE TRUE TRUE 7
+name=a string; replicas=an integer; ready=a boolean; owner=null; none=a sequence; empty=a mapping; steps=a sequence; 
+TRUE api replicas 3 3.0 TRUE
+-- errors
+EYamlError: expected an integer but found a string
+EYamlError: expected a string but found null
+EYamlError: expected a mapping but found an integer
+EYamlError: expected a sequence but found a mapping
+EArgumentException: a YAML sequence cannot hold nil
+EArgumentException: a YAML document cannot be nil
+EArgumentException: a YAML mapping cannot hold nil
+EArgumentOutOfRangeException: index 2 is out of the bounds of the YAML sequence
+EArgumentOutOfRangeException: index -1 is out of the bounds of the YAML mapping

@@ -3,8 +3,8 @@
 //!
 //! Both ways work row by row: beside the pixels and the file, only two rows are held.
 
-use super::memory::reserve;
-use super::{Failure, exif};
+use crate::memory::reserve;
+use super::{Failure, Info, exif};
 use crate::system_zlib::codec::{CHUNK, Deflater, Inflater, crc32};
 use crate::system_zlib::native::update_adler32;
 use puy_ext::prelude::PasError;
@@ -178,17 +178,6 @@ fn next_chunk<'a>(
     *rest = after;
     let intact = !check(kind) || crc32(0, body) == u32::from_be_bytes(*checksum);
     Ok(Chunk { kind, data: &body[kind.len()..], intact })
-}
-
-/// What can be told of an image without reading its pixels.
-pub struct Info {
-    pub width: i32,
-    pub height: i32,
-    pub orientation: i32,
-    /// The most bytes [`decode`] holds at one time, the pixels among them.
-    pub memory: u64,
-    /// Fails if [`decode`] is sure to fail, before anything large is allocated.
-    pub readable: Result<(), Failure>,
 }
 
 /// Reads the header, and looks through the other chunks as far as the data goes.
@@ -701,7 +690,7 @@ fn write<const N: usize>(
     chunk(&mut file, b"IEND", |_| Ok(()))?;
     // Neither a chunk nor a TBytes can be longer; only pixels close to that size get here
     if i32::try_from(file.len()).is_err() {
-        return Err(super::memory::out_of_memory());
+        return Err(crate::memory::out_of_memory());
     }
     file.shrink_to_fit();
     Ok(file)

@@ -1,2 +1,3 @@
 toolchains `puy-home/toolchains`
-  no runtimes are installed
+  <version> (this puy): puy
+chosen here: <version> (this puy, a development build)

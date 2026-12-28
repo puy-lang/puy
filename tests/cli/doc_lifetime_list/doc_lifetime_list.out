@@ -1,0 +1,53 @@
+# System.Generics.Collections.TList
+
+```pascal
+type TList<T> = class(TEnumerable<T>) // not reference counted: call Free
+  type TEnumerator = record
+    function MoveNext: Boolean;
+    property Current: T read GetCurrent;
+  end;
+protected
+  procedure Notify(const Item: T; Action: TCollectionNotification); virtual;
+public
+  constructor Create; overload;
+  constructor Create(const AComparer: IComparer<T>); overload;
+  constructor Create(const Values: array of T); overload;
+  constructor Create(const Source: TEnumerable<T>); overload;
+  destructor Destroy; override;
+  function Add(const Value: T): Integer;
+  procedure AddRange(const Values: array of T); overload;
+  procedure AddRange(const Source: TEnumerable<T>); overload;
+  procedure Insert(Index: Integer; const Value: T);
+  procedure InsertRange(Index: Integer; const Values: array of T); overload;
+  procedure InsertRange(Index: Integer; const Source: TEnumerable<T>); overload;
+  procedure Delete(Index: Integer);
+  procedure DeleteRange(Index, ACount: Integer);
+  function Remove(const Value: T): Integer; overload;
+  function Remove(const Value: T; const AComparer: IEqualityComparer<T>): Integer; overload;
+  function Extract(const Value: T): T;
+  function ExtractAt(Index: Integer): T;
+  procedure Exchange(Index1, Index2: Integer);
+  procedure Move(CurIndex, NewIndex: Integer);
+  procedure Clear;
+  function Contains(const Value: T): Boolean; overload;
+  function Contains(const Value: T; const AComparer: IEqualityComparer<T>): Boolean; overload;
+  function IndexOf(const Value: T): Integer; overload;
+  function IndexOf(const Value: T; const AComparer: IEqualityComparer<T>): Integer; overload;
+  function LastIndexOf(const Value: T): Integer; overload;
+  function LastIndexOf(const Value: T; const AComparer: IEqualityComparer<T>): Integer; overload;
+  procedure Sort; overload;
+  procedure Sort(const AComparer: IComparer<T>); overload;
+  function BinarySearch(const Item: T; out FoundIndex: Integer): Boolean; overload;
+  function BinarySearch(const Item: T; out FoundIndex: Integer; const AComparer: IComparer<T>): Boolean; overload;
+  procedure Reverse;
+  function ToArray: TArray<T>; override;
+  function First: T;
+  function Last: T;
+  procedure TrimExcess;
+  function GetEnumerator: TEnumerator;
+  property Count: Integer read FCount write SetCount;
+  property Capacity: Integer read GetCapacity write SetCapacity;
+  property Items[Index: Integer]: T read GetItem write SetItem; default;
+  property Items[const Range: TIndexRange]: TArray<T> read GetRange; default;
+end;
+```

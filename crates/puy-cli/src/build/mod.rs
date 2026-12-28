@@ -11,6 +11,8 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::args::{BuildArgs, Format, Options, TARGETS};
+use crate::prebuilt::link::{self, Fixed, LibraryFile, Linking, linked, split_target};
+use crate::toolchain::Ensured;
 use crate::{Source, manifest, output};
 use puy_core::bytecode::resources::{NewResource, ResourceEncoding, ResourceSection};
 use puy_core::diagnostics::json::{JsonWriter, json_string};
@@ -28,7 +30,7 @@ pub const CUSTOM_WEB_RUNTIME: &str = "web/puy-runtime.wasm";
 const STANDALONE: &str = "web-standalone";
 
 /// The target of the runtime the outputs for `target` are made from: `web` for `web-standalone`.
-fn runtime_target(target: &str) -> &str {
+pub fn runtime_target(target: &str) -> &str {
     if target == STANDALONE { "web" } else { target }
 }
 
@@ -105,18 +107,6 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
         return code;
     }
     let offline = opts.offline || crate::config::offline_by_environment();
-    let runtime = match target {
-        Some(target) => match find_runtime(target, offline) {
-            Ok(runtime) => {
-                if runtime.description.debug && !debug_runtime_allowed() {
-                    output::emit_standalone_with_notes(&debug_runtime_warning(&runtime.path), opts);
-                }
-                Some(runtime)
-            }
-            Err(d) => return fail_with_notes(&d, opts),
-        },
-        None => None,
-    };
     // Every program is compiled before any is written: one error writes nothing
     // (`docs/spec/build.md` 2.1)
     let mut built = Vec::new();
@@ -131,19 +121,40 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
     if failed {
         return 1;
     }
+    // The runtimes the programs need: on Linux, by the prebuilt extensions each uses
+    // (`docs/spec/build.md` 6.11)
+    let mut runtimes: Vec<Runtime> = Vec::new();
+    for b in &built {
+        let Some(target) = target else { break };
+        if runtimes.iter().any(|r| r.wanted == b.wanted) {
+            continue;
+        }
+        let runtime = match find_runtime(target, b.wanted, offline) {
+            Ok(runtime) => runtime,
+            Err(d) => return fail_with_notes(&d, opts),
+        };
+        if runtime.description.debug
+            && !debug_runtime_allowed()
+            && !runtimes.iter().any(|r| r.path == runtime.path)
+        {
+            output::emit_standalone_with_notes(&debug_runtime_warning(&runtime.path), opts);
+        }
+        runtimes.push(runtime);
+    }
     let compress = compressed(args, target);
     // The unpacker of `web` is next to its runtime (`web_files`)
-    let stub = match target {
-        Some(target) if compress && runtime_target(target) != "web" => {
-            match compress::find_stub(target, offline) {
+    for runtime in &mut runtimes {
+        let target = target.expect("runtimes are for a target");
+        let with_loader = matches!(runtime.wanted, Some((Linking::Musl, _)));
+        if runtime_target(target) != "web" && (compress || with_loader) {
+            runtime.stub = match compress::find_stub(target, runtime.wanted, offline) {
                 Ok(found) => Some(found),
                 Err(d) => return fail_with_notes(&d, opts),
-            }
+            };
         }
-        _ => None,
-    };
+    }
     // The glue and the template of the page of `web`, from the runtime's toolchain
-    let web = match &runtime {
+    let web = match runtimes.first() {
         Some(runtime) if target.map(runtime_target) == Some("web") => {
             match web_files(runtime, compress, target == Some(STANDALONE)) {
                 Ok(files) => Some(files),
@@ -157,8 +168,9 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
     let mut outputs: Vec<OutFile> = Vec::new();
     // The files of `web/` of each package, read once
     let mut page_dirs: Vec<(String, Vec<PageFile>)> = Vec::new();
-    for (job, b) in plan.jobs.iter().zip(&built) {
-        let Some(runtime) = &runtime else {
+    for (job, b) in plan.jobs.iter().zip(&mut built) {
+        let runtime = runtimes.iter().find(|r| r.wanted == b.wanted);
+        let Some(runtime) = runtime.filter(|_| target.is_some()) else {
             outputs.push(OutFile::new(&job.output, b.puyc.clone(), false));
             continue;
         };
@@ -189,13 +201,25 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
             job,
             b,
             target.expect("a native executable has a build target"),
-            (&runtime.path, &runtime.bytes),
-            stub.as_ref(),
+            runtime,
+            compress,
         ) {
-            Ok(bytes) => outputs.push(OutFile::new(&job.output, bytes, true)),
+            Ok(bytes) => {
+                outputs.push(OutFile::new(&job.output, bytes, true));
+                if let Err(d) = separate_libraries(job, b, target, &mut outputs) {
+                    return fail_with_notes(&d, opts);
+                }
+                b.linux = LinuxRuntime::of(b, runtime);
+            }
             Err(d) => return fail(&d, opts),
         }
     }
+    if let Err(d) = check_separate_folder(&outputs) {
+        return fail_with_notes(&d, opts);
+    }
+    // The libraries first: where one is in use and cannot be replaced (Windows), the executable
+    // that goes with it is still there
+    outputs.sort_by_key(|out| !out.library);
     for out in &outputs {
         if let Err(e) = write_output(out) {
             let d = error(format!(
@@ -206,11 +230,22 @@ pub fn build(args: &BuildArgs, opts: &Options) -> u8 {
             return fail(&d, opts);
         }
     }
-    let extensions = runtime
-        .as_ref()
+    let extensions = runtimes
+        .first()
         .map_or(&[][..], |runtime| runtime.description.extensions.as_slice());
     let wasm = web.as_ref().map(|web| web.runtime.len());
     report(&plan, &built, target, extensions, wasm, args, opts);
+    if opts.format == Format::Text && !args.debug {
+        // One line for each runtime: the programs of Linux may have different ones. Those that
+        // differ only in what was asked for (`wanted`) give the same line
+        let mut notes: Vec<String> = Vec::new();
+        for note in runtimes.iter().map(|r| notices_note(args, r)) {
+            if !notes.contains(&note) {
+                eprintln!("{note}");
+                notes.push(note);
+            }
+        }
+    }
     0
 }
 
@@ -221,9 +256,12 @@ fn make_executable(
     job: &Job,
     b: &Built,
     target: &str,
-    (runtime_path, runtime): (&Path, &[u8]),
-    stub: Option<&(PathBuf, Vec<u8>)>,
+    runtime: &Runtime,
+    compress: bool,
 ) -> Result<Vec<u8>, Box<Diagnostic>> {
+    let toolchain = runtime;
+    let stub = runtime.stub.as_ref();
+    let (runtime_path, runtime) = (&runtime.path, &runtime.bytes[..]);
     let file_name = job.output_file_name();
     let target = Target {
         name: target,
@@ -236,25 +274,38 @@ fn make_executable(
             path.display()
         )))
     };
-    let Some((stub_path, stub)) = stub else {
-        return puy_exe::make_executable(target, runtime, &b.puyc)
-            .map_err(|why| cannot(runtime_path, "runtime", why));
-    };
-    // The manifest of a Windows executable takes effect from the runtime it unpacks:
+    // The manifest of a compressed Windows executable takes effect from the runtime it unpacks:
     // the runtime gets the program's when it is not the one it was linked with.
     let inner = match &b.windows {
-        Some(r) if r.manifest != puy_host::windows_manifest(true, false) => Cow::Owned(
-            pe::with_manifest(runtime, &r.manifest)
-                .map_err(|why| cannot(runtime_path, "runtime", why))?,
-        ),
+        Some(r) if stub.is_some() && r.manifest != puy_host::windows_manifest(true, false) => {
+            Cow::Owned(
+                pe::with_manifest(runtime, &r.manifest)
+                    .map_err(|why| cannot(runtime_path, "runtime", why))?,
+            )
+        }
         _ => Cow::Borrowed(runtime),
     };
-    let packed = puy_exe::compress::pack_runtime(&inner).map_err(|why| {
+    let cannot_compress = |why: String| {
         Box::new(error(format!(
             "cannot compress the runtime `{}`: {why}",
             runtime_path.display()
         )))
-    })?;
+    };
+    if !b.libraries.is_empty() {
+        use puy_exe::linked::Failure;
+        return linked_executable(b, target, toolchain, &inner, compress)?.map_err(|f| match f {
+            Failure::Compress(why) => cannot_compress(why),
+            Failure::Attach(why) => match stub {
+                Some((path, _)) => cannot(path, "stub", why),
+                None => cannot(runtime_path, "runtime", why),
+            },
+        });
+    }
+    let Some((stub_path, stub)) = stub else {
+        return puy_exe::make_executable(target, runtime, &b.puyc)
+            .map_err(|why| cannot(runtime_path, "runtime", why));
+    };
+    let packed = puy_exe::compress::pack_runtime(&inner).map_err(cannot_compress)?;
     make_compressed_executable(
         target,
         stub,
@@ -264,6 +315,180 @@ fn make_executable(
         &b.puyc,
     )
     .map_err(|why| cannot(stub_path, "stub", why))
+}
+
+/// The executable of a program that uses prebuilt extensions (`docs/spec/build.md` 6.11), of the
+/// bytes `inner` of `runtime`: the libraries, or their names, go into it with the program. E2515
+/// when the loader of musl cannot be read, or why it cannot be made.
+fn linked_executable(
+    b: &Built,
+    target: Target,
+    runtime: &Runtime,
+    inner: &[u8],
+    compress: bool,
+) -> Result<Result<Vec<u8>, puy_exe::linked::Failure>, Box<Diagnostic>> {
+    let read = |path: &Path| {
+        std::fs::read(path).map_err(|e| {
+            Box::new(error(format!(
+                "cannot read `{}` of the runtime: {}",
+                path.display(),
+                puy_host::HostError::from_io(&e).fixed_text()
+            )))
+        })
+    };
+    let loader = match runtime.wanted {
+        Some((Linking::Musl, _)) => Some(read(&runtime.toolchain.join(crate::toolchain::LOADER))?),
+        _ => None,
+    };
+    let libraries: Vec<puy_exe::linked::Library> = b
+        .libraries
+        .iter()
+        .map(|l| puy_exe::linked::Library {
+            name: &l.name,
+            glibc: l.glibc,
+            bytes: &l.bytes,
+        })
+        .collect();
+    Ok(puy_exe::linked::Linked {
+        target,
+        runtime: inner,
+        loader: loader.as_deref(),
+        puyc: &b.puyc,
+        libraries: &libraries,
+        separate: b.separate,
+        stub: runtime.stub.as_ref().map_or(&[], |(_, bytes)| bytes),
+        compress,
+    }
+    .make())
+}
+
+/// Adds the libraries of the prebuilt extensions of `job` to `outputs`, when they go next to its
+/// executable for `target` (`docs/spec/build.md` 6.11), and keeps their paths for the report. The
+/// programs in one folder share them: E2515 when two of them need different ones.
+fn separate_libraries(
+    job: &Job,
+    b: &mut Built,
+    target: Option<&str>,
+    outputs: &mut Vec<OutFile>,
+) -> Result<(), Box<Diagnostic>> {
+    use puy_host::payload::parts;
+    if !b.separate {
+        return Ok(());
+    }
+    let (os, _) = target.and_then(|t| t.split_once('-')).unwrap_or_default();
+    let folder = Path::new(&job.output).parent().unwrap_or(Path::new(""));
+    let folder = crate::deps::as_prefix(&folder.to_string_lossy());
+    for l in &b.libraries {
+        let path = format!(
+            "{folder}{}/{}",
+            parts::SEPARATE_FOLDER,
+            parts::separate_file(&l.name, os)
+        );
+        // The file systems of Windows and macOS ignore the case of names
+        match outputs.iter().find(|o| o.path.eq_ignore_ascii_case(&path)) {
+            None => outputs.push(OutFile {
+                library: true,
+                ..OutFile::new(&path, l.bytes.clone(), false)
+            }),
+            Some(other) if other.bytes == l.bytes => {}
+            Some(_) => {
+                return Err(Box::new(
+                    error(format!(
+                        "different libraries would be written to `{path}`"
+                    ))
+                    .with_note(format!(
+                        "`{}` needs another one: the programs in one folder share the libraries, \
+                         so give them the same `linux-libc`, and names that differ in more than \
+                         case",
+                        job.name
+                    )),
+                ));
+            }
+        }
+        b.separate_paths.push(path);
+    }
+    Ok(())
+}
+
+/// Checks that the executables can be written next to the separate libraries, which are written
+/// first (E2515): none is a folder (`-o`), and none has the name of the folder of the libraries (a
+/// program `extensions` where executables have no ending).
+fn check_separate_folder(outputs: &[OutFile]) -> Result<(), Box<Diagnostic>> {
+    let is_folder = |o: &&OutFile| {
+        o.executable && (o.path.ends_with(std::path::is_separator) || Path::new(&o.path).is_dir())
+    };
+    if outputs.iter().any(|o| o.library)
+        && let Some(program) = outputs.iter().find(is_folder)
+    {
+        let path = &program.path;
+        return Err(Box::new(error(format!(
+            "cannot write `{path}`: is a directory"
+        ))));
+    }
+    for library in outputs.iter().filter(|o| o.library) {
+        let folder = library
+            .path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder);
+        let taken = |o: &&OutFile| o.executable && o.path.eq_ignore_ascii_case(folder);
+        if let Some(program) = outputs.iter().find(taken) {
+            return Err(Box::new(
+                error(format!(
+                    "`{}` would be both a program and the folder of the prebuilt extensions",
+                    program.path
+                ))
+                .with_note("rename the program, or build it into another folder with `-o`"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The runtime of Linux an executable got other than the one linked statically, for the report
+/// (`docs/spec/build.md` 2.7).
+struct LinuxRuntime {
+    linking: Linking,
+    /// The version of glibc the runtime and the libraries need
+    glibc: Option<(u16, u16)>,
+    /// The prebuilt extensions in the executable
+    extensions: Vec<String>,
+}
+
+impl LinuxRuntime {
+    fn of(b: &Built, runtime: &Runtime) -> Option<LinuxRuntime> {
+        let (linking, _) = runtime.wanted.filter(|(l, _)| *l != Linking::Static)?;
+        let libraries = b.libraries.iter().map(|l| l.glibc);
+        let glibc = match linking {
+            Linking::Gnu => libraries
+                .chain([puy_exe::elf::needed_glibc(&runtime.bytes).ok().flatten()])
+                .max()
+                .flatten(),
+            _ => None,
+        };
+        Some(LinuxRuntime {
+            linking,
+            glibc,
+            extensions: b.libraries.iter().map(|l| l.name.clone()).collect(),
+        })
+    }
+
+    /// What it runs with, for the text.
+    fn shown(&self) -> String {
+        let mut text = match (self.linking, self.glibc) {
+            (Linking::Gnu, Some((major, minor))) => {
+                format!("linux runtime: glibc {major}.{minor} or later")
+            }
+            (Linking::Gnu, None) => "linux runtime: glibc".to_string(),
+            _ => "linux runtime: musl, with its loader".to_string(),
+        };
+        if !self.extensions.is_empty() {
+            text.push_str(&format!(
+                " (prebuilt extensions: {})",
+                self.extensions.join(", ")
+            ));
+        }
+        text
+    }
 }
 
 /// Why nothing is built: a usage error (exit code 2) or E2515.
@@ -292,18 +517,12 @@ fn fail_with_notes(d: &Diagnostic, opts: &Options) -> u8 {
 }
 
 /// The target of the executables: `given`, or the computer's (`docs/spec/build.md` 2.4).
-fn check_target(given: Option<&str>) -> Result<&'static str, Box<Diagnostic>> {
+pub fn check_target(given: Option<&str>) -> Result<&'static str, Box<Diagnostic>> {
     let host = host_target();
     let target = match given {
         Some(t @ "wasi") => {
             return Err(Box::new(error(format!(
                 "the target `{t}` is not supported yet"
-            ))));
-        }
-        // The runtimes for glibc come with the GUI (requirements §8.7)
-        Some(t @ ("linux-x64-gnu" | "linux-arm64-gnu")) => {
-            return Err(Box::new(error(format!(
-                "the target `{t}` is not supported yet (planned for M8)"
             ))));
         }
         Some(t) => TARGETS
@@ -670,16 +889,24 @@ pub struct Located {
 pub fn local_tool(name: &str, target: &str) -> Option<Located> {
     let file = crate::toolchain::tool_file(name, target);
     let runs_here = host_target() == Some(target);
-    let next_to_puy = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join(&file)))
-        .filter(|_| runs_here);
-    let in_home = crate::toolchain::target_dir(target).map(|(_, dir)| dir.join(&file));
-    let path = next_to_puy
-        .into_iter()
-        .chain(in_home)
-        .find(|p| p.is_file())?;
+    let in_home = || {
+        let (_, dir) = crate::toolchain::target_dir(target)?;
+        let path = Some(dir.join(&file)).filter(|p| p.is_file())?;
+        crate::toolchain::used(puy_core::VERSION);
+        Some(path)
+    };
+    let path = next_to_puy(name, target).or_else(in_home)?;
     Some(Located { path, runs_here })
+}
+
+/// The tool `name` next to `puy`, for the target of this computer.
+pub fn next_to_puy(name: &str, target: &str) -> Option<PathBuf> {
+    if host_target() != Some(target) {
+        return None;
+    }
+    let exe = crate::current_exe().ok()?;
+    let path = exe.with_file_name(crate::toolchain::tool_file(name, target));
+    path.is_file().then_some(path)
 }
 
 /// The tool `name` (`puy-runtime`, `puy-stub`) for `target` (`docs/spec/build.md` 2.5, 7.1):
@@ -708,6 +935,78 @@ pub fn locate_tool(
     })
 }
 
+/// [`locate_tool`] for the runtime `wanted` on Linux, with the name of the toolchain it is of: one
+/// that must be linked in one way is the one next to `puy` only if that is, else that of its own
+/// toolchain (`docs/spec/build.md` 6.11).
+fn locate_linked(
+    name: &str,
+    target: &str,
+    wanted: Option<(Linking, bool)>,
+    offline: bool,
+    missing: impl FnOnce(&str) -> Diagnostic,
+) -> Result<(String, Located), Box<Diagnostic>> {
+    let (base, _) = split_target(target);
+    let Some((linking, true)) = wanted else {
+        let located = locate_tool(name, base, offline, missing)?;
+        return Ok((base.to_string(), located));
+    };
+    let libc = match (name, linking) {
+        // It starts a runtime that needs glibc anyway
+        ("puy-stub", Linking::Gnu) => None,
+        // The runtime and its loader run everywhere: so must the stub
+        ("puy-stub", _) => Some(Linking::Static.described()),
+        _ => Some(linking.described()),
+    };
+    let toolchain = linking.toolchain(base);
+    if let Some(found) = next_to_puy(name, base)
+        // A runtime that a loader starts is of no use without it
+        && (name != "puy-runtime"
+            || linking != Linking::Musl
+            || found.with_file_name(crate::toolchain::LOADER).is_file())
+        && libc.is_none_or(|libc| {
+            describe_tool(&found)
+                .ok()
+                .flatten()
+                .is_some_and(|d| d.get("libc").and_then(|v| v.as_str()) == Some(libc))
+        })
+    {
+        let located = Located {
+            path: found,
+            runs_here: true,
+        };
+        return Ok((toolchain, located));
+    }
+    let (Ensured::Present(dir) | Ensured::Fetched(dir)) =
+        crate::toolchain::ensure(&toolchain, offline, true)?;
+    let path = dir.join(name);
+    if !path.is_file() {
+        return Err(Box::new(missing(name)));
+    }
+    let located = Located {
+        path,
+        runs_here: false,
+    };
+    Ok((toolchain, located))
+}
+
+/// What the tool at `path` says of itself with `--describe` (`Ok(None)`: nothing that can be
+/// read).
+fn describe_tool(path: &Path) -> std::io::Result<Option<crate::json::Json>> {
+    let out = std::process::Command::new(path)
+        .arg("--describe")
+        .output()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(crate::json::parse(text.trim())
+        .ok()
+        .filter(|_| out.status.success()))
+}
+
+/// Checks that the toolchain `target` in `dir` goes with this puy, by its description.
+pub fn check_toolchain(dir: &Path, target: &str) -> Result<(), Box<Diagnostic>> {
+    let runtime = dir.join(crate::toolchain::tool_file("puy-runtime", target));
+    check_installed_runtime(&runtime, target).map(|_| ())
+}
+
 /// `PUY_ALLOW_DEBUG_RUNTIME`: anything but empty and `0` keeps `puy build` from warning about a
 /// runtime built in debug (W0044; `docs/spec/build.md` 2.5).
 fn debug_runtime_allowed() -> bool {
@@ -729,8 +1028,12 @@ fn debug_runtime_warning(path: &Path) -> Diagnostic {
 }
 
 struct Runtime {
+    /// What was looked for on Linux ([`crate::prebuilt::link::wanted`])
+    wanted: Option<(Linking, bool)>,
     path: PathBuf,
     bytes: Vec<u8>,
+    /// The stub of the executables made of it, when they need one
+    stub: Option<(PathBuf, Vec<u8>)>,
     description: RuntimeDescription,
     /// The folder of the files that go with it (`describe.json`, and for `web` the glue, the
     /// template of the page and the unpacker; `docs/spec/build.md` 8.5)
@@ -745,12 +1048,16 @@ struct RuntimeDescription {
 /// The runtime to make executables for `target` from (`docs/spec/build.md` 2.5): `puy-runtime`
 /// next to `puy`, else in `$PUY_HOME/toolchains/<version>/<target>/` (fetched when it is not
 /// there), with a matching version, target and set of extensions.
-fn find_runtime(target: &str, offline: bool) -> Result<Runtime, Box<Diagnostic>> {
+fn find_runtime(
+    target: &str,
+    wanted: Option<(Linking, bool)>,
+    offline: bool,
+) -> Result<Runtime, Box<Diagnostic>> {
     let target = runtime_target(target);
     if target == "web" && crate::runtime::has_extension_crates() {
         return custom_web_runtime(offline);
     }
-    let Located { path, runs_here } = locate_tool("puy-runtime", target, offline, |file| {
+    let (target, located) = locate_linked("puy-runtime", target, wanted, offline, |file| {
         error(format!(
             "cannot find the runtime `{file}` next to `puy` or in the toolchains of `PUY_HOME`"
         ))
@@ -759,10 +1066,11 @@ fn find_runtime(target: &str, offline: bool) -> Result<Runtime, Box<Diagnostic>>
              `cargo install puy-runtime` installs it next to a `puy` installed with Cargo",
         )
     })?;
+    let Located { path, runs_here } = located;
     let description = if runs_here {
-        check_runtime(&path, target)?
+        check_runtime(&path, &target)?
     } else {
-        check_installed_runtime(&path, target)?
+        check_installed_runtime(&path, &target)?
     };
     let bytes = std::fs::read(&path).map_err(|e| {
         Box::new(error(format!(
@@ -772,6 +1080,8 @@ fn find_runtime(target: &str, offline: bool) -> Result<Runtime, Box<Diagnostic>>
         )))
     })?;
     Ok(Runtime {
+        wanted,
+        stub: None,
         toolchain: path
             .parent()
             .expect("a runtime is in a directory")
@@ -788,7 +1098,7 @@ fn find_runtime(target: &str, offline: bool) -> Result<Runtime, Box<Diagnostic>>
 /// The runtime cannot be run to describe itself: it was built from the same project as this
 /// `puy`, and has the set of extensions this `puy` describes.
 fn custom_web_runtime(offline: bool) -> Result<Runtime, Box<Diagnostic>> {
-    let exe = std::env::current_exe().map_err(|e| {
+    let exe = crate::current_exe().map_err(|e| {
         Box::new(error(format!(
             "cannot read the custom runtime of `web`: {}",
             puy_host::HostError::from_io(&e).fixed_text()
@@ -818,6 +1128,8 @@ fn custom_web_runtime(offline: bool) -> Result<Runtime, Box<Diagnostic>> {
     extensions.sort_unstable();
     extensions.dedup();
     Ok(Runtime {
+        wanted: None,
+        stub: None,
         path,
         bytes,
         // Built in Cargo's `release`
@@ -867,19 +1179,12 @@ fn check_installed_runtime(
 /// (`docs/spec/build.md` 1.3, 2.5). Keeps the profile and crate names.
 fn check_runtime(path: &Path, target: &str) -> Result<RuntimeDescription, Box<Diagnostic>> {
     let shown = path.display();
-    let out = std::process::Command::new(path)
-        .arg("--describe")
-        .output()
-        .map_err(|e| {
-            Box::new(error(format!(
-                "cannot run the runtime `{shown}`: {}",
-                puy_host::HostError::from_io(&e).fixed_text()
-            )))
-        })?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let description = crate::json::parse(text.trim())
-        .ok()
-        .filter(|_| out.status.success());
+    let description = describe_tool(path).map_err(|e| {
+        Box::new(error(format!(
+            "cannot run the runtime `{shown}`: {}",
+            puy_host::HostError::from_io(&e).fixed_text()
+        )))
+    })?;
     let Some(description) = description else {
         return Err(Box::new(error(format!(
             "cannot run the runtime `{shown}`: it does not describe itself"
@@ -905,6 +1210,18 @@ fn check_description(
         ))));
     };
     check_tool_version_and_target(path, "runtime", version, described, target)?;
+    if let Some(libc) = crate::toolchain::described_libc(target)
+        && field("libc") != Some(libc)
+    {
+        return Err(Box::new(
+            error(format!(
+                "the runtime `{shown}` is not linked as the runtime of `{target}` is"
+            ))
+            .with_note(format!(
+                "remove it and install it again with `puy toolchain install --target {target}`"
+            )),
+        ));
+    }
     let ours = crate::json::parse(&crate::runtime::launch::describe())
         .ok()
         .and_then(|d| {
@@ -978,6 +1295,16 @@ struct Built {
     resources: Vec<Embedded>,
     /// The resources of a Windows executable (`docs/spec/build.md` 3.3)
     windows: Option<winres::Resources>,
+    /// The runtime it needs on Linux ([`crate::prebuilt::link::wanted`])
+    wanted: Option<(Linking, bool)>,
+    /// The libraries of the prebuilt extensions it uses
+    libraries: Vec<LibraryFile>,
+    /// Whether the libraries go next to the executable
+    separate: bool,
+    /// Where they went, once it is made
+    separate_paths: Vec<String>,
+    /// The runtime it got, once it is made
+    linux: Option<LinuxRuntime>,
 }
 
 /// A file embedded in a program, as `--format json` reports it (`docs/spec/build.md` 2.7).
@@ -1182,15 +1509,42 @@ fn compile_job(
         return Ok(None);
     }
     // The bytecode holds no library, and is for no target (`docs/spec/build.md` 6.9)
+    let mut wanted = None;
+    let mut libraries = Vec::new();
     if let Some(target) = target
         && !has_errors
         && let Some(module) = &out.stages.module
-        && let Some(d) = crate::prebuilt::cannot_run(&prebuilt, module, Some(target))
     {
-        output::emit_standalone_with_notes(&d, opts);
-        return Ok(None);
+        let (base, libc) = split_target(target);
+        // `--target` comes before `puy.toml`
+        let fixed = libc
+            .map(|libc| Fixed {
+                libc,
+                by: format!("`--target {target}`"),
+            })
+            .or_else(|| executable.fixed_libc());
+        let found = linked(&prebuilt, module, Some(target), fixed.as_ref()).and_then(|linked| {
+            let wanted = link::wanted(linked.as_ref(), base, fixed.as_ref())?;
+            let libraries = linked.map(|l| l.libraries(base)).transpose()?;
+            Ok((wanted, libraries.unwrap_or_default()))
+        });
+        match found {
+            Ok(found) => (wanted, libraries) = found,
+            Err(d) => {
+                output::emit_standalone_with_notes(&d, opts);
+                return Ok(None);
+            }
+        }
     }
     Ok(out.module.filter(|_| !has_errors).map(|puyc| Built {
+        wanted,
+        libraries,
+        separate: executable
+            .separate_extensions
+            .as_ref()
+            .is_some_and(|k| k.value),
+        separate_paths: Vec::new(),
+        linux: None,
         puyc,
         executable,
         settings,
@@ -1302,6 +1656,8 @@ struct OutFile {
     bytes: Vec<u8>,
     /// Whether it is an executable, which everyone who can read it can run
     executable: bool,
+    /// Whether it is a shared library, which a program that runs may have mapped
+    library: bool,
     /// Whether a file already there is kept (the page of `web`; `docs/spec/build.md` 2.9)
     keep: bool,
 }
@@ -1312,6 +1668,7 @@ impl OutFile {
             path: path.to_string(),
             bytes,
             executable,
+            library: false,
             keep: false,
         }
     }
@@ -1560,6 +1917,15 @@ fn write_output(out: &OutFile) -> std::io::Result<()> {
     {
         std::fs::create_dir_all(dir)?;
     }
+    if out.library {
+        // A new file: writing over the pages a program has mapped would break it, and macOS keeps
+        // the signature of a file it has loaded. Windows replaces none in use, so that the same
+        // one is left as it is
+        if std::fs::read(path).is_ok_and(|b| b == out.bytes) {
+            return Ok(());
+        }
+        return crate::deps::write_atomically(Path::new(path), &out.bytes);
+    }
     std::fs::write(path, &out.bytes)?;
     let executable = out.executable;
     #[cfg(unix)]
@@ -1688,11 +2054,62 @@ fn report(
             None => w.field_null("wasm"),
         };
         w.field_bool("web_unused", unused_web_folder(job, target));
+        w.field_array("prebuilt");
+        for (i, l) in b.libraries.iter().enumerate() {
+            w.begin_object();
+            w.field_string("name", &l.name);
+            w.field_opt_string("path", b.separate_paths.get(i).map(String::as_str));
+            w.end_object();
+        }
+        w.end_array().end_field();
+        match &b.linux {
+            Some(linux) => {
+                w.field_object("linux_runtime");
+                w.field_string("libc", linux.linking.described());
+                let glibc = linux.glibc.map(|(major, minor)| format!("{major}.{minor}"));
+                w.field_opt_string("glibc", glibc.as_deref());
+                w.field_array("extensions");
+                for name in &linux.extensions {
+                    w.string(name);
+                }
+                w.end_array().end_field();
+                w.end_object().end_field();
+            }
+            None => {
+                w.field_null("linux_runtime");
+            }
+        }
         w.end_object();
     }
     w.end_array().end_field();
     w.end_object();
     println!("{}", w.finish());
+}
+
+/// The line of the report that says how to get the notices to distribute with the outputs made
+/// of `runtime` (`docs/spec/build.md` 2.7): the target names the runtime when it was given, or
+/// when the runtime is not the one linked statically.
+fn notices_note(args: &BuildArgs, runtime: &Runtime) -> String {
+    let given = args.target.as_deref();
+    let target = match runtime.wanted {
+        Some((linking, _)) if linking != Linking::Static || given.is_some() => given
+            .or(host_target())
+            .map(|t| linking.toolchain(split_target(t).0)),
+        _ => given.map(str::to_string),
+    };
+    let mut command = "puy licenses --with-text --include-toolchain".to_string();
+    if let Some(target) = target {
+        command.push_str(&format!(" --target {target}"));
+    }
+    if let Some(file) = args.what.as_deref().filter(|w| is_file(w)) {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-/\\:".contains(c);
+        if !file.chars().all(plain) {
+            command.push_str(&format!(" \"{file}\""));
+        } else {
+            command.push_str(&format!(" {file}"));
+        }
+    }
+    format!("note: to distribute it, add the notices that `{command}` writes")
 }
 
 fn report_program(
@@ -1705,6 +2122,20 @@ fn report_program(
     eprintln!("built `{}`", job.output);
     if let Some(size) = wasm {
         eprintln!("  wasm: {size} bytes");
+    }
+    if let Some(linux) = &built.linux {
+        eprintln!("  {}", linux.shown());
+    }
+    if !built.separate_paths.is_empty() {
+        let paths: Vec<_> = built
+            .separate_paths
+            .iter()
+            .map(|p| format!("`{p}`"))
+            .collect();
+        eprintln!("  prebuilt extensions in {}", paths.join(", "));
+    } else if built.linux.is_none() && !built.libraries.is_empty() {
+        let names: Vec<_> = built.libraries.iter().map(|l| l.name.as_str()).collect();
+        eprintln!("  prebuilt extensions: {}", names.join(", "));
     }
     if unused_web_folder(job, target) {
         eprintln!("  web/ not used for {STANDALONE}: the page in one file cannot load its files");

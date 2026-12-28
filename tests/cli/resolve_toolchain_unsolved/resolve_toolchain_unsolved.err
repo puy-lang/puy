@@ -1,0 +1,9 @@
+error[E2512]: cannot resolve the dependencies of `my-app`
+  --> puy.toml:8:1
+   |
+ 8 | "@acme/json" = "^1.0"
+   | ^^^^^^^^^^^^
+   |
+   = note: Because every version of @acme/json requires puy 99.0.0 or newer and my-app depends on @acme/json ^1.0.0, version solving failed.
+
+error: aborting due to 1 error

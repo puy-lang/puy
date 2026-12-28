@@ -3,7 +3,8 @@ unit System.Hash;
 // Hashes of data (docs/spec/stdlib/System.Hash/README.md): the cryptographic hashes MD5, SHA-1
 // and SHA-2, computed in Rust (System.Hash.Native), and the non-cryptographic hashes Bob
 // Jenkins' lookup3 and FNV-1a (32 bit), written here from the published descriptions of the
-// algorithms. Strings are hashed as UTF-8 and hashes are written as lowercase hexadecimal.
+// algorithms. CRC-32 is computed by the function System.ZLib uses (System.ZLib.Native). Strings
+// are hashed as UTF-8 and hashes are written as lowercase hexadecimal.
 
 interface
 
@@ -23,6 +24,9 @@ type
 {$I System.Hash/NonCryptographic.Interface.inc}
 
 implementation
+
+uses
+  System.ZLib.Native;
 
 const
   // The algorithm numbers of System.Hash.Native: SHA-2 is AlgorithmSHA256 + Ord(TSHA2Version)
@@ -55,6 +59,20 @@ begin
     raise EArgumentOutOfRangeException.CreateFmt(
       'length %d is out of range 0..%d',
       [ALength, Length(AData)]
+    );
+end;
+
+procedure CheckRange(const AData: TBytes; AOffset, ALength: Integer);
+begin
+  if (AOffset < 0) or (AOffset > Length(AData)) then
+    raise EArgumentOutOfRangeException.CreateFmt(
+      'offset %d is out of range 0..%d',
+      [AOffset, Length(AData)]
+    );
+  if (ALength < 0) or (ALength > Length(AData) - AOffset) then
+    raise EArgumentOutOfRangeException.CreateFmt(
+      'length %d is out of range 0..%d',
+      [ALength, Length(AData) - AOffset]
     );
 end;
 

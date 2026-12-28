@@ -1,0 +1,62 @@
+good: file 600, ok
+cut in a header: ETarError: invalid tar archive: unexpected end of the archive
+  then: the archive cannot be read on after an error
+cut in the content: ETarError: invalid tar archive: unexpected end of the archive
+  then: the archive cannot be read on after an error
+cut in the padding: file 600, ETarError: invalid tar archive: unexpected end of the archive
+  then: the archive cannot be read on after an error
+not a tar: ETarError: invalid tar archive: bad header checksum
+  then: the archive cannot be read on after an error
+checksum: ETarError: invalid tar archive: bad header checksum
+  then: the archive cannot be read on after an error
+number: ETarError: invalid tar archive: bad number in a header
+  then: the archive cannot be read on after an error
+negative size: ETarError: invalid tar archive: the size of an entry is out of range
+  then: the archive cannot be read on after an error
+huge size: ETarError: invalid tar archive: a number in a header is out of range
+  then: the archive cannot be read on after an error
+sparse: ETarError: sparse files in a tar archive are not supported
+  then: the archive cannot be read on after an error
+one block of zeros: ETarError: invalid tar archive: a single block of zeros between entries
+  then: the archive cannot be read on after an error
+record length: ETarError: invalid tar archive: bad record in an extended header
+  then: the archive cannot be read on after an error
+record without =: ETarError: invalid tar archive: bad record in an extended header
+  then: the archive cannot be read on after an error
+record without its end: ETarError: invalid tar archive: bad record in an extended header
+  then: the archive cannot be read on after an error
+record size: ETarError: invalid tar archive: bad value of "size" in an extended header
+  then: the archive cannot be read on after an error
+record time: ETarError: invalid tar archive: bad value of "mtime" in an extended header
+  then: the archive cannot be read on after an error
+record NUL: ETarError: invalid tar archive: a NUL character in the value of "path"
+  then: the archive cannot be read on after an error
+sparse of pax: ETarError: sparse files in a tar archive are not supported
+  then: the archive cannot be read on after an error
+record alone: ETarError: invalid tar archive: an extended header without its entry
+  then: the archive cannot be read on after an error
+large extended header: ETarError: invalid tar archive: an extended header is larger than 1048576 bytes
+  then: the archive cannot be read on after an error
+gzip: file 600, ok
+gzip checksum: EZDecompressionError: compressed data checksum mismatch
+  then: the archive cannot be read on after an error
+size limit: ETarError: the archive exceeds the size limit of 599 bytes
+  then: the archive cannot be read on after an error
+at the size limit: file 600, ok
+count limit: file 600, ETarError: the archive exceeds the limit of 1 entries
+  then: the archive cannot be read on after an error
+negative limit: EArgumentOutOfRangeException: MaxTotalSize must not be negative
+nil source: EArgumentNilException: Source is nil
+no name: ETarError: the name of an entry is empty
+NUL in the name: ETarError: the name of an entry contains a NUL character
+a file named as a directory: ETarError: the name of the file "a/" ends with "/"
+no target: ETarError: the link "a" has no target
+other: ETarError: an entry of the kind Other cannot be written
+no data: EArgumentNilException: Data is nil
+data of unknown size: ETarError: the size of the data is not known: give it to AddEntry
+nothing written: 0
+short data: ETarError: the data of the entry "a" ended before its size
+after an error: ETarError: the archive cannot be written on after an error
+left by the error: ETarError: invalid tar archive: unexpected end of the archive
+  then: the archive cannot be read on after an error
+closed: ETarError: the tar archive is closed

@@ -1,0 +1,4 @@
+error: uncaught exception EDivByZero: division by zero
+  at SingleCalleeTrace.TRatio.Of100 (single_callee_trace.pas:16)
+  at SingleCalleeTrace.Twice (single_callee_trace.pas:22)
+  at SingleCalleeTrace.<main> (single_callee_trace.pas:27)

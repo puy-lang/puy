@@ -1,0 +1,11 @@
+error[E2512]: cannot resolve the dependencies of `my-app`
+  --> puy.toml:8:1
+   |
+ 8 | "@acme/util" = { path = "util" }
+   | ^^^^^^^^^^^^
+   |
+   = note: Because every version of @acme/util requires puy 0.0.3 or newer and my-app depends on any version of @acme/util, version solving failed.
+   = note: the dependencies are chosen for puy `0.0.2`, the one in `puy.lock`
+   = note: `puy +0.0.3 lock` writes puy `0.0.3` into `puy.lock`; run the command again after it
+
+error: aborting due to 1 error

@@ -72,9 +72,7 @@ impl Profiler {
         let elapsed = self.started.elapsed();
         let profile = self.totals.report();
         if reporter.json {
-            // Not `eprintln!`, which panics when the line cannot be written
-            let line = format!("{}\n", profile.to_json(elapsed));
-            let _ = std::io::stderr().lock().write_all(line.as_bytes());
+            Reporter::write_json_line(profile.to_json(elapsed));
         } else {
             reporter.write_text(profile.render(elapsed));
         }
@@ -96,23 +94,33 @@ impl Drop for Profiler {
 /// Writes `text` to the file, or reports that it cannot be.
 fn write_paths((path, file): &(String, File), text: &str, reporter: &Reporter) {
     if let Err(e) = overwrite(file, text) {
-        let d = Diagnostic::new(
-            Code::F(2),
-            Severity::Error,
-            format!(
-                "cannot write `{path}`: {}",
-                puy_host::HostError::from_io(&e).fixed_text()
-            ),
-            Stage::Driver,
-        );
-        reporter.standalone(&d, false);
+        cannot_write(path, &e, reporter);
     }
 }
 
+/// Reports that the file `path` cannot be written (F0002).
+pub(crate) fn cannot_write(path: &str, e: &std::io::Error, reporter: &Reporter) {
+    let d = Diagnostic::new(
+        Code::F(2),
+        Severity::Error,
+        format!(
+            "cannot write `{path}`: {}",
+            puy_host::HostError::from_io(e).fixed_text()
+        ),
+        Stage::Driver,
+    );
+    reporter.standalone(&d, false);
+}
+
 fn overwrite(mut file: &File, text: &str) -> std::io::Result<()> {
-    // A device or a pipe has nothing to empty, and refuses it
+    empty(file)?;
+    file.write_all(text.as_bytes())
+}
+
+/// Empties the file, unless it is a device or a pipe, which has nothing to empty and refuses it.
+pub(crate) fn empty(file: &File) -> std::io::Result<()> {
     if file.metadata()?.is_file() {
         file.set_len(0)?;
     }
-    file.write_all(text.as_bytes())
+    Ok(())
 }

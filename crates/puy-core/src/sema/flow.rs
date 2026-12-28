@@ -706,6 +706,30 @@ impl<'a> Flow<'a> {
                 self.expr(index, cur);
                 self.expr(count, cur);
             }
+            StmtKind::ArrayCopyRange {
+                target,
+                to,
+                source,
+                from,
+                count,
+            } => {
+                self.place_read(target, cur);
+                self.expr(to, cur);
+                self.expr(source, cur);
+                self.expr(from, cur);
+                self.expr(count, cur);
+            }
+            StmtKind::ArrayFillRange {
+                target,
+                index,
+                count,
+                value,
+            } => {
+                self.place_read(target, cur);
+                self.expr(index, cur);
+                self.expr(count, cur);
+                self.expr(value, cur);
+            }
             StmtKind::HashRelink {
                 buckets,
                 hashes,
@@ -1020,7 +1044,7 @@ impl<'a> Flow<'a> {
                 self.mark_seen(*id, *span);
                 self.read(*id, *span, cur);
             }
-            Place::Global(_) => {}
+            Place::Global(..) => {}
             Place::StrIndex { base, index, .. } | Place::Elem { base, index, .. } => {
                 self.expr(index, cur);
                 self.place_read(base, cur);
@@ -1038,7 +1062,7 @@ impl<'a> Flow<'a> {
                 self.tainted[i] = None;
                 self.refs[i] += 1;
             }
-            Place::Global(_) => {}
+            Place::Global(..) => {}
             // Writing a part reads the whole: the `S` in `S[I] := C`, `R` in `R.F := 1`
             // (`docs/spec/types.md` chapter 6)
             Place::StrIndex { base, index, .. } | Place::Elem { base, index, .. } => {
@@ -1218,7 +1242,7 @@ impl<'a> Flow<'a> {
     /// for an inline variable and a variable of a script's top level.
     fn initial_value_fix(&self, v: &Var) -> Result<InitFix, NoFix> {
         let decl = v.decl.as_ref().ok_or(NoFix::Other)?;
-        let zero = zero_text(v.ty, self.types).ok_or(NoFix::Anonymous)?;
+        let zero = || zero_text(v.ty, self.types).ok_or(NoFix::Anonymous);
         match decl.kind() {
             SyntaxKind::VAR_DECL => {
                 let d = ast::VarDecl::cast(decl.clone()).ok_or(NoFix::Other)?;
@@ -1227,6 +1251,7 @@ impl<'a> Flow<'a> {
                     .and_then(|section| section.parent())
                     .is_some_and(|p| p.kind() == SyntaxKind::SCRIPT);
                 if !top_level {
+                    zero()?;
                     return match self.r.body_begin {
                         Some(_) => Ok(InitFix::Begin),
                         None => Err(NoFix::Other),
@@ -1235,6 +1260,7 @@ impl<'a> Flow<'a> {
                 if d.names().len() != 1 {
                     return Err(NoFix::SeveralNames);
                 }
+                let zero = zero()?;
                 let t = d.type_ref().ok_or(NoFix::Other)?;
                 let at = t.syntax().text_range().end();
                 let text = format!(" = {zero}");
@@ -1246,6 +1272,10 @@ impl<'a> Flow<'a> {
             }
             SyntaxKind::INLINE_VAR_DECL => {
                 let d = ast::InlineVarDecl::cast(decl.clone()).ok_or(NoFix::Other)?;
+                if d.names().len() != 1 {
+                    return Err(NoFix::SeveralNames);
+                }
+                let zero = zero()?;
                 let t = d.type_ref().ok_or(NoFix::Other)?;
                 let at = t.syntax().text_range().end();
                 let text = format!(" := {zero}");
@@ -1395,24 +1425,14 @@ impl<'a> Flow<'a> {
                         decl.text_range()
                     }
                 } else {
-                    // One identifier in a list: remove only the identifier and the adjacent `,` (and whitespace between them).
-                    // The rule that removes preceding whitespace (`diagnostics.md` 2.1) does not apply (`var A, B` would become `varB`)
-                    let idx = names.iter().position(|t| t.text_range() == v.span)?;
-                    let range = if idx + 1 < names.len() {
-                        TextRange::new(
-                            names[idx].text_range().start(),
-                            names[idx + 1].text_range().start(),
-                        )
-                    } else {
-                        TextRange::new(
-                            names[idx - 1].text_range().end(),
-                            names[idx].text_range().end(),
-                        )
-                    };
-                    return Some(TextEdit::delete(self.file, range));
+                    return self.name_deletion(&names, v);
                 }
             }
             SyntaxKind::INLINE_VAR_DECL => {
+                let names = ast::InlineVarDecl::cast(decl.clone())?.names();
+                if names.len() > 1 {
+                    return self.name_deletion(&names, v);
+                }
                 let mut end = decl.text_range().end();
                 let mut next = decl.next_sibling_or_token();
                 while let Some(n) = next {
@@ -1431,6 +1451,25 @@ impl<'a> Flow<'a> {
             _ => return None,
         };
         let range = crate::diagnostics::deletion_range(self.bytes, range);
+        Some(TextEdit::delete(self.file, range))
+    }
+
+    /// An edit removing `v` from the two or more `names` of its declaration: only the identifier
+    /// and the adjacent `,` (and whitespace between them). The rule that removes preceding
+    /// whitespace (`diagnostics.md` 2.1) does not apply (`var A, B` would become `varB`).
+    fn name_deletion(&self, names: &[crate::syntax::SyntaxToken], v: &Var) -> Option<TextEdit> {
+        let idx = names.iter().position(|t| t.text_range() == v.span)?;
+        let range = if idx + 1 < names.len() {
+            TextRange::new(
+                names[idx].text_range().start(),
+                names[idx + 1].text_range().start(),
+            )
+        } else {
+            TextRange::new(
+                names[idx - 1].text_range().end(),
+                names[idx].text_range().end(),
+            )
+        };
         Some(TextEdit::delete(self.file, range))
     }
 }

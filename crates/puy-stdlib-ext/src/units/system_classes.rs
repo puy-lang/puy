@@ -19,7 +19,7 @@ pub mod native {
     use std::future::Future;
 
     use puy_ext::prelude::*;
-    use puy_ext::{AbandonToken, File, HostError, OpenOptions, SeekFrom};
+    use puy_ext::{AbandonToken, BytesArg, File, HostError, OpenOptions, SeekFrom};
 
     /// The message of an operation on a file whose earlier operation was abandoned.
     const BROKEN: &str = "the stream is broken: an operation on it was abandoned";
@@ -51,11 +51,27 @@ pub mod native {
         })
     }
 
+    /// Whether only the variable passed refers to `Bytes`: then no other task can write the array
+    /// (`TFileStream.WriteMoved`).
+    #[pascal_function]
+    pub fn is_only_reference(ctx: &mut CallCtx<'_>, bytes: BytesArg) -> Result<bool, PasError> {
+        bytes.is_unique(ctx)
+    }
+
+    /// How many operations the running task has left behind (`TTimeoutOption.AbandonBlocking`):
+    /// one that grows during a call tells that the call left one.
+    #[pascal_function]
+    pub fn abandoned_calls(ctx: &mut CallCtx<'_>) -> i64 {
+        i64::from(ctx.abandoned_calls())
+    }
+
     /// The ways `OpenFile` opens a file.
     const OPEN_READ: i32 = 0;
     const OPEN_WRITE: i32 = 1;
     const OPEN_READ_WRITE: i32 = 2;
     const CREATE: i32 = 3;
+    const CREATE_NEW: i32 = 4;
+    const OPEN_OR_CREATE: i32 = 5;
 
     /// An open file of the host (or a closed one).
     #[pascal_class(name = "TFileHandle")]
@@ -67,32 +83,73 @@ pub mod native {
     }
 
     /// The exception of the host's failure `e` in `what` (`read`, `write`, …) of the file `path`.
-    fn failed(e: &HostError, what: &str, path: &str) -> PasError {
+    pub(crate) fn failed(e: &HostError, what: &str, path: &str) -> PasError {
         PasError::host(e, format!("cannot {what} file '{path}': {}", e.fixed_text()))
     }
 
     /// Opens `Path`: `Mode` 0 to read, 1 to write, 2 to read and write (the file must exist), 3
-    /// to create it (or cut it to 0 bytes) to read and write.
+    /// to create it (or cut it to 0 bytes), 4 to create it only if nothing is there yet, 5 to
+    /// create it or keep the contents it has; 3 to 5 read and write. (The order of
+    /// `TFileOpenMode`.)
     #[pascal_function(cancel = "complete")]
     pub fn open_file(
         ctx: &mut CallCtx<'_>,
         path: &str,
         mode: i32,
     ) -> impl Future<Output = Result<FileHandle, PasError>> + 'static {
+        let (options, what) = options_of(mode);
+        open(ctx, path, options, what)
+    }
+
+    /// How the host opens a file for the `Mode` of `OpenFile`, and the name of the operation in
+    /// an error.
+    pub(crate) fn options_of(mode: i32) -> (OpenOptions, &'static str) {
         let (read, write) = match mode {
             OPEN_READ => (true, false),
             OPEN_WRITE => (false, true),
-            OPEN_READ_WRITE | CREATE => (true, true),
+            OPEN_READ_WRITE | CREATE | CREATE_NEW | OPEN_OR_CREATE => (true, true),
             _ => (true, false),
         };
         let options = OpenOptions {
             read,
             write,
-            create: mode == CREATE,
+            create: mode == CREATE || mode == OPEN_OR_CREATE,
             truncate: mode == CREATE,
+            create_new: mode == CREATE_NEW,
             ..OpenOptions::default()
         };
-        let what = if mode == CREATE { "create" } else { "open" };
+        (options, if mode >= CREATE { "create" } else { "open" })
+    }
+
+    /// The options of `CreateFileWithPermissions`.
+    pub(crate) fn options_with_permissions(permissions: i32) -> OpenOptions {
+        OpenOptions {
+            read: true,
+            write: true,
+            create_new: true,
+            permissions: Some((permissions & 0o7777) as u32),
+            ..OpenOptions::default()
+        }
+    }
+
+    /// Creates `Path`, where nothing may be yet, with exactly the permission bits `Permissions`
+    /// (`OpenOptions.permissions`), to read and write.
+    #[pascal_function(cancel = "complete")]
+    pub fn create_file_with_permissions(
+        ctx: &mut CallCtx<'_>,
+        path: &str,
+        permissions: i32,
+    ) -> impl Future<Output = Result<FileHandle, PasError>> + 'static {
+        open(ctx, path, options_with_permissions(permissions), "create")
+    }
+
+    /// Opens `path` as `options` say; `what` names the operation in the error.
+    fn open(
+        ctx: &mut CallCtx<'_>,
+        path: &str,
+        options: OpenOptions,
+        what: &'static str,
+    ) -> impl Future<Output = Result<FileHandle, PasError>> + 'static {
         let path = path.to_string();
         if !ctx.host().inline.get() {
             ctx.set_wait_target(&path);
@@ -100,11 +157,18 @@ pub mod native {
         let call = ctx.host().fs().map(|fs| fs.open(&path, options));
         async move {
             let file = call?.await.map_err(|e| failed(&e, what, &path))?;
-            Ok(FileHandle {
+            Ok(FileHandle::opened(file, path))
+        }
+    }
+
+    impl FileHandle {
+        /// A handle of `file`, which the host opened by the name `path`.
+        pub(crate) fn opened(file: Box<dyn File>, path: String) -> FileHandle {
+            FileHandle {
                 file: Some(file),
                 path,
                 last: None,
-            })
+            }
         }
     }
 
@@ -149,22 +213,34 @@ pub mod native {
         #[pascal_function(cancel = "complete")]
         pub fn write(
             &mut self, ctx: &mut CallCtx<'_>,
-            bytes: &[u8],
+            bytes: BytesArg,
             offset: i32,
             count: i32,
         ) -> impl Future<Output = Result<(), PasError>> + 'static {
             let path = self.path.clone();
-            let part = usize::try_from(offset)
-                .ok()
-                .zip(usize::try_from(count).ok())
-                .and_then(|(o, c)| bytes.get(o..o.checked_add(c)?));
-            let call = match part {
-                Some(part) => self.file(ctx).map(|f| f.write(part)),
-                None => Err(PasError::new(
-                    "ERangeError",
-                    format!("bytes {offset}..+{count} out of {} bytes", bytes.len()),
-                )),
-            };
+            // The bytes are borrowed from the array, not copied. A write done on a thread reads
+            // them from the array as well (`BytesArg::share`), or the host copies the part it
+            // writes
+            let call = self.file(ctx).and_then(|file| {
+                let len = bytes.get(ctx)?.len();
+                let range = usize::try_from(offset)
+                    .ok()
+                    .zip(usize::try_from(count).ok())
+                    .and_then(|(o, c)| Some(o..o.checked_add(c)?))
+                    .filter(|r| r.end <= len);
+                let range = range.ok_or_else(|| {
+                    PasError::new(
+                        "ERangeError",
+                        format!("bytes {offset}..+{count} out of {len} bytes"),
+                    )
+                })?;
+                if !ctx.host().inline.get()
+                    && let Some(shared) = bytes.share(ctx, range.clone())?
+                {
+                    return Ok(file.write_shared(shared));
+                }
+                Ok(file.write(&bytes.get(ctx)?[range]))
+            });
             async move { call?.await.map_err(|e| failed(&e, "write", &path)) }
         }
 

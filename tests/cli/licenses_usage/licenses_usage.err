@@ -1,2 +1,2 @@
-error: `licenses` takes no arguments
+error: `licenses` takes at most one program
 Try `puy licenses --help` for more information.

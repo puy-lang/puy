@@ -28,7 +28,7 @@ type
   TProc2 = type TProc1;           // E0769: a procedural type
   TInts2 = type TInts;            // E0769: a dynamic array
   TStrs = type TArray<string>;    // E0769: a dynamic array
-  TSet2 = type TSysCharSet;       // E0700: no such type
+  TSet2 = type TNoSuchSet;        // E0700: no such type
   TNotType = type K;              // E0708: not a type
 
   TA = type TB;                   // E0727: a cycle

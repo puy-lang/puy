@@ -34,15 +34,21 @@ pub(super) struct SerialNames {
     pub dom: Option<(TypeId, TypeId)>,
 }
 
-/// `SerialRttiUseJson<T>` and what its instantiation's body calls. Found apart from
-/// [`SerialNames`]: the routine is in a group of its own (`TSerialHooks`), which a program reads
-/// without the conversions (`Puy.Logging`).
+/// `SerialRttiUseJson<T>`, `SerialRttiReadJson<T>`, `SerialLogUseJson<T>` and what their
+/// instantiations' bodies call. Found apart from [`SerialNames`]: the routines are in a group of
+/// their own (`TSerialHooks`), which a program reads without the conversions (`Puy.Logging`).
 #[derive(Clone, Copy)]
 pub(super) struct SerialHooks {
     /// `SerialRttiUseJson<T>`: its instantiation's body calls `TJsonDom.UseInRtti`, which sets
-    /// the functions `TSerialRtti` writes and reads a `TJSONValue` with and `SerialJsonText`, when
-    /// the program has `Puy.Json` (`docs/spec/stdlib/Puy.Serialization/README.md` 9).
+    /// the function `TSerialRtti` writes a `TJSONValue` with and `SerialJsonText`, when the
+    /// program has `Puy.Json` (`docs/spec/stdlib/Puy.Serialization/README.md` 9).
     pub routine: RoutineId,
+    /// `SerialRttiReadJson<T>`: the same for the function it reads one with
+    /// (`TJsonDom.ReadInRtti`), apart so that a program that only writes has no reading.
+    pub read_routine: RoutineId,
+    /// `SerialLogUseJson<T>`: the same for `Puy.Logging`, whose call the module keeps only when a
+    /// value a log writes as JSON can be made ([`Program::log_json`]).
+    pub log_routine: RoutineId,
     /// `Puy.Json.TJsonDom`, when the program has it.
     pub dom: Option<TypeId>,
 }
@@ -60,13 +66,14 @@ pub(super) enum AttrArg {
 pub(super) type SerialAttrs = HashMap<(u32, TextRange), Vec<(String, Vec<AttrArg>)>>;
 
 /// The attributes of the conversion (`docs/spec/stdlib/Puy.Serialization/README.md` 4.1).
-const ATTRIBUTES: [&str; 15] = [
+const ATTRIBUTES: [&str; 16] = [
     "serialname",
     "jsonname",
     "tomlname",
     "csvname",
     "envname",
     "xmlname",
+    "yamlname",
     "serialignore",
     "required",
     "serialomitdefault",
@@ -76,6 +83,17 @@ const ATTRIBUTES: [&str; 15] = [
     "serialtypekey",
     "serialtypename",
     "serialasordinal",
+];
+
+/// The attributes that name a member in one format, with the ordinal of the format in
+/// `TSerialFormat`.
+const FORMAT_NAMES: [(&str, i128); 6] = [
+    ("jsonname", 0),
+    ("tomlname", 1),
+    ("csvname", 2),
+    ("envname", 3),
+    ("xmlname", 4),
+    ("yamlname", 8),
 ];
 
 /// The attributes of `Puy.Serialization` among the attribute classes written on declarations.
@@ -486,7 +504,7 @@ fn read_place_in(g: &Gen, vars: &[Var], p: &Place, ty: Ty) -> Expr {
             },
             *ety,
         ),
-        Place::Global(_) | Place::StrIndex { .. } => {
+        Place::Global(..) | Place::StrIndex { .. } => {
             unreachable!("a generated body has no global or string index place")
         }
     }
@@ -501,15 +519,30 @@ fn place_ty_in(vars: &[Var], p: &Place) -> Ty {
     }
 }
 
+/// A full name without what is written between `<` and `>`.
+fn without_type_params(name: &str) -> String {
+    let mut depth = 0;
+    name.chars()
+        .filter(|c| {
+            depth += i32::from(*c == '<');
+            let kept = depth == 0;
+            depth -= i32::from(*c == '>');
+            kept
+        })
+        .collect()
+}
+
 impl Inst<'_> {
-    /// The full name of a type's definition (an instantiation's generic definition).
+    /// The full name of a type's definition (an instantiation's generic definition), without the
+    /// type parameters: `System.Generics.Collections.TDictionary`, and
+    /// `….TDictionary.TKeyCollection` for a type nested in it.
     fn def_name(&self, id: TypeId) -> Option<String> {
         let def = self.types.generic_key(id).map_or(id, |(d, _)| d);
         self.types
             .get(def)
             .full_name
             .as_deref()
-            .map(|n| super::instances::base_name(n).to_string())
+            .map(without_type_params)
     }
 
     /// Whether a distinct type is `TDateTime` or one of its distinct types (`TDate`, `TTime`).
@@ -662,6 +695,12 @@ impl Inst<'_> {
         }
     }
 
+    /// Whether the conversion writes the class `ty` as the array or object of its elements
+    /// (`docs/spec/stdlib/Puy.Serialization/README.md` 8.1).
+    pub(super) fn is_container(&self, ty: Ty) -> bool {
+        matches!(self.serial_kind(ty), Kind::List { .. } | Kind::Dict { .. })
+    }
+
     /// The attributes of `Puy.Serialization` written on a declaration.
     fn attrs_of(&self, unit: u32, span: TextRange) -> &[(String, Vec<AttrArg>)] {
         self.inst
@@ -775,12 +814,10 @@ impl Inst<'_> {
                     return;
                 }
                 let bare = name.trim_start_matches('&').to_string();
-                let formats: Vec<(i128, String)> =
-                    ["jsonname", "tomlname", "csvname", "envname", "xmlname"]
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, a)| s.attr_str(unit, span, a).map(|n| (i as i128, n)))
-                        .collect();
+                let formats: Vec<(i128, String)> = FORMAT_NAMES
+                    .iter()
+                    .filter_map(|(a, f)| s.attr_str(unit, span, a).map(|n| (*f, n)))
+                    .collect();
                 let key = match (s.attr_str(unit, span, "serialname"), naming) {
                     (Some(n), _) => Key::Fixed(n),
                     (None, Some(k)) => Key::Fixed(naming_variants(&bare)[k as usize].clone()),
@@ -884,7 +921,7 @@ impl Inst<'_> {
 
     /// A method of a class of `Puy.Serialization` or of a container by name (and the number of
     /// its parameters): its routine and how it is called.
-    fn named_method(
+    pub(super) fn named_method(
         &self,
         class: TypeId,
         name: &str,
@@ -2858,14 +2895,20 @@ impl Inst<'_> {
 }
 
 impl Inst<'_> {
-    /// The body of an instantiation of `SerialRttiUseJson<T>`: `TJsonDom.UseInRtti` when the
-    /// program has `Puy.Json`, nothing otherwise. `None` for any other routine.
+    /// The body of an instantiation of `SerialRttiUseJson<T>`, `SerialLogUseJson<T>`
+    /// (`TJsonDom.UseInRtti`) or `SerialRttiReadJson<T>` (`TJsonDom.ReadInRtti`) when the program
+    /// has `Puy.Json`, nothing otherwise. `None` for any other routine.
     pub(super) fn serial_hooks_body(&mut self, stub: RoutineId) -> Option<Vec<RoutineId>> {
         let hooks = self.inst.serial_hooks?;
         let (base, _) = self.inst.rinst.get(&stub)?;
-        if *base != hooks.routine {
+        let for_log = *base == hooks.log_routine;
+        let target = if *base == hooks.read_routine {
+            "ReadInRtti"
+        } else if *base == hooks.routine || for_log {
+            "UseInRtti"
+        } else {
             return None;
-        }
+        };
         if self.inst.serial_bodies.contains(&stub) {
             return Some(Vec::new());
         }
@@ -2876,7 +2919,7 @@ impl Inst<'_> {
         let unit = info.unit;
         let mut body = Vec::new();
         if let Some(dom) = hooks.dom
-            && let Some((r, _, _)) = self.named_method(dom, "UseInRtti", 0)
+            && let Some((r, _, _)) = self.named_method(dom, target, 0)
         {
             let call = g.expr(
                 ExprKind::Call {
@@ -2890,6 +2933,9 @@ impl Inst<'_> {
                 kind: StmtKind::Expr(call),
                 span: g.span,
             });
+            if for_log {
+                self.inst.log_json.push(stub);
+            }
         }
         let name = self.routines[stub.0 as usize].name.clone();
         let mut h = g.routine(name, Vec::new(), 0, Ty::Error, body, unit);
@@ -2934,25 +2980,36 @@ pub(super) fn find_names(
     })
 }
 
-/// Finds `SerialRttiUseJson<T>` and `TJsonDom` (see [`SerialHooks`]).
+/// Finds `SerialRttiUseJson<T>`, `SerialRttiReadJson<T>`, `SerialLogUseJson<T>` and `TJsonDom`
+/// (see [`SerialHooks`]).
 pub(super) fn find_hooks(
     types: &super::types::TypeTable,
     routines: &[super::RoutineInfo],
     unit_of: impl Fn(u32) -> bool,
 ) -> Option<SerialHooks> {
-    let routine = routines.iter().position(|r| {
-        r.name == "SerialRttiUseJson"
-            && !r.type_params.is_empty()
-            && r.method_of.is_none()
-            && unit_of(r.unit)
-    })?;
+    let find = |name: &str| {
+        routines
+            .iter()
+            .position(|r| {
+                r.name == name
+                    && !r.type_params.is_empty()
+                    && r.method_of.is_none()
+                    && unit_of(r.unit)
+            })
+            .map(|i| RoutineId(i as u32))
+    };
+    let routine = find("SerialRttiUseJson")?;
+    let read_routine = find("SerialRttiReadJson")?;
+    let log_routine = find("SerialLogUseJson")?;
     let dom = types
         .defs
         .iter()
         .position(|d| d.full_name.as_deref() == Some("Puy.Json.TJsonDom"))
         .map(|i| TypeId(i as u32));
     Some(SerialHooks {
-        routine: RoutineId(routine as u32),
+        routine,
+        read_routine,
+        log_routine,
         dom,
     })
 }
@@ -2962,10 +3019,11 @@ pub(super) fn find_hooks(
 /// the types a routine instantiation takes (the types converted are among them, as `TJson`'s
 /// entries are generic routines), and those types (`values`; a member is compared with its default
 /// value by its key equality). Only when the program has `SerialWrite`, but for the methods of
-/// `TJsonDom`, which the body of `SerialRttiUseJson<T>` calls (also without the conversions).
+/// `TJsonDom`, which the bodies of the routines of [`SerialHooks`] call (also without the
+/// conversions).
 /// `used` tells the routines a body the walk reached refers to (`docs/spec/units.md` 6.1): the
-/// routine instantiations no such body uses, and `TJsonDom` while `SerialRttiUseJson<T>` is
-/// unused, give nothing.
+/// routine instantiations no such body uses, and `TJsonDom` while those routines are unused, give
+/// nothing.
 pub(super) fn deferred_refs(
     state: &super::ModuleState,
     used: impl Fn(RoutineId) -> bool,
@@ -2990,10 +3048,10 @@ pub(super) fn deferred_refs(
             out.extend(rs.iter().copied());
         }
     };
-    // `TJsonDom.UseInRtti`, which the body of `SerialRttiUseJson<T>` calls, also without the
-    // conversions (`Puy.Logging` asks for the hooks alone)
+    // `TJsonDom.UseInRtti` and `ReadInRtti`, which the bodies of the routines of `SerialHooks`
+    // call, also without the conversions (`Puy.Logging` asks for the hooks alone)
     if let Some(dom) = find_hooks(types, routines, in_unit)
-        .filter(|h| used(h.routine))
+        .filter(|h| used(h.routine) || used(h.read_routine) || used(h.log_routine))
         .and_then(|h| h.dom)
         && seen.insert(Ty::Class(dom))
     {
@@ -3181,6 +3239,7 @@ impl Inst<'_> {
             o if o.starts_with("Puy.Csv.") => "CSV",
             o if o.starts_with("Puy.DotEnv.") => ".env",
             o if o.starts_with("Puy.Xml.") => "XML",
+            o if o.starts_with("Puy.Yaml.") => "YAML",
             o if o.starts_with("Puy.CommandLine.") => "command line",
             _ => "this format",
         }
@@ -3393,7 +3452,9 @@ impl Inst<'_> {
             }
             _ => None,
         };
-        for format in 0..6i128 {
+        // Each format with an attribute of its own, and one without (-1)
+        let formats = FORMAT_NAMES.iter().map(|(_, f)| *f).chain([-1]);
+        for format in formats {
             for naming in 0..5usize {
                 let mut keys: Vec<(String, &Member)> = Vec::new();
                 for m in &members {
@@ -3529,11 +3590,10 @@ impl super::Sema<'_, '_> {
             Some(Const::Str(s)) => Some(String::from_utf16_lossy(s)),
             _ => None,
         };
+        let is_name = matches!(name, "serialname" | "serialtypekey" | "serialtypename")
+            || FORMAT_NAMES.iter().any(|(a, _)| *a == name);
         match name {
-            "serialname" | "jsonname" | "tomlname" | "csvname" | "envname" | "xmlname"
-            | "serialtypekey" | "serialtypename"
-                if str_arg().is_some_and(|s| s.is_empty()) =>
-            {
+            _ if is_name && str_arg().is_some_and(|s| s.is_empty()) => {
                 fail(self, "the name must not be empty".into());
             }
             "serialasordinal" if site != "an enumeration type" => {
@@ -3645,6 +3705,7 @@ fn attribute_name(lower: &str) -> &'static str {
         "csvname" => "CsvName",
         "envname" => "EnvName",
         "xmlname" => "XmlName",
+        "yamlname" => "YamlName",
         "serialignore" => "SerialIgnore",
         "required" => "Required",
         "serialomitdefault" => "SerialOmitDefault",

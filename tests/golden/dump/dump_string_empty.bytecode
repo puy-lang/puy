@@ -1,0 +1,139 @@
+; puyc format 0
+.const
+  0: str "b"
+  1: str "c"
+  2: str "d"
+  3: str "\n"
+  4: str "a"
+.type
+  64: class DumpStringEmpty.TNode slots=2 refs=0,1 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  65: dynarray TArray<string> slots=0 elem=ref
+.global
+  0: int Node
+  1: ref G
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpStringEmpty file="dump_string_empty.pas" init=- fini=- entry=0
+.func 0 DumpStringEmpty.<main> params=0 regs=12
+  .line 47
+  0000  LoadZero     r7
+  0001  New          r7, ty64
+  0002  StoreGlobal  r7, g0
+  .line 48
+  0003  LoadGlobal   r7, g1
+  0004  StrLen       r8, r7
+  0005  JmpIfTrue    r8, -> 001e
+  .line 49
+  0006  LoadGlobal   r8, g0
+  0007  Release      r2
+  0008  LoadConst    r3, k0
+  0009  LoadConst    r4, k1
+  000a  LoadConst    r5, k2
+  000b  LoadInt      r10, 4
+  000c  NewArr       r10, ty65
+  000d  LoadZero     r11
+  000e  DynSetRef    r10, r11, r2
+  000f  LoadInt      r11, 1
+  0010  DynSetRef    r10, r11, r3
+  0011  LoadInt      r11, 2
+  0012  DynSetRef    r10, r11, r4
+  0013  LoadInt      r11, 3
+  0014  DynSetRef    r10, r11, r5
+  0015  MoveRef      r1, r10
+  0016  Move         r9, r1
+  0017  CallMethod   r8, f1
+  0018  Move         r7, r8
+  0019  IntToStr     r0, r7
+  001a  LoadConst    r6, k3
+  001b  ConcatStr    r0, r0, r6
+  001c  CallHost     r0, h0
+  001d  Release      r1
+  .line 50
+  001e  LoadGlobal   r7, g0
+  001f  Free         r7
+  .line 51
+  0020  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6
+.func 1 DumpStringEmpty.TNode.Check params=2 regs=9
+  .local r0 Self
+  .local r1 Items
+  .local r2 Result
+  .local r3 Empty
+  .line 19
+  0000  LoadZero     r2
+  .line 20
+  0001  ObjGet       r5, r0, 0
+  0002  StrLen       r6, r5
+  0003  JmpIfFalse   r6, -> 0006
+  .line 21
+  0004  AddIntI      r2, r2, 1
+  0005  NarrowOvf    r2, r2, 4
+  .line 22
+  0006  ObjGet       r5, r0, 1
+  0007  U8Len        r6, r5
+  0008  JmpIfTrue    r6, -> 000b
+  .line 23
+  0009  AddIntI      r2, r2, 1
+  000a  NarrowOvf    r2, r2, 4
+  .line 24
+  000b  DynGet       r5, r1, r2
+  000c  StrLen       r7, r5
+  000d  JmpIfTrue    r7, -> 0011
+  .line 25
+  000e  AddIntI      r2, r2, 1
+  000f  NarrowOvf    r2, r2, 4
+  .line 24
+  0010  Jmp          -> 000b
+  .line 26
+  0011  ObjGet       r5, r0, 0
+  0012  StrLen       r6, r5
+  0013  LoadZero     r7
+  0014  EqInt        r3, r6, r7
+  .line 27
+  0015  JmpIfFalse   r3, -> 0018
+  .line 28
+  0016  AddIntI      r2, r2, 1
+  0017  NarrowOvf    r2, r2, 4
+  .line 29
+  0018  LoadZero     r6
+  0019  DynGet       r5, r1, r6
+  001a  StrLen       r7, r5
+  001b  LoadZero     r8
+  001c  EqInt        r3, r7, r8
+  001d  NotBool      r3, r3
+  .line 30
+  001e  JmpIfFalse   r3, -> 0021
+  .line 31
+  001f  AddIntI      r2, r2, 1
+  0020  NarrowOvf    r2, r2, 4
+  .line 32
+  0021  ObjGet       r5, r0, 0
+  0022  LoadConst    r4, k4
+  0023  JmpIfNeStr   r5, r4, -> 0026
+  .line 33
+  0024  AddIntI      r2, r2, 1
+  0025  NarrowOvf    r2, r2, 4
+  .line 35
+  0026  ObjGet       r5, r0, 0
+  0027  StrLen       r6, r5
+  .line 34
+  0028  JmpIfTrue    r6, -> 002b
+  .line 36
+  0029  AddIntI      r2, r2, 1
+  002a  NarrowOvf    r2, r2, 4
+  .line 38
+  002b  LoadZero     r6
+  002c  DynGet       r5, r1, r6
+  002d  StrLen       r7, r5
+  .line 37
+  002e  LoadZero     r8
+  002f  EqInt        r3, r7, r8
+  0030  NotBool      r3, r3
+  .line 39
+  0031  JmpIfFalse   r3, -> 0034
+  .line 40
+  0032  AddIntI      r2, r2, 1
+  0033  NarrowOvf    r2, r2, 4
+  .line 41
+  0034  Ret          r2
+.finally r4

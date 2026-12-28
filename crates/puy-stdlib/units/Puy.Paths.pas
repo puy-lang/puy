@@ -5,10 +5,14 @@ unit Puy.Paths;
 // as System.SysUtils's file names), and compared as a string. The files and directories it names
 // are read and listed through System.IOUtils; only Resolve asks the host through
 // Puy.Paths.Native. Written from the specification only, not from any other implementation.
+//
+// TDirectoryScope, a directory in which every name stays, and TFileLock, the lock of a file, have
+// files of their own, read only when a program names them (docs/spec/collections.md 1.2).
 
 interface
 
 uses
+  System.Classes,
   System.IOUtils,
   System.SysUtils;
 
@@ -81,6 +85,9 @@ type
     class operator Equal(const A, B: TFilePath): Boolean;
     class operator NotEqual(const A, B: TFilePath): Boolean;
   end;
+
+{$I Puy.Paths/TDirectoryScope.Interface.inc}
+{$I Puy.Paths/TFileLock.Interface.inc}
 
 implementation
 
@@ -473,5 +480,8 @@ class operator TFilePath.NotEqual(const A, B: TFilePath): Boolean;
 begin
   Result := A.FPath <> B.FPath;
 end;
+
+{$I Puy.Paths/TDirectoryScope.Implementation.inc}
+{$I Puy.Paths/TFileLock.Implementation.inc}
 
 end.

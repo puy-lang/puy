@@ -1,0 +1,25 @@
+# Double
+
+`Double` is a type built into the compiler. Its members are declared in the helper `System.TDoubleHelper`: write them on a value `X` of the type (`X.IsInfinity`) or on the name of the type (`Double.Epsilon`).
+
+# System.TDoubleHelper
+
+```pascal
+type TDoubleHelper = record helper for Double
+  const Epsilon: Double = 4.9406564584124654e-324;
+  const MaxValue: Double = 1.7976931348623157e308;
+  const MinValue: Double = -1.7976931348623157e308;
+  const NaN: Double = 0.0 / 0.0;
+  const NegativeInfinity: Double = -1.0 / 0.0;
+  const PositiveInfinity: Double = 1.0 / 0.0;
+  class function FromBits(Bits: UInt64): Double; static;
+  class function Parse(const S: string): Double; static;
+  class function TryParse(const S: string; out Value: Double): Boolean; static;
+  function IsInfinity: Boolean;
+  function IsNan: Boolean;
+  function IsNegativeInfinity: Boolean;
+  function IsPositiveInfinity: Boolean;
+  function ToBits: UInt64;
+  function ToString: string;
+end;
+```

@@ -36,7 +36,7 @@ bb0:
 bb1:
   .line 38
   Move         t4, t3
-  CallVirtual  -, DumpClassRefs.TShape.Create[6](t4)
+  CallMethod   -, f1(t4)
   Move         t7, t3
   CallVirtual  -, TObject.AfterConstruction[1](t7)
   LoadZero     t5

@@ -45,7 +45,8 @@ type
   public
     FullName: string;
     [SerialName('e-mail')] Email: string;
-    [JsonName('phone_json')] [TomlName('phone_toml')] Phone: string;
+    [JsonName('phone_json')] [TomlName('phone_toml')] [YamlName('phone_yaml')]
+    Phone: string;
     [SerialIgnore] Cache: string;
     [Required] Country: string;
     [SerialOmitDefault] Note: string;
@@ -236,6 +237,7 @@ begin
   Compare<TPerson>('members', P, Defaults, True);
   CompareFormat<TPerson>('members in TOML', P, TSerialFormat.sfToml);
   CompareFormat<TPerson>('members in CSV', P, TSerialFormat.sfCsv);
+  CompareFormat<TPerson>('members in YAML', P, TSerialFormat.sfYaml);
   P.Note := 'n';
   var Omit := Defaults;
   Omit.OmitDefaults := True;

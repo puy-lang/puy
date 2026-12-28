@@ -7,7 +7,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll};
 
 use puy_core::ext::{
     ArgView, CallCtx, ForeignCall, ForeignClass, ForeignInstance, ForeignOutcome, ForeignState,
@@ -54,9 +54,9 @@ pub(super) struct State {
     library: &'static Library,
     /// The context of the function of the library running, for the functions of `core` it calls.
     ctx: Cell<Option<NonNull<CallCtx<'static>>>>,
-    /// Whether the function running may call back into Pascal.
-    may_call: Cell<bool>,
-    /// The fatal error of a `call` of the function running, which ends the isolate.
+    /// What of the library runs.
+    running: Cell<Running>,
+    /// The fatal error of a `call` or a `spawn` of the function running, which ends the isolate.
     fatal: RefCell<Option<String>>,
     /// What was replaced or refused: dropped once the function running came back, since the
     /// functions of `core` do not call the extension.
@@ -70,6 +70,17 @@ pub(super) struct State {
     queue: Rc<ReleaseQueue>,
     /// `isolate_end` runs: no function comes back after it, so what is not used is dropped at once.
     ending: Cell<bool>,
+}
+
+/// What of a library runs, which says what it may do (`docs/spec/c-abi.md` chapter 9).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Running {
+    /// A function; `calls_back`: it may call back into Pascal.
+    Function { calls_back: bool },
+    /// The `poll` of a wait.
+    Poll,
+    /// Anything else, which can neither call back nor start work.
+    Other,
 }
 
 /// What an extension gave the runtime and the runtime did not use.
@@ -110,18 +121,18 @@ impl State {
             }),
             library,
             ctx: Cell::new(None),
-            may_call: Cell::new(false),
+            running: Cell::new(Running::Other),
             fatal: RefCell::default(),
             unused: RefCell::default(),
             refs: RefCell::default(),
             active: RefCell::default(),
-            queue: ctx.foreign().queue(),
+            queue: ctx.release_queue(),
             ending: Cell::new(false),
         });
         if let Some(start) = library.start {
             // SAFETY: the function of the registration table, called as the ABI says
             let data = state.scope(ctx, |ctx| {
-                state.enter(ctx, false, |isolate| unsafe { start(isolate) })
+                state.enter(ctx, Running::Other, |isolate| unsafe { start(isolate) })
             });
             // SAFETY: nothing reads the isolate now
             unsafe { (*state.isolate.get()).data = data };
@@ -163,23 +174,23 @@ impl State {
         while !self.unused.borrow().is_empty() {
             for u in self.unused.take() {
                 // SAFETY: the unused is dropped here, once
-                self.enter(ctx, false, |isolate| unsafe { u.drop(isolate) });
+                self.enter(ctx, Running::Other, |isolate| unsafe { u.drop(isolate) });
             }
         }
     }
 
-    /// Runs `f`, which calls the library, with `ctx` there for the functions of `core`. `may_call`:
-    /// it may call back into Pascal.
+    /// Runs `f`, which calls what `running` says of the library, with `ctx` there for the functions
+    /// of the tables.
     fn enter<R>(
         self: &Rc<State>,
         ctx: &mut CallCtx<'_>,
-        may_call: bool,
+        running: Running,
         f: impl FnOnce(*mut PuyIsolate) -> R,
     ) -> R {
         let outer = self.ctx.replace(Some(NonNull::from(ctx).cast()));
-        let could_call = self.may_call.replace(may_call);
+        let outside = self.running.replace(running);
         let r = f(self.isolate_ptr());
-        self.may_call.set(could_call);
+        self.running.set(outside);
         self.ctx.set(outer);
         r
     }
@@ -197,12 +208,12 @@ impl State {
         }
         let state = Rc::clone(self);
         self.queue.push_foreign(Box::new(move |ctx| {
-            state.scope(ctx, |ctx| state.enter(ctx, false, f));
+            state.scope(ctx, |ctx| state.enter(ctx, Running::Other, f));
         }));
     }
 
-    pub(super) fn may_call(&self) -> bool {
-        self.may_call.get()
+    pub(super) fn running(&self) -> Running {
+        self.running.get()
     }
 
     /// The function running ends the isolate with the fatal error `e`, whatever it returns.
@@ -241,7 +252,7 @@ impl ForeignState for State {
         self.ending.set(true);
         if let Some(end) = self.library.end {
             // SAFETY: the function of the registration table, called once, after every other one
-            self.enter(ctx, false, |isolate| unsafe { end(isolate) });
+            self.enter(ctx, Running::Other, |isolate| unsafe { end(isolate) });
         }
         Refs::new(&self).leak();
     }
@@ -689,8 +700,8 @@ impl Function {
             *a = match (view, self.calls_back) {
                 (ArgView::Reference, _) => references.take(ctx, i)?,
                 // The heap of the VM may change under it
-                (view, true) => shown.copied(view),
-                (view, false) => shown.argument(view),
+                (view, true) => shown.copied(view)?,
+                (view, false) => shown.argument(view)?,
             };
         }
         let mut slot = ResultSlot::new(state, true);
@@ -698,7 +709,10 @@ impl Function {
         // point at `shown`, at `references` and, when the function does not call back, at the VM's
         // values, which nothing changes before it returns: the other functions of `core` do not
         // touch the blocks of the heap
-        let status = state.enter(ctx, self.calls_back, |isolate| unsafe {
+        let running = Running::Function {
+            calls_back: self.calls_back,
+        };
+        let status = state.enter(ctx, running, |isolate| unsafe {
             (self.call)(
                 isolate,
                 args.as_ptr(),
@@ -755,16 +769,13 @@ impl ForeignWait for Wait {
         ctx: &mut CallCtx<'_>,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Value, PasError>> {
-        let waker = PuyWaker {
-            data: std::ptr::from_ref(cx.waker()).cast_mut().cast(),
-            functions: &WAKER_FUNCTIONS,
-        };
+        let waker = wakers::lend(cx.waker());
         let state = &self.state;
         let end = state.scope(ctx, |ctx| {
             let mut slot = ResultSlot::new(state, false);
             // SAFETY: the wait's function, called on the isolate's thread before `drop`; the waker
             // and the result are there until it returns
-            let status = state.enter(ctx, false, |isolate| unsafe {
+            let status = state.enter(ctx, Running::Poll, |isolate| unsafe {
                 (self.poll)(
                     isolate,
                     self.wait.state,
@@ -772,6 +783,9 @@ impl ForeignWait for Wait {
                     (&raw mut slot).cast::<PuyResult>(),
                 )
             });
+            if let Some(message) = state.fatal.take() {
+                return Some(Err(PasError::Fatal { message }));
+            }
             slot.end(state, status, self.has_result)
         });
         end.map_or(Poll::Pending, Poll::Ready)
@@ -782,7 +796,7 @@ impl ForeignWait for Wait {
             let state = &self.state;
             // SAFETY: the wait's function, called on the isolate's thread before `drop`
             state.scope(ctx, |ctx| {
-                state.enter(ctx, false, |isolate| unsafe {
+                state.enter(ctx, Running::Other, |isolate| unsafe {
                     abandoned(isolate, self.wait.state)
                 });
             });
@@ -799,30 +813,4 @@ impl Drop for Wait {
             unsafe { drop_wait(&wait, isolate) };
         });
     }
-}
-
-/// The functions of the wakers the runtime gives, whose data is a `Waker`: the one passed to
-/// `poll` is the caller's, a copy is in a box of its own.
-static WAKER_FUNCTIONS: PuyWakerFunctions = PuyWakerFunctions {
-    size: size_of::<PuyWakerFunctions>() as u32,
-    reserved: 0,
-    clone: Some(waker_clone),
-    wake: Some(waker_wake),
-    drop: Some(waker_drop),
-};
-
-unsafe extern "C" fn waker_clone(data: *mut c_void) -> *mut c_void {
-    // SAFETY: the data of a waker of the runtime, valid by the ABI
-    let waker = unsafe { &*data.cast::<Waker>() };
-    Box::into_raw(Box::new(waker.clone())).cast()
-}
-
-unsafe extern "C" fn waker_wake(data: *mut c_void) {
-    // SAFETY: as in `waker_clone`
-    unsafe { &*data.cast::<Waker>() }.wake_by_ref();
-}
-
-unsafe extern "C" fn waker_drop(data: *mut c_void) {
-    // SAFETY: a copy `waker_clone` made, dropped once
-    drop(unsafe { Box::from_raw(data.cast::<Waker>()) });
 }

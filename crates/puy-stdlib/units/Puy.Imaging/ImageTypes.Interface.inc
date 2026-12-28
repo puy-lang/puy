@@ -8,6 +8,8 @@ type
   TRgbaColor = record
     R, G, B, A: Byte;
     constructor Create(R, G, B: Byte; A: Byte = 255);
+    // $RRGGBBAA: $FF0000FF is opaque red
+    class operator Implicit(Value: Cardinal): TRgbaColor;
   end;
 
   // The largest image a call reads. 0 stands for the default, so Default(TImageLimits) can be

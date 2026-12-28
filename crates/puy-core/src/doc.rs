@@ -23,9 +23,17 @@ pub struct Unit {
     /// The name in its heading.
     pub name: String,
     pub doc: Option<Comment>,
-    /// The units its `interface` section uses, as written.
-    pub uses: Vec<String>,
+    /// The units its `interface` section uses.
+    pub uses: Vec<Use>,
     pub decls: Vec<Decl>,
+}
+
+/// An item of `uses`, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Use {
+    pub name: String,
+    /// The name after `as`.
+    pub alias: Option<String>,
 }
 
 /// A documentation comment: its lines without `///` and the space after it.
@@ -153,6 +161,18 @@ pub struct TypeInfo {
     pub helper_for: Option<String>,
     /// What is after `=`, for a type without members.
     pub definition: Option<String>,
+    /// For a class, how its instances are freed. The reader leaves it `None`, as the ancestors
+    /// may be in other units: `puy doc` and `puy api-dump` find it.
+    pub lifetime: Option<Lifetime>,
+}
+
+/// How the instances of a class are freed (`docs/spec/objects.md` 2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifetime {
+    /// On their own, when nothing refers to them (`TRefObject` and its descendants).
+    ReferenceCounted,
+    /// With `Free`.
+    Manual,
 }
 
 impl Decl {
@@ -163,6 +183,16 @@ impl Decl {
 
     pub fn has_name(&self, name: &str) -> bool {
         self.names.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether it only announces a type (`TFoo = class;`).
+    pub fn is_forward(&self) -> bool {
+        let definition = self
+            .type_info
+            .as_ref()
+            .and_then(|i| i.definition.as_deref());
+        definition
+            .is_some_and(|t| t.eq_ignore_ascii_case("class") || t.eq_ignore_ascii_case("interface"))
     }
 }
 
@@ -248,8 +278,12 @@ impl Builder<'_> {
         if let Some(interface) = unit.interface() {
             for item in interface.items() {
                 if let ast::Item::Uses(uses) = item {
-                    out.uses
-                        .extend(uses.items().filter_map(|i| Some(i.name()?.text())));
+                    out.uses.extend(uses.items().filter_map(|i| {
+                        Some(Use {
+                            name: i.name()?.text(),
+                            alias: i.alias().map(|a| a.name().to_string()),
+                        })
+                    }));
                 }
             }
             out.decls = self.decls(interface.syntax(), None);
@@ -578,12 +612,12 @@ fn drop_forward_types(decls: &mut Vec<Decl>) {
     };
     let full: Vec<_> = decls
         .iter()
-        .filter(|d| d.kind == Kind::Type && !is_forward(d))
+        .filter(|d| d.kind == Kind::Type && !d.is_forward())
         .map(key)
         .collect();
     let mut comments = Vec::new();
     decls.retain_mut(|d| {
-        let keep = !is_forward(d) || !full.contains(&key(d));
+        let keep = !d.is_forward() || !full.contains(&key(d));
         if !keep && let Some(doc) = d.doc.take() {
             comments.push((key(d), doc));
         }
@@ -597,14 +631,6 @@ fn drop_forward_types(decls: &mut Vec<Decl>) {
             d.forward_doc = Some(doc);
         }
     }
-}
-
-fn is_forward(d: &Decl) -> bool {
-    d.type_info.as_ref().is_some_and(|i| {
-        i.definition
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("class") || t.eq_ignore_ascii_case("interface"))
-    })
 }
 
 fn visibility_name(text: &str) -> &'static str {

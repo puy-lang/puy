@@ -5,8 +5,8 @@
 //!
 //! [`SETTINGS`] lists them once: the environment variables and the keys of `[runtime]`
 //! (`docs/spec/packages.md` 2.2) are both made from it. Only [`VARIABLE_DUMP_VAR`],
-//! [`PROFILE_VAR`], [`PROFILE_OUT_VAR`] and [`PROFILE_WAITS_OUT_VAR`] are not in it: `[runtime]`
-//! does not take them.
+//! [`PROFILE_VAR`], [`PROFILE_OUT_VAR`], [`PROFILE_WAITS_OUT_VAR`] and those of the trace
+//! ([`TRACE_VAR`] and the others) are not in it: `[runtime]` does not take them.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -17,7 +17,10 @@ use puy_core::log::{
     LOG_LEVELS_EXPECTED, LogConfig, LogFormat, LogLevels, LogTime, RUNTIME_WARNINGS_EXPECTED,
     RuntimeWarnings, RuntimeWarningsError,
 };
-use puy_core::vm::StdoutBuffering;
+use puy_core::vm::{
+    DEFAULT_TRACE_LIMIT, StdoutBuffering, TRACE_EVENTS_EXPECTED, TraceEvents, TraceOptions,
+    split_trace_names,
+};
 use puy_host::{RuntimeSettings, SettingSource};
 
 use crate::io_backend::{self, IO_BACKEND_VAR, IoBackendSetting};
@@ -26,6 +29,10 @@ use crate::profile::{PROFILE_OUT_VAR, PROFILE_VAR, PROFILE_WAITS_OUT_VAR, Profil
 use crate::runtime_info::{
     RUNTIME_INFO_FILE_VAR, RUNTIME_INFO_VAR, RuntimeInfoOutput, RuntimeInfoWhen, open_to_overwrite,
     runtime_info_when_from,
+};
+use crate::trace::{
+    TRACE_EVENTS_VAR, TRACE_FORMAT_VAR, TRACE_LIMIT_VAR, TRACE_OUT_VAR, TRACE_REFS_VAR,
+    TRACE_VALUES_VAR, TRACE_VAR, TraceOutput,
 };
 
 /// The environment variable of the buffering of standard output (`docs/spec/semantics.md` 6.1).
@@ -401,6 +408,30 @@ pub struct ProfileArgs {
     pub waits_out: Option<String>,
 }
 
+/// The trace the command asks for (`docs/spec/trace.md`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TraceArgs {
+    /// `--trace`, with or without names.
+    pub on: bool,
+    /// The names of every `--trace=NAME`.
+    pub names: Vec<String>,
+    /// `--trace-events`.
+    pub events: Option<TraceEvents>,
+    /// `--trace-limit`.
+    pub limit: Option<u64>,
+    /// `--trace-format`.
+    pub format: Option<LogFormat>,
+    /// `--trace-out`, the path of a file.
+    pub out: Option<String>,
+    /// `--trace-values`.
+    pub values: bool,
+    /// The names of every `--trace-refs`, which traces without `--trace` too.
+    pub refs: Vec<String>,
+    /// `--format json`: the records are JSON unless `--trace-format` or `PUY_TRACE_FORMAT` says
+    /// otherwise.
+    pub json_by_default: bool,
+}
+
 /// What the runtime is started for: the settings that come from the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsFor {
@@ -418,6 +449,8 @@ pub enum SettingsFor {
         /// `PUY_PROFILE_WAITS_OUT` below the arguments; with `None` (`puy serve`) nothing is
         /// read or measured.
         profile: Option<ProfileArgs>,
+        /// The same for the trace, `PUY_TRACE` and the others.
+        trace: Option<TraceArgs>,
     },
     /// The tests of `puy test` (`docs/spec/test.md`): standard output is captured whole, and the
     /// random seed is the run's (`--seed`, else from the random source), so
@@ -435,6 +468,8 @@ pub enum SettingsFor {
         /// The arguments only: the environment variables are not read, and have no row in the
         /// table.
         profile: ProfileArgs,
+        /// The same for the trace.
+        trace: TraceArgs,
     },
 }
 
@@ -464,6 +499,8 @@ pub struct StartupSettings {
     pub runtime_info: Option<RuntimeInfoOutput>,
     /// The run is profiled, and where the profile is written.
     pub profile: Option<ProfileOutput>,
+    /// The run is traced, and how. Never together with `profile`.
+    pub trace: Option<TraceOutput>,
     /// Where the records go (`None`: standard error, as for `puy test`, whose isolates write to
     /// their test's).
     log_output: Option<LogOutput>,
@@ -484,6 +521,13 @@ pub struct StartupSettings {
 }
 
 impl StartupSettings {
+    /// Whether the module is to be compiled with the information of its variables
+    /// (`CompileOptions::variable_dump`), for the reports or for the trace.
+    pub fn needs_variables(&self) -> bool {
+        let traced = self.trace.as_ref();
+        self.variable_dump || traced.is_some_and(|t| t.options.needs_variables())
+    }
+
     /// Makes the settings of the process (the pools, the I/O backend, the TLS host, the time
     /// zone data) the ones read. The reaping of orphans is left to the caller, as starting it can fail (F0001).
     pub fn install(&mut self) {
@@ -717,6 +761,7 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         _ => None,
     };
     let profile = read_profile_settings(lookup, run, &mut table)?;
+    let trace = read_trace_settings(lookup, run, profile.is_some(), &mut table)?;
     Ok(StartupSettings {
         table: Arc::new(table.0),
         stdout_buffering,
@@ -728,6 +773,7 @@ fn read_from<F: Fn(&str) -> Option<OsString>>(
         variable_dump,
         runtime_info,
         profile,
+        trace,
         log_output,
         #[cfg(not(target_family = "wasm"))]
         io_threads,
@@ -852,6 +898,201 @@ fn read_profile_settings<F: Fn(&str) -> Option<OsString>>(
         return Err(invalid_setting(waits.1, why));
     }
     Ok(Some(output))
+}
+
+/// Whether the run is traced, and how (`docs/spec/trace.md` 1): the arguments over `PUY_TRACE`,
+/// `PUY_TRACE_REFS` and the others; `[runtime]` is not looked at. The others are checked, and the
+/// file is opened, only when the run is traced (the events and the values only by `--trace` or
+/// `PUY_TRACE`).
+fn read_trace_settings<F: Fn(&str) -> Option<OsString>>(
+    lookup: &Lookup<'_, F>,
+    run: &SettingsFor,
+    profiled: bool,
+    table: &mut Table,
+) -> Result<Option<TraceOutput>, String> {
+    let (args, env) = match run {
+        SettingsFor::Program { trace: None, .. } => return Ok(None),
+        SettingsFor::Program {
+            trace: Some(args), ..
+        } => (args, true),
+        SettingsFor::Tests { trace, .. } => (trace, false),
+    };
+    let var = |name: &str| (lookup.env)(name).filter(|_| env);
+    // The names, when the run is traced
+    let (names, name, source) = match var(TRACE_VAR) {
+        _ if args.on => (Some(args.names.clone()), "--trace", SettingSource::Argument),
+        Some(v) => (trace_names_from(&v)?, TRACE_VAR, SettingSource::Environment),
+        None => (None, TRACE_VAR, SettingSource::Default),
+    };
+    let (refs, refs_name, refs_source) = match var(TRACE_REFS_VAR) {
+        _ if !args.refs.is_empty() => (args.refs.clone(), "--trace-refs", SettingSource::Argument),
+        Some(v) => (
+            trace_refs_from(&v)?,
+            TRACE_REFS_VAR,
+            SettingSource::Environment,
+        ),
+        None => (Vec::new(), TRACE_REFS_VAR, SettingSource::Default),
+    };
+    let calls = names.is_some();
+    let on = calls || !refs.is_empty();
+    let shown_names = match &names {
+        None => "0".to_string(),
+        Some(names) if names.is_empty() => "1".to_string(),
+        Some(names) => names.join(","),
+    };
+    // A setting: the argument if there is one, the variable (which counts only when the run is
+    // traced), or the default
+    fn setting<T>(
+        argument: Option<T>,
+        value: Option<OsString>,
+        read: impl Fn(&OsStr) -> Result<T, String>,
+        default: T,
+    ) -> Result<(T, SettingSource), String> {
+        Ok(match (argument, value) {
+            (Some(v), _) => (v, SettingSource::Argument),
+            (None, Some(v)) => (read(&v)?, SettingSource::Environment),
+            (None, None) => (default, SettingSource::Default),
+        })
+    }
+    let used = |name: &str| var(name).filter(|_| on);
+    let (events, events_source) = setting(
+        args.events,
+        used(TRACE_EVENTS_VAR).filter(|_| calls),
+        trace_events_from,
+        TraceEvents::default(),
+    )?;
+    let (limit, limit_source) = setting(
+        args.limit,
+        used(TRACE_LIMIT_VAR),
+        trace_limit_from,
+        DEFAULT_TRACE_LIMIT,
+    )?;
+    let by_default = args.json_by_default.then_some(LogFormat::Json);
+    let format_argument = match used(TRACE_FORMAT_VAR) {
+        Some(_) => args.format,
+        None => args.format.or(by_default),
+    };
+    let (format, format_source) = setting(
+        format_argument,
+        used(TRACE_FORMAT_VAR),
+        trace_format_from,
+        LogFormat::Text,
+    )?;
+    let (out, out_name, out_source) = match (&args.out, used(TRACE_OUT_VAR)) {
+        (Some(path), _) => (
+            Some(OsString::from(path)),
+            "--trace-out",
+            SettingSource::Argument,
+        ),
+        (None, Some(path)) => (Some(path), TRACE_OUT_VAR, SettingSource::Environment),
+        (None, None) => (None, TRACE_OUT_VAR, SettingSource::Default),
+    };
+    let (values, values_source) = setting(
+        args.values.then_some(true),
+        used(TRACE_VALUES_VAR).filter(|_| calls),
+        |v| Ok(flag_from(TRACE_VALUES_VAR, Some(v))?.unwrap_or_default()),
+        false,
+    )?;
+    let out_path = out.as_ref().map(|p| p.to_string_lossy().into_owned());
+    if env {
+        for (variable, value, source) in [
+            (TRACE_VAR, shown_names, source),
+            (TRACE_EVENTS_VAR, events.to_string(), events_source),
+            (TRACE_FORMAT_VAR, format.name().to_string(), format_source),
+            (TRACE_LIMIT_VAR, limit.to_string(), limit_source),
+            (
+                TRACE_OUT_VAR,
+                out_path.clone().unwrap_or_default(),
+                out_source,
+            ),
+            (
+                TRACE_VALUES_VAR,
+                u8::from(values).to_string(),
+                values_source,
+            ),
+            (TRACE_REFS_VAR, refs.join(","), refs_source),
+        ] {
+            table.0.set(&setting_name(variable), value, source);
+        }
+    }
+    if !on {
+        return Ok(None);
+    }
+    if profiled {
+        // Each would slow down what the other measures
+        return Err(invalid_setting(
+            if calls { name } else { refs_name },
+            "cannot be combined with the profile (`--profile`, `PUY_PROFILE`)",
+        ));
+    }
+    let file = match (out, out_path) {
+        (Some(path), Some(shown)) => {
+            let file = open_to_overwrite(&path).map_err(|e| invalid_setting(out_name, e))?;
+            Some(Arc::new((shown, file)))
+        }
+        _ => None,
+    };
+    Ok(Some(TraceOutput {
+        options: TraceOptions {
+            events: if calls { events } else { TraceEvents::NONE },
+            names: names.unwrap_or_default(),
+            limit,
+            json: format == LogFormat::Json,
+            values,
+            refs,
+        },
+        file,
+    }))
+}
+
+/// The names to trace from the value of `PUY_TRACE`: none of them for `1`; `None` for `0`.
+fn trace_names_from(v: &OsStr) -> Result<Option<Vec<String>>, String> {
+    match text_of(v) {
+        Some("0") => Ok(None),
+        Some("1") => Ok(Some(Vec::new())),
+        text => text.and_then(split_trace_names).map(Some).ok_or_else(|| {
+            invalid(
+                TRACE_VAR,
+                "expected `0`, `1` or the names of units and functions, separated by commas",
+                v,
+            )
+        }),
+    }
+}
+
+/// The classes whose reference counts are written from the value of `PUY_TRACE_REFS`.
+fn trace_refs_from(v: &OsStr) -> Result<Vec<String>, String> {
+    text_of(v).and_then(split_trace_names).ok_or_else(|| {
+        invalid(
+            TRACE_REFS_VAR,
+            "expected the names of classes, separated by commas",
+            v,
+        )
+    })
+}
+
+/// The kinds of the records of the trace from the value of `PUY_TRACE_EVENTS`.
+fn trace_events_from(v: &OsStr) -> Result<TraceEvents, String> {
+    text_of(v)
+        .and_then(TraceEvents::parse)
+        .ok_or_else(|| invalid(TRACE_EVENTS_VAR, TRACE_EVENTS_EXPECTED, v))
+}
+
+/// The limit of the trace from the value of `PUY_TRACE_LIMIT`.
+fn trace_limit_from(v: &OsStr) -> Result<u64, String> {
+    text_of(v)
+        .and_then(|t| t.parse().ok())
+        .ok_or_else(|| invalid(TRACE_LIMIT_VAR, TRACE_LIMIT_EXPECTED, v))
+}
+
+/// What `--trace-limit` and `PUY_TRACE_LIMIT` take.
+pub const TRACE_LIMIT_EXPECTED: &str = "expected a number of records, or 0 for no limit";
+
+/// The form of the trace from the value of `PUY_TRACE_FORMAT`.
+fn trace_format_from(v: &OsStr) -> Result<LogFormat, String> {
+    text_of(v)
+        .and_then(LogFormat::parse)
+        .ok_or_else(|| invalid(TRACE_FORMAT_VAR, "expected `text` or `json`", v))
 }
 
 /// The settings of the log (`docs/design/logging.md` 5.3): the arguments over the environment
@@ -1101,6 +1342,7 @@ mod tests {
         runtime_info: RuntimeInfoArg::Read(None),
         variable_dump: VariableDumpArg::Read(false),
         profile: None,
+        trace: None,
     };
 
     /// Reads the settings from the environment variables `vars` only.
@@ -1151,6 +1393,7 @@ mod tests {
             runtime_info: RuntimeInfoArg::Read(None),
             variable_dump: VariableDumpArg::Read(false),
             profile: None,
+            trace: None,
         };
         let settings = read_with(&[], &config, &argument).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
@@ -1164,6 +1407,7 @@ mod tests {
             log: NO_LOG_ARGS,
             variable_dump,
             profile: ProfileArgs::default(),
+            trace: TraceArgs::default(),
         }
     }
 
@@ -1222,7 +1466,163 @@ mod tests {
             runtime_info: RuntimeInfoArg::Ignored,
             variable_dump: VariableDumpArg::Ignored,
             profile,
+            trace: None,
         }
+    }
+
+    /// A program whose command gives the arguments `trace` of the trace.
+    fn traced(trace: TraceArgs) -> SettingsFor {
+        SettingsFor::Program {
+            stdout_buffering: None,
+            line_by_default: false,
+            log: NO_LOG_ARGS,
+            runtime_info: RuntimeInfoArg::Ignored,
+            variable_dump: VariableDumpArg::Ignored,
+            profile: Some(ProfileArgs::default()),
+            trace: Some(trace),
+        }
+    }
+
+    // The arguments of the trace go over its variables, `[runtime]` is not looked at, and a run
+    // that is not traced ignores the variables but `PUY_TRACE` (docs/spec/trace.md 1).
+    #[test]
+    fn trace_arguments_go_over_the_environment() {
+        let rows = |vars: &[(&str, &str)], args: TraceArgs| {
+            let settings = read_with(vars, &[("trace", "1")], &traced(args)).unwrap();
+            let names = [
+                "", "-events", "-format", "-limit", "-out", "-values", "-refs",
+            ];
+            let shown = names.map(|n| row(&settings, &format!("trace{n}")));
+            (settings.trace.is_some(), shown.join(", "))
+        };
+        let off = "0 (default), calls,tasks,init,template (default), text (default), \
+                   100000 (default),  (default), 0 (default),  (default)";
+        assert_eq!(rows(&[], TraceArgs::default()), (false, off.to_string()));
+        let env = [
+            (TRACE_EVENTS_VAR, "init"),
+            (TRACE_FORMAT_VAR, "json"),
+            (TRACE_LIMIT_VAR, "5"),
+            (TRACE_VALUES_VAR, "1"),
+            // Not opened in a run that is not traced
+            (TRACE_OUT_VAR, "no-such-directory/trace.txt"),
+        ];
+        assert_eq!(rows(&env, TraceArgs::default()), (false, off.to_string()));
+        let on = [env[0], env[1], env[2], env[3], (TRACE_VAR, "A, B.*")];
+        let expected = "A,B.* (environment), init (environment), json (environment), \
+                        5 (environment),  (default), 1 (environment),  (default)";
+        assert_eq!(
+            rows(&on, TraceArgs::default()),
+            (true, expected.to_string())
+        );
+        let args = TraceArgs {
+            on: true,
+            limit: Some(0),
+            json_by_default: true,
+            ..Default::default()
+        };
+        let expected = "1 (argument), init (environment), json (environment), 0 (argument),  (default), \
+             1 (environment),  (default)";
+        assert_eq!(rows(&on, args.clone()), (true, expected.to_string()));
+        let expected = "1 (argument), calls,tasks,init,template (default), json (argument), \
+                        0 (argument),  (default), 1 (argument),  (default)";
+        let args = TraceArgs {
+            values: true,
+            ..args
+        };
+        assert_eq!(rows(&[], args), (true, expected.to_string()));
+        // The classes alone trace too, without what is of the calls, the tasks and the units
+        let refs = [env[0], env[2], env[3], (TRACE_REFS_VAR, "A.TB, A.TC<X,Y>")];
+        let expected = "0 (default), calls,tasks,init,template (default), text (default), \
+                        5 (environment),  (default), 0 (default), A.TB,A.TC<X,Y> (environment)";
+        assert_eq!(
+            rows(&refs, TraceArgs::default()),
+            (true, expected.to_string())
+        );
+        let args = TraceArgs {
+            refs: vec!["A.TD".into()],
+            ..Default::default()
+        };
+        let expected = "0 (default), calls,tasks,init,template (default), text (default), \
+                        5 (environment),  (default), 0 (default), A.TD (argument)";
+        assert_eq!(rows(&refs, args), (true, expected.to_string()));
+        for name in [
+            "trace",
+            "trace-events",
+            "trace-format",
+            "trace-limit",
+            "trace-out",
+            "trace-values",
+            "trace-refs",
+        ] {
+            assert!(setting_spec(name).is_none(), "{name}");
+        }
+    }
+
+    // A value that cannot be used is F0006 in a run that is traced, and so is the trace of a run
+    // that is profiled.
+    #[test]
+    fn trace_variables_are_checked() {
+        let expected_names =
+            "expected `0`, `1` or the names of units and functions, separated by commas";
+        for (var, value, detail) in [
+            (TRACE_VAR, "", format!("{expected_names}, found ``")),
+            (TRACE_VAR, "A,", format!("{expected_names}, found `A,`")),
+            (
+                TRACE_EVENTS_VAR,
+                "refs",
+                format!("{TRACE_EVENTS_EXPECTED}, found `refs`"),
+            ),
+            (
+                TRACE_FORMAT_VAR,
+                "xml",
+                "expected `text` or `json`, found `xml`".into(),
+            ),
+            (
+                TRACE_LIMIT_VAR,
+                "-1",
+                format!("{TRACE_LIMIT_EXPECTED}, found `-1`"),
+            ),
+            (
+                TRACE_VALUES_VAR,
+                "yes",
+                "expected `0` or `1`, found `yes`".into(),
+            ),
+            (
+                TRACE_REFS_VAR,
+                "A,,B",
+                "expected the names of classes, separated by commas, found `A,,B`".into(),
+            ),
+        ] {
+            // The first of a name counts
+            let error = read(
+                &[(var, value), (TRACE_VAR, "1")],
+                &traced(TraceArgs::default()),
+            );
+            assert_eq!(error.unwrap_err(), invalid_setting(var, detail), "{var}");
+        }
+        let missing = "no-such-directory/trace.txt";
+        let vars = [(TRACE_VAR, "1"), (TRACE_OUT_VAR, missing)];
+        let error = read(&vars, &traced(TraceArgs::default())).unwrap_err();
+        let expected =
+            format!("invalid runtime setting `PUY_TRACE_OUT`: cannot open `{missing}`: ");
+        assert!(error.starts_with(&expected), "{error}");
+        let args = TraceArgs {
+            on: true,
+            ..Default::default()
+        };
+        let error = read(&[(PROFILE_VAR, "1")], &traced(args)).unwrap_err();
+        assert_eq!(
+            error,
+            "invalid runtime setting `--trace`: cannot be combined with the profile \
+             (`--profile`, `PUY_PROFILE`)"
+        );
+        let vars = [(PROFILE_VAR, "1"), (TRACE_REFS_VAR, "A.TB")];
+        let error = read(&vars, &traced(TraceArgs::default())).unwrap_err();
+        assert_eq!(
+            error,
+            "invalid runtime setting `PUY_TRACE_REFS`: cannot be combined with the profile \
+             (`--profile`, `PUY_PROFILE`)"
+        );
     }
 
     // `--profile` goes over `PUY_PROFILE`, and `[runtime]` does not turn it on
@@ -1464,6 +1864,7 @@ mod tests {
             runtime_info: RuntimeInfoArg::Read(None),
             variable_dump: VariableDumpArg::Read(false),
             profile: None,
+            trace: None,
         };
         let env = [(STDOUT_BUFFERING_VAR, "line")];
         for (idx, (vars, run, expected, mode)) in [
@@ -1501,6 +1902,7 @@ mod tests {
             runtime_info: RuntimeInfoArg::Read(None),
             variable_dump: VariableDumpArg::Read(false),
             profile: None,
+            trace: None,
         };
         let settings = read(&[(STDOUT_BUFFERING_VAR, "fast")], &argument).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "full (argument)");
@@ -1522,6 +1924,7 @@ mod tests {
             runtime_info: RuntimeInfoArg::Read(None),
             variable_dump: VariableDumpArg::Read(false),
             profile: None,
+            trace: None,
         };
         let settings = read(&[], &serve).unwrap();
         assert_eq!(row(&settings, "stdout-buffering"), "line (argument)");
@@ -1617,6 +2020,7 @@ mod tests {
                 log: NO_LOG_ARGS,
                 variable_dump: VariableDumpArg::Read(false),
                 profile: ProfileArgs::default(),
+                trace: TraceArgs::default(),
             };
             let settings = read(&vars, &run).unwrap();
             assert_eq!(row(&settings, "random-seed"), expected, "{idx}");
@@ -1667,6 +2071,7 @@ mod tests {
                 output: Some("stderr".to_string()),
                 json_by_default: true,
             },
+            trace: None,
         };
         let settings = read(&vars, &arguments).unwrap();
         assert_eq!(row(&settings, "log-level"), "error (argument)");
@@ -1682,6 +2087,7 @@ mod tests {
                 json_by_default: true,
                 ..LogArgs::default()
             },
+            trace: None,
         };
         assert_eq!(
             row(&read(&[], &json).unwrap(), "log-format"),
@@ -1721,6 +2127,7 @@ mod tests {
             runtime_info: RuntimeInfoArg::Read(Some(RuntimeInfoWhen::Both)),
             variable_dump: VariableDumpArg::Read(false),
             profile: None,
+            trace: None,
         };
         let bogus = [(RUNTIME_INFO_VAR, "bogus")];
         let settings = read(&bogus, &argument).unwrap();
@@ -1758,6 +2165,7 @@ mod tests {
             runtime_info: RuntimeInfoArg::Ignored,
             variable_dump: VariableDumpArg::Read(false),
             profile: None,
+            trace: None,
         };
         let tests = SettingsFor::Tests {
             seed: 1,
@@ -1765,6 +2173,7 @@ mod tests {
             log: NO_LOG_ARGS,
             variable_dump: VariableDumpArg::Read(false),
             profile: ProfileArgs::default(),
+            trace: TraceArgs::default(),
         };
         for (idx, run) in [serve, tests].iter().enumerate() {
             let settings = read(&[(RUNTIME_INFO_VAR, "bogus"), missing], run).unwrap();
@@ -1784,6 +2193,7 @@ mod tests {
             log: NO_LOG_ARGS,
             variable_dump: VariableDumpArg::Read(false),
             profile: ProfileArgs::default(),
+            trace: TraceArgs::default(),
         };
         let vars = [
             (LOG_LEVEL_VAR, "error"),

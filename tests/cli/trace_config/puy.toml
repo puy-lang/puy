@@ -1,0 +1,8 @@
+# A distributed program would always be traced: `[runtime]` cannot turn it on
+# (docs/spec/trace.md 1)
+[package]
+name = "trace"
+edition = "2027"
+
+[runtime]
+trace = "1"

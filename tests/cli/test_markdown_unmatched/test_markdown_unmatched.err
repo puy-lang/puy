@@ -1,0 +1,25 @@
+error[E2513]: the pattern `guides/*.txt` of `test.markdown` names no Markdown file (`*.md`, `*.markdown`)
+  --> puy.toml:8:26
+   |
+ 8 | markdown = ["README.md", "guides/*.txt", "guide", "src/Demo/Numbers.pas", "missing/**"]
+   |                          ^^^^^^^^^^^^^^
+
+error[E2513]: the pattern `guide` of `test.markdown` names no Markdown file (`*.md`, `*.markdown`)
+  --> puy.toml:8:42
+   |
+ 8 | markdown = ["README.md", "guides/*.txt", "guide", "src/Demo/Numbers.pas", "missing/**"]
+   |                                          ^^^^^^^
+
+error[E2513]: the pattern `src/Demo/Numbers.pas` of `test.markdown` names no Markdown file (`*.md`, `*.markdown`)
+  --> puy.toml:8:51
+   |
+ 8 | markdown = ["README.md", "guides/*.txt", "guide", "src/Demo/Numbers.pas", "missing/**"]
+   |                                                   ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E2513]: the pattern `missing/**` of `test.markdown` names no Markdown file (`*.md`, `*.markdown`)
+  --> puy.toml:8:75
+   |
+ 8 | markdown = ["README.md", "guides/*.txt", "guide", "src/Demo/Numbers.pas", "missing/**"]
+   |                                                                           ^^^^^^^^^^^^
+
+error: aborting due to 4 errors

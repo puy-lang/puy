@@ -114,6 +114,8 @@ main() {
     mkdir "$tmp/unpacked"
     tar -xzf "$tmp/$archive" -C "$tmp/unpacked" || fail "cannot unpack $archive"
     from="$tmp/unpacked/puy-$version-$target"
+    # The version this run replaces: `puy 0.3.0 (...)`; empty when there is none, or it does not run
+    old=$(PUY_TOOLCHAIN=local "$bin/puy" --version 2>/dev/null | sed -n 's/^puy \([^ ]*\).*/\1/p' || true)
     mkdir -p "$bin" || fail "cannot create $bin"
     for exe in puy puy-runtime puy-stub; do
         [ -f "$from/$exe" ] || fail "$archive has no $exe"
@@ -123,6 +125,11 @@ main() {
         mv -f "$bin/.$exe.new" "$bin/$exe" || fail "cannot write to $bin"
     done
     say "installed puy, puy-runtime and puy-stub $version in $bin"
+    # Only a version that switches (0.4.0 or later) knows `+local`
+    if [ -n "$old" ] && [ "$old" != "$version" ] && "$bin/puy" +local --version >/dev/null 2>&1; then
+        say "replaced $old; a project with a puy.lock still runs the version written there"
+        say "to move a project to the latest version, run \`puy +latest lock\` in it"
+    fi
 
     case ":${PATH:-}:" in
         *":$bin:"*) ;;

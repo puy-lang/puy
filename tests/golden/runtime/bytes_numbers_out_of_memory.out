@@ -1,0 +1,12 @@
+Integer: EOutOfMemory
+Int64: EOutOfMemory
+bytes: EOutOfMemory
+into values: no error
+into bytes: no error
+Integer and its copy: EOutOfMemory
+range and its copy: EOutOfMemory
+bytes and the copy: EOutOfMemory
+bytes of a range: EOutOfMemory
+Integer with room: no error
+bytes with room: no error
+range without room: EOutOfMemory

@@ -1,0 +1,21 @@
+any: ENotSupportedException the file system is not permitted by the host
+NoPermission
+PermissionDenied
+coded: EInOutError coded path ekPermissionDenied 13
+odd: EOdd odd path
+nil: EInOutError cannot open file 'nil': the file system gave no file ekNone 0
+  close
+too much: EInOutError the file system gave 65537 bytes for 65536 ekNone 0
+  write 2
+  flush
+  close
+let go
+  flush
+  close
+cannot flush
+  write 1
+  close
+disk full
+the file system gave the size -1
+timeout
+cycle: EDeadlockError waiting for task 15 would never finish: the tasks wait for each other in a cycle

@@ -361,6 +361,8 @@ pub(super) struct Scheduler {
     pub(super) log: crate::log::LogConfig,
     /// What the running call of an extension asked for its wait (`ext.rs`).
     pub(super) call_wait: super::ext::CallWait,
+    /// The abandoned calls are polled ([`Isolate::poll_abandoned`]).
+    pub(super) polls_abandoned: bool,
     /// The scope and cause of the exception about to be made for a cancel scope of the running
     /// task (`cancel.rs`).
     pub(super) raising: Option<(Rc<Scope>, super::cancel::Cause)>,
@@ -420,6 +422,7 @@ impl Scheduler {
             long_host_operation: std::time::Duration::ZERO,
             log: crate::log::LogConfig::default(),
             call_wait: super::ext::CallWait::default(),
+            polls_abandoned: false,
             raising: None,
             locks: HashMap::default(),
             held: HashMap::default(),
@@ -938,6 +941,8 @@ pub(super) struct TaskCold {
     /// What the deadlines and the warnings read of the call the task waits for (`pending`; set
     /// with it).
     pub(super) host_wait: Option<Box<HostWait>>,
+    /// How many of its host calls the task left behind (`docs/spec/tasks.md` 5.4), wrapping.
+    pub(super) abandoned_calls: u32,
 }
 
 impl TaskCold {
@@ -955,6 +960,7 @@ impl TaskCold {
             root,
             raised: None,
             host_wait: None,
+            abandoned_calls: 0,
         })
     }
 }
@@ -1194,7 +1200,63 @@ impl Isolate {
         });
         self.sched.park(Box::new(task));
         self.sched.ready.push_back(id);
+        #[cfg(any(test, feature = "instrument"))]
+        self.trace_task_started(serial);
         Ok(id)
+    }
+
+    /// The job just opened, if any, goes to a task of its own, for which it is all there is to do:
+    /// the task that let go of the instance waits, and the destructor is not to wait with it
+    /// (`docs/spec/extensions.md` 5.4). An exception of the destructor goes with the task, and it
+    /// inherits neither a deadline nor a cancellation. The job stays open where no task can start
+    /// (the finishing stage, too many tasks).
+    fn release_in_task(&mut self) {
+        if !self.heap.job_open() || !self.runs_program() {
+            return;
+        }
+        let Some((id, waker)) = self.sched.new_slot() else {
+            return;
+        };
+        let serial = self.sched.next_serial();
+        // Without frames, as a task whose end runs the last destructors
+        let mut task = Task::spawned(id, waker, self.spawn_scope(0), serial);
+        task.cold.jobs = self.heap.take_open_job();
+        self.sched.park(Box::new(task));
+        self.sched.ready.push_back(id);
+        #[cfg(any(test, feature = "instrument"))]
+        if let Some(trace) = self.trace().filter(|t| t.watches_tasks()) {
+            trace.task_started(serial, None);
+        }
+    }
+
+    /// Handles what an extension let go of while the task that last ran waits: a destructor runs in a
+    /// task of its own ([`Isolate::release_in_task`]), or without one when that task goes on.
+    pub(super) fn let_go_waiting(&mut self) -> Result<(), BadRef> {
+        self.drain_ext_queue()?;
+        self.release_in_task();
+        if self.heap.job_open() {
+            let depth = self.task.frames.len() as u32;
+            self.heap.stamp_job(JobOrigin::Nested, depth);
+        }
+        Ok(())
+    }
+
+    /// No task is runnable: handles what an extension let go of in a poll since, for which the loop
+    /// would wait until a task runs (`docs/spec/extensions.md` 5.4). It may make tasks runnable.
+    #[cold]
+    fn let_go_idle(&mut self) -> Result<(), BadRef> {
+        // A cancellation does not wake the task that last ran, which waits here as the others do
+        let id = self.sched.current;
+        let waits = self
+            .sched
+            .state(id)
+            .is_some_and(super::cancel::waits_cancelably);
+        let was_canceled = waits && self.find_cause_current().cause.is_some();
+        self.let_go_waiting()?;
+        if waits && !was_canceled && self.find_cause_current().cause.is_some() {
+            self.sched.make_ready(id);
+        }
+        Ok(())
     }
 
     /// The running task's procedure has to start, or returned to the boundary frame, or its
@@ -1266,6 +1328,8 @@ impl Isolate {
     fn finish_task(&mut self) -> Option<RunOutcome> {
         let id = self.sched.current;
         debug_assert_ne!(id, PROGRAM_TASK, "the program task ends with the program");
+        #[cfg(any(test, feature = "instrument"))]
+        self.trace_task_ended();
         self.task.pending = None;
         for w in self.sched.take_waiters(id) {
             self.sched.make_ready(w);
@@ -1300,7 +1364,15 @@ impl Isolate {
             self.heap.swap_jobs(&mut self.task.cold.jobs);
             #[cfg(any(test, feature = "instrument"))]
             if let Some(p) = self.probe.as_deref_mut() {
-                p.switch(self.task.cold.serial, self.sched.state(old).is_none());
+                let look = super::probe::Look {
+                    frames: &prev.frames,
+                    memory: super::display::Memory {
+                        heap: &self.heap,
+                        regs: &prev.regs,
+                        globals: &self.globals,
+                    },
+                };
+                p.switch(look, self.task.cold.serial, self.sched.state(old).is_none());
             }
             if self.sched.state(old).is_some() {
                 self.heap.park_loans(old);
@@ -1415,7 +1487,12 @@ impl Isolate {
             CancelMode::Detach => self.abandon_pending(),
             CancelMode::Complete if scope.abandon => self.abandon_pending(),
             CancelMode::Complete => {
-                if self.poll_running_call().is_pending() {
+                let polled = self.poll_running_call();
+                // Not the call's own failure, which is dropped as its result is: one the VM found
+                if let Some(message) = self.polled() {
+                    return Err(PollError::Fatal(super::heap::BadRef { message }));
+                }
+                if polled.is_pending() {
                     return Ok(false);
                 }
                 // Done: its result is dropped (a read of standard input waits as `Drop`, and its
@@ -1460,6 +1537,8 @@ impl Isolate {
         if let HostCall::Foreign(w) = &mut p.call {
             self.with_foreign(w, |w, ctx| w.abandoned(ctx));
         }
+        let cold = &mut self.task.cold;
+        cold.abandoned_calls = cold.abandoned_calls.wrapping_add(1);
         self.sched.abandoned.push(p.call);
         self.poll_abandoned();
     }
@@ -1472,7 +1551,9 @@ impl Isolate {
         }
         let waker = self.sched.waker(ABANDONED);
         let mut cx = Context::from_waker(&waker);
+        self.sched.polls_abandoned = true;
         calls.retain_mut(|c| self.poll_call(c, &mut cx).is_pending());
+        self.sched.polls_abandoned = false;
         self.sched.abandoned = calls;
     }
 
@@ -1499,6 +1580,12 @@ impl Isolate {
                 continue;
             }
             let Some(id) = next else {
+                if !self.ext.queue.is_empty() && !self.ext.queue.is_taken() {
+                    if let Err(e) = self.let_go_idle() {
+                        return Some(self.fatal(e));
+                    }
+                    continue;
+                }
                 if self.sched.hosts > 0 {
                     // Idle on the host: a call waited for too long is warned of (W0029)
                     self.check_watches();

@@ -1,0 +1,61 @@
+# App.Shapes
+
+```pascal
+type TPlain = class // not reference counted: call Free
+end;
+type TNode = class(TRefObject) // reference counted: do not call Free
+end;
+type TShort = class(TPlain); // not reference counted: call Free
+type TShared = class(TInterfacedObject) // reference counted: do not call Free
+end;
+type EShape = class(Exception); // reference counted: do not call Free
+type IShape = interface
+end;
+type TShape = class(IShape) // not reference counted: call Free
+end;
+type TLog = class(TFileStream) // reference counted: do not call Free
+end;
+type TShapes = class(TObjectList<TPlain>) // not reference counted: call Free
+end;
+type TFromAlias = class(TBaseAlias) // reference counted: do not call Free
+end;
+type TFromBox = class(TBox) // not reference counted: call Free
+end;
+type TFromGenericBox = class(TBox<TPair<Integer, string>>) // reference counted: do not call Free
+end;
+type TFromItem = class(TItem) // not reference counted: call Free
+end;
+type TFromHidden = class(H.TItem) // reference counted: do not call Free
+end;
+type TFromQualified = class(App.Base.TOuter.TInner) // reference counted: do not call Free
+end;
+type TOuter = class(App.Base.TOuter) // not reference counted: call Free
+  type TChild = class(TInner) // reference counted: do not call Free
+  end;
+end;
+type TPoint = record
+  type TCorner = class(TNode) // reference counted: do not call Free
+  end;
+end;
+type TNodeClass = class of TNode;
+type TNodeAlias = TNode;
+type TNodeHelper = class helper for TNode
+  procedure Draw;
+end;
+```
+
+## TOuter
+
+```pascal
+type TOuter = class(App.Base.TOuter) // not reference counted: call Free
+```
+
+A documented class.
+
+## TOuter.TChild
+
+```pascal
+type TChild = class(TInner) // reference counted: do not call Free
+```
+
+A nested class whose parent is nested in the parent of `TOuter`.

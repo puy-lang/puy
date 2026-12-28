@@ -1,5 +1,6 @@
 //! The archives of packages (`docs/spec/packages.md` 6.3): `tar` (ustar) and `gzip`, read whole
-//! into memory and never extracted to the disk (`docs/design/packages.md` 6.4, 6.8).
+//! into memory and never extracted to the disk (`docs/design/packages.md` 6.4, 6.8). The releases
+//! of puy for Windows are ZIP archives (`docs/spec/build.md` 8.2), which are only read.
 
 use std::collections::BTreeMap;
 
@@ -62,6 +63,17 @@ pub(crate) fn safe_path(path: &str) -> bool {
         && path
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// The `len` bytes of `bytes` at `at`.
+fn part(bytes: &[u8], at: usize, len: usize) -> Option<&[u8]> {
+    bytes.get(at..at.checked_add(len)?)
+}
+
+/// The number of `len` bytes (at most 4) at `at`, the lowest byte first (ZIP).
+fn number(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
+    let digits = part(bytes, at, len)?.iter().rev();
+    Some(digits.fold(0, |n, &b| n << 8 | usize::from(b)))
 }
 
 impl Archive {
@@ -141,6 +153,108 @@ impl Archive {
         Ok(Archive { files })
     }
 
+    /// Reads a ZIP archive as [`Archive::read_limited`] reads a `.tar.gz`: files that are stored or
+    /// deflated, without encryption, ZIP64 or a second disk.
+    pub fn read_zip(bytes: &[u8], max_bytes: usize) -> Result<Archive, String> {
+        const END: &[u8] = b"PK\x05\x06";
+        const END_LEN: usize = 22;
+        const ENTRY: &[u8] = b"PK\x01\x02";
+        const ENTRY_LEN: usize = 46;
+        const LOCAL: &[u8] = b"PK\x03\x04";
+        const LOCAL_LEN: usize = 30;
+        let damaged = |what: &str| format!("damaged ZIP data ({what})");
+        // The end of the list of the files is the last thing in the archive, before a comment
+        let end = (0..=bytes.len().saturating_sub(END_LEN))
+            .rev()
+            .take(usize::from(u16::MAX) + 1)
+            .find(|&at| {
+                bytes[at..].starts_with(END)
+                    && number(bytes, at + 20, 2)
+                        .is_some_and(|comment| at + END_LEN + comment == bytes.len())
+            })
+            .ok_or("not a ZIP archive")?;
+        let of_end = |at, len| number(bytes, end + at, len).expect("the record is whole");
+        let (disks, count, mut at) = (of_end(4, 4), of_end(10, 2), of_end(16, 4));
+        if disks != 0 || count == 0xffff || at == 0xffff_ffff {
+            return Err("a ZIP archive of this kind is not supported".to_string());
+        }
+        let mut files = BTreeMap::new();
+        let mut total = 0;
+        for _ in 0..count {
+            let entry = part(&bytes[..end], at, ENTRY_LEN)
+                .filter(|e| e.starts_with(ENTRY))
+                .ok_or_else(|| damaged("the list of the files"))?;
+            let of_entry = |at, len| number(entry, at, len).expect("the header is whole");
+            let name_len = of_entry(28, 2);
+            let name = part(&bytes[..end], at + ENTRY_LEN, name_len)
+                .and_then(|n| std::str::from_utf8(n).ok())
+                .ok_or_else(|| damaged("the name of a file"))?;
+            at += ENTRY_LEN + name_len + of_entry(30, 2) + of_entry(32, 2);
+            let path = name.strip_suffix('/').unwrap_or(name);
+            if !safe_path(path) {
+                return Err(format!("`{name}` is not a path inside the package"));
+            }
+            // The type of the file, when the archive was made on Unix
+            if of_entry(5, 1) == 3 {
+                match of_entry(38, 4) >> 28 {
+                    0 | 0o4 | 0o10 => {}
+                    0o12 => return Err(format!("`{name}` is a link")),
+                    _ => return Err(format!("`{name}` is not a regular file")),
+                }
+            }
+            if path != name {
+                continue;
+            }
+            let (flags, method) = (of_entry(8, 2), of_entry(10, 2));
+            let (packed, size) = (of_entry(20, 4), of_entry(24, 4));
+            if flags & 1 != 0 {
+                return Err(format!("`{name}` is encrypted"));
+            }
+            total = size.saturating_add(total);
+            if total > max_bytes {
+                return Err(format!("its files hold more than {max_bytes} bytes"));
+            }
+            if files.len() == MAX_FILES {
+                return Err(format!("it holds more than {MAX_FILES} files"));
+            }
+            // The header before the data has the name once more, and its own extra fields
+            let local = of_entry(42, 4);
+            let header = part(bytes, local, LOCAL_LEN)
+                .filter(|h| h.starts_with(LOCAL) && number(h, 26, 2) == Some(name_len))
+                .filter(|_| part(bytes, local + LOCAL_LEN, name_len) == Some(name.as_bytes()))
+                .ok_or_else(|| damaged(&format!("the header of `{name}`")))?;
+            let extra = number(header, 28, 2).expect("the header is whole");
+            let data = part(bytes, local + LOCAL_LEN + name_len + extra, packed)
+                .ok_or("unexpected end of the ZIP data")?;
+            let data = match method {
+                0 => data.to_vec(),
+                8 => match puy_stdlib_ext::gzip::inflate(data, size) {
+                    Ok((out, used)) if used == packed => out,
+                    // Damaged data, or more of it than the list of the files says
+                    _ => return Err(damaged(&format!("the data of `{name}`"))),
+                },
+                _ => {
+                    return Err(format!(
+                        "`{name}` is compressed in a way that is not supported"
+                    ));
+                }
+            };
+            if data.len() != size {
+                return Err(damaged(&format!("the size of `{name}`")));
+            }
+            if number(entry, 16, 4) != Some(puy_stdlib_ext::gzip::crc32(&data) as usize) {
+                return Err(damaged(&format!("the checksum of `{name}`")));
+            }
+            if files.insert(name.to_string(), data).is_some() {
+                return Err(format!("`{name}` appears twice"));
+            }
+        }
+        if at != end {
+            return Err(damaged("the list of the files"));
+        }
+        Ok(Archive { files })
+    }
+
     /// Writes the archive as a `.tar.gz`: the files in name order, with fixed times, owners and
     /// modes, so that the same files give the same bytes in versions of `puy` with the same
     /// compressor (`docs/spec/packages.md` 6.3).
@@ -185,6 +299,7 @@ fn split_name(path: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::{Archive, sha256_hex};
+    use std::collections::BTreeMap;
 
     fn archive(files: &[(&str, &str)]) -> Archive {
         Archive {
@@ -226,5 +341,197 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    /// A file of a ZIP archive of the tests.
+    #[derive(Clone)]
+    struct Zipped {
+        name: &'static str,
+        data: &'static [u8],
+        deflated: bool,
+        /// The system that made it (3: Unix) and its attributes there
+        made_by: (u8, u32),
+    }
+
+    fn zipped(name: &'static str, data: &'static [u8]) -> Zipped {
+        Zipped {
+            name,
+            data,
+            deflated: true,
+            made_by: (0, 0x20),
+        }
+    }
+
+    /// A ZIP archive of `files`, as 7-Zip lays it out.
+    fn zip(files: &[Zipped]) -> Vec<u8> {
+        let (mut out, mut list) = (Vec::new(), Vec::new());
+        for f in files {
+            let packed = if f.deflated {
+                let member = puy_stdlib_ext::gzip::compress(f.data);
+                // Without the header and the trailer of gzip
+                member[10..member.len() - 8].to_vec()
+            } else {
+                f.data.to_vec()
+            };
+            let method: u16 = if f.deflated { 8 } else { 0 };
+            // Of both headers: the version needed, the flags, the method, the time and the date
+            let mut common = vec![20, 0, 0, 0];
+            common.extend(method.to_le_bytes());
+            common.extend([0; 4]);
+            common.extend(puy_stdlib_ext::gzip::crc32(f.data).to_le_bytes());
+            for size in [packed.len(), f.data.len()] {
+                common.extend((size as u32).to_le_bytes());
+            }
+            common.extend((f.name.len() as u16).to_le_bytes());
+            let at = out.len() as u32;
+            out.extend(b"PK\x03\x04");
+            out.extend(&common);
+            // An extra field of 5 bytes in this header only
+            out.extend([5, 0]);
+            out.extend(f.name.as_bytes());
+            out.extend([1, 0, 1, 0, 9]);
+            out.extend(packed);
+            list.extend(b"PK\x01\x02");
+            list.extend([20, f.made_by.0]);
+            list.extend(&common);
+            list.extend([0; 8]);
+            list.extend(f.made_by.1.to_le_bytes());
+            list.extend(at.to_le_bytes());
+            list.extend(f.name.as_bytes());
+        }
+        let at = out.len() as u32;
+        let count = (files.len() as u16).to_le_bytes();
+        out.extend(&list);
+        out.extend(b"PK\x05\x06\0\0\0\0");
+        out.extend(count);
+        out.extend(count);
+        out.extend((list.len() as u32).to_le_bytes());
+        out.extend(at.to_le_bytes());
+        out.extend([0, 0]);
+        out
+    }
+
+    fn zip_error(bytes: &[u8]) -> String {
+        Archive::read_zip(bytes, 1000).expect_err("not readable")
+    }
+
+    // The files of a ZIP archive are read, stored and deflated; the folders are no files.
+    #[test]
+    fn zip_files() {
+        let folder = Zipped {
+            deflated: false,
+            ..zipped("puy/", b"")
+        };
+        let stored = Zipped {
+            deflated: false,
+            ..zipped("puy/puy.exe", b"MZ")
+        };
+        let mut bytes = zip(&[folder, stored, zipped("puy/LICENSE", &[b'x'; 900])]);
+        let expected = archive(&[("puy/puy.exe", "MZ"), ("puy/LICENSE", &"x".repeat(900))]);
+        let read = Archive::read_zip(&bytes, 1000).expect("readable");
+        assert_eq!(read.files, expected.files);
+        // With a comment at the end
+        let n = bytes.len();
+        bytes[n - 2] = 3;
+        bytes.extend(b"abc");
+        let read = Archive::read_zip(&bytes, 1000).expect("readable");
+        assert_eq!(read.files, expected.files);
+    }
+
+    // A ZIP archive with a name outside of it, a link, a file twice or too much data is refused.
+    #[test]
+    fn zip_files_that_are_refused() {
+        for name in [
+            "/etc/passwd",
+            "../x",
+            "a/../../x",
+            "a\\b",
+            "c:/x",
+            "../",
+            "/",
+            "",
+        ] {
+            let expected = format!("`{name}` is not a path inside the package");
+            assert_eq!(zip_error(&zip(&[zipped(name, b"x")])), expected);
+        }
+        let of_unix = |mode: u32| Zipped {
+            made_by: (3, mode << 16),
+            ..zipped("x", b"/etc")
+        };
+        assert_eq!(zip_error(&zip(&[of_unix(0o120777)])), "`x` is a link");
+        assert_eq!(
+            zip_error(&zip(&[of_unix(0o010644)])),
+            "`x` is not a regular file"
+        );
+        assert!(Archive::read_zip(&zip(&[of_unix(0o100755)]), 1000).is_ok());
+        let file = zipped("x", &[0; 600]);
+        assert_eq!(
+            zip_error(&zip(&[file.clone(), file.clone()])),
+            "its files hold more than 1000 bytes"
+        );
+        let small = zipped("x", b"1");
+        assert_eq!(
+            zip_error(&zip(&[small.clone(), small])),
+            "`x` appears twice"
+        );
+    }
+
+    // No damage makes a ZIP archive read as something else, or stops puy: every byte changed, and
+    // every length cut.
+    #[test]
+    fn damaged_zip_archives() {
+        let bytes = zip(&[zipped("a/b", b"some text, some text"), zipped("a/c", b"")]);
+        let whole = Archive::read_zip(&bytes, 1000).expect("readable").files;
+        for len in 0..bytes.len() {
+            assert!(Archive::read_zip(&bytes[..len], 1000).is_err(), "{len}");
+        }
+        for at in 0..bytes.len() {
+            for bits in [0x01, 0x80, 0xff] {
+                let mut damaged = bytes.clone();
+                damaged[at] ^= bits;
+                if let Ok(read) = Archive::read_zip(&damaged, 1000) {
+                    // The name in one header only, or what is not read (as the times)
+                    let data = |files: &BTreeMap<String, Vec<u8>>| -> Vec<Vec<u8>> {
+                        files.values().cloned().collect()
+                    };
+                    assert_eq!(data(&read.files), data(&whole), "{at} {bits}");
+                }
+            }
+        }
+    }
+
+    // What is wrong is said.
+    #[test]
+    fn reasons_of_damaged_zip_archives() {
+        for bytes in [&b"MZ, not an archive at all"[..], b"PK\x05\x06", b""] {
+            assert_eq!(zip_error(bytes), "not a ZIP archive", "{bytes:?}");
+        }
+        let bytes = zip(&[zipped("abc", b"text")]);
+        let list = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        for (at, value, why) in [
+            (0, 0, "damaged ZIP data (the header of `abc`)"),
+            (30, b'x', "damaged ZIP data (the header of `abc`)"),
+            (list, 0, "damaged ZIP data (the list of the files)"),
+            (list + 8, 1, "`abc` is encrypted"),
+            (
+                list + 10,
+                9,
+                "`abc` is compressed in a way that is not supported",
+            ),
+            (list + 16, 0, "damaged ZIP data (the checksum of `abc`)"),
+            (list + 20, 99, "unexpected end of the ZIP data"),
+            (list + 24, 5, "damaged ZIP data (the size of `abc`)"),
+            (list + 24, 3, "damaged ZIP data (the data of `abc`)"),
+            (list + 46, 0xff, "damaged ZIP data (the name of a file)"),
+            (
+                bytes.len() - 18,
+                1,
+                "a ZIP archive of this kind is not supported",
+            ),
+        ] {
+            let mut damaged = bytes.clone();
+            damaged[at] = value;
+            assert_eq!(zip_error(&damaged), why, "{at}");
+        }
     }
 }

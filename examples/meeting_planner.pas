@@ -29,7 +29,8 @@ type
     HostZone: string;
     [Short('d'), Help('Length as an ISO 8601 duration.')]
     Duration: TTimeSpan;
-    [Short('w'), Help('Number of weekly meetings to plan.')]
+    // At least one meeting is needed to build the table and the wait message
+    [Short('w'), Range(1), Help('Number of weekly meetings to plan.')]
     Weeks: Integer;
     [Short('a'), Help('Time zone of an attendee (repeatable).'), ValueName('ZONE')]
     Attendee: TArray<string>;
@@ -182,12 +183,6 @@ begin
   if Length(Raw) = 0 then
     Raw := SampleArguments;
   Args := TCommandLine.Parse<TMeetingArgs>(Raw, DefaultArgs);
-  // At least one meeting is needed to build the table and the wait message.
-  if Args.Weeks < 1 then
-  begin
-    WriteLn(ErrOutput, 'error: --weeks must be at least 1');
-    Halt(2);
-  end;
 
   var Host := TTimeZone.FromName(Args.HostZone);
   Zones := [Host];

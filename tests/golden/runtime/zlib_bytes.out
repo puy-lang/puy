@@ -1,0 +1,18 @@
+packed
+cut at 0: EZDecompressionError: unexpected end of compressed data
+cut at 16: EZDecompressionError: unexpected end of compressed data
+cut at 32: EZDecompressionError: unexpected end of compressed data
+damaged at 0: EZDecompressionError: invalid zlib header
+damaged at 1: EZDecompressionError: invalid zlib header
+damaged at 38: EZDecompressionError: compressed data checksum mismatch
+dictionary: EZDecompressionError: zlib preset dictionaries are not supported
+empty blocks: 0 bytes
+empty blocks without an end: EZDecompressionError: unexpected end of compressed data
+missing 4: EZDecompressionError: unexpected end of compressed data
+damaged at 38548: EZDecompressionError: compressed data checksum mismatch
+missing 4: EZDecompressionError: unexpected end of compressed data
+damaged at 121: EZDecompressionError: compressed data checksum mismatch
+stored 32768: 32768 bytes
+small window: 2000 bytes
+distance outside the window: EZDecompressionError: DEFLATE distance is outside the window
+10

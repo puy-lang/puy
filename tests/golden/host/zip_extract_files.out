@@ -4,7 +4,7 @@ dirs: (missing)
 dirs2: dirs2/d/ dirs2/d/e/
 index 2: EZipException: entry index 2 is out of range (2 entries)
 current: one
-Path is a file: EInOutError: cannot create directory 'afile/a/b': not a directory
+Path is a file: EInOutError: cannot create directory 'afile': already exists
 reading 11 name bytes
 stream after ExtractAll: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to
 stream after a directory: EZipException: the entry stream is no longer valid: the zip file was closed, read again or added to

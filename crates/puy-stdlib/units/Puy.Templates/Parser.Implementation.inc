@@ -304,6 +304,9 @@ function TTplParser.ReadOperand(
 ): TTplOperand;
 begin
   Result := Default(TTplOperand);
+  Result.Place.Name := FName;
+  Result.Place.Line := Line;
+  Result.Place.Column := Column + At - 1;
   var From := At;
   if At > Length(Text) then
     Fail('expected a value', Line, Column + At - 1);
@@ -449,6 +452,9 @@ begin
           Call.Builtin := F;
           Needs := F in TplArgRequired;
           Takes := Needs or (F in TplArgOptional);
+          if (F in [TTplFilter.tfDefault, TTplFilter.tfDefaultIfNone]) and
+              (Length(Result.Filters) = 0) then
+            Result.Operand.IsOptional := True;
         end;
     if not Known then
       Fail('unknown filter ' + TplQuote(Name), Line, Column + From - 1);

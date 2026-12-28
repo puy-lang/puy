@@ -1,0 +1,9 @@
+Usage: puy toolchain install [version|latest] [--target <target|all>] [options]
+
+Fetch a version of puy, or with `--target` the runtime of a target (of this version without one), into the toolchains of `PUY_HOME`.
+
+Options:
+  --target TARGET|all     The target whose runtime to install (`all`: every target)
+  --offline               Never use the network to fetch (also `PUY_OFFLINE=1`)
+
+Run `puy --help` for the options common to every command.

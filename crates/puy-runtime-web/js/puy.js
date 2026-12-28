@@ -6,7 +6,7 @@
 // in the table of values here, and the runtime holds its number (docs/design/wasm.md 4.1).
 //
 // The glue is split into sections, one per feature (core, fetch, websocket, call, sqlite, serve,
-// sockets, clock, stdin, signals, process, listeners, pipes; docs/spec/web.md 2). A section is an
+// sockets, clock, stdin, signals, process, listeners, pipes, canvas; docs/spec/web.md 2). A section is an
 // object with `imports(rt)` and, if it needs them, `init(rt, options)`, `end(rt)`, `attach(rt, run)`
 // (adds methods to the promise `start` returns), `flush(rt)` (after `end`: a promise the end of the
 // run waits for, or null), `record(rt, tag, data, request)` (a record of the request of a child
@@ -15,7 +15,7 @@
 // the Workers that run children (`workerProcesses`), whose script is this file too.
 
 // The version of the runtime this glue goes with: a runtime of another version is refused.
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 // The results of the export `puy_run` (crates/puy-runtime-web/src/entry.rs)
 const RUN_MORE = -1;
@@ -1713,6 +1713,21 @@ function endServe(rt) {
   serve.active.clear();
 }
 
+// Hands `request` to the server of this run on `port`, and resolves with its response: 503 when
+// there is none. `request` is a `Request`, or has the parts of one that are used.
+function serveRequest(rt, port, request) {
+  const serve = serveOf(rt);
+  const lane = serve.ended || rt.settled ? undefined : serve.ports.get(port);
+  if (lane === undefined) {
+    request.body?.cancel().catch(() => {});
+    return Promise.resolve(serveUnserved(port));
+  }
+  return new Promise((resolve, reject) => {
+    lane.queue.push(new ServeExchange(port, request, resolve, reject));
+    lane.wake();
+  });
+}
+
 const serveSection = {
   imports(rt) {
     const serve = () => serveOf(rt);
@@ -1891,15 +1906,11 @@ const serveSection = {
       } catch (e) {
         return Promise.reject(e);
       }
-      const lane = serve.ended || rt.settled ? undefined : serve.ports.get(port);
-      if (lane === undefined) {
-        request.body?.cancel().catch(() => {});
-        return Promise.resolve(serveUnserved(port));
+      if (!serve.ports.has(port) && !serve.ended && !rt.settled && treeOf(rt) !== null) {
+        // The server may be in another process of the tree
+        return fetchInTree(rt, port, request);
       }
-      return new Promise((resolve, reject) => {
-        lane.queue.push(new ServeExchange(port, request, resolve, reject));
-        lane.wake();
-      });
+      return serveRequest(rt, port, request);
     };
   },
   end(rt) {
@@ -1917,12 +1928,13 @@ const serveSection = {
 // and `network.resolve` go to the runtime as the bits of the export `puy_network`. A connection of
 // `network.connect` and one of `run.network.connect(port)` are a pair of byte streams in the table
 // of values. The listeners of the page and the ports with a queue of the section serve are told to
-// `network.onListeners`.
+// `network.onListeners`. The listeners themselves are those of the section listeners.
 
 // The bits of `puy_network` (crates/puy-runtime-web/src/sockets.rs)
 const NET_LOOPBACK = 1;
 const NET_CONNECT = 2;
 const NET_RESOLVE = 4;
+const NET_TREE = 8;
 // The statuses of the completions
 const SOCK_FAILED = 1;
 const SOCK_NOT_STREAMS = 2;
@@ -1950,9 +1962,23 @@ class SockStreams {
     return this.reading;
   }
 
+  // The runtime takes what the promise `reading` of `read` gave; false when another read has.
+  take(reading) {
+    if (this.reading !== reading) {
+      return false;
+    }
+    this.reading = null;
+    return true;
+  }
+
   async write(bytes) {
     await this.writer.ready;
     await this.writer.write(bytes);
+  }
+
+  // Calls `f` once what is written has nowhere to go.
+  onBroken(f) {
+    this.writer.closed.catch(f);
   }
 
   // The peer reads the end once it read what was written.
@@ -1982,17 +2008,14 @@ function sockStreamsOf(value) {
   return new SockStreams(value.readable, value.writable);
 }
 
-// The table of the listeners, the connections waiting for them and the streams in use, for a run.
+// The ports listened on and the streams in use, for a run.
 function socketsOf(rt) {
   rt.sockets ??= {
-    // The ports of the listeners of the page
+    // The ports of the listeners of the page, and those whose server takes the requests of
+    // `run.network.fetch` (the section serve). In a tree of processes, its first run is told
+    // those of every process, and the others none
     listening: new Set(),
-    // The ports whose server takes the requests of `run.network.fetch` (the section serve)
     http: new Set(),
-    // port -> the streams of `run.network.connect` the runtime has not taken
-    queues: new Map(),
-    // port -> the operations `puy_sock_wait` that wait (op -> resolve)
-    waiting: new Map(),
     // The streams of the run not closed, closed when it ends
     live: new Set(),
     ended: false,
@@ -2024,33 +2047,10 @@ function tellListeners(rt) {
   });
 }
 
-// Wakes the operations that wait for a connection to `port`.
-function wakeSockWaiters(s, port) {
-  const waiting = s.waiting.get(port);
-  if (waiting === undefined) {
-    return;
-  }
-  s.waiting.delete(port);
-  for (const resolve of waiting.values()) {
-    resolve();
-  }
-}
-
-// Fails the connections to `port` the runtime has not taken.
-function dropSockQueue(s, port) {
-  for (const streams of s.queues.get(port) ?? []) {
-    streams.close();
-  }
-  s.queues.delete(port);
-}
-
 // The run ended: the streams close, and the listeners are gone.
 function endSockets(rt) {
   const s = socketsOf(rt);
   s.ended = true;
-  for (const port of [...s.queues.keys()]) {
-    dropSockQueue(s, port);
-  }
   for (const streams of s.live) {
     streams.close();
   }
@@ -2065,7 +2065,13 @@ const socketsSection = {
   // the run is made
   init(rt) {
     const n = rt.network;
-    const flags = (n.loopback ? NET_LOOPBACK : 0) | (n.connect ? NET_CONNECT : 0) | (n.resolve ? NET_RESOLVE : 0);
+    // The processes of a tree have one network, that of the first one
+    const tree = treeOf(rt);
+    const flags =
+      ((tree ? tree.loopback : n.loopback) ? NET_LOOPBACK : 0) |
+      (n.connect ? NET_CONNECT : 0) |
+      (n.resolve ? NET_RESOLVE : 0) |
+      (tree ? NET_TREE : 0);
     if (flags !== 0) {
       if (typeof rt.exports.puy_network !== "function") {
         throw new Error("puy: the runtime has no network for `network`");
@@ -2073,6 +2079,10 @@ const socketsSection = {
       rt.exports.puy_network(flags);
     }
     rt.on("serve", (port, served) => {
+      if (tree) {
+        tellTree(rt, { do: "serve", pid: processOf(rt).pid, port, served });
+        return;
+      }
       const s = socketsOf(rt);
       if (served) {
         s.http.add(port);
@@ -2086,41 +2096,53 @@ const socketsSection = {
     const streams = (handle) => rt.get(handle);
     return {
       puy_sock_listen(port) {
-        socketsOf(rt).listening.add(port);
+        const s = socketsOf(rt);
+        s.listening.add(port);
         tellListeners(rt);
+        return addListener(
+          rt,
+          `tcp:${port}`,
+          new PageListener("", () => {
+            s.listening.delete(port);
+            tellListeners(rt);
+          }),
+        );
       },
-      puy_sock_unlisten(port) {
-        const s = socketsOf(rt);
-        s.listening.delete(port);
-        dropSockQueue(s, port);
-        tellListeners(rt);
+      puy_sock_unlisten(number) {
+        listenersOf(rt).numbers.get(number)?.release();
       },
-      puy_sock_wait(op, port) {
-        const s = socketsOf(rt);
-        const waiting = s.waiting.get(port) ?? new Map();
-        s.waiting.set(port, waiting);
-        const ready = new Promise((resolve) => {
-          waiting.set(op, resolve);
+      puy_sock_accept(op, number) {
+        const listener = listenersOf(rt).numbers.get(number);
+        let stop;
+        const next = new Promise((resolve) => {
+          stop = listener.wait(resolve);
         });
-        if ((s.queues.get(port)?.length ?? 0) > 0) {
-          wakeSockWaiters(s, port);
-        }
-        rt.begin(op, ready, () => [0, null], () => [0, null], () => {
-          s.waiting.get(port)?.delete(op);
-        });
+        rt.begin(
+          op,
+          next,
+          (conn) => {
+            if (conn === null) {
+              return [SOCK_FAILED, null];
+            }
+            // Given up meanwhile: the next accept takes it
+            if (!rt.operations.has(op)) {
+              listener.putBack(conn);
+              return [0, null];
+            }
+            const streams = new AcceptedStreams(rt, conn, listener);
+            socketsOf(rt).live.add(streams);
+            const handle = procWords(rt.put(streams));
+            return [0, Uint8Array.of(...handle, ...encoder.encode(conn.ends))];
+          },
+          () => [SOCK_FAILED, null],
+          stop,
+        );
       },
-      puy_sock_take(port) {
-        const s = socketsOf(rt);
-        const queue = s.queues.get(port);
-        const first = queue?.shift();
-        if (first === undefined) {
-          return 0;
-        }
-        if (queue.length === 0) {
-          s.queues.delete(port);
-        }
-        s.live.add(first);
-        return rt.put(first);
+      puy_sock_return(_number, handle) {
+        const streams = rt.get(handle);
+        socketsOf(rt).live.delete(streams);
+        // The listener may be closed meanwhile, and its number gone
+        streams.listener.putBack(streams.conn);
       },
       puy_sock_connect(op, ptr, len, port) {
         const address = rt.readText(ptr, len);
@@ -2172,22 +2194,22 @@ const socketsSection = {
       },
       puy_sock_read(op, handle) {
         const pair = streams(handle);
+        // The runtime takes the piece only if it still waits: else it stays for the next read. Of
+        // several reads that wait for it, one takes it and the others wait for the next
+        const next = async () => {
+          for (;;) {
+            const reading = pair.read();
+            const piece = await reading;
+            if (!rt.operations.has(op) || pair.take(reading)) {
+              return piece;
+            }
+          }
+        };
         rt.begin(
           op,
-          pair.read(),
-          (piece) => {
-            // The runtime takes the piece only if it still waits: else it stays for the next read
-            if (rt.operations.has(op)) {
-              pair.reading = null;
-            }
-            return [0, piece];
-          },
-          (e) => {
-            if (rt.operations.has(op)) {
-              pair.reading = null;
-            }
-            return [SOCK_FAILED, encoder.encode(String(e?.message ?? e))];
-          },
+          next(),
+          (piece) => [0, piece],
+          (e) => [SOCK_FAILED, encoder.encode(String(e?.message ?? e))],
           () => {},
         );
       },
@@ -2195,7 +2217,12 @@ const socketsSection = {
         const pair = streams(handle);
         // Copied now: the runtime's buffer is gone when the write goes later
         const bytes = rt.readBytes(ptr, len);
-        rt.begin(op, pair.write(bytes), () => [0, null], (e) => [SOCK_FAILED, encoder.encode(String(e?.message ?? e))], () => {});
+        // An end of a pipe inside the page writes no more of it once the runtime gave it up
+        const turn = { over: false };
+        const stop = () => {
+          turn.over = true;
+        };
+        rt.begin(op, pair.write(bytes, turn), () => [0, null], (e) => [SOCK_FAILED, encoder.encode(String(e?.message ?? e))], stop);
       },
       puy_sock_shutdown(handle) {
         streams(handle)?.shutdown();
@@ -2220,17 +2247,25 @@ const socketsSection = {
         return Promise.reject(e);
       }
       const s = socketsOf(rt);
-      if (s.ended || rt.settled || !s.listening.has(port)) {
-        return Promise.reject(new Error(`puy: no listener of the page is on port ${port}`));
+      const refused = () => new Error(`puy: no listener of the page is on port ${port}`);
+      const over = s.ended || rt.settled;
+      if (!over && treeOf(rt)?.loopback) {
+        return connectInTree(rt, `tcp:${port}`, "").then((conn) => {
+          if (conn === null) {
+            throw refused();
+          }
+          return openConnection(rt, conn);
+        });
+      }
+      const listener = listenersOf(rt).keys.get(`tcp:${port}`);
+      if (over || listener === undefined) {
+        return Promise.reject(refused());
       }
       const strategy = () => new ByteLengthQueuingStrategy({ highWaterMark: SOCK_BUFFER });
       // What JavaScript writes, which the program reads, and the other way
       const toPage = new TransformStream({}, strategy(), strategy());
       const fromPage = new TransformStream({}, strategy(), strategy());
-      const queue = s.queues.get(port) ?? [];
-      s.queues.set(port, queue);
-      queue.push(new SockStreams(toPage.readable, fromPage.writable));
-      wakeSockWaiters(s, port);
+      listener.give({ streams: new SockStreams(toPage.readable, fromPage.writable), ends: "" });
       return Promise.resolve({ readable: fromPage.readable, writable: toPage.writable });
     };
   },
@@ -2777,8 +2812,9 @@ const signalsSection = {
 
 // ---- process (M7-78) ----
 // The processes of a run (docs/spec/web.md 4.12, crates/puy-runtime-web/src/process.rs): the option
-// `process: { spawn, limit }`, whose `spawn(request)` starts a child and gives its streams, its end
-// and how to signal it; `run.processes`; and the options `stdout` and `stderr`, the streams of a
+// `process: { spawn, limit, onProcesses }`, whose `spawn(request)` starts a child and gives its
+// streams, its end and how to signal it, and whose `onProcesses(list)` is told the processes when
+// they change; `run.processes`; and the options `stdout` and `stderr`, the streams of a
 // run whose output is a pipe. The glue joins the streams of a child to the parent as the request
 // says, so that `spawn` gives those it has and need not look. How a child runs (a Worker) is not
 // here: this section only calls `spawn` (that of `workerProcesses` is in the part `workers`).
@@ -2804,7 +2840,8 @@ const PROC_TAG_STDIO = 5;
 const PROC_TAG_FLAGS = 6;
 const PROC_TAG_SECTIONS = 16;
 // What a standard stream of a request is, by its byte
-const PROC_STDIO = ["inherit", "null", "pipe", "stdout"];
+// (4, the end of a pipe handed over, is a pipe to what starts the child: the section pipes joins it)
+const PROC_STDIO = ["inherit", "null", "pipe", "stdout", "pipe"];
 const PROC_NEW_GROUP = 1;
 const PROC_KILL_ON_PARENT_EXIT = 2;
 // The statuses of `puy_proc_spawn`, by the name of the error `spawn` failed with
@@ -2815,17 +2852,26 @@ const PROC_EXITED = 0;
 const PROC_SIGNALED = 1;
 const PROC_END_UNKNOWN = 2;
 
+// What a process of the table is doing: `spawn` has not given it yet, or it runs
+const PROC_STARTING = "starting";
+const PROC_RUNNING = "running";
+
 const PROC_NOTHING = new Uint8Array(0);
 
 // The processes of a tree, in the one table its first run makes. The run of a child reaches the
 // same table with the option `process.table`: an object with these methods, or one that relays
 // them (each may give a promise).
 class ProcessTable {
-  constructor(limit) {
+  // `onChange` (null for none) is told the list when it changed
+  constructor(limit, onChange) {
     this.limit = limit;
+    this.onChange = onChange;
+    this.telling = false;
     this.next = PROC_FIRST_PID;
-    // pid -> { pid, ppid, group, args, send }
+    // pid -> { pid, ppid, group, args, state, started, send }
     this.entries = new Map();
+    // The network of the tree (the section listeners), forgotten with the processes
+    this.network = null;
   }
 
   // Takes a PID for a new process; `send(name)` sends it a signal, and tells whether it could.
@@ -2836,13 +2882,26 @@ class ProcessTable {
     }
     const pid = this.next++;
     const group = newGroup ? pid : (this.entries.get(ppid)?.group ?? pid);
-    this.entries.set(pid, { pid, ppid, group, args, send });
+    this.entries.set(pid, { pid, ppid, group, args, state: PROC_STARTING, started: Date.now(), send });
+    this.changed();
     return pid;
+  }
+
+  // The process runs. It may have ended meanwhile (the message of a child's table comes late).
+  running(pid) {
+    const entry = this.entries.get(pid);
+    if (entry !== undefined) {
+      entry.state = PROC_RUNNING;
+      this.changed();
+    }
   }
 
   // The process ended, and with it those it started.
   remove(pid) {
-    this.entries.delete(pid);
+    if (this.entries.delete(pid)) {
+      this.changed();
+    }
+    this.network?.forget(pid);
     for (const e of [...this.entries.values()]) {
       if (e.ppid === pid) {
         this.remove(e.pid);
@@ -2864,7 +2923,20 @@ class ProcessTable {
   }
 
   list() {
-    return [...this.entries.values()].map(({ pid, ppid, group, args }) => ({ pid, ppid, group, args: [...args] }));
+    return [...this.entries.values()].map(({ send, args, ...entry }) => ({ ...entry, args: [...args] }));
+  }
+
+  // Tells `onChange` the list from a microtask, once for the changes made together: out of the
+  // import that made them, so that it may call `run.processes` or throw.
+  changed() {
+    if (this.onChange === null || this.telling) {
+      return;
+    }
+    this.telling = true;
+    queueMicrotask(() => {
+      this.telling = false;
+      this.onChange(this.list());
+    });
   }
 }
 
@@ -2901,6 +2973,10 @@ function readProcessOption(rt, option) {
   if (typeof option !== "object") {
     throw new TypeError("puy: `process` is not an object");
   }
+  const { onProcesses } = option;
+  if (onProcesses !== undefined && onProcesses !== null && typeof onProcesses !== "function") {
+    throw new TypeError("puy: `process.onProcesses` is not a function");
+  }
   if (option.unavailable !== undefined) {
     if (typeof option.unavailable !== "string" || option.unavailable === "" || option.spawn !== undefined) {
       throw new TypeError("puy: `process.unavailable` is not a text alone");
@@ -2918,6 +2994,10 @@ function readProcessOption(rt, option) {
     if (typeof table.register !== "function" || !Number.isSafeInteger(pid) || pid <= 0) {
       throw new TypeError("puy: `process.table` and `process.pid` are not those of a request");
     }
+  }
+  const { listeners } = option;
+  if (listeners !== undefined && (!Array.isArray(listeners) || !listeners.every((l) => l?.calls instanceof MessagePort))) {
+    throw new TypeError("puy: `process.listeners` are not those of a request");
   }
   s.spawn = (request) => Reflect.apply(spawn, undefined, [request]);
 }
@@ -2979,9 +3059,11 @@ function inheritedOutput(rt, number) {
   return output;
 }
 
-// Hands every piece of `readable` to `write` until its end. A failure of either ends it.
-async function pumpBytes(readable, write) {
+// Hands every piece of `readable` to `write` until its end. A failure of either ends it, and so
+// does what `onStop` is given, when it is called.
+async function pumpBytes(readable, write, onStop = () => {}) {
   const reader = readable.getReader();
+  onStop(() => reader.cancel().catch(() => {}));
   try {
     for (;;) {
       const piece = await readPiece(reader);
@@ -3015,15 +3097,20 @@ class ChildStreams {
     waiting.forEach((f) => f());
   }
 
+  // Calls `f` when the child ends.
+  onEnd(f) {
+    if (this.over) {
+      f();
+    } else {
+      this.waiting.add(f);
+    }
+  }
+
   // Settles as `promise` does, or as `onEnd(resolve, reject)` says when the child ends first.
   untilEnd(promise, onEnd) {
     return new Promise((resolve, reject) => {
       const ended = () => onEnd(resolve, reject);
-      if (this.over) {
-        ended();
-      } else {
-        this.waiting.add(ended);
-      }
+      this.onEnd(ended);
       const settle = (f) => (value) => {
         this.waiting.delete(ended);
         f(value);
@@ -3064,8 +3151,13 @@ class ChildStreams {
 
   input(writable) {
     const writer = writable.getWriter();
-    writer.closed.catch(() => {});
     return new WritableStream({
+      // Known before the next write to one who relays to it (the section pipes)
+      start: (controller) => {
+        const broken = () => controller.error(new Error("the child takes no more input"));
+        writer.closed.catch(broken);
+        this.onEnd(broken);
+      },
       write: (piece) => this.untilEnd(writer.write(piece), (_, reject) => reject(new Error("the child has ended"))),
       close: () => (this.over ? undefined : writer.close()),
       abort: (reason) => writer.abort(reason),
@@ -3088,22 +3180,31 @@ function joinChildStreams(rt, request, child) {
   };
   const handles = [0, 0, 0];
   const shown = [];
-  if (request.stdin === "pipe") {
-    handles[0] = parentEnd(noOutput(), given.stdin ? streams.input(given.stdin) : noInput());
-  } else {
-    // The child reads the end: the input of the parent is not shared
-    given.stdin?.close().catch(() => {});
-  }
   const output = (stream) => (stream ? [streams.output(stream)] : []);
   const outputs = [
     [1, request.stdout, output(given.stdout)],
     [2, request.stderr, output(given.stderr)],
   ];
+  // A stream that cannot be used fails up to here, with the ends handed over still to be closed
+  const input = request.stdin === "pipe" && given.stdin ? streams.input(given.stdin) : noInput();
+  const handed = takeHanded(rt, request);
+  if (handed[0] !== undefined) {
+    feedChild(rt, handed[0], streams, input);
+  } else if (request.stdin === "pipe") {
+    handles[0] = parentEnd(noOutput(), input);
+  } else {
+    // The child reads the end: the input of the parent is not shared
+    given.stdin?.close().catch(() => {});
+  }
   if (request.stderr === "stdout") {
     // Both in the order the pieces come
     outputs[0][2].push(...outputs.pop()[2]);
   }
   for (const [number, mode, sources] of outputs) {
+    if (handed[number] !== undefined) {
+      drainChild(rt, handed[number], sources);
+      continue;
+    }
     const pump = (write) => Promise.all(sources.map((source) => pumpBytes(source, write)));
     if (mode !== "pipe") {
       const own = mode === "inherit" ? inheritedOutput(rt, number) : null;
@@ -3197,6 +3298,8 @@ function readProcRequest(rt, bytes) {
     // What starts the program of this run again
     image: { wasm: rt.module, payload: rt.payload },
     memoryLimit: rt.options.memoryLimit ?? null,
+    // As the run got them: a child has a file system of its own, without what this one wrote
+    files: rt.options.files ?? null,
     listeners: [],
     pid: 0,
     table: null,
@@ -3244,6 +3347,16 @@ function checkGiven(given) {
   }
 }
 
+// Tells the table that the process `pid` runs. A table of the embedder's own may have no `running`,
+// and one that relays may fail, as in `forgetProcess`.
+async function markRunning(s, pid) {
+  try {
+    await s.table.running?.(pid);
+  } catch {
+    // Only the list shows it
+  }
+}
+
 // Starts the child of `request`: `{ child, handles }`, once `spawn` gave it and its streams are
 // joined. Fails with what `spawn` failed with; nothing of the child is then left.
 async function startChild(rt, request) {
@@ -3251,7 +3364,7 @@ async function startChild(rt, request) {
   if (clockOf(rt).manual) {
     throw new DOMException("a run with the option clock cannot start processes", "NotSupportedError");
   }
-  const child = { pid: 0, given: null, streams: new ChildStreams(), over: false, ended: null };
+  const child = { request, pid: 0, given: null, streams: new ChildStreams(), over: false, ended: null };
   // The signals that come before `spawn` gave the child reach it then
   const early = [];
   const send = (name) => {
@@ -3288,12 +3401,14 @@ async function startChild(rt, request) {
     throw e;
   }
   s.live.add(child);
+  markRunning(s, child.pid);
   child.ended = Promise.resolve(given.exited)
     .then(childEnd, (e) => [PROC_END_UNKNOWN, encoder.encode(String(e?.message ?? e))])
     .then(async (end) => {
       child.over = true;
       child.streams.end(end[0] !== PROC_EXITED);
       s.live.delete(child);
+      rt.emit("childOver", request);
       await forgetProcess(s, child.pid);
       // What it wrote as the parent's output comes before its end
       await Promise.all(joined.shown);
@@ -3326,7 +3441,10 @@ const processSection = {
         const request = readProcRequest(rt, rt.readBytes(ptr, len));
         rt.begin(
           op,
-          startChild(rt, request),
+          startChild(rt, request).catch((e) => {
+            rt.emit("childOver", request);
+            throw e;
+          }),
           ({ child, handles }) => {
             // Given up meanwhile: nobody could stop it
             if (!rt.operations.has(op)) {
@@ -3418,12 +3536,16 @@ const processSection = {
         s.table = option.table;
         s.pid = option.pid;
       } else {
-        s.table = new ProcessTable(option.limit ?? PROC_LIMIT);
+        const { onProcesses } = option;
+        // Called without a `this`, as `spawn` is
+        const onChange = typeof onProcesses === "function" ? (list) => onProcesses(list) : null;
+        s.table = new ProcessTable(option.limit ?? PROC_LIMIT, onChange);
         const send = (name) => {
           run.signal(name);
           return true;
         };
         s.pid = s.table.register({ ppid: 0, newGroup: true, args: Array.from(rt.options.args ?? [], String), send });
+        rt.on("started", () => s.table.running(s.pid));
       }
     }
     run.processes = {
@@ -3450,24 +3572,1486 @@ const processSection = {
 // ---- end process ----
 
 // ---- listeners (M7-80) ----
-// The listeners and the names of pipes the processes of a tree share, and the listeners passed to a
-// child: the records of a request with the tags 16 to 31 (crates/puy-runtime-web/src/listeners.rs).
+// The listeners of a run and the connections that wait for them; and, for a tree of processes, the
+// one table of the ports and the names of pipes, the connections between processes, the listeners
+// passed to a child, and the requests of `run.network.fetch` to the server of a child
+// (docs/spec/web.md 3.11, 6.2, crates/puy-runtime-web/src/listeners.rs).
+//
+// A **connection** on its way to a listener is `{ ends, streams }` within a run without a tree, or
+// `{ ends, ports, pid }`: the ports of the accepted end (to read and to write), which can go to
+// another thread, and the process of the connecting end. `ends` are the addresses of the connecting
+// and the accepted end, one per line (none for a connection of JavaScript).
+
+// The tag of the record of a listener passed to a child (`TAG_FIRST` of listeners.rs)
+const TAG_LISTENER = 16;
+// The ports chosen for port 0, as in sockets/page.rs
+const FIRST_DYNAMIC_PORT = 49152;
+const LAST_PORT = 65535;
+// How long the last pieces of a process that is gone may take to come by another port than the news
+const LAST_PIECES_MS = 20;
+
+// The network of a tree of processes, in the table of the first one. The processes send it messages
+// (`request`), and it sends them others (what they gave `join`):
+//
+// - `{ do: "listen", pid, key }` (the key listened on, or null when it is in use), "unlisten",
+//   and `{ do: "serve", pid, port, served }`: whether a server of the process takes requests;
+// - `{ do: "connect", key, conn }` and `{ do: "fetch", port, head, ports }`: handed on to the process
+//   that listens or serves, whose PID is the answer (null: there is none);
+// - `{ do: "ended", pid }` to every process, when one has ended.
+class TreeNetwork {
+  // `loopback`: the tree has the network inside the page, not only the names of pipes. `onChange`
+  // is called when the listeners of the ports change
+  constructor(loopback, onChange) {
+    this.loopback = loopback;
+    this.onChange = onChange;
+    // key -> the PID of the process whose glue has the queue of the listener
+    this.owners = new Map();
+    // port -> the PIDs of the processes with a server on it, the next to get a request first
+    this.servers = new Map();
+    // pid -> what sends it a message
+    this.members = new Map();
+    this.gone = new Set();
+  }
+
+  // The process `pid` takes messages with `post`. Gives the processes that have ended.
+  join(pid, post) {
+    this.members.set(pid, post);
+    return [...this.gone];
+  }
+
+  request(m) {
+    switch (m.do) {
+      case "listen":
+        return this.listen(m);
+      case "unlisten":
+        if (this.owners.get(m.key) === m.pid) {
+          this.owners.delete(m.key);
+        }
+        break;
+      case "serve": {
+        const others = (this.servers.get(m.port) ?? []).filter((pid) => pid !== m.pid);
+        this.serve(m.port, m.served ? [...others, m.pid] : others);
+        break;
+      }
+      case "connect":
+        return this.handOn(this.owners.get(m.key), m);
+      case "fetch": {
+        const pids = this.servers.get(m.port) ?? [];
+        // In turn
+        pids.push(...pids.splice(0, 1));
+        return this.handOn(pids.at(-1), m);
+      }
+    }
+    this.onChange();
+    return null;
+  }
+
+  listen({ pid, key }) {
+    let chosen = key;
+    if (key === "tcp:0") {
+      let port = FIRST_DYNAMIC_PORT;
+      while (this.owners.has(`tcp:${port}`)) {
+        port++;
+      }
+      chosen = port > LAST_PORT ? null : `tcp:${port}`;
+    }
+    if (chosen === null || this.owners.has(chosen) || this.gone.has(pid)) {
+      return null;
+    }
+    this.owners.set(chosen, pid);
+    this.onChange();
+    return chosen;
+  }
+
+  serve(port, pids) {
+    if (pids.length === 0) {
+      this.servers.delete(port);
+    } else {
+      this.servers.set(port, pids);
+    }
+  }
+
+  handOn(pid, message) {
+    const post = this.members.get(pid);
+    post?.(message);
+    return post === undefined ? null : pid;
+  }
+
+  // The process ended: what it had is free, and the others learn that its connections are over.
+  forget(pid) {
+    if (this.gone.has(pid)) {
+      return;
+    }
+    this.gone.add(pid);
+    this.members.delete(pid);
+    for (const [key, owner] of [...this.owners]) {
+      if (owner === pid) {
+        this.owners.delete(key);
+      }
+    }
+    for (const [port, pids] of [...this.servers]) {
+      this.serve(port, pids.filter((other) => other !== pid));
+    }
+    for (const post of [...this.members.values()]) {
+      post({ do: "ended", pid });
+    }
+    this.onChange();
+  }
+
+  // The ports listened on, and those with a server.
+  ports() {
+    const listening = [...this.owners.keys()].filter((key) => key.startsWith("tcp:"));
+    return { listening: listening.map((key) => Number(key.slice(4))), http: [...this.servers.keys()] };
+  }
+}
+
+// The ports that go along with a message of the network.
+const portsOf = (message) => message?.ports ?? message?.conn?.ports ?? [];
+
+// The network of the tree the run is a process of, or null.
+const treeOf = (rt) => rt.processes?.table?.network ?? null;
+
+// The state of the listeners of a run.
+function listenersOf(rt) {
+  rt.pageListeners ??= {
+    // The listeners by the number the runtime has, and by the key they are on
+    numbers: new Map(),
+    keys: new Map(),
+    next: 1,
+    // The lines of `puy_net_passed`
+    passed: "",
+    // The request of a child -> what ends the holds of the listeners passed to it
+    lent: new Map(),
+    // What depends on another process of the tree: { pid, cut() }, called when that has ended
+    links: new Set(),
+    gone: new Set(),
+  };
+  return rt.pageListeners;
+}
+
+// Sends the network of the tree a message whose answer nobody waits for.
+function tellTree(rt, message) {
+  // It may fail when what relays it is gone, and the tree with it
+  Promise.resolve(treeOf(rt).request(message)).catch(() => {});
+}
+
+// Puts `listener` in the table of the run, and returns its number.
+function addListener(rt, key, listener) {
+  const s = listenersOf(rt);
+  const number = s.next++;
+  s.numbers.set(number, listener);
+  if (key !== null) {
+    s.keys.set(key, listener);
+  }
+  const { onClose } = listener;
+  listener.onClose = () => {
+    s.numbers.delete(number);
+    if (key !== null) {
+      s.keys.delete(key);
+    }
+    onClose();
+  };
+  return number;
+}
+
+// The queue of the connections to a listener. A connection goes to the one that has waited longest:
+// an accept of this process, or of a child the listener was passed to.
+class PageListener {
+  constructor(address, onClose) {
+    // What a child it is passed to shows as its address
+    this.address = address;
+    this.onClose = onClose;
+    // The listener of the runtime, and one for each child that has it
+    this.holds = 1;
+    this.queue = [];
+    this.waiting = new Set();
+    this.closed = false;
+  }
+
+  give(conn) {
+    if (!this.handOver(conn)) {
+      this.queue.push(conn);
+    }
+  }
+
+  // Takes back a connection that nobody has used.
+  putBack(conn) {
+    if (!this.handOver(conn)) {
+      this.queue.unshift(conn);
+    }
+  }
+
+  // Whether `conn` needs no place in the queue: one that waits took it, or it was refused.
+  handOver(conn) {
+    if (this.closed) {
+      refuseConnection(conn);
+      return true;
+    }
+    const [first] = this.waiting;
+    if (first === undefined) {
+      return false;
+    }
+    this.waiting.delete(first);
+    first(conn);
+    return true;
+  }
+
+  // Calls `take` with the next connection, or with null when the listener closes. Returns what gives
+  // the wait up.
+  wait(take) {
+    if (this.closed) {
+      take(null);
+    } else if (this.queue.length > 0) {
+      take(this.queue.shift());
+    } else {
+      this.waiting.add(take);
+    }
+    return () => this.waiting.delete(take);
+  }
+
+  release() {
+    this.holds--;
+    if (this.holds === 0) {
+      this.close();
+    }
+  }
+
+  close() {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    this.queue.splice(0).forEach(refuseConnection);
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    waiting.forEach((take) => take(null));
+    this.onClose();
+  }
+}
+
+// A listener the parent passed: its queue is in the process that made it, and `calls` is the port to
+// the parent. This end posts `{ accept }` for each accept that waits, `{ giveUp }` for one that no
+// longer does, `{ back }` with a connection nobody took and `{ close }`; the parent posts
+// `{ conn }`. The queue here stays empty. The parent answers `{ close }` with `{ closed }`: the
+// connections on their way come before that and go back, and then this end posts `{ over }`.
+class PassedListener extends PageListener {
+  constructor({ address, calls }) {
+    super(address, () => calls.postMessage({ close: true }));
+    this.calls = calls;
+    // The parent takes nothing back any more
+    this.over = false;
+    calls.onmessage = ({ data: m }) => {
+      if (m.closed) {
+        this.over = true;
+        calls.postMessage({ over: true });
+        calls.close();
+      } else {
+        this.arrive(m.conn);
+      }
+    };
+  }
+
+  arrive(conn) {
+    if (this.over) {
+      refuseConnection(conn);
+    } else if (this.closed || !this.handOver(conn)) {
+      // Given up while it was on its way: others may have the listener
+      this.calls.postMessage({ back: conn }, conn.ports);
+    }
+  }
+
+  putBack(conn) {
+    if (this.waiting.size > 0) {
+      // Taken by one whose own accept would bring another
+      this.calls.postMessage({ giveUp: true });
+    }
+    this.arrive(conn);
+  }
+
+  wait(take) {
+    const giveUp = super.wait(take);
+    if (this.waiting.has(take)) {
+      this.calls.postMessage({ accept: true });
+    }
+    return () => {
+      if (giveUp()) {
+        this.calls.postMessage({ giveUp: true });
+      }
+    };
+  }
+}
+
+// Passes `listener` to the child of `request`: what the request has for it. The connections go to
+// the child as it asks for them (`PassedListener`).
+function lendListener(rt, listener, request) {
+  const { port1, port2 } = new MessageChannel();
+  const s = listenersOf(rt);
+  // What gives up the accepts of the child that wait, in their order
+  const accepts = [];
+  const giveUpAll = () => accepts.splice(0).forEach((accept) => accept.giveUp());
+  listener.holds++;
+  let lent = true;
+  const end = () => {
+    if (lent) {
+      lent = false;
+      giveUpAll();
+      listener.release();
+      // What a child that is gone gave back may come after the news
+      setTimeout(() => port1.close(), LAST_PIECES_MS);
+    }
+  };
+  port1.onmessage = ({ data: m }) => {
+    if (m.back) {
+      tellHolder(m.back, processOf(rt).pid);
+      listener.putBack(m.back);
+    } else if (!lent) {
+      // The child is gone
+    } else if (m.accept) {
+      const accept = { giveUp: () => {} };
+      accepts.push(accept);
+      accept.giveUp = listener.wait((conn) => {
+        accepts.splice(accepts.indexOf(accept), 1);
+        // null: the listener closes with the run, and the child with it
+        if (conn !== null) {
+          tellHolder(conn, request.pid);
+          port1.postMessage({ conn: { ...conn, gone: isGone(rt, conn) } }, conn.ports);
+        }
+      });
+    } else if (m.giveUp) {
+      accepts.shift()?.giveUp();
+    } else if (m.close) {
+      giveUpAll();
+      port1.postMessage({ closed: true });
+    } else {
+      end();
+    }
+  };
+  s.lent.set(request, [...(s.lent.get(request) ?? []), end]);
+  return { address: listener.address, calls: port2 };
+}
+
+// Tells the connecting end which process has the accepted one now.
+function tellHolder(conn, pid) {
+  conn.ports[1].postMessage({ holder: pid });
+}
+
+// Whether the process of the connecting end has ended.
+const isGone = (rt, conn) => Boolean(conn.gone) || listenersOf(rt).gone.has(conn.pid);
+
+// Ends a connection nobody takes: the peer reads the end, and its writes fail.
+function refuseConnection(conn) {
+  if (conn.streams) {
+    conn.streams.close();
+    return;
+  }
+  const [input, output] = conn.ports;
+  output.postMessage({ end: true });
+  input.postMessage({ closed: true });
+  output.close();
+  input.close();
+}
+
+// Calls `cut` once the process `pid` has ended. Returns the link: `follow(pid)` watches another
+// process instead, `cut()` ends it whatever the process does, and `over()` ends the watch.
+function linkTo(rt, pid, cut) {
+  const s = listenersOf(rt);
+  const link = {
+    pid,
+    cut: () => {
+      s.links.delete(link);
+      setTimeout(cut, LAST_PIECES_MS);
+    },
+    // Cuts if the process is gone, and another has not taken its place when the last pieces came
+    check() {
+      if (s.gone.has(link.pid)) {
+        setTimeout(() => {
+          if (s.gone.has(link.pid) && s.links.delete(link)) {
+            cut();
+          }
+        }, LAST_PIECES_MS);
+      }
+    },
+    follow(other) {
+      link.pid = other;
+      link.check();
+    },
+    over: () => s.links.delete(link),
+  };
+  s.links.add(link);
+  link.follow(pid);
+  return link;
+}
+
+// The streams `{ readable, writable }` of an end of a connection of the tree: `ports` to read and to
+// write, and `pid` the process of the other end. They end when that process does.
+function openConnection(rt, { ports: [input, output], pid, gone }) {
+  let open = 2;
+  const over = () => {
+    open--;
+    if (open === 0) {
+      link.over();
+    }
+  };
+  const { readable, whole } = pipeReader(input);
+  whole.then(over);
+  let written = false;
+  const writable = pipeWriter(output, () => {
+    if (!written) {
+      written = true;
+      over();
+    }
+  });
+  // As if the process had closed its end
+  const link = linkTo(rt, pid, () => {
+    input.onmessage({ data: { end: true } });
+    output.onmessage({ data: { closed: true } });
+  });
+  const take = input.onmessage;
+  input.onmessage = (e) => {
+    if (e.data.holder === undefined) {
+      take(e);
+    } else {
+      link.follow(e.data.holder);
+    }
+  };
+  if (gone) {
+    link.cut();
+  }
+  return { readable, writable };
+}
+
+// The streams of an accepted connection, opened when they are first used: until then it can go back
+// to the listener.
+class AcceptedStreams {
+  constructor(rt, conn, listener) {
+    this.rt = rt;
+    this.conn = conn;
+    this.listener = listener;
+    this.pair = conn.streams ?? null;
+  }
+
+  open() {
+    if (this.pair === null) {
+      const { readable, writable } = openConnection(this.rt, this.conn);
+      this.pair = new SockStreams(readable, writable);
+    }
+    return this.pair;
+  }
+
+  read() {
+    return this.open().read();
+  }
+
+  take(reading) {
+    return this.pair.take(reading);
+  }
+
+  write(bytes) {
+    return this.open().write(bytes);
+  }
+
+  shutdown() {
+    this.open().shutdown();
+  }
+
+  close() {
+    if (this.pair === null) {
+      refuseConnection(this.conn);
+    } else {
+      this.pair.close();
+    }
+  }
+}
+
+// A new connection of the process: `conn`, the accepted end to hand on, and `ports`, those of the
+// connecting end.
+function newConnection(rt, ends) {
+  const [there, back] = [new MessageChannel(), new MessageChannel()];
+  return {
+    conn: { ends, ports: [there.port2, back.port1], pid: processOf(rt).pid },
+    ports: [back.port2, there.port1],
+  };
+}
+
+// Connects to the listener of the tree on `key`: the connecting end for `openConnection`, or null
+// when none listens.
+async function connectInTree(rt, key, ends) {
+  const { conn, ports } = newConnection(rt, ends);
+  const pid = await treeOf(rt).request({ do: "connect", key, conn });
+  if (pid === null) {
+    ports.forEach((port) => port.close());
+    return null;
+  }
+  return { ports, pid };
+}
+
+// ---- The requests to the server of another process ----
+//
+// A request goes with three ports: one for the head of the answer, `{ status, headers, body }`, or
+// why there is none, `{ failed }`; and the pipes of the two bodies. `{ cut }` on the first one says
+// to either side that the body it reads did not come to its end.
+
+// Writes `body` to the pipe at `port`, until its end or until nobody reads it. A failure of the body
+// is told on `replies`.
+async function sendBody(body, port, replies) {
+  const writer = pipeWriter(port).getWriter();
+  const reader = body.getReader();
+  // Also while no piece comes: the rest is not wanted
+  writer.closed.catch((e) => reader.cancel(e).catch(() => {}));
+  for (;;) {
+    let piece;
+    try {
+      piece = await readPiece(reader);
+    } catch (e) {
+      replies.postMessage({ cut: String(e?.message ?? e) });
+      return;
+    }
+    try {
+      await (piece.length > 0 ? writer.write(piece) : writer.close());
+    } catch {
+      return;
+    }
+    if (piece.length === 0) {
+      return;
+    }
+  }
+}
+
+// The body that comes through the pipe at `port`. `cut` rejects when it does not come to its end.
+function receiveBody(port, cut) {
+  const reader = pipeReader(port).readable.getReader();
+  // The rest is lost, and the pipe closes
+  cut.catch((e) => reader.cancel(e).catch(() => {}));
+  return new ReadableStream(
+    {
+      async pull(controller) {
+        const piece = await Promise.race([readPiece(reader), cut]);
+        if (piece.length > 0) {
+          controller.enqueue(piece);
+        } else {
+          controller.close();
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+// `run.network.fetch(port, request)` to the server of another process of the tree.
+async function fetchInTree(rt, port, request) {
+  const [reply, asked, answered] = [new MessageChannel(), new MessageChannel(), new MessageChannel()];
+  const head = {
+    method: request.method,
+    url: request.url,
+    headers: [...request.headers],
+    body: request.body !== null,
+  };
+  const ports = [reply.port2, asked.port2, answered.port1];
+  const pid = await treeOf(rt).request({ do: "fetch", port, head, ports });
+  const replies = reply.port1;
+  if (pid === null) {
+    [replies, asked.port1, answered.port2].forEach((p) => p.close());
+    request.body?.cancel().catch(() => {});
+    return serveUnserved(port);
+  }
+  const answer = deferred();
+  const cut = deferred();
+  // Nobody may wait for the rest of the body
+  cut.promise.catch(() => {});
+  const link = linkTo(rt, pid, () => {
+    answer.reject(new Error("puy: the program ended before it answered the request"));
+    cut.reject(new Error("puy: the program ended before its response did"));
+    closeAll();
+  });
+  const closeAll = () => {
+    // Nobody reads the rest of the body of the request any more
+    asked.port1.onmessage?.({ data: { closed: true } });
+    [replies, asked.port1].forEach((p) => p.close());
+  };
+  replies.onmessage = ({ data: m }) => {
+    if (m.failed !== undefined) {
+      answer.reject(new Error(m.failed));
+    } else if (m.cut !== undefined) {
+      cut.reject(new Error(m.cut));
+    } else if (m.done) {
+      link.over();
+      closeAll();
+    } else {
+      answer.resolve(m);
+    }
+  };
+  if (request.body !== null) {
+    sendBody(request.body, asked.port1, replies);
+  }
+  const { status, headers, body } = await answer.promise.catch((e) => {
+    answered.port2.close();
+    throw e;
+  });
+  if (!body) {
+    answered.port2.close();
+  }
+  return new Response(body ? receiveBody(answered.port2, cut.promise) : null, { status, headers });
+}
+
+// Answers a request of `fetchInTree` that the network handed to this process.
+async function answerFetch(rt, { port, head, ports: [replies, asked, answered] }) {
+  const cut = deferred();
+  cut.promise.catch(() => {});
+  replies.onmessage = ({ data: m }) => cut.reject(new Error(m.cut));
+  const request = {
+    method: head.method,
+    url: head.url,
+    headers: new Headers(head.headers),
+    body: head.body ? receiveBody(asked, cut.promise) : null,
+  };
+  try {
+    const { status, headers, body } = await serveRequest(rt, port, request);
+    replies.postMessage({ status, headers: [...headers], body: body !== null });
+    if (body !== null) {
+      await sendBody(body, answered, replies);
+    }
+  } catch (e) {
+    replies.postMessage({ failed: String(e?.message ?? e) });
+  }
+  replies.postMessage({ done: true });
+}
+
+// A message of the network of the tree to this process.
+function takeTreeMessage(rt, m) {
+  const s = listenersOf(rt);
+  if (m.do === "ended") {
+    s.gone.add(m.pid);
+    for (const link of [...s.links]) {
+      if (link.pid === m.pid) {
+        link.check();
+      }
+    }
+  } else if (m.do === "connect") {
+    const listener = s.keys.get(m.key);
+    if (listener === undefined) {
+      // Closed meanwhile
+      refuseConnection(m.conn);
+    } else {
+      listener.give(m.conn);
+    }
+  } else {
+    answerFetch(rt, m);
+  }
+}
+
 const listenersSection = {
-  imports() {
-    return {};
+  imports(rt) {
+    // The streams of the connecting end of a connection
+    const connecting = (conn) => {
+      const { readable, writable } = openConnection(rt, conn);
+      const pair = new SockStreams(readable, writable);
+      socketsOf(rt).live.add(pair);
+      return pair;
+    };
+    return {
+      puy_net_listen(op, ptr, len, at, atLen) {
+        const { pid } = processOf(rt);
+        const key = rt.readText(ptr, len);
+        const address = rt.readText(at, atLen);
+        const opened = (chosen) => {
+          if (chosen === null) {
+            return null;
+          }
+          const port = chosen.startsWith("tcp:") ? Number(chosen.slice(4)) : 0;
+          const listener = new PageListener(address.replace(/\d+$/, port), () =>
+            tellTree(rt, { do: "unlisten", pid, key: chosen }),
+          );
+          return { listener, port, number: addListener(rt, chosen, listener) };
+        };
+        // In the thread of the table the listener is there with its key: a connection may come
+        // before any promise settles
+        const chosen = treeOf(rt).request({ do: "listen", pid, key });
+        const made = chosen instanceof Promise ? chosen.then(opened) : Promise.resolve(opened(chosen));
+        rt.begin(
+          op,
+          made,
+          (made) => {
+            if (made === null) {
+              return [SOCK_FAILED, null];
+            }
+            if (!rt.operations.has(op)) {
+              // Given up meanwhile
+              made.listener.release();
+            }
+            return [0, procWords(made.number, made.port)];
+          },
+          () => [SOCK_FAILED, null],
+          () => {},
+        );
+      },
+      puy_net_connect(op, ptr, len, ends, endsLen) {
+        rt.begin(
+          op,
+          connectInTree(rt, rt.readText(ptr, len), rt.readText(ends, endsLen)),
+          (conn) => {
+            if (conn === null) {
+              return [SOCK_FAILED, null];
+            }
+            if (!rt.operations.has(op)) {
+              // Given up meanwhile
+              refuseConnection(conn);
+              return [SOCK_FAILED, null];
+            }
+            return [0, procWords(rt.put(connecting(conn)))];
+          },
+          () => [SOCK_FAILED, null],
+          () => {},
+        );
+      },
+      puy_net_dial(number, ends, endsLen, ptr, len) {
+        const { conn, ports } = newConnection(rt, rt.readText(ends, endsLen));
+        const pair = connecting({ ports, pid: conn.pid });
+        if (len > 0) {
+          pair.writer.write(rt.readBytes(ptr, len)).catch(() => {});
+        }
+        listenersOf(rt).numbers.get(number).give(conn);
+        return rt.put(pair);
+      },
+      puy_net_hold(number) {
+        listenersOf(rt).numbers.get(number).holds++;
+      },
+      puy_net_passed(ptr, cap) {
+        return rt.writeTextInto(ptr, cap, listenersOf(rt).passed);
+      },
+    };
+  },
+  // The first process of a tree makes its network
+  attach(rt) {
+    const { table } = processOf(rt);
+    if (table instanceof ProcessTable && table.network === null) {
+      table.network = new TreeNetwork(Boolean(rt.options.network?.loopback), () => {
+        const s = socketsOf(rt);
+        const { listening, http } = table.network.ports();
+        s.listening = new Set(listening);
+        s.http = new Set(http);
+        tellListeners(rt);
+      });
+    }
+  },
+  init(rt, options) {
+    const s = listenersOf(rt);
+    const tree = treeOf(rt);
+    if (tree === null) {
+      return;
+    }
+    Promise.resolve(tree.join(processOf(rt).pid, (m) => takeTreeMessage(rt, m))).then(
+      (gone) => gone.forEach((pid) => takeTreeMessage(rt, { do: "ended", pid })),
+      () => {},
+    );
+    for (const given of options.process.listeners ?? []) {
+      const number = addListener(rt, null, new PassedListener(given));
+      s.passed += `${number} ${given.address}\n`;
+    }
+    rt.on("childOver", (request) => {
+      s.lent.get(request)?.forEach((end) => end());
+      s.lent.delete(request);
+    });
+  },
+  record(rt, tag, data, request) {
+    if (tag === TAG_LISTENER) {
+      const number = new DataView(data.buffer, data.byteOffset).getUint32(0, true);
+      request.listeners.push(lendListener(rt, listenersOf(rt).numbers.get(number), request));
+    }
+  },
+  end(rt) {
+    endListeners(rt);
+  },
+  abandon(rt) {
+    endListeners(rt);
   },
 };
+
+// The run ended: its listeners close, and what JavaScript has of its connections ends.
+function endListeners(rt) {
+  const s = listenersOf(rt);
+  for (const ends of s.lent.values()) {
+    ends.forEach((end) => end());
+  }
+  s.lent.clear();
+  for (const listener of [...s.numbers.values()]) {
+    listener.close();
+  }
+  for (const link of [...s.links]) {
+    link.cut();
+  }
+}
 // ---- end listeners ----
 
 // ---- pipes (M7-81) ----
-// The pipes between the children of a run: the records of a request with the tags 32 to 47
-// (crates/puy-runtime-web/src/pipes.rs).
+// The anonymous pipes (docs/spec/web.md 3.12, crates/puy-runtime-web/src/pipes.rs): a pipe inside
+// the page (`TPipe.Create`), and the ends handed to the children of a run (`TStdio.FromStream`,
+// `TStdio.FromChild`). An end is a stream of the table of values with the methods of `SockStreams`.
+// This thread relays the bytes between an end handed over and the streams that `spawn` gave,
+// whatever runs the child.
+
+// The tag of a request's record of this section: the end of a pipe that is a standard stream
+const TAG_PIPE = 32;
+
+// The bytes of a pipe inside the page, and which of its ends are closed.
+class PagePipe {
+  constructor() {
+    this.pieces = [];
+    this.size = 0;
+    this.ended = false;
+    this.broken = false;
+    this.waiting = new Set();
+  }
+
+  // Resolves at the next change.
+  change() {
+    return new Promise((resolve) => this.waiting.add(resolve));
+  }
+
+  changed() {
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    waiting.forEach((f) => f());
+  }
+}
+
+class PipeReadEnd {
+  constructor(pipe) {
+    this.pipe = pipe;
+    // As in `SockStreams`: the read that the runtime has not taken
+    this.reading = null;
+  }
+
+  read() {
+    this.reading ??= this.next();
+    return this.reading;
+  }
+
+  take(reading) {
+    if (this.reading !== reading) {
+      return false;
+    }
+    this.reading = null;
+    return true;
+  }
+
+  // All there is, once there is some; nothing at the end.
+  async next() {
+    const { pipe } = this;
+    while (pipe.size === 0 && !pipe.ended && !pipe.broken) {
+      await pipe.change();
+    }
+    const all = new Uint8Array(pipe.size);
+    let at = 0;
+    for (const piece of pipe.pieces.splice(0)) {
+      all.set(piece, at);
+      at += piece.length;
+    }
+    pipe.size = 0;
+    pipe.changed();
+    return all;
+  }
+
+  // The writer fails from now on, and what it wrote is gone.
+  close() {
+    const { pipe } = this;
+    pipe.broken = true;
+    pipe.pieces.length = 0;
+    pipe.size = 0;
+    pipe.changed();
+  }
+}
+
+class PipeWriteEnd {
+  constructor(pipe) {
+    this.pipe = pipe;
+  }
+
+  // Resolves once the pipe has all of `bytes`; the first of them are in it when this returns. Stops
+  // when `turn.over` is set.
+  async write(bytes, turn = null) {
+    const { pipe } = this;
+    for (let at = 0; at < bytes.length; ) {
+      if (turn?.over || pipe.ended) {
+        return;
+      }
+      if (pipe.broken) {
+        throw new Error("the reading end of the pipe is closed");
+      }
+      const piece = bytes.slice(at, at + PIPE_LIMIT - pipe.size);
+      if (piece.length === 0) {
+        await pipe.change();
+        continue;
+      }
+      at += piece.length;
+      pipe.pieces.push(piece);
+      pipe.size += piece.length;
+      pipe.changed();
+    }
+  }
+
+  async onBroken(f) {
+    const { pipe } = this;
+    while (!pipe.broken && !pipe.ended) {
+      await pipe.change();
+    }
+    if (pipe.broken) {
+      f();
+    }
+  }
+
+  // The reader gets the end after what was written.
+  close() {
+    this.pipe.ended = true;
+    this.pipe.changed();
+  }
+}
+
+// The state of the section for a run: the ends handed over in a request whose child has not started,
+// by the number of the standard stream.
+function handedOf(rt) {
+  rt.handed ??= new Map();
+  return rt.handed;
+}
+
+// The ends handed over in `request`, for the child that started.
+function takeHanded(rt, request) {
+  const ends = handedOf(rt).get(request) ?? [];
+  handedOf(rt).delete(request);
+  return ends;
+}
+
+function closeEnd(rt, end) {
+  end.close();
+  socketsOf(rt).live.delete(end);
+}
+
+// Relays what comes to `end`, handed to the child of `streams`, to its input, the
+// stream `writable` of it. `end` closes with the child or when that takes no more, so that who writes to the pipe fails.
+async function feedChild(rt, end, streams, writable) {
+  const input = writable.getWriter();
+  const close = () => closeEnd(rt, end);
+  input.closed.then(close, close);
+  streams.onEnd(close);
+  try {
+    if (end.unread?.length > 0) {
+      await input.write(end.unread);
+    }
+    for (;;) {
+      const reading = end.read();
+      const piece = await reading;
+      end.take(reading);
+      if (piece.length === 0) {
+        break;
+      }
+      await input.write(piece);
+    }
+  } catch {
+    // The child gets the end of its input, as when who writes to the pipe is gone
+  }
+  input.close().catch(() => {});
+}
+
+// Relays the outputs `sources` of a child to `end`, handed to it, which closes after them. When
+// nobody reads the pipe any more, the child's writes fail.
+async function drainChild(rt, end, sources) {
+  const onStop = (stop) => end.onBroken(stop);
+  await Promise.all(sources.map((source) => pumpBytes(source, (piece) => end.write(piece), onStop)));
+  closeEnd(rt, end);
+}
+
 const pipesSection = {
-  imports() {
-    return {};
+  imports(rt) {
+    return {
+      puy_pipe_open(ptr) {
+        const pipe = new PagePipe();
+        const ends = [new PipeReadEnd(pipe), new PipeWriteEnd(pipe)];
+        ends.forEach((end) => socketsOf(rt).live.add(end));
+        rt.bytes().set(procWords(...ends.map((end) => rt.put(end))), ptr);
+      },
+    };
+  },
+  init(rt) {
+    // The ends of a child that did not start
+    rt.on("childOver", (request) => takeHanded(rt, request).forEach((end) => closeEnd(rt, end)));
+  },
+  record(rt, tag, data, request) {
+    if (tag === TAG_PIPE) {
+      const number = new DataView(data.buffer, data.byteOffset).getUint32(1, true);
+      const end = rt.get(number);
+      // The runtime closes and releases the number once the request is made
+      rt.values.delete(number);
+      end.unread = data.slice(5);
+      const ends = handedOf(rt).get(request) ?? [];
+      ends[data[0]] = end;
+      handedOf(rt).set(request, ends);
+    }
   },
 };
 // ---- end pipes ----
+
+// ---- canvas (M7-94) ----
+// The canvases of the page (docs/spec/web.md 3.13, 4.14, crates/puy-runtime-web/src/canvas.rs): the
+// page gives them by name with the option `canvases` or `run.canvases`, and a program that opened one
+// keeps it, whatever the page does with the name later. Each command is an import of its own. An
+// import must not throw here (the runtime is in the middle of a step): the first failure of a
+// canvas is kept until `puy_canvas_failure` takes it.
+
+// By the numbers of `TLineCap`, `TLineJoin` and `TTextAlign`
+const CANVAS_CAPS = ["butt", "round", "square"];
+const CANVAS_JOINS = ["miter", "round", "bevel"];
+const CANVAS_ALIGNS = ["left", "center", "right"];
+
+// What `puy_canvas_open` returns when the page gave no canvas, or one that cannot be drawn on
+const CANVAS_NONE = 0;
+const CANVAS_FAILED = -1;
+
+// What no command sets, as a new context has it: the page may have left something else
+const CANVAS_DEFAULTS = {
+  textBaseline: "alphabetic",
+  direction: "inherit",
+  letterSpacing: "0px",
+  wordSpacing: "0px",
+  fontKerning: "auto",
+  fontStretch: "normal",
+  fontVariantCaps: "normal",
+  textRendering: "auto",
+  globalCompositeOperation: "source-over",
+  imageSmoothingQuality: "low",
+  shadowColor: "rgba(0, 0, 0, 0)",
+  filter: "none",
+};
+
+// The names of fonts that are words of CSS, which a quoted name is not
+const CANVAS_GENERIC_FONTS = new Set([
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "math",
+  "emoji",
+  "fangsong",
+  "-apple-system",
+  "blinkmacsystemfont",
+]);
+
+const canvasDecoder = new TextDecoder();
+
+function checkCanvas(name, canvas) {
+  if (typeof canvas?.getContext !== "function") {
+    throw new TypeError(`puy: the canvas ${JSON.stringify(name)} is not a canvas`);
+  }
+}
+
+// The names `families`, separated by commas, for the property `font`: quoted, because a name that
+// is no identifier of CSS (`Foo 3`) would make the browser ignore the whole font.
+function canvasFamilies(families) {
+  const names = families
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "")
+    .map((name) => {
+      if (CANVAS_GENERIC_FONTS.has(name.toLowerCase())) {
+        return name;
+      }
+      // One the program quoted, as in CSS
+      const plain = name.replace(/^(["'])(.*)\1$/s, "$2");
+      return `"${plain.replace(/[\0-\x1f\x7f]/g, " ").replace(/["\\]/g, "\\$&")}"`;
+    });
+  return names.length === 0 ? "sans-serif" : names.join(", ");
+}
+
+// Marks a context so that `wasReset` can tell whether the page gave its canvas another size, which
+// takes all of the state: settings whose values do not show. Not one alone: the page may set some of
+// them itself.
+const CANVAS_MARKS = { miterLimit: 10.001, lineDashOffset: 0.001, shadowOffsetX: 0.001 };
+
+function markCanvas(context) {
+  Object.assign(context, CANVAS_MARKS);
+  // As the browser keeps them
+  return Object.keys(CANVAS_MARKS).map((name) => [name, context[name]]);
+}
+
+// A canvas the program has open.
+class OpenCanvas {
+  constructor(canvas, context) {
+    this.canvas = canvas;
+    this.context = context;
+    // The text of the first failure not taken yet
+    this.failure = null;
+    // The marks on the context since the page may have run (`leave`), until the next command
+    this.marks = null;
+    this.begin();
+  }
+
+  // Starts on the state of the page, which gets it back in `close`.
+  begin() {
+    this.context.save();
+    this.setDefaults();
+    // How many pixels 1 of the coordinates is, along the lines of text (1 if the page left a
+    // transform that draws nothing)
+    const { a, b } = this.context.getTransform();
+    this.scale = Math.hypot(a, b) || 1;
+    // What was set for each `save` of the program
+    this.saved = [];
+  }
+
+  // Sets those of the defaults this browser knows, and forgets what is set.
+  setDefaults() {
+    for (const [name, value] of Object.entries(CANVAS_DEFAULTS)) {
+      if (name in this.context) {
+        this.context[name] = value;
+      }
+    }
+    this.forget();
+  }
+
+  // The program yields to the page, which may draw on the canvas or change its size.
+  leave() {
+    this.marks ??= markCanvas(this.context);
+  }
+
+  // Whether the page gave the canvas another size since `leave`: every mark is gone.
+  wasReset() {
+    return this.marks !== null && this.marks.every(([name, value]) => this.context[name] !== value);
+  }
+
+  // Before the first command after the page may have run. A new size took what the program saved
+  // too, and the transform the page then set is under those of the program.
+  refresh() {
+    const reset = this.wasReset();
+    this.marks = null;
+    if (reset) {
+      this.begin();
+    } else {
+      this.saved = this.saved.map(() => ({ color: -1, alpha: -1, font: null }));
+      this.setDefaults();
+    }
+  }
+
+  // Setting the same again costs more than most commands, so what is set is kept. A color or an
+  // opacity of -1 and a font of null are not known
+  forget() {
+    this.color = -1;
+    this.alpha = -1;
+    this.font = null;
+  }
+
+  save() {
+    this.context.save();
+    this.saved.push({ color: this.color, alpha: this.alpha, font: this.font });
+  }
+
+  restore() {
+    if (this.saved.length > 0) {
+      this.context.restore();
+      Object.assign(this, this.saved.pop());
+    }
+  }
+
+  // Sets both styles: a command is a fill or a stroke, and says its paint before it.
+  setPaint(style, alpha) {
+    this.context.fillStyle = style;
+    this.context.strokeStyle = style;
+    this.context.globalAlpha = alpha;
+    this.alpha = alpha;
+  }
+
+  setColor(rgba, alpha) {
+    if (this.color !== rgba || this.alpha !== alpha) {
+      this.setPaint(`#${rgba.toString(16).padStart(8, "0")}`, alpha);
+      this.color = rgba;
+    }
+  }
+
+  setGradient(at, offsets, colors, alpha) {
+    const gradient =
+      at.length === 4 ? this.context.createLinearGradient(...at) : this.context.createRadialGradient(...at);
+    for (let i = 0; i < colors.length; i++) {
+      gradient.addColorStop(offsets[i], `#${colors[i].toString(16).padStart(8, "0")}`);
+    }
+    this.color = -1;
+    this.setPaint(gradient, alpha);
+  }
+
+  setFont(families, size, weight, italic) {
+    const last = this.font;
+    if (last?.families === families && last.size === size && last.weight === weight && last.italic === italic) {
+      return;
+    }
+    this.context.font = `${italic ? "italic " : ""}${weight} ${size}px ${canvasFamilies(families)}`;
+    this.font = { families, size, weight, italic };
+  }
+
+  // Puts the path of the commands `ops` and the coordinates `p` in the context.
+  setPath(ops, p) {
+    const c = this.context;
+    c.beginPath();
+    let at = 0;
+    for (const op of ops) {
+      switch (op) {
+        case 0:
+          c.moveTo(p[at], p[at + 1]);
+          at += 2;
+          break;
+        case 1:
+          c.lineTo(p[at], p[at + 1]);
+          at += 2;
+          break;
+        case 2:
+          c.quadraticCurveTo(p[at], p[at + 1], p[at + 2], p[at + 3]);
+          at += 4;
+          break;
+        case 3:
+          c.bezierCurveTo(p[at], p[at + 1], p[at + 2], p[at + 3], p[at + 4], p[at + 5]);
+          at += 6;
+          break;
+        default:
+          c.closePath();
+      }
+    }
+  }
+
+  // Takes back what the program left, down to the state of the page.
+  close() {
+    if (this.wasReset()) {
+      return;
+    }
+    while (this.saved.length > 0) {
+      this.restore();
+    }
+    this.context.restore();
+  }
+}
+
+const canvasSection = {
+  imports(rt) {
+    const text = (ptr, len) => canvasDecoder.decode(rt.bytes().subarray(ptr, ptr + len));
+    const doubles = (ptr, n) => new Float64Array(rt.exports.memory.buffer, ptr, n);
+    // Runs the command `f` on the open canvas `handle`, and keeps its failure
+    const on = (handle, f) => {
+      const canvas = rt.get(handle);
+      try {
+        if (canvas.marks !== null) {
+          canvas.refresh();
+        }
+        f(canvas, canvas.context);
+      } catch (e) {
+        canvas.failure ??= errorMessage(e).message || "the command failed";
+      }
+    };
+    return {
+      puy_canvas_open(ptr, len) {
+        const s = rt.canvas;
+        const name = text(ptr, len);
+        const canvas = s.given.get(name);
+        if (canvas === undefined) {
+          return CANVAS_NONE;
+        }
+        const failed = (reason) => {
+          s.failure = `the canvas ${JSON.stringify(name)} ${reason}`;
+          return CANVAS_FAILED;
+        };
+        try {
+          const context = canvas.getContext("2d");
+          if (!context) {
+            return failed("has no 2D context: it is in use for something else, as WebGL");
+          }
+          // A canvas has one context: what two would keep of it could not both be true
+          if (s.open.has(context)) {
+            return failed("is already open");
+          }
+          const opened = new OpenCanvas(canvas, context);
+          s.open.set(context, opened);
+          return rt.put(opened);
+        } catch (e) {
+          return failed(`cannot be opened: ${errorMessage(e).message}`);
+        }
+      },
+      puy_canvas_wait(op, ptr, len) {
+        const s = rt.canvas;
+        const name = text(ptr, len);
+        const given = new Promise((resolve) => {
+          if (s.given.has(name)) {
+            resolve();
+          } else {
+            s.waits.set(op, { name, resolve });
+          }
+        });
+        rt.begin(op, given, () => [0, null], () => [0, null], () => s.waits.delete(op));
+      },
+      puy_canvas_failure(handle, ptr, cap) {
+        const from = handle === 0 ? rt.canvas : rt.get(handle);
+        if (from.failure === null) {
+          return 0;
+        }
+        const len = rt.writeTextInto(ptr, cap, from.failure);
+        if (len <= cap) {
+          from.failure = null;
+        }
+        return len;
+      },
+      puy_canvas_close(handle) {
+        const canvas = rt.get(handle);
+        // The end of the run closed it already
+        if (canvas !== undefined) {
+          rt.canvas.open.delete(canvas.context);
+          canvas.close();
+        }
+      },
+      puy_canvas_size(handle, out) {
+        on(handle, ({ canvas, scale }) => doubles(out, 3).set([canvas.width, canvas.height, scale]));
+      },
+      puy_canvas_save(handle) {
+        on(handle, (canvas) => canvas.save());
+      },
+      puy_canvas_restore(handle) {
+        on(handle, (canvas) => canvas.restore());
+      },
+      puy_canvas_transform(handle, a, b, c, d, e, f) {
+        on(handle, (_, context) => context.transform(a, b, c, d, e, f));
+      },
+      puy_canvas_clip(handle, ops, n, points, count, evenOdd) {
+        on(handle, (canvas, context) => {
+          canvas.setPath(rt.bytes().subarray(ops, ops + n), doubles(points, count));
+          context.clip(evenOdd ? "evenodd" : "nonzero");
+        });
+      },
+      puy_canvas_color(handle, rgba, alpha) {
+        // The numbers of an import are signed
+        on(handle, (canvas) => canvas.setColor(rgba >>> 0, alpha));
+      },
+      puy_canvas_gradient(handle, at, atLen, offsets, colors, stops, alpha) {
+        on(handle, (canvas) => {
+          const rgba = new Uint32Array(rt.exports.memory.buffer, colors, stops);
+          canvas.setGradient(doubles(at, atLen), doubles(offsets, stops), rgba, alpha);
+        });
+      },
+      puy_canvas_fill(handle, ops, n, points, count, evenOdd) {
+        on(handle, (canvas, context) => {
+          canvas.setPath(rt.bytes().subarray(ops, ops + n), doubles(points, count));
+          context.fill(evenOdd ? "evenodd" : "nonzero");
+        });
+      },
+      puy_canvas_stroke(handle, ops, n, points, count, width, cap, join, miter, dash, dashLen, dashOffset) {
+        on(handle, (canvas, context) => {
+          context.lineWidth = width;
+          context.lineCap = CANVAS_CAPS[cap];
+          context.lineJoin = CANVAS_JOINS[join];
+          context.miterLimit = miter;
+          context.setLineDash([...doubles(dash, dashLen)]);
+          context.lineDashOffset = dashOffset;
+          canvas.setPath(rt.bytes().subarray(ops, ops + n), doubles(points, count));
+          context.stroke();
+        });
+      },
+      puy_canvas_text(handle, ptr, len, x, y, align, families, familiesLen, size, weight, italic) {
+        on(handle, (canvas, context) => {
+          canvas.setFont(text(families, familiesLen), size, weight, italic);
+          context.textAlign = CANVAS_ALIGNS[align];
+          context.fillText(text(ptr, len), x, y);
+        });
+      },
+      puy_canvas_measure(handle, ptr, len, families, familiesLen, size, weight, italic, out) {
+        on(handle, (canvas, context) => {
+          canvas.setFont(text(families, familiesLen), size, weight, italic);
+          const m = context.measureText(text(ptr, len));
+          doubles(out, 3).set([m.width, m.fontBoundingBoxAscent, m.fontBoundingBoxDescent]);
+        });
+      },
+      // `createImageBitmap` gives a `Promise`: a canvas out of the page takes the pixels at once
+      puy_canvas_image(width, height, ptr) {
+        try {
+          const canvas = new OffscreenCanvas(width, height);
+          const pixels = new Uint8ClampedArray(rt.exports.memory.buffer, ptr, width * height * 4);
+          canvas.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+          return rt.put(canvas);
+        } catch (e) {
+          rt.canvas.failure = `cannot make an image of ${width} by ${height} pixels: ${errorMessage(e).message}`;
+          return 0;
+        }
+      },
+      puy_canvas_draw(handle, image, at, smooth, alpha) {
+        on(handle, (canvas, context) => {
+          context.imageSmoothingEnabled = smooth !== 0;
+          if (canvas.alpha !== alpha) {
+            context.globalAlpha = alpha;
+            canvas.alpha = alpha;
+          }
+          context.drawImage(rt.get(image), ...doubles(at, 8));
+        });
+      },
+      puy_canvas_read(handle, width, height, out, len) {
+        on(handle, (_, context) => {
+          const { data } = context.getImageData(0, 0, width, height, { colorSpace: "srgb" });
+          rt.bytes().set(data.subarray(0, len), out);
+        });
+      },
+    };
+  },
+  // The start is refused for a value that is not a canvas
+  init(rt, options) {
+    const canvases = options.canvases ?? {};
+    if (typeof canvases !== "object") {
+      throw new TypeError("puy: `canvases` is not an object");
+    }
+    for (const [name, canvas] of rt.canvas.given) {
+      checkCanvas(name, canvas);
+    }
+  },
+  attach(rt, run) {
+    const s = {
+      // name -> the canvas of the page
+      given: new Map(Object.entries(rt.options.canvases ?? {})),
+      // The contexts the program has open: context -> `OpenCanvas`
+      open: new Map(),
+      // The operations `puy_canvas_wait` that wait: number -> { name, resolve }
+      waits: new Map(),
+      // Why the last `puy_canvas_open` or `puy_canvas_image` failed
+      failure: null,
+    };
+    rt.canvas = s;
+    rt.on("run", () => {
+      for (const canvas of s.open.values()) {
+        canvas.leave();
+      }
+    });
+    run.canvases = {
+      set(name, canvas) {
+        if (typeof name !== "string") {
+          throw new TypeError("puy: the name of the canvas is not a string");
+        }
+        checkCanvas(name, canvas);
+        if (rt.settled) {
+          return;
+        }
+        s.given.set(name, canvas);
+        for (const [op, wait] of s.waits) {
+          if (wait.name === name) {
+            s.waits.delete(op);
+            wait.resolve();
+          }
+        }
+      },
+      delete: (name) => s.given.delete(name),
+    };
+  },
+  end(rt) {
+    const s = rt.canvas;
+    for (const canvas of s.open.values()) {
+      canvas.close();
+    }
+    s.open.clear();
+    s.given.clear();
+  },
+};
+// ---- end canvas ----
 
 // ---- workers (M7-79) ----
 // The Workers of the browser that run something for this thread (docs/spec/web.md 4.13): a Worker
@@ -3479,6 +5063,15 @@ const pipesSection = {
 const WORKER_NAME = "puy:";
 // The most bytes in a pipe that its reader has not taken (a pipe of Linux holds as many)
 const PIPE_LIMIT = 65536;
+// A browser (Chromium) may keep the thread and the memory of a Worker that is terminated right after
+// a Worker it had started, though nothing runs in it any more. So a Worker that started others is
+// terminated only once they have been gone for this long,
+const WORKER_GONE_MS = 100;
+// or when it did not say in this long that its run ended (it may be busy inside one call of the
+// runtime). One that said so waits for those under it, each no longer than this, and is waited for
+const WORKER_WAIT_MS = 1000;
+// The promises of the Workers of this thread that are not gone yet
+const workersHere = new Set();
 
 // The role this script plays as the script of a Worker of the glue, or undefined. Only a dedicated
 // Worker has a name to tell (a Service Worker has none).
@@ -3515,14 +5108,19 @@ function openWorker(role, onMessage, onError) {
 // `{ data }` and `{ end }`, the writer `{ taken }` (how many bytes the reader took) and
 // `{ closed }` (the reader takes no more).
 
-// The writing end at `port`, a `WritableStream`: a write waits while the pipe is full.
-function pipeWriter(port) {
+// The writing end at `port`, a `WritableStream`: a write waits while the pipe is full. `onOver` is
+// called once nothing more is written.
+function pipeWriter(port, onOver = () => {}) {
   let room = PIPE_LIMIT;
   let broken = null;
   let wake = () => {};
   const fail = (text) => {
     broken ??= new Error(text);
     wake();
+  };
+  const finish = () => {
+    port.postMessage({ end: true });
+    onOver();
   };
   return new WritableStream({
     start(controller) {
@@ -3532,6 +5130,7 @@ function pipeWriter(port) {
         if (m.closed) {
           fail("the reading end of the pipe is closed");
           controller.error(broken);
+          onOver();
           return;
         }
         room += m.taken;
@@ -3552,8 +5151,8 @@ function pipeWriter(port) {
         port.postMessage({ data }, [data.buffer]);
       }
     },
-    close: () => port.postMessage({ end: true }),
-    abort: () => port.postMessage({ end: true }),
+    close: finish,
+    abort: finish,
   });
 }
 
@@ -3652,14 +5251,16 @@ export function workerProcesses(options = {}) {
 // runs. `load(name)` gives the bytes of a program other than the parent's own.
 //
 // The Worker is posted `{ start }`, then `{ signal }` for the child, `{ relay, signal }` for a
-// process under it, and `{ answer, value | error }`. It posts `{ started }` or `{ failed }`, then
-// `{ exit }`, and `{ call, method, args }` for what only the first process has: the table and the
+// process under it, `{ to, net }` for the network of the process `to` (the child or one under it),
+// and `{ answer, value | error }`. It posts `{ started }` or `{ failed }`, then `{ exit }`, `{ ending }`
+// once its run ended, `{ below }` once the Workers it started are gone, and
+// `{ call, method, args }` for what only the first process has: the table, the network and the
 // programs.
 async function spawnWorker(request, load) {
   if (request.cwd !== null) {
     throw new DOMException("a child in the browser has no working directory of its own", "NotSupportedError");
   }
-  const { args, env, memoryLimit, pid, image } = request;
+  const { args, env, memoryLimit, pid, image, files } = request;
   const payload = request.self ? image.payload : await load(request.program);
   const [input, output, errors] = [new MessageChannel(), new MessageChannel(), new MessageChannel()];
   const [stdout, stderr] = [pipeReader(output.port1), pipeReader(errors.port1)];
@@ -3668,13 +5269,35 @@ async function spawnWorker(request, load) {
   // Nobody waits for the end of a child that did not start, nor for the start when posting fails
   exited.promise.catch(() => {});
   started.promise.catch(() => {});
-  const fail = (error) => {
+  // Whether the Worker started others, whether it is to end, and its word that its run ended, then
+  // that those are gone
+  let nested = false;
+  let over = false;
+  const ending = deferred();
+  const below = deferred();
+  const gone = deferred();
+  workersHere.add(gone.promise);
+  gone.promise.then(() => workersHere.delete(gone.promise));
+  const stop = async () => {
+    if (over) {
+      return;
+    }
+    over = true;
+    if (nested) {
+      const late = new Promise((resolve) => setTimeout(resolve, WORKER_WAIT_MS));
+      await Promise.race([ending.promise.then(() => below.promise), late.then(() => ending.settled && below.promise)]);
+    }
     worker.terminate();
+    setTimeout(gone.resolve, WORKER_GONE_MS);
+  };
+  const fail = (error) => {
+    stop();
     started.reject(error);
     exited.reject(error);
   };
   const methods = {
     async register(info) {
+      nested = true;
       let registered = 0;
       const send = (signal) => {
         worker.postMessage({ relay: registered, signal });
@@ -3683,8 +5306,11 @@ async function spawnWorker(request, load) {
       registered = await request.table.register({ ...info, send });
       return registered;
     },
+    running: (of) => request.table.running?.(of),
     remove: (of) => request.table.remove(of),
     signalGroup: (group, signal) => request.table.signalGroup(group, signal),
+    join: (of) => request.table.network.join(of, (net) => worker.postMessage({ to: of, net }, portsOf(net))),
+    network: (message) => request.table.network.request(message),
     load,
   };
   const answer = async ({ call, method, args: given }) => {
@@ -3697,7 +5323,14 @@ async function spawnWorker(request, load) {
   const worker = openWorker(
     "process",
     async (m) => {
-      if (m.call !== undefined) {
+      if (m.ending) {
+        ending.settled = true;
+        ending.resolve();
+      } else if (m.below) {
+        below.resolve();
+      } else if (over) {
+        // The process has ended for the others: it takes no part in the tree any more
+      } else if (m.call !== undefined) {
         answer(m);
       } else if (m.started) {
         started.resolve();
@@ -3707,18 +5340,23 @@ async function spawnWorker(request, load) {
         started.resolve();
         // What it wrote comes by other ports, perhaps after this
         await Promise.all([stdout.whole, stderr.whole]);
-        worker.terminate();
+        stop();
         exited.resolve(m.exit);
       }
     },
     fail,
   );
   const ports = [input.port2, output.port2, errors.port2];
-  // Each line of a child that writes where its parent does is seen at once
-  const lines = request.stdout === "inherit";
+  const { listeners } = request;
+  // Whether the tree has the network inside the page
+  const loopback = request.table.network?.loopback ?? null;
+  // Each line of a child that writes where its parent does is seen at once, unless the setting of
+  // the native runtime says otherwise (its other values change nothing here)
+  const buffering = env.PUY_STDOUT_BUFFERING;
+  const lines = buffering === "line" || (buffering !== "full" && request.stdout === "inherit");
   try {
-    const start = { image: { wasm: image.wasm, payload }, args, env, memoryLimit, pid, lines, ports };
-    worker.postMessage({ start }, ports);
+    const start = { image: { wasm: image.wasm, payload }, args, env, memoryLimit, files, pid, lines, ports, listeners, loopback };
+    worker.postMessage({ start }, [...ports, ...listeners.map((l) => l.calls)]);
     await started.promise;
   } catch (e) {
     fail(e);
@@ -3731,7 +5369,11 @@ async function spawnWorker(request, load) {
     exited: exited.promise,
     kill(signal) {
       if (signal === "SIGKILL") {
-        worker.terminate();
+        // One that started others ends its run, and with it those, before it is terminated
+        if (nested) {
+          worker.postMessage({ signal });
+        }
+        stop();
         exited.resolve({ signal });
       } else {
         worker.postMessage({ signal });
@@ -3745,12 +5387,14 @@ function processWorker(scope) {
   // The calls that wait for their answers, and what signals the children, by PID
   const calls = new Map();
   const children = new Map();
+  // What takes the messages of the network for this process and those under it, by PID
+  const members = new Map();
   let lastCall = 0;
   let run = null;
   const call = (method, ...args) =>
     new Promise((resolve, reject) => {
       calls.set(++lastCall, { resolve, reject });
-      scope.postMessage({ call: lastCall, method, args });
+      scope.postMessage({ call: lastCall, method, args }, args.flatMap(portsOf));
     });
   // The table of the tree, which the first process has
   const table = {
@@ -3759,23 +5403,37 @@ function processWorker(scope) {
       children.set(pid, send);
       return pid;
     },
+    running: (pid) => call("running", pid),
     remove(pid) {
       children.delete(pid);
+      members.delete(pid);
       return call("remove", pid);
     },
     signalGroup: (group, signal) => call("signalGroup", group, signal),
+    network: null,
   };
-  const begin = ({ image, args, env, memoryLimit, pid, lines, ports: [input, output, errors] }) => {
+  const begin = ({ image, args, env, memoryLimit, files, pid, lines, ports: [input, output, errors], listeners, loopback }) => {
+    if (loopback !== null) {
+      table.network = {
+        loopback,
+        join(of, post) {
+          members.set(of, post);
+          return call("join", of);
+        },
+        request: (message) => call("network", message),
+      };
+    }
     const launched = launch({
       ...image,
       args,
       env,
       memoryLimit,
+      files,
       stdin: { pipe: true },
       stdout: pipeWriter(output),
       stderr: pipeWriter(errors),
       stdoutBuffering: lines ? "line" : "full",
-      process: { spawn: (request) => spawnWorker(request, (name) => call("load", name)), table, pid },
+      process: { spawn: (request) => spawnWorker(request, (name) => call("load", name)), table, pid, listeners },
     });
     run = launched.run;
     launched.rt.on("started", () => scope.postMessage({ started: true }));
@@ -3789,6 +5447,13 @@ function processWorker(scope) {
         errors.postMessage({ end: true });
         scope.postMessage({ exit });
       }, 0);
+    // Those this process started end with it
+    const endOthers = async () => {
+      scope.postMessage({ ending: true });
+      await Promise.all(workersHere);
+      scope.postMessage({ below: true });
+    };
+    run.then(endOthers, endOthers);
     run.then(
       ({ exitCode, signal }) => {
         if (signal === null) {
@@ -3811,6 +5476,8 @@ function processWorker(scope) {
       begin(m.start);
     } else if (m.relay !== undefined) {
       children.get(m.relay)?.(m.signal);
+    } else if (m.net !== undefined) {
+      members.get(m.to)?.(m.net);
     } else if (m.signal !== undefined) {
       run.signal(m.signal);
     } else {
@@ -3828,7 +5495,7 @@ function processWorker(scope) {
 const WORKER_ROLES = { process: processWorker };
 // ---- end workers ----
 
-const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection, clockSection, stdinSection, signalsSection, processSection, listenersSection, pipesSection];
+const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection, clockSection, stdinSection, signalsSection, processSection, listenersSection, pipesSection, canvasSection];
 
 // This file is the script of a Worker of the glue (`openWorker`)
 workerRole()?.(self);

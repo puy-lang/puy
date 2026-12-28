@@ -1,0 +1,13 @@
+[js] before the servers: 503
+ready
+[js] a server POST: 200000 of /a
+[js] a server POST: 200000 of /b
+[js] 200 "part 1\npart 2\npart 3\n"
+[js] raw: HTTP/1.1 200 OK
+[js] sending: puy: the program ended before it answered the request, canceled
+[js] the stream: puy: the program ended before its response did
+[js] the wait: puy: the program ended before it answered the request
+[js] after the servers: 503
+signal SIGKILL
+signal SIGKILL
+[js] told: [8080] [8080 http] [8080] []

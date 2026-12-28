@@ -1,0 +1,15 @@
+chain 3 at 3000
+chain: EArgumentException: three
+second: EDeadlockError: waiting for task 7 would never finish: the tasks wait for each other in a cycle
+caller got 3
+ETimeoutError at 1500
+started 1
+started 2
+two arguments: EArgumentException: the callback takes 1 arguments, 2 given
+ended 2
+in order 1
+in order 2
+in order 3
+own waker 8
+ETimeoutError
+EInvalidOperation: a call that was abandoned cannot start a task

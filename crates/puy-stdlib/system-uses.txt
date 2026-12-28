@@ -5,16 +5,21 @@
 // `PUY_UPDATE_GOLDEN=1 cargo test -p puy-core system_uses_table`.
 //
 // <unit (its own file) or part>: <parts of System>
+Puy.Bytes/Numbers: FloatHelpers IntegerHelpers
+Puy.Canvas.Recording: TStringHelper
+Puy.Canvas/TCanvas: TStringHelper
 Puy.Cbor/TCborSerialReader: TInstant
 Puy.Cbor/TCborSerialWriter: TInstant
 Puy.Collections: TStringHelper
 Puy.CommandLine/TCommandLineDef: TInstant
+Puy.Containers: TStringHelper
 Puy.Csv/TCsvSerial: TInstant
 Puy.Data/TDatabase: TGUID TInstant TStringHelper TValue
 Puy.Data/TDbArgs: TValue
 Puy.Data/TDbValue: TGUID TInstant TValue
 Puy.DotEnv/TDotEnvSerialReader: TInstant
 Puy.IO.Rpc: Nullable
+Puy.Imaging: Nullable
 Puy.Json/TJsonDom: TInstant
 Puy.Json/TJsonSerialReader: TInstant
 Puy.Json/TJsonSerialWriter: TInstant
@@ -31,6 +36,8 @@ Puy.Net.HttpServer/HttpServerMessages: TStringHelper
 Puy.Net.HttpServer/THttpFileHandler: TInstant TStringHelper
 Puy.Net.HttpServer/THttpServer: TInstant TStringHelper TTimeSpan TValue
 Puy.Net.WebSocket/TWebSocket: TStringHelper
+Puy.Paths/TDirectoryScope: TInstant
+Puy.Process: TInstant
 Puy.Resources: TStringHelper
 Puy.Serialization/TSerialGen: TGUID TTimeSpan
 Puy.Serialization/TSerialReader: TInstant
@@ -39,6 +46,7 @@ Puy.Serialization/TSerialRtti: TGUID TInstant TTimeSpan TValue
 Puy.Serialization/TSerialRules: TGUID TTimeSpan
 Puy.Serialization/TSerialWriter: TInstant
 Puy.Service: IntegerHelpers
+Puy.Tar: TInstant TStringHelper
 Puy.Templates/Filters: TCharHelper TStringHelper
 Puy.Templates/Loaders: TStringHelper
 Puy.Templates/Nodes: TCharHelper TStringHelper
@@ -54,6 +62,9 @@ Puy.Toml/TTomlValue: TInstant TStringHelper
 Puy.Translations/TTranslations: TStringHelper
 Puy.Uuid/TUuid: TGUID TInstant
 Puy.Xml/TXmlConvert: IntegerHelpers TValue
+Puy.Yaml/TYamlSerialReader: TInstant
+Puy.Yaml/TYamlSerialWriter: TInstant TValue
+Puy.Yaml/TYamlValue: TStringHelper
 System.Character: TCharHelper
 System.DateUtils/TimeZone: TTimeSpan
 System.Diagnostics: TTimeSpan
@@ -66,7 +77,9 @@ System.JSON/TJSONValue: IntegerHelpers TValue
 System.Rtti: TGUID TValue
 System.StrUtils/Edit: TStringHelper
 System.StrUtils/Search: TStringHelper
+System.SysUtils/CheckedScope: TStringHelper
 System.SysUtils/GUID: TGUID
+System.SysUtils/StrToInt64Def: IntegerHelpers
 System.SysUtils/TDateTimeHelper: TTimeSpan
 System.SysUtils/TStringBuilder: TValue
 System.TimeSpan: TTimeSpan

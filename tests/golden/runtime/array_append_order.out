@@ -1,0 +1,28 @@
+1: a / 2: a b
+2: a b / 3: a b c
+3: a b c / 3: changed b c
+value: 3: changed b c / 4: changed b c v
+8: changed b c v changed b c v
+2: a r
+4: a r g h
+5: written r g h w
+10: written r g h w written r g h w
+6: p q q p q p
+1 2: a m
+3: one two three / 0:
+later
+later
+later
+1=s1 0= 2=s2 0= 3=s3 0= 1=s1 0= 2=s2 0= 3=s3 0= 
+1 250 251 2 250 251 3 250 251 1 250 251 2 250 251 3 250 251 
+3
+4
+done 0
+freed x
+freed y
+2 1 1
+2 2 1 1
+1 1 1 1 
+before
+freed held
+after 0

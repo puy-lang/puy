@@ -25,6 +25,10 @@ ring.workspace = true
 # On WASI, use puy-runtime-wasi (docs/design/host-interface.md 3.6)
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 puy-runtime-native.workspace = true
+# The libraries of prebuilt extensions (docs/spec/build.md 6.11)
+puy-unpack.workspace = true
+# Unpacks the notices embedded in a released `puy` (docs/spec/build.md 8.2)
+shiguredo_zstd.workspace = true
 
 [target.'cfg(target_os = "wasi")'.dependencies]
 puy-runtime-wasi.workspace = true
@@ -33,20 +37,20 @@ puy-runtime-wasi.workspace = true
 [build-dependencies]
 # The application manifest linked into the executable on Windows
 puy-host.workspace = true
+# Compresses the notices embedded in a released `puy` (docs/spec/build.md 8.2)
+shiguredo_zstd.workspace = true
 
 [dev-dependencies]
 puy-testsuite.workspace = true
 # Checks the Zstandard output of `puy build --target web --compress`.
 shiguredo_zstd.workspace = true
 
-# A TLS client for the HTTPS test of `puy serve` (where the native runtime has TLS)
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The C compiler for the prebuilt extension of the tests (tests/cli/prebuilt.rs)
+cc.workspace = true
+# A TLS client for the HTTPS test of `puy serve` (where the native runtime has TLS)
 rcgen.workspace = true
 rustls.workspace = true
-
-# The C compiler for the prebuilt extension of the tests (tests/cli/prebuilt.rs)
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
-cc.workspace = true
 
 # Stops the process group of a `puy` that went past its time limit in the tests
 [target.'cfg(unix)'.dev-dependencies]

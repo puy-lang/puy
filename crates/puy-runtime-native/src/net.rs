@@ -10,10 +10,12 @@ use puy_host::{
     HostError, HostErrorKind, HostFuture, InlineHint, Net, TcpListener, TcpStream, UdpSocket,
 };
 #[cfg(any(unix, windows))]
-use puy_host::{UnixListener, UnixStream};
+use puy_host::{NetworkInterface, UnixListener, UnixStream};
 
 use crate::Reactor;
 
+#[cfg(any(unix, windows))]
+mod interfaces;
 #[cfg(any(unix, windows))]
 pub(crate) mod passed;
 #[cfg(any(unix, windows))]
@@ -53,6 +55,9 @@ impl Net for NativeNet {
     native_tls_method!();
 
     fn resolve(&mut self, host: &str) -> HostFuture<Vec<IpAddr>> {
+        if let Ok(addr) = host.parse::<IpAddr>() {
+            return puy_host::ready(Ok(vec![addr]));
+        }
         let host = host.to_owned();
         Box::pin(crate::pool::blocking(self.inline.get(), move || {
             resolve(&host)
@@ -68,12 +73,11 @@ impl Net for NativeNet {
     }
 
     #[cfg(any(unix, windows))]
-    fn tcp_listen(
-        &mut self,
-        at: SocketAddr,
-        backlog: u32,
-    ) -> Result<Box<dyn TcpListener>, HostError> {
-        tcp::listen(self.reactor()?, at, backlog)
+    fn tcp_listen(&mut self, at: SocketAddr, backlog: u32) -> HostFuture<Box<dyn TcpListener>> {
+        puy_host::ready(
+            self.reactor()
+                .and_then(|reactor| tcp::listen(reactor, at, backlog)),
+        )
     }
 
     #[cfg(any(unix, windows))]
@@ -105,6 +109,13 @@ impl Net for NativeNet {
         backlog: u32,
     ) -> Result<Box<dyn UnixListener>, HostError> {
         unix::listen(self.reactor()?, path, backlog)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn interfaces(&mut self) -> HostFuture<Vec<NetworkInterface>> {
+        Box::pin(crate::pool::blocking(self.inline.get(), || {
+            interfaces::list().map_err(|err| HostError::from_io(&err))
+        }))
     }
 }
 
@@ -153,4 +164,38 @@ fn resolve(host: &str) -> Result<Vec<IpAddr>, HostError> {
         return Err(HostError::new(HostErrorKind::HostNotFound, "no addresses"));
     }
     Ok(addresses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::task::{Context, Poll, Waker};
+
+    // Literals need no pool job even when other tasks prevent inline DNS lookups.
+    #[test]
+    fn ip_literals_resolve_on_first_poll_without_offloading() {
+        let inline = InlineHint::default();
+        inline.set(false);
+        let mut net = NativeNet::new(inline, None);
+        let mut cx = Context::from_waker(Waker::noop());
+        for (host, expected) in [
+            ("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            ("::1", IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            (
+                "::ffff:192.0.2.1",
+                IpAddr::V6(Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped()),
+            ),
+        ] {
+            let pending = crate::pool::pending();
+            let mut result = net.resolve(host);
+            let pending_after_resolve = crate::pool::pending();
+            assert_eq!(
+                result.as_mut().poll(&mut cx),
+                Poll::Ready(Ok(vec![expected])),
+                "{host}"
+            );
+            assert_eq!(pending_after_resolve, pending, "{host}");
+        }
+    }
 }

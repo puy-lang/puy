@@ -1,0 +1,62 @@
+Nearest larger 4x4
+  0 0 100 100
+  0 0 100 100
+  200 200 100 100
+  200 200 100 100
+Nearest wider 12x1
+  0 0 0 0 0 0 240 240 240 240 240 240
+Nearest narrower 4x1
+  0 0 240 240
+Nearest to one pixel 1x1
+  100
+Nearest wide to tall 1x2
+  240
+  240
+Linear larger 4x4
+  0 25 75 100
+  50 63 88 100
+  150 138 113 100
+  200 175 125 100
+Linear wider 12x1
+  0 0 0 0 0 60 180 240 240 240 240 240
+Linear narrower 4x1
+  0 27 213 240
+Linear to one pixel 1x1
+  100
+Linear wide to tall 1x2
+  120
+  120
+Lanczos3 larger 4x4
+  0 0 69 124
+  51 59 88 109
+  167 141 112 91
+  255 204 131 76
+Lanczos3 wider 12x1
+  0 2 7 0 0 50 190 255 255 233 238 240
+Lanczos3 narrower 4x1
+  0 9 231 243
+Lanczos3 to one pixel 1x1
+  100
+Lanczos3 wide to tall 1x2
+  120
+  120
+default is Linear: TRUE
+Nearest beside transparent: (255 0 0 0) (255 0 0 0) (0 0 255 255) (0 0 255 255)
+Nearest of transparent: (0 0 255 255)
+Nearest of faint: (200 90 10 3) (200 90 10 3) (200 90 10 1) (200 90 10 1)
+Linear beside transparent: (0 0 0 0) (0 0 255 64) (0 0 255 191) (0 0 255 255)
+Linear of transparent: (0 0 255 128)
+Linear of faint: (200 90 10 3) (200 90 10 3) (200 90 10 2) (200 90 10 1)
+Lanczos3 beside transparent: (0 0 0 0) (0 0 255 59) (0 0 255 196) (0 0 255 255)
+Lanczos3 of transparent: (0 0 255 128)
+Lanczos3 of faint: (200 90 10 3) (200 90 10 3) (200 90 10 1) (200 89 9 1)
+Nearest of a shape: (0 0 0 0) (0 0 0 0) (0 0 0 0) (0 0 0 0) (0 0 0 0) (0 0 0 0) (200 100 50 255) (200 100 50 255) (200 100 50 255) (200 100 50 255) (200 100 50 255) (200 100 50 255)
+Linear of a shape: (0 0 0 0) (0 0 0 0) (0 0 0 0) (0 0 0 0) (0 0 0 0) (200 100 50 64) (200 100 50 191) (200 100 50 255) (200 100 50 255) (200 100 50 255) (200 100 50 255) (200 100 50 255)
+Lanczos3 of a shape: (0 0 0 0) (200 100 50 2) (200 100 50 7) (0 0 0 0) (0 0 0 0) (200 100 50 54) (200 100 50 201) (200 100 50 255) (200 100 50 255) (200 100 50 248) (200 100 50 253) (200 100 50 255)
+Nearest same size: TRUE, own pixels: TRUE
+Linear same size: TRUE, own pixels: TRUE
+Lanczos3 same size: TRUE, own pixels: TRUE
+Nearest noise: 584373939 33672750 188317801 466159907
+Linear noise: 318074337 10393457 306377440 753238843
+Lanczos3 noise: 767145167 257398958 876680804 145213584
+source unchanged: TRUE

@@ -1,0 +1,78 @@
+warning[W0050]: color `$123456` is read as `$00123456` (six-digit-color)
+   --> six_digit_color.pas:33:8
+    |
+ 33 |   Exit($123456);
+    |        ^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$00123456` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$123456FF` for the opaque color
+
+warning[W0050]: color `$654321` is read as `$00654321` (six-digit-color)
+   --> six_digit_color.pas:44:8
+    |
+ 44 |   Show($654321);
+    |        ^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$00654321` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$654321FF` for the opaque color
+
+warning[W0050]: color `$3366CC` is read as `$003366CC` (six-digit-color)
+   --> six_digit_color.pas:52:23
+    |
+ 52 |   Canvas.FillColor := $3366CC;
+    |                       ^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$003366CC` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$3366CCFF` for the opaque color
+
+warning[W0050]: color `$FF_00_00` is read as `$00FF_00_00` (six-digit-color)
+   --> six_digit_color.pas:53:60
+    |
+ 53 |   Canvas.StrokePaint := TPaint.Linear(0, 0, 1, 0, [0, 1], [$FF_00_00, $FF0000FF]);
+    |                                                            ^^^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$00FF_00_00` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$FF_00_00FF` for the opaque color
+
+warning[W0050]: color `$ff0000` is read as `$00ff0000` (six-digit-color)
+   --> six_digit_color.pas:54:8
+    |
+ 54 |   Show($ff0000);
+    |        ^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$00ff0000` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$ff0000ff` for the opaque color
+
+warning[W0050]: color `$3366CC` is read as `$003366CC` (six-digit-color)
+   --> six_digit_color.pas:55:19
+    |
+ 55 |   Show(TRgbaColor($3366CC));
+    |                   ^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$003366CC` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$3366CCFF` for the opaque color
+
+warning[W0050]: color `$000000` is read as `$00000000` (six-digit-color)
+   --> six_digit_color.pas:56:28
+    |
+ 56 |   var Color: TRgbaColor := $000000;
+    |                            ^^^^^^^
+    |
+    = note: a number is a color as `$RRGGBBAA`, with the opacity last
+    = note: write `$00000000` if that color is meant
+    = note: disable with `{$WARN six-digit-color OFF}`
+    = suggestion: write `$000000FF` for the opaque color
+
+warning: 7 warnings emitted

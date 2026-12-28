@@ -18,4 +18,5 @@ tests/fmt/expressions/comment_kept.pas:4:3-5:10
 tests/fmt/expressions/comment_kept.pas:6:3-7:10
 tests/golden/directives/dir_class_boundaries.pas:27:5-27:64
 tests/golden/directives/dir_placement.pas:4:1-4:58
+tests/golden/runtime/place_and_paren_lines.pas:187:3-188:18
 tests/golden/units/unit_directives.pas:17:1-17:49

@@ -66,7 +66,9 @@ type
       StaticClass: TClass;
       out V: TJSONValue
     ): Boolean; static;
-    // Gives TSerialRtti the functions above, and sets SerialJsonText (called by the body the
-    // compiler makes for SerialRttiUseJson<T>)
+    // Gives TSerialRtti WriteValue, and sets SerialJsonText (called by the body the compiler
+    // makes for SerialRttiUseJson<T> and SerialLogUseJson<T>)
     class procedure UseInRtti; static;
+    // Gives TSerialRtti ReadValue (the same for SerialRttiReadJson<T>)
+    class procedure ReadInRtti; static;
   end;

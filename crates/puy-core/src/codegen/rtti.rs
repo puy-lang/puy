@@ -380,9 +380,9 @@ impl Build<'_, '_> {
                 flags |= RTTI_NO_CTOR;
             }
         }
-        let default_func = t.default_func.unwrap_or(NONE_INDEX);
-        if t.default_func.is_some() {
-            flags |= RTTI_DEFAULT_FUNC;
+        let value_func = t.value_func.unwrap_or(NONE_INDEX);
+        if t.value_func.is_some() {
+            flags |= RTTI_VALUE_FUNC;
         }
         RttiTypeEntry {
             kind,
@@ -392,7 +392,7 @@ impl Build<'_, '_> {
             type_index,
             ext,
             generic,
-            default_func,
+            value_func,
         }
     }
 

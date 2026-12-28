@@ -353,7 +353,8 @@ fn follows_type_args(kind: SyntaxKind) -> bool {
     )
 }
 
-fn binary_prec(kind: SyntaxKind) -> Option<u8> {
+/// The precedence of a binary operator, or `None` for a token that is not one.
+pub(crate) fn binary_prec(kind: SyntaxKind) -> Option<u8> {
     Some(match kind {
         EQ | NE | LT | GT | LE | GE | IN_KW | IS_KW => 1,
         PLUS | MINUS | OR_KW | XOR_KW => 2,
@@ -1207,30 +1208,28 @@ impl<'a> Parser<'a> {
 
     /// Whether a `var` at the top level of a script is a `VarSection` (1.1).
     fn script_var_is_section(&self) -> bool {
-        // var IDENT := ... / var IDENT : TypeRef := ... / var IDENT ; is an InlineVarDecl (after
-        // the attributes, if any)
-        let k = self.attributes_end(1);
-        if self.nth(k) != IDENT {
+        // var A, B := ... / var A, B : TypeRef := ... / var A, B ; is an InlineVarDecl (after the
+        // attributes, if any), with one name or more
+        let mut kinds = self.tokens[self.index_of_nth(self.attributes_end(1))..]
+            .iter()
+            .map(|t| t.kind)
+            .filter(|k| !k.is_skipped_by_parser());
+        if kinds.next() != Some(IDENT) {
             return true;
         }
-        match self.nth(k + 1) {
-            ASSIGN => false,
-            SEMICOLON => false,
-            COLON => {
+        loop {
+            match kinds.next() {
+                Some(COMMA) if kinds.next() == Some(IDENT) => {}
+                Some(ASSIGN | SEMICOLON) => return false,
                 // Whether `:=` appears before `;`
-                let mut i = k + 2;
-                loop {
-                    match self.nth(i) {
-                        ASSIGN => return false,
-                        SEMICOLON | EOF => return true,
-                        _ => i += 1,
-                    }
-                    if i > 64 {
-                        return true;
-                    }
+                Some(COLON) => {
+                    let end = kinds
+                        .take(64)
+                        .find(|k| matches!(k, ASSIGN | SEMICOLON | EOF));
+                    return end != Some(ASSIGN);
                 }
+                _ => return true,
             }
-            _ => true,
         }
     }
 
@@ -1780,24 +1779,8 @@ impl<'a> Parser<'a> {
         let after_lex_error = self.pending_has_lex_error();
         self.parse_leading_attributes();
         self.start_decl(VAR_DECL);
-        let mut count = 0;
         self.start_node(IDENT_LIST);
-        if self.at(IDENT) {
-            self.bump();
-        } else if !after_lex_error {
-            self.supply_diag(Code::E(405), "expected an identifier".into(), None);
-        }
-        count += 1;
-        while self.at(COMMA) {
-            self.bump();
-            if self.at(IDENT) {
-                self.bump();
-                count += 1;
-            } else {
-                self.supply_diag(Code::E(405), "expected an identifier".into(), None);
-                break;
-            }
-        }
+        let count = self.parse_names(!after_lex_error);
         self.finish_node();
         let had_colon = self.expect(COLON, &[IDENT, STRING_KW], &[]);
         if had_colon || self.at(IDENT) || self.at(STRING_KW) {
@@ -1806,16 +1789,9 @@ impl<'a> Parser<'a> {
         if self.at(EQ) {
             let eq = self.current_tok();
             self.bump();
-            let start = self.last_end;
             self.parse_init_value(had_colon);
             if count > 1 {
-                let range = TextRange::new(eq.range.start(), self.last_end.into());
-                let _ = start;
-                self.error_at(
-                    Code::E(409),
-                    "only one variable can be declared with an initial value",
-                    range,
-                );
+                self.several_names_with_init(eq);
             }
         } else if self.at_ident("absolute") {
             let abs = self.current_tok();
@@ -1836,6 +1812,38 @@ impl<'a> Parser<'a> {
         self.hint_directives();
         self.expect(SEMICOLON, &[IDENT, BEGIN_KW], &[]);
         self.finish_node();
+    }
+
+    /// The names of a variable declaration separated by `,`, and how many there are.
+    /// `report_first`: whether a missing first name is an E0405.
+    fn parse_names(&mut self, report_first: bool) -> usize {
+        if self.at(IDENT) {
+            self.bump();
+        } else if report_first {
+            self.supply_diag(Code::E(405), "expected an identifier".into(), None);
+        }
+        let mut count = 1;
+        while self.at(COMMA) {
+            self.bump();
+            if self.at(IDENT) {
+                self.bump();
+                count += 1;
+            } else {
+                self.supply_diag(Code::E(405), "expected an identifier".into(), None);
+                break;
+            }
+        }
+        count
+    }
+
+    /// E0409 at the initial value just read, from its `=` / `:=` (`token`).
+    fn several_names_with_init(&mut self, token: Token) {
+        let range = TextRange::new(token.range.start(), self.last_end.into());
+        self.error_at(
+            Code::E(409),
+            "only one variable can be declared with an initial value",
+            range,
+        );
     }
 
     /// `TypeSpec` (`docs/spec/types.md` chapter 1): a type name, or in a declaration an anonymous
@@ -4684,20 +4692,20 @@ impl<'a> Parser<'a> {
         self.parse_attribute_lists();
         let mut has_type = false;
         let mut has_init = false;
-        if self.at(IDENT) {
-            self.bump();
-        } else {
-            self.supply_diag(Code::E(405), "expected an identifier".into(), None);
-        }
+        let count = self.parse_names(true);
         if self.at(COLON) {
             self.bump();
             self.parse_type_spec(&[ASSIGN, SEMICOLON], TypeCtx::Decl);
             has_type = true;
         }
         if self.at(ASSIGN) {
+            let assign = self.current_tok();
             self.bump();
             self.parse_init_value(has_type);
             has_init = true;
+            if count > 1 {
+                self.several_names_with_init(assign);
+            }
         } else if self.at(EQ) {
             // `var X: T = 1` is a VarSection in a script, but what reaches here is `var X = 1`
             let tok = self.current_tok();

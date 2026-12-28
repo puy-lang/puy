@@ -1,0 +1,34 @@
+sub\a.txt: done
+ekPathEscapes cannot create file 'C:a': 'C:a' is not a file name on Windows
+ekPathEscapes cannot create file 'C:\a': 'C:' is not a file name on Windows
+ekPathEscapes cannot create file '\a': '\a' is an absolute path
+ekPathEscapes cannot create file 'a.txt:stream': 'a.txt:stream' is not a file name on Windows
+ekPathEscapes cannot create file 'a.': 'a.' is not a file name on Windows
+ekPathEscapes cannot create file 'sub\a ': 'a ' is not a file name on Windows
+ekPathEscapes cannot create file 'NUL': 'NUL' is not a file name on Windows
+ekPathEscapes cannot create file 'nul.txt': 'nul.txt' is not a file name on Windows
+ekPathEscapes cannot create file 'Com1': 'Com1' is not a file name on Windows
+COM0: done
+ekPathEscapes cannot create file 'COM²': 'COM²' is not a file name on Windows
+ekPathEscapes cannot create file 'conin$': 'conin$' is not a file name on Windows
+console: done
+ekPathEscapes cannot create file 'sub\..\..\x': 'sub/../..' leads out of the directory
+sub/.\b: done
+sub\a.txt: done
+ekPathEscapes cannot create file 'C:a': 'C:a' is not a file name on Windows
+ekPathEscapes cannot create file 'C:\a': 'C:' is not a file name on Windows
+ekPathEscapes cannot create file '\a': '\a' is an absolute path
+ekPathEscapes cannot create file 'a.txt:stream': 'a.txt:stream' is not a file name on Windows
+ekPathEscapes cannot create file 'a.': 'a.' is not a file name on Windows
+ekPathEscapes cannot create file 'sub\a ': 'a ' is not a file name on Windows
+ekPathEscapes cannot create file 'NUL': 'NUL' is not a file name on Windows
+ekPathEscapes cannot create file 'nul.txt': 'nul.txt' is not a file name on Windows
+ekPathEscapes cannot create file 'Com1': 'Com1' is not a file name on Windows
+COM0: done
+ekPathEscapes cannot create file 'COM²': 'COM²' is not a file name on Windows
+ekPathEscapes cannot create file 'conin$': 'conin$' is not a file name on Windows
+console: done
+ekPathEscapes cannot create file 'sub\..\..\x': the name contains '..'
+sub/.\b: done
+cannot open file 'device': 'device' leads out of the directory
+cannot open file 'drive': 'drive' leads out of the directory

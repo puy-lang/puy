@@ -63,11 +63,15 @@ const KINDS: &[Kind] = &[
         name: "build",
         places: &[("build", Shape::Dirs)],
     },
-    // The custom `puy` of each application, and Cargo's `target` of each version of puy
-    // (`docs/spec/build.md` 6.5)
+    // The custom `puy` of each application, Cargo's `target` of each version of puy
+    // (`docs/spec/build.md` 6.5), and the declarations of the prebuilt extensions (6.9)
     Kind {
         name: "extensions",
-        places: &[("extensions", Shape::Dirs), ("cargo-target", Shape::Dirs)],
+        places: &[
+            ("extensions", Shape::Dirs),
+            ("cargo-target", Shape::Dirs),
+            ("prebuilt", Shape::Files),
+        ],
     },
 ];
 
@@ -91,7 +95,13 @@ pub fn touch(path: &Path) {
 
 /// Records that the directory `dir` of the cache was used now (at most once a day).
 pub fn touch_dir(dir: &Path) {
-    let used = dir.join(USED);
+    touch_in(dir, USED);
+}
+
+/// Records that the directory `dir` was used now (at most once a day), by the time of the file
+/// `name` in it.
+pub fn touch_in(dir: &Path, name: &str) {
+    let used = dir.join(name);
     if used.exists() {
         touch(&used);
     } else if dir.is_dir() {
@@ -101,7 +111,7 @@ pub fn touch_dir(dir: &Path) {
 }
 
 /// How long ago `t` was (none when it is in the future).
-fn age(t: SystemTime, now: SystemTime) -> Duration {
+pub fn age(t: SystemTime, now: SystemTime) -> Duration {
     now.duration_since(t).unwrap_or_default()
 }
 
@@ -133,7 +143,7 @@ impl Entry {
 
 /// The bytes of the files of `path` (a file, or a directory and everything in it; links are not
 /// followed).
-fn size(path: &Path) -> u64 {
+pub fn size(path: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(path) else {
         return 0;
     };
@@ -234,13 +244,14 @@ pub fn prune(cache: &Path, max_age: Duration, now: SystemTime) -> Amount {
     removed
 }
 
-/// The name `remove` gives an entry named `name` before removing it: `<name>.del<process id>`.
-fn removed_name(name: &str) -> String {
-    format!("{name}.del{}", std::process::id())
+/// The name `remove` gives an entry named `name` before removing it: `<name>.del<number>`
+/// ([`crate::temporary::process_number`]).
+pub fn removed_name(name: &str) -> String {
+    format!("{name}.del{}", crate::temporary::process_number())
 }
 
 /// Whether `name` is one `removed_name` gave.
-fn is_removed_name(name: &str) -> bool {
+pub fn is_removed_name(name: &str) -> bool {
     name.rsplit_once(".del")
         .is_some_and(|(_, pid)| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
 }

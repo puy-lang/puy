@@ -11,23 +11,26 @@
   65: class System.Generics.Collections.TList<Integer> slots=5 refs=0 objs=3 parent=ty64 vmt=f6,builtin0,builtin0,builtin1,builtin3,builtin4,f7,f8
   66: class System.Generics.Collections.TEnumerable<string> abstract slots=0 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4,abstract:TEnumerable<string>.ToArray
   67: class System.Generics.Collections.TList<string> slots=5 refs=0 objs=3 parent=ty66 vmt=f9,builtin0,builtin0,builtin1,builtin3,builtin4,f10,f8
-  68: dynarray TArray<Integer> slots=0 elem=val
+  68: dynarray TArray<Integer> int32 slots=0 elem=val
   69: dynarray TArray<string> slots=0 elem=ref
   70: class System.Classes.Native.TFileHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
-  71: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  72: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  73: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  74: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  71: class System.IOUtils.Native.TScopeHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  72: class System.IOUtils.Native.TTreeHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  73: class System.IOUtils.Native.TLockHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  74: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  75: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  76: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  77: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .global
   0: int L
   1: int S
 .host
   0: Console.Write params=1 ret=0
 .extunit
-  0: System.Classes.Native fingerprint=b5d4964d57102b1c classes=[TFileHandle=ty70]
+  0: System.Classes.Native fingerprint=96aef723323148a1 classes=[TFileHandle=ty70]
   1: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
-  2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
-  3: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
+  2: System.IOUtils.Native fingerprint=67311abc207dc51e classes=[TScopeHandle=ty71,TTreeHandle=ty72,TLockHandle=ty73]
+  3: System.SysUtils.Native fingerprint=c3fb2011e94fcab6 classes=[]
 .unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
 .unit System.FileSystem.Native file="<ext>/System.FileSystem.Native.pas" init=- fini=- entry=-
 .unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
@@ -44,7 +47,7 @@
 .file 13 "<stdlib>/System.Generics.Collections/List.Implementation.inc"
 .file 14 "<stdlib>/System.Generics.Collections/Array.Implementation.inc"
 .func 0 System.SysUtils.<fini> params=0 regs=1
-  .line 82
+  .line 102
   0000  RetVoid
 .func 1 System.Generics.Collections.Internal.GrownCapacity params=1 regs=3
   .local r0 Current
@@ -110,7 +113,7 @@
   0004  Ret          r1
 .func 5 DumpStdlibListAdd.<main> params=0 regs=15
   .try 0002..0005 finally 0005..0007 r0
-  .try 002d..0030 finally 0030..0032 r2
+  .try 002b..002e finally 002e..0030 r2
   .line 12
   0000  LoadZero     r9
   0001  New          r9, ty65
@@ -146,123 +149,119 @@
   .line 224
   0019  ObjGet       r12, r8, 1
   001a  ObjGet       r13, r8, 0
-  001b  DynSet       r13, r12, r9
-  .line 225
-  001c  ObjGet       r10, r8, 1
+  001b  BytesSet     r13, r12, r9
   .line 226
-  001d  ObjGet       r11, r8, 1
-  001e  AddIntI      r11, r11, 1
-  001f  NarrowOvf    r11, r11, 4
-  0020  ObjSet       r8, 1, r11
+  001c  AddIntI      r11, r12, 1
+  001d  NarrowOvf    r11, r11, 4
+  001e  ObjSet       r8, 1, r11
   .line 228
-  0021  ObjGet       r11, r8, 2
-  0022  LoadConst    r12, k1
-  0023  JmpIfNeInt   r11, r12, -> 0027
+  001f  ObjGet       r11, r8, 2
+  0020  LoadConst    r12, k1
+  0021  JmpIfNeInt   r11, r12, -> 0025
   .line 229
-  0024  LoadZero     r11
-  0025  ObjSet       r8, 2, r11
+  0022  LoadZero     r11
+  0023  ObjSet       r8, 2, r11
   .line 228
-  0026  Jmp          -> 002b
+  0024  Jmp          -> 0029
   .line 231
-  0027  ObjGet       r11, r8, 2
-  0028  AddIntI      r11, r11, 1
-  0029  NarrowOvf    r11, r11, 4
-  002a  ObjSet       r8, 2, r11
+  0025  ObjGet       r11, r8, 2
+  0026  AddIntI      r11, r11, 1
+  0027  NarrowOvf    r11, r11, 4
+  0028  ObjSet       r8, 2, r11
   .endinline
   .line 14
-  002b  LoadZero     r9
-  002c  New          r9, ty67
-  002d  Move         r10, r9
-  002e  CallMethod   r10, f11
-  002f  LoadZero     r2
-  0030  JmpIfNeIntI  r2, 1, -> 0032
-  0031  DestroyFailed r9
-  0032  EndFinally   r2, 0
-  0033  Move         r8, r9
-  0034  StoreGlobal  r8, g1
+  0029  LoadZero     r9
+  002a  New          r9, ty67
+  002b  Move         r10, r9
+  002c  CallMethod   r10, f11
+  002d  LoadZero     r2
+  002e  JmpIfNeIntI  r2, 1, -> 0030
+  002f  DestroyFailed r9
+  0030  EndFinally   r2, 0
+  0031  Move         r8, r9
+  0032  StoreGlobal  r8, g1
   .line 15
-  0035  LoadConst    r4, k2
-  0036  Move         r9, r4
-  0037  ClassType    r14, r8
+  0033  LoadConst    r4, k2
+  0034  Move         r9, r4
+  0035  ClassType    r14, r8
   .inline f13 System.Generics.Collections.TList<string>.Add line=15
   .line 220
-  0038  ObjGet       r11, r8, 4
-  0039  JmpIfEqIntI  r11, 2, -> 003e
+  0036  ObjGet       r11, r8, 4
+  0037  JmpIfEqIntI  r11, 2, -> 003c
   .line 221
-  003a  Move         r11, r8
-  003b  Move         r12, r9
-  003c  LoadZero     r13
-  003d  CallMethod   r11, f18
+  0038  Move         r11, r8
+  0039  Move         r12, r9
+  003a  LoadZero     r13
+  003b  CallMethod   r11, f18
   .line 222
-  003e  ObjGet       r11, r8, 1
-  003f  ObjGet       r13, r8, 0
-  0040  ArrLen       r12, r13
-  0041  JmpIfNeInt   r11, r12, -> 0045
+  003c  ObjGet       r11, r8, 1
+  003d  ObjGet       r13, r8, 0
+  003e  ArrLen       r12, r13
+  003f  JmpIfNeInt   r11, r12, -> 0043
   .line 223
-  0042  Move         r11, r8
-  0043  LoadInt      r12, 1
-  0044  CallMethod   r11, f20
+  0040  Move         r11, r8
+  0041  LoadInt      r12, 1
+  0042  CallMethod   r11, f20
   .line 224
-  0045  ObjGet       r12, r8, 1
-  0046  ObjGet       r13, r8, 0
-  0047  DynSetRef    r13, r12, r9
+  0043  ObjGet       r12, r8, 1
+  0044  ObjGet       r13, r8, 0
+  0045  DynSetRef    r13, r12, r9
   .line 225
-  0048  ObjGet       r10, r8, 1
+  0046  ObjGet       r10, r8, 1
   .line 226
-  0049  ObjGet       r11, r8, 1
-  004a  AddIntI      r11, r11, 1
-  004b  NarrowOvf    r11, r11, 4
-  004c  ObjSet       r8, 1, r11
+  0047  AddIntI      r11, r10, 1
+  0048  NarrowOvf    r11, r11, 4
+  0049  ObjSet       r8, 1, r11
   .line 228
-  004d  ObjGet       r11, r8, 2
-  004e  LoadConst    r12, k1
-  004f  JmpIfNeInt   r11, r12, -> 0053
+  004a  ObjGet       r11, r8, 2
+  004b  LoadConst    r12, k1
+  004c  JmpIfNeInt   r11, r12, -> 0050
   .line 229
-  0050  LoadZero     r11
-  0051  ObjSet       r8, 2, r11
+  004d  LoadZero     r11
+  004e  ObjSet       r8, 2, r11
   .line 228
-  0052  Jmp          -> 0057
+  004f  Jmp          -> 0054
   .line 231
-  0053  ObjGet       r11, r8, 2
-  0054  AddIntI      r11, r11, 1
-  0055  NarrowOvf    r11, r11, 4
-  0056  ObjSet       r8, 2, r11
+  0050  ObjGet       r11, r8, 2
+  0051  AddIntI      r11, r11, 1
+  0052  NarrowOvf    r11, r11, 4
+  0053  ObjSet       r8, 2, r11
   .endinline
   .line 16
-  0057  LoadGlobal   r9, g0
-  0058  LoadZero     r10
-  0059  ClassType    r14, r9
+  0054  LoadGlobal   r9, g0
+  0055  LoadZero     r10
+  0056  ClassType    r14, r9
   .inline f14 System.Generics.Collections.TList<Integer>.GetItem line=16
   .line 87
-  005a  JmpIfLtIntI  r10, 0, -> 005d
-  005b  ObjGet       r12, r9, 1
-  005c  JmpIfLtInt   r10, r12, -> 0060
+  0057  JmpIfLtIntI  r10, 0, -> 005a
+  0058  ObjGet       r12, r9, 1
+  0059  JmpIfLtInt   r10, r12, -> 005d
   .line 88
-  005d  Move         r12, r9
-  005e  Move         r13, r10
-  005f  CallMethod   r12, f21
+  005a  Move         r12, r9
+  005b  Move         r13, r10
+  005c  CallMethod   r12, f21
   .line 89
-  0060  ObjGet       r12, r9, 0
-  0061  DynGet       r8, r12, r10
+  005d  ObjGet       r12, r9, 0
+  005e  BytesGet     r8, r12, r10
   .endinline
   .line 16
-  0062  IntToStr     r5, r8
-  0063  LoadGlobal   r9, g1
-  0064  LoadZero     r10
-  0065  CallMethod   r9, f15
-  0066  MoveRef      r6, r9
-  0067  ConcatStr    r5, r5, r6
-  0068  LoadConst    r7, k3
-  0069  ConcatStr    r5, r5, r7
-  006a  CallHost     r5, h0
+  005f  IntToStr     r5, r8
+  0060  LoadGlobal   r9, g1
+  0061  LoadZero     r10
+  0062  CallMethod   r9, f15
+  0063  MoveRef      r6, r9
+  0064  ConcatStr    r5, r5, r6
+  0065  LoadConst    r7, k3
+  0066  ConcatStr    r5, r5, r7
+  0067  CallHost     r5, h0
   .line 17
-  006b  LoadGlobal   r8, g1
-  006c  Free         r8
+  0068  LoadGlobal   r8, g1
+  0069  Free         r8
   .line 18
-  006d  LoadGlobal   r8, g0
-  006e  Free         r8
+  006a  LoadGlobal   r8, g0
+  006b  Free         r8
   .line 19
-  006f  RetVoid
+  006c  RetVoid
 .finally r1, r3, r4, r5, r6, r7
 .func 6 System.Generics.Collections.TList<Integer>.Destroy params=1 regs=3 file=13
   .local r0 Self
@@ -350,30 +349,29 @@
   .line 224
   000d  ObjGet       r4, r0, 1
   000e  ObjGet       r5, r0, 0
-  000f  DynSet       r5, r4, r1
+  000f  BytesSet     r5, r4, r1
   .line 225
-  0010  ObjGet       r2, r0, 1
+  0010  Move         r2, r4
   .line 226
-  0011  ObjGet       r3, r0, 1
-  0012  AddIntI      r3, r3, 1
-  0013  NarrowOvf    r3, r3, 4
-  0014  ObjSet       r0, 1, r3
+  0011  AddIntI      r3, r4, 1
+  0012  NarrowOvf    r3, r3, 4
+  0013  ObjSet       r0, 1, r3
   .line 228
-  0015  ObjGet       r3, r0, 2
-  0016  LoadConst    r4, k1
-  0017  JmpIfNeInt   r3, r4, -> 001b
+  0014  ObjGet       r3, r0, 2
+  0015  LoadConst    r4, k1
+  0016  JmpIfNeInt   r3, r4, -> 001a
   .line 229
-  0018  LoadZero     r3
-  0019  ObjSet       r0, 2, r3
+  0017  LoadZero     r3
+  0018  ObjSet       r0, 2, r3
   .line 228
-  001a  Jmp          -> 001f
+  0019  Jmp          -> 001e
   .line 231
-  001b  ObjGet       r3, r0, 2
-  001c  AddIntI      r3, r3, 1
-  001d  NarrowOvf    r3, r3, 4
-  001e  ObjSet       r0, 2, r3
+  001a  ObjGet       r3, r0, 2
+  001b  AddIntI      r3, r3, 1
+  001c  NarrowOvf    r3, r3, 4
+  001d  ObjSet       r0, 2, r3
   .line 232
-  001f  Ret          r2
+  001e  Ret          r2
 .func 13 System.Generics.Collections.TList<string>.Add params=2 regs=6 file=13
   .local r0 Self
   .local r1 Value
@@ -402,26 +400,25 @@
   .line 225
   0010  ObjGet       r2, r0, 1
   .line 226
-  0011  ObjGet       r3, r0, 1
-  0012  AddIntI      r3, r3, 1
-  0013  NarrowOvf    r3, r3, 4
-  0014  ObjSet       r0, 1, r3
+  0011  AddIntI      r3, r2, 1
+  0012  NarrowOvf    r3, r3, 4
+  0013  ObjSet       r0, 1, r3
   .line 228
-  0015  ObjGet       r3, r0, 2
-  0016  LoadConst    r4, k1
-  0017  JmpIfNeInt   r3, r4, -> 001b
+  0014  ObjGet       r3, r0, 2
+  0015  LoadConst    r4, k1
+  0016  JmpIfNeInt   r3, r4, -> 001a
   .line 229
-  0018  LoadZero     r3
-  0019  ObjSet       r0, 2, r3
+  0017  LoadZero     r3
+  0018  ObjSet       r0, 2, r3
   .line 228
-  001a  Jmp          -> 001f
+  0019  Jmp          -> 001e
   .line 231
-  001b  ObjGet       r3, r0, 2
-  001c  AddIntI      r3, r3, 1
-  001d  NarrowOvf    r3, r3, 4
-  001e  ObjSet       r0, 2, r3
+  001a  ObjGet       r3, r0, 2
+  001b  AddIntI      r3, r3, 1
+  001c  NarrowOvf    r3, r3, 4
+  001d  ObjSet       r0, 2, r3
   .line 232
-  001f  Ret          r2
+  001e  Ret          r2
 .func 14 System.Generics.Collections.TList<Integer>.GetItem params=2 regs=5 file=13
   .local r0 Self
   .local r1 Index
@@ -436,7 +433,7 @@
   0005  CallMethod   r3, f21
   .line 89
   0006  ObjGet       r3, r0, 0
-  0007  DynGet       r2, r3, r1
+  0007  BytesGet     r2, r3, r1
   .line 90
   0008  Ret          r2
 .func 15 System.Generics.Collections.TList<string>.GetItem params=2 regs=5 file=13
@@ -569,7 +566,7 @@
   003f  LoadZero     r10
   .line 413
   0040  ObjGet       r15, r0, 0
-  0041  DynSet       r15, r2, r10
+  0041  BytesSet     r15, r2, r10
   .line 412
   0042  ForLoopUp    r2, r11, -> 0040
   .line 414
@@ -747,15 +744,12 @@
   .line 21
   000b  ObjGet       r5, r0, 4
   .line 22
-  000c  JmpIfNeIntI  r5, 1, -> 0011
+  000c  JmpIfNeIntI  r5, 1, -> 000e
   .endinline
   .line 29
-  000d  Move         r3, r0
-  000e  Move         r4, r1
-  000f  Move         r5, r2
-  0010  CallVirtual  r3, 7
+  000d  Move         r4, r1
   .line 30
-  0011  RetVoid
+  000e  RetVoid
 .func 19 System.Generics.Collections.TList<Integer>.Grow params=2 regs=8 file=13
   .local r0 Self
   .local r1 ACount
@@ -923,37 +917,35 @@
   .local r2 From
   .local r3 I
   .local r4 Done
-  .try 0005..000b finally 000b..0011 r5
+  .try 0005..0009 finally 0009..000f r5
   .line 204
   0000  Move         r3, r2
   0001  ArrLen       r7, r1
   0002  AddIntI      r7, r7, -1
-  0003  JmpIfLtInt   r7, r3, -> 0013
+  0003  JmpIfLtInt   r7, r3, -> 0011
   .line 206
   0004  LoadZero     r4
   .line 208
-  0005  Move         r8, r0
-  0006  DynGet       r9, r1, r3
-  0007  LoadInt      r10, 1
-  0008  CallVirtual  r8, 7
+  0005  BytesGet     r9, r1, r3
+  0006  ClassType    r11, r0
   .line 209
-  0009  LoadInt      r4, 1
+  0007  LoadInt      r4, 1
   .line 207
-  000a  LoadZero     r5
+  0008  LoadZero     r5
   .line 212
-  000b  JmpIfTrue    r4, -> 0011
+  0009  JmpIfTrue    r4, -> 000f
   .line 213
-  000c  Move         r8, r0
-  000d  Move         r9, r1
-  000e  AddIntI      r10, r3, 1
-  000f  NarrowOvf    r10, r10, 4
-  0010  CallMethod   r8, f23
+  000a  Move         r8, r0
+  000b  Move         r9, r1
+  000c  AddIntI      r10, r3, 1
+  000d  NarrowOvf    r10, r10, 4
+  000e  CallMethod   r8, f23
   .line 207
-  0011  EndFinally   r5, 0
+  000f  EndFinally   r5, 0
   .line 204
-  0012  ForLoopUp    r3, r7, -> 0004
+  0010  ForLoopUp    r3, r7, -> 0004
   .line 216
-  0013  RetVoid
+  0011  RetVoid
 .finally r6
 .func 24 System.Generics.Collections.TList<string>.ItemsRemoved params=3 regs=13 file=13
   .local r0 Self
@@ -961,37 +953,35 @@
   .local r2 From
   .local r3 I
   .local r4 Done
-  .try 0005..000d finally 000d..0013 r5
+  .try 0005..000b finally 000b..0011 r5
   .line 204
   0000  Move         r3, r2
   0001  ArrLen       r8, r1
   0002  AddIntI      r8, r8, -1
-  0003  JmpIfLtInt   r8, r3, -> 0015
+  0003  JmpIfLtInt   r8, r3, -> 0013
   .line 206
   0004  LoadZero     r4
   .line 208
-  0005  Move         r9, r0
-  0006  DynGetRef    r7, r1, r3
-  0007  Move         r10, r7
-  0008  LoadInt      r11, 1
-  0009  CallVirtual  r9, 7
-  000a  Release      r7
+  0005  DynGetRef    r7, r1, r3
+  0006  Move         r10, r7
+  0007  ClassType    r12, r0
+  0008  Release      r7
   .line 209
-  000b  LoadInt      r4, 1
+  0009  LoadInt      r4, 1
   .line 207
-  000c  LoadZero     r5
+  000a  LoadZero     r5
   .line 212
-  000d  JmpIfTrue    r4, -> 0013
+  000b  JmpIfTrue    r4, -> 0011
   .line 213
-  000e  Move         r9, r0
-  000f  Move         r10, r1
-  0010  AddIntI      r11, r3, 1
-  0011  NarrowOvf    r11, r11, 4
-  0012  CallMethod   r9, f24
+  000c  Move         r9, r0
+  000d  Move         r10, r1
+  000e  AddIntI      r11, r3, 1
+  000f  NarrowOvf    r11, r11, 4
+  0010  CallMethod   r9, f24
   .line 207
-  0013  EndFinally   r5, 0
+  0011  EndFinally   r5, 0
   .line 204
-  0014  ForLoopUp    r3, r8, -> 0004
+  0012  ForLoopUp    r3, r8, -> 0004
   .line 216
-  0015  RetVoid
+  0013  RetVoid
 .finally r6, r7

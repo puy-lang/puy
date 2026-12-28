@@ -3,5 +3,7 @@ clone: EOutOfMemory: out of memory
 crop: EOutOfMemory: out of memory
 rotate: EOutOfMemory: out of memory
 flip: EOutOfMemory: out of memory
+resize: EOutOfMemory: out of memory
+small resize: no error
 small crop: no error
 8

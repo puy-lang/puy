@@ -1,0 +1,2 @@
+error[E2515]: cannot remove `0.0.1` from `puy-home/toolchains`: it is not there
+  = note: no version is there

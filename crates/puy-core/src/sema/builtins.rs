@@ -56,6 +56,14 @@ pub enum BuiltinProc {
     /// default order of its elements (`I96`). Seen only from the units of the standard library
     /// (`docs/spec/bytecode.md` 2.22).
     ArraySortRange,
+    /// `ArrayCopyRange(var Dst, DstIndex, const Src, SrcIndex, Count)`: copies a range of an open
+    /// array into another in place (`I219`). Seen only from the units of the standard library
+    /// (`docs/spec/bytecode.md` 2.22).
+    ArrayCopyRange,
+    /// `ArrayFillRange(var A, Index, Count, const Value)`: sets the elements of a range of an open
+    /// array to one value in place (`I220`). Seen only from the units of the standard library
+    /// (`docs/spec/bytecode.md` 2.22).
+    ArrayFillRange,
     /// Enables leak counting at isolate shutdown. Seen only from standard library units.
     RequestLeakReport,
     /// `Randomize` (requirements §8.9).
@@ -275,6 +283,20 @@ pub fn system_names() -> impl Iterator<Item = &'static str> {
         .chain(puy_stdlib::DATE_TYPE_NAMES)
 }
 
+/// The named built-in helpers of `System` (`docs/spec/objects.md` 10.7): the name, the type it is
+/// for, and the declaration of the member the compiler gives it, for `puy doc`.
+pub fn built_in_helpers() -> impl Iterator<Item = (&'static str, Ty, &'static str)> {
+    super::helpers::builtin_helpers().map(|(name, target, member)| {
+        let declaration = match member {
+            super::types::BuiltinHelper::ToString => "function ToString: string;",
+            // No `GetLength` exists: the name only shows that the property is read-only
+            // (`docs/spec/doc-comments.md` 4.6).
+            super::types::BuiltinHelper::Length => "property Length: Integer read GetLength;",
+        };
+        (name, target, declaration)
+    })
+}
+
 /// The generic procedural types of `System` (`docs/spec/generics.md` 6.2), as declared, with
 /// the numbers of type parameters each is declared with and whether its last type parameter is
 /// the type of its result.
@@ -305,6 +327,8 @@ pub fn lookup_stdlib_only(lower: &str) -> Option<SystemName> {
         "isplainorder" => SystemName::Func(Builtin::IsPlainOrder),
         "holdsreference" => SystemName::Func(Builtin::HoldsReference),
         "arraysortrange" => SystemName::Proc(BuiltinProc::ArraySortRange),
+        "arraycopyrange" => SystemName::Proc(BuiltinProc::ArrayCopyRange),
+        "arrayfillrange" => SystemName::Proc(BuiltinProc::ArrayFillRange),
         "requestleakreport" => SystemName::Proc(BuiltinProc::RequestLeakReport),
         "singletobits" => SystemName::Func(Builtin::SingleToBits),
         "bitstosingle" => SystemName::Func(Builtin::BitsToSingle),
@@ -359,6 +383,7 @@ pub fn lookup_stdlib_only(lower: &str) -> Option<SystemName> {
         "channelop" => SystemName::Func(Builtin::ChannelOp),
         "channelsend" => SystemName::Func(Builtin::ChannelSend),
         "channeltake" => SystemName::Func(Builtin::ChannelTake),
+        "channelheld" => SystemName::Func(Builtin::ChannelHeld),
         "poolsubmit" => SystemName::Func(Builtin::PoolSubmit),
         "poolawait" => SystemName::Func(Builtin::PoolAwait),
         "poolop" => SystemName::Func(Builtin::PoolOp),
@@ -702,6 +727,7 @@ pub fn builtin_signature(func: Builtin) -> (&'static [(&'static str, Ty)], Ty) {
         ),
         // Of the type of `X`, which is not evaluated (`isolate_call`)
         Builtin::ChannelTake => (&[("R", Ty::Frozen), ("X", Ty::Error)], Ty::Error),
+        Builtin::ChannelHeld => (&[("X", Ty::Error)], Ty::Error),
         // The procedural values and the array of any type (`isolate_call`)
         Builtin::PoolSubmit => (
             &[
@@ -1231,6 +1257,7 @@ pub fn builtin_name(func: Builtin) -> &'static str {
         Builtin::ChannelOp => "ChannelOp",
         Builtin::ChannelSend => "ChannelSend",
         Builtin::ChannelTake => "ChannelTake",
+        Builtin::ChannelHeld => "ChannelHeld",
         Builtin::PoolSubmit => "PoolSubmit",
         Builtin::PoolAwait => "PoolAwait",
         Builtin::PoolOp => "PoolOp",
@@ -1376,6 +1403,8 @@ pub fn proc_name(p: BuiltinProc) -> &'static str {
         BuiltinProc::ArrayMoveRange => "ArrayMoveRange",
         BuiltinProc::HashRelink => "HashRelink",
         BuiltinProc::ArraySortRange => "ArraySortRange",
+        BuiltinProc::ArrayCopyRange => "ArrayCopyRange",
+        BuiltinProc::ArrayFillRange => "ArrayFillRange",
         BuiltinProc::RequestLeakReport => "RequestLeakReport",
         BuiltinProc::Randomize => "Randomize",
         BuiltinProc::FreeIfClass => "FreeIfClass",

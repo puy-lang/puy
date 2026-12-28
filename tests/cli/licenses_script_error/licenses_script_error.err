@@ -1,0 +1,9 @@
+error[E2513]: unknown key `pth` in dependency `@acme/util`
+  --> app.pas:3:18
+   |
+ 3 | "@acme/util" = { pth = "util" }
+   |                  ^^^
+   |
+   = suggestion: replace with `path`
+
+error: aborting due to 1 error

@@ -43,3 +43,27 @@ type
     class function GetHashValue(const AData: string): Integer; overload; static;
     class function GetHashValue(const AData: TBytes; ALength: Integer): Integer; overload; static;
   end;
+
+  // CRC-32 as zip, gzip and PNG use it. It detects accidental damage, not tampering.
+  THashCRC32 = record
+  private
+    FHash: Cardinal;
+  public
+    class function Create: THashCRC32; static;
+    procedure Reset(AInitialValue: Cardinal = 0);
+    procedure Update(const AData: TBytes); overload;
+    procedure Update(const AData: TBytes; ALength: Integer); overload;
+    procedure Update(const AData: TBytes; AOffset, ALength: Integer); overload;
+    procedure Update(const Input: string); overload;
+    function HashAsBytes: TBytes;
+    function HashAsCardinal: Cardinal;
+    function HashAsInteger: Integer;
+    function HashAsString: string;
+    class function GetHashBytes(const AData: string): TBytes; static;
+    class function GetHashString(const AString: string): string; static;
+    class function GetHashValue(const AData: string): Cardinal; overload; static;
+    class function GetHashValue(const AData: TBytes): Cardinal; overload; static;
+    class function GetHashValue(const AData: TBytes; ALength: Integer): Cardinal; overload; static;
+    class function GetHashValue(const AData: TBytes; AOffset, ALength: Integer): Cardinal; overload;
+        static;
+  end;

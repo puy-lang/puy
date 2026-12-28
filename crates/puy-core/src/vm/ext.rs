@@ -28,14 +28,17 @@ use std::task::{Context, Poll, Waker};
 use puy_ext::Vm as _;
 use puy_ext::{
     AbandonToken, ArgView, Body, CallCtx, CancelMode, Class, DroppedTask, ErrorExtra, ExtensionSet,
-    ForeignBody, ForeignOutcome, ForeignStates, ForeignWait, HostSet, PasError, PasRef, PasStr,
-    RefKind, ReferenceArg, ReleaseQueue, TaskCall, TaskShared, Value,
+    ForeignBody, ForeignOutcome, ForeignStates, ForeignWait, HostSet, NumberSlice, Numbers,
+    PasError, PasRef, PasStr, RefKind, ReferenceArg, ReleaseQueue, TaskCall, TaskShared, Value,
 };
 
 use super::heap::{self, PStr};
 use super::host::{Deliver, WAIT_IN_CALLBACK};
+use super::packed::{Elem as _, Packed, each};
 use super::task::{Frame, HostCall, NumberHash, TASK_REGS, TaskId};
-use super::{Extra, IsolateError, RtError, Slot, Step, Unwound, exc, oom, rt, slot_f32, slot_f64};
+use super::{
+    Extra, IsolateError, RefError, RtError, Slot, Step, Unwound, exc, oom, rt, slot_f32, slot_f64,
+};
 use super::{Isolate, f32_slot, f64_slot};
 use crate::bytecode::MAX_STRING_LEN;
 use crate::bytecode::{self, ExtEntry, ExtShape, ExtSig, Module, ext_kind};
@@ -43,6 +46,33 @@ use crate::bytecode::{self, ExtEntry, ExtShape, ExtSig, Module, ext_kind};
 /// The function of the boundary frame a callback from an extension runs above
 /// (`docs/design/extensions.md` 3.9). Its `ret_reg` holds the number of its registers.
 pub(super) const CALLBACK_FN: u32 = u32::MAX - 1;
+
+/// Whether `n` bytes of an array of `len` are shared with a call and not copied. A program that
+/// writes the array meanwhile copies all of it, so only most of an array is shared: then that
+/// copy is at most a third larger than the one of the `n` bytes it takes the place of.
+fn worth_sharing(n: usize, len: usize) -> bool {
+    n >= puy_ext::BytesArg::MIN_SHARED && n >= len - len / 4
+}
+
+/// How the arrays of numbers in a value copied for an extension come ([`Isolate::ext_read`]).
+#[derive(Clone, Copy)]
+enum Arrays {
+    /// As a [`Value::Array`], which is what an extension linked in sees.
+    OneByOne,
+    /// As a [`Value::Numbers`], for the C ABI (`docs/spec/c-abi.md` 4.1).
+    AsNumbers,
+}
+
+/// Whether `s` is a dynamic array of ordinals or reals (not a `TBytes`, a kind of its own).
+fn is_numbers(s: &ExtShape) -> bool {
+    s.kind == ext_kind::ARRAY
+        && s.items.first().is_some_and(|item| {
+            matches!(
+                item.kind,
+                ext_kind::INT | ext_kind::SINGLE | ext_kind::DOUBLE
+            )
+        })
+}
 
 /// The deepest nesting of callbacks (an extension calling Pascal calling an extension …):
 /// each level takes Rust stack (`docs/spec/extensions.md` 5.2).
@@ -56,6 +86,9 @@ pub(super) struct ExtState {
     fns: Vec<(Body, CancelMode, bool)>,
     /// Each extension class: its type index, and what its instances hold.
     classes: Vec<(u32, Class)>,
+    /// Whether each type is one of `classes`, by its type index, up to the last of them: a
+    /// creation through a class reference asks it every time.
+    is_class: Box<[bool]>,
     /// The references Rust let go of, let go of by the VM when it can.
     pub(super) queue: Rc<ReleaseQueue>,
     /// The number of callbacks running.
@@ -79,6 +112,13 @@ pub(super) struct ExtState {
     pub(super) foreign: ForeignStates,
     /// The records of the log the extensions wrote (`ext_log.rs`).
     pub(super) log: super::ext_log::ExtLog,
+}
+
+impl Drop for ExtState {
+    fn drop(&mut self) {
+        // What it holds would keep the queue it is in
+        self.queue.end_files();
+    }
 }
 
 /// The entry a wait of a foreign function is polled with: it reads no arguments
@@ -135,6 +175,13 @@ pub(super) enum ValueFail {
     Fatal(String),
 }
 
+impl ExtState {
+    /// Whether `ty` is the type index of an extension class (`docs/spec/extensions.md` 2.2).
+    pub(super) fn has_class(&self, ty: u32) -> bool {
+        self.is_class.get(ty as usize).is_some_and(|&c| c)
+    }
+}
+
 /// Binds the module's extension units and functions to the runtime's extensions
 /// (`docs/spec/extensions.md` 4): each unit is in `set` with the fingerprint the module was
 /// compiled with, and each function and class is in its unit's table (F0007).
@@ -184,9 +231,15 @@ pub(super) fn bind(module: &Module, set: &ExtensionSet) -> Result<ExtState, Isol
         };
         fns.push((f.body, f.cancel, f.watch));
     }
+    let last = classes.iter().map(|(t, _)| *t as usize + 1).max();
+    let mut is_class = vec![false; last.unwrap_or(0)].into_boxed_slice();
+    for (t, _) in &classes {
+        is_class[*t as usize] = true;
+    }
     Ok(ExtState {
         fns,
         classes,
+        is_class,
         queue: Rc::new(ReleaseQueue::default()),
         depth: 0,
         exit: None,
@@ -239,6 +292,56 @@ impl ExtCall<'_> {
     fn fatal(&self, message: String) -> PasError {
         self.iso.ext.fatal.borrow_mut().get_or_insert(message);
         PasError::Halt
+    }
+
+    /// Argument `i` copied ([`Isolate::ext_read`]).
+    fn read_value(&self, i: usize, arrays: Arrays) -> Result<Value, PasError> {
+        let v = self.arg(
+            i,
+            &[
+                ext_kind::INT,
+                ext_kind::SINGLE,
+                ext_kind::DOUBLE,
+                ext_kind::STRING,
+                ext_kind::UTF8,
+                ext_kind::BYTES,
+                ext_kind::RECORD,
+                ext_kind::ARRAY,
+            ],
+            "a value that is copied",
+        )?;
+        let k = self.entry.params[i];
+        let leaf;
+        let shape = match self.entry.param_shape(i).filter(|_| ext_kind::has_shape(k)) {
+            Some(s) => s,
+            None => {
+                leaf = ExtShape::leaf(k, bytecode::NONE_INDEX, bytecode::FULL_RANGE);
+                &leaf
+            }
+        };
+        self.iso
+            .ext_read(v, shape, arrays)
+            .map_err(|e| self.read_failure(e))
+    }
+
+    /// Refuses giving the extension the block `v` while it holds a lent location
+    /// ([`Isolate::ext_readable`]).
+    #[inline]
+    fn readable(&self, v: Slot) -> Result<(), PasError> {
+        self.iso.ext_readable(v).map_err(|e| self.read_failure(e))
+    }
+
+    /// The failure of reading an argument: `EAliasError`, or an internal error. Named, not made
+    /// into an object as in [`Isolate::rt_to_pas`]: the arguments are read through `&self`.
+    #[cold]
+    fn read_failure(&self, e: RefError) -> PasError {
+        match e {
+            RefError::Rt(e) => PasError::new(
+                bytecode::builtin_types()[e.class as usize].name.clone(),
+                e.message,
+            ),
+            RefError::Fatal(m) => self.fatal(m),
+        }
     }
 
     /// A counted reference to the managed value `v` for Rust (`None` for `nil`).
@@ -298,7 +401,7 @@ impl puy_ext::Vm for ExtCall<'_> {
         match self.iso.heap.get(v) {
             Ok(s) => Ok(match s.ext_view().as_ascii() {
                 Some(a) => Cow::Borrowed(a),
-                None => Cow::Owned(s.text()),
+                None => Cow::Owned(puy_ext::copy::utf8(s.ext_view())?),
             }),
             Err(e) => Err(self.fatal(e.message)),
         }
@@ -306,6 +409,7 @@ impl puy_ext::Vm for ExtCall<'_> {
 
     fn arg_bytes(&self, i: usize) -> Result<Cow<'_, [u8]>, PasError> {
         let v = self.arg(i, &[ext_kind::BYTES], "a TBytes")?;
+        self.readable(v)?;
         // One byte per element (`docs/spec/types.md` 9.1): borrowed as it is
         match self.iso.heap.bytes_of(v) {
             Ok(b) => Ok(Cow::Borrowed(b)),
@@ -313,33 +417,18 @@ impl puy_ext::Vm for ExtCall<'_> {
         }
     }
 
-    fn arg_value(&self, i: usize) -> Result<Value, PasError> {
-        let v = self.arg(
-            i,
-            &[
-                ext_kind::INT,
-                ext_kind::SINGLE,
-                ext_kind::DOUBLE,
-                ext_kind::STRING,
-                ext_kind::UTF8,
-                ext_kind::BYTES,
-                ext_kind::RECORD,
-                ext_kind::ARRAY,
-            ],
-            "a value that is copied",
-        )?;
-        let k = self.entry.params[i];
-        let leaf;
-        let shape = match self.entry.param_shape(i).filter(|_| ext_kind::has_shape(k)) {
-            Some(s) => s,
-            None => {
-                leaf = ExtShape::leaf(k, bytecode::NONE_INDEX, bytecode::FULL_RANGE);
-                &leaf
-            }
+    fn arg_numbers(&self, i: usize) -> Result<Option<NumberSlice<'_>>, PasError> {
+        let Some(shape) = self.entry.param_shape(i).filter(|s| is_numbers(s)) else {
+            return Ok(None);
         };
+        let v = self.arg(i, &[ext_kind::ARRAY], "a dynamic array")?;
         self.iso
-            .ext_read(v, shape)
-            .map_err(|e| self.fatal(e.message))
+            .ext_numbers(v, shape)
+            .map_err(|e| self.read_failure(e))
+    }
+
+    fn arg_value(&self, i: usize) -> Result<Value, PasError> {
+        self.read_value(i, Arrays::OneByOne)
     }
 
     fn arg_object(&mut self, i: usize) -> Result<Option<puy_ext::ObjectArg>, PasError> {
@@ -435,7 +524,8 @@ impl puy_ext::Vm for ExtCall<'_> {
             .map_err(PasError::from)
     }
 
-    fn offload(&mut self, job: Box<dyn FnOnce() + Send>) -> puy_host::HostFuture<()> {
+    fn offload(&mut self, job: puy_ext::Job) -> puy_host::HostFuture<()> {
+        self.iso.expect_asked();
         match &self.iso.host.offload {
             Some(offload) => offload.run(job),
             None => {
@@ -470,9 +560,18 @@ impl puy_ext::Vm for ExtCall<'_> {
 
     fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
         // Starting a task can also change the scheduler hint before returning to Rust.
-        self.iso
-            .host_call(|iso| iso.spawn_call(f, args, detached))
-            .unwrap_or_else(TaskCall::failed)
+        self.iso.host_call(|iso| {
+            iso.start_asked();
+            let shared = TaskShared::new(0, Rc::clone(&iso.ext.queue));
+            match iso.spawn_call(f.raw(), args, detached, &shared) {
+                Ok(()) => TaskCall::started(shared, !detached),
+                Err(e) => TaskCall::failed(e),
+            }
+        })
+    }
+
+    fn queue(&self) -> Rc<ReleaseQueue> {
+        Rc::clone(&self.iso.ext.queue)
     }
 
     fn abandon_token(&mut self) -> AbandonToken {
@@ -520,7 +619,10 @@ impl puy_ext::IsolateVm for ExtCall<'_> {
                 Cow::Borrowed(b) => ArgView::Bytes(b),
                 Cow::Owned(b) => ArgView::Copied(Value::Bytes(b)),
             },
-            ext_kind::RECORD | ext_kind::ARRAY => ArgView::Copied(self.arg_value(i)?),
+            ext_kind::ARRAY if let Some(n) = self.arg_numbers(i)? => ArgView::Numbers(n),
+            ext_kind::RECORD | ext_kind::ARRAY => {
+                ArgView::Copied(self.read_value(i, Arrays::AsNumbers)?)
+            }
             _ if v == 0 => ArgView::Nil,
             _ => ArgView::Reference,
         })
@@ -531,7 +633,42 @@ impl puy_ext::IsolateVm for ExtCall<'_> {
     }
 
     fn host(&mut self) -> &mut HostSet {
+        self.iso.expect_asked();
         &mut self.iso.host
+    }
+
+    fn share_bytes(
+        &mut self,
+        i: usize,
+        range: std::ops::Range<usize>,
+    ) -> Result<Option<puy_ext::SharedBytes>, PasError> {
+        let r = self.arg(i, &[ext_kind::BYTES], "a TBytes")?;
+        let len = self.arg_bytes(i)?.len();
+        if !worth_sharing(range.len(), len) {
+            return Ok(None);
+        }
+        Ok(self
+            .iso
+            .heap
+            .share_bytes(r)
+            .and_then(|bytes| puy_ext::SharedBytes::new(bytes, range)))
+    }
+
+    fn bytes_unique(&self, i: usize) -> Result<bool, PasError> {
+        let r = self.arg(i, &[ext_kind::BYTES], "a TBytes")?;
+        if r == 0 {
+            return Ok(true);
+        }
+        let heap = &self.iso.heap;
+        // An element lent to a `var` parameter is written through it. Writing such an array through
+        // the host is refused (`ext_readable`), but a file system of the program is given it as it
+        // is (`docs/spec/stdlib/System.Classes/TStream.md` 3.2)
+        let lent = heap.contents(r).map_err(|e| self.fatal(e.message))?.lent;
+        Ok(heap.unique_fast(r) && !lent)
+    }
+
+    fn abandoned_calls(&self) -> u32 {
+        self.iso.task.cold.abandoned_calls
     }
 
     fn runtime_warning(&mut self, warning: puy_ext::ExtWarning) {
@@ -606,15 +743,33 @@ impl puy_ext::IsolateVm for ExtCall<'_> {
     fn caller_package(&self) -> u32 {
         self.iso.caller_package()
     }
+
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_enabled(&mut self, kind: puy_ext::TraceKind) -> bool {
+        self.iso.trace().is_some_and(|t| t.enabled(kind))
+    }
+
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace(&mut self, record: puy_ext::TraceRecord) {
+        if let Some(trace) = self.iso.trace() {
+            trace.write(&record);
+        }
+    }
+
+    // A runtime without the instrumentation has no trace
+
+    #[cfg(not(any(test, feature = "instrument")))]
+    fn trace_enabled(&mut self, _: puy_ext::TraceKind) -> bool {
+        false
+    }
+
+    #[cfg(not(any(test, feature = "instrument")))]
+    fn trace(&mut self, _: puy_ext::TraceRecord) {}
 }
 
 impl puy_ext::ForeignVm for ExtCall<'_> {
     fn states(&mut self) -> &mut ForeignStates {
         &mut self.iso.ext.foreign
-    }
-
-    fn queue(&self) -> Rc<ReleaseQueue> {
-        Rc::clone(&self.iso.ext.queue)
     }
 
     fn arg_reference(&mut self, i: usize) -> Result<Option<ReferenceArg>, PasError> {
@@ -723,6 +878,9 @@ fn callable_sig(module: &Module, tag: u32) -> Option<&ExtSig> {
 /// (`docs/spec/extensions.md` 5.7).
 const TASK_EXCEPTION_TAG: u32 = 1;
 
+/// The message of a task that a call its caller abandoned starts.
+const STARTED_ABANDONED: &str = "a call that was abandoned cannot start a task";
+
 /// The message of a value that is not a callable argument of an extension function.
 const NOT_CALLABLE_ARG: &str = "the value is not a callable argument of an extension function";
 
@@ -784,6 +942,13 @@ impl Isolate {
             self.sched.update_inline();
         }
         self.sched.call_wait = outer;
+        if matches!(step, Step::Waiting) {
+            // Let go of in the first poll: not to wait for the call
+            return match self.let_go_waiting() {
+                Ok(()) => step,
+                Err(e) => Step::Fatal(e.message),
+            };
+        }
         // The references Rust let go of, the values it gave back included. The routine that writes
         // the records of the log runs first, if it does: the loop lets go of them then
         if !matches!(step, Step::Entered)
@@ -802,10 +967,12 @@ impl Isolate {
         call: &mut HostCall,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Value, PasError>> {
-        match call {
+        let r = match call {
             HostCall::Future(f) => f.as_mut().poll(cx),
             HostCall::Foreign(w) => self.with_foreign(w, |w, ctx| w.poll(ctx, cx)),
-        }
+        };
+        self.start_asked();
+        r
     }
 
     /// Runs `f` of the wait of a foreign function with the context it has outside its call.
@@ -859,6 +1026,8 @@ impl Isolate {
         self.ext.foreign = ForeignStates::default();
         // An instance freed here may let go of more in turn
         loop {
+            // The tasks whose futures were dropped here are over
+            self.ext.queue.take_tasks();
             let refs = self.ext.queue.take();
             if refs.is_empty() {
                 return Ok(());
@@ -947,6 +1116,11 @@ impl Isolate {
         ra: u32,
         next: u32,
     ) -> Step {
+        // The tasks the function asked for with `Tasks`
+        self.start_asked();
+        if let Some(m) = self.ext.fatal.take() {
+            return Step::Fatal(m);
+        }
         let result = if std::mem::take(&mut self.ext.halting) {
             // A callback ran `Halt`: it goes on from this call, whatever the function returned
             Err(PasError::Halt)
@@ -958,7 +1132,11 @@ impl Isolate {
                     let own = self.new_call_waker(&call);
                     let waker = own.as_ref().unwrap_or(&self.task.cold.waker).clone();
                     let mut cx = Context::from_waker(&waker);
-                    match self.host_call(|iso| iso.poll_call(&mut call, &mut cx)) {
+                    let polled = self.host_call(|iso| iso.poll_call(&mut call, &mut cx));
+                    if let Some(m) = self.ext.fatal.take() {
+                        return Step::Fatal(m);
+                    }
+                    match polled {
                         Poll::Ready(r) => r,
                         Poll::Pending if self.ext.depth > 0 => {
                             Err(PasError::invalid_operation(WAIT_IN_CALLBACK))
@@ -966,10 +1144,13 @@ impl Isolate {
                         Poll::Pending => {
                             self.sched.call_wait.waker = own;
                             self.ext_waits(module, call, index, ra, next);
-                            return if self.ext.log.is_empty() || !self.hold_pending() {
-                                Step::Waiting
-                            } else {
-                                Step::Entered
+                            if self.ext.log.is_empty() {
+                                return Step::Waiting;
+                            }
+                            return match self.hold_pending() {
+                                Ok(true) => Step::Entered,
+                                Ok(false) => Step::Waiting,
+                                Err(e) => Step::Fatal(e.message),
                             };
                         }
                     }
@@ -1112,9 +1293,10 @@ impl Isolate {
                 .alloc_u8(s.as_pas_str().to_string().into_bytes())
                 .map_err(|_| oom()),
             // The buffer becomes the array's, without a copy
-            (ext_kind::BYTES, Value::Bytes(b)) => {
-                self.heap.alloc_bytes_owned(ty, b).map_err(|_| oom())
-            }
+            (ext_kind::BYTES, Value::Bytes(b)) => self
+                .heap
+                .alloc_packed_owned(ty, Packed::U8(b))
+                .map_err(|_| oom()),
             (ext_kind::OBJECT, Value::Object(value)) => {
                 let Some((_, want)) = self.ext.classes.iter().find(|(t, _)| *t == ty) else {
                     return Err(ValueFail::Fatal(format!(
@@ -1134,6 +1316,8 @@ impl Isolate {
                 self.heap
                     .set_obj_ext(h, value)
                     .map_err(|e| ValueFail::Fatal(format!("{e:?}")))?;
+                #[cfg(any(test, feature = "instrument"))]
+                self.trace_made(h);
                 Ok(h)
             }
             (ext_kind::STRING | ext_kind::UTF8 | ext_kind::BYTES, Value::Ref(r))
@@ -1167,43 +1351,121 @@ impl Isolate {
         }
     }
 
+    /// Refuses reading the record or array `v` for an extension while one of its fields or
+    /// elements is lent, which would read as 0 (`docs/spec/types.md` chapter 3). What a field or
+    /// an element refers to is checked when it is read in turn.
+    #[inline]
+    fn ext_readable(&self, v: Slot) -> Result<(), RefError> {
+        // All of the block. The bound has to fit a `usize` of 32 bits (WASM) as well: `check_slots`
+        // takes one that does not for a range without slots
+        Ok(self.heap.check_slots(v, 0, isize::MAX as i64)?)
+    }
+
+    /// The elements of the dynamic array `v` of shape `s` in place, or `None` when they are not
+    /// numbers ([`is_numbers`]). The variant follows from the type of the elements alone. A lent
+    /// element is `EAliasError` ([`Isolate::ext_readable`]).
+    fn ext_numbers(&self, v: Slot, s: &ExtShape) -> Result<Option<NumberSlice<'_>>, RefError> {
+        if !is_numbers(s) {
+            return Ok(None);
+        }
+        self.ext_readable(v)?;
+        Ok(match (s.items[0].kind, self.heap.array_elems(v)?) {
+            // An empty array has no block: only its type tells how the elements would be held
+            (ext_kind::INT, heap::Elems::Slots([])) => {
+                Some(match self.heap.type_entry(s.ty).map(|t| t.packing()) {
+                    Some(bytecode::DYN_INT32) => NumberSlice::Int32(&[]),
+                    Some(bytecode::DYN_UINT32) => NumberSlice::UInt32(&[]),
+                    _ => NumberSlice::Int(&[]),
+                })
+            }
+            (ext_kind::INT, heap::Elems::Slots(s)) => Some(NumberSlice::Int(s)),
+            (ext_kind::INT, heap::Elems::Packed(Packed::I32(s))) => Some(NumberSlice::Int32(s)),
+            (ext_kind::INT, heap::Elems::Packed(Packed::U32(s))) => Some(NumberSlice::UInt32(s)),
+            (ext_kind::SINGLE, heap::Elems::Slots([])) => Some(NumberSlice::Single(&[])),
+            (ext_kind::SINGLE, heap::Elems::Packed(Packed::U32(s))) => Some(NumberSlice::Single(s)),
+            (ext_kind::DOUBLE, heap::Elems::Slots(s)) => Some(NumberSlice::Double(s)),
+            _ => None,
+        })
+    }
+
+    /// The value in the slot `v` when it is an ordinal or a real by the shape `s`: the most common
+    /// fields and elements, without the general reading ([`Isolate::ext_read`]).
+    #[inline(always)]
+    fn ext_number(v: Slot, s: &ExtShape) -> Option<Value> {
+        match s.kind {
+            ext_kind::INT => Some(Value::Int(v)),
+            ext_kind::SINGLE => Some(Value::Float(f64::from(slot_f32(v)))),
+            ext_kind::DOUBLE => Some(Value::Float(slot_f64(v))),
+            _ => None,
+        }
+    }
+
     /// The value of shape `s` in the slot `v`, copied for an extension (`docs/spec/extensions.md`
     /// 3): a record or a dynamic array with the values of its fields or elements, an ordinal, a
-    /// real, a string (in the VM's form) or a `TBytes`. 0 reads as the default value.
-    fn ext_read(&self, v: Slot, s: &ExtShape) -> Result<Value, heap::BadRef> {
+    /// real, a string (in the VM's form) or a `TBytes`. 0 reads as the default value. A lent
+    /// location in it is `EAliasError` ([`Isolate::ext_readable`]). `arrays` says how the arrays
+    /// of numbers in it come.
+    fn ext_read(&self, v: Slot, s: &ExtShape, arrays: Arrays) -> Result<Value, RefError> {
+        if let Some(number) = Self::ext_number(v, s) {
+            return Ok(number);
+        }
+        let refused = |heap::OutOfMemory| RefError::Rt(oom());
         Ok(match s.kind {
-            ext_kind::INT => Value::Int(v),
-            ext_kind::SINGLE => Value::Float(f64::from(slot_f32(v))),
-            ext_kind::DOUBLE => Value::Float(slot_f64(v)),
-            ext_kind::STRING => Value::PasString(self.heap.get(v)?.ext_view().to_pas_string()),
+            ext_kind::STRING => {
+                let s = self.heap.get(v)?.ext_view();
+                Value::PasString(s.try_to_pas_string().map_err(|_| RefError::Rt(oom()))?)
+            }
             ext_kind::UTF8 if v == 0 => Value::Str(String::new()),
             // A `UTF8String` holds valid UTF-8 (`docs/spec/types.md` 8.5)
             ext_kind::UTF8 => {
-                Value::Str(String::from_utf8_lossy(self.heap.get_u8(v)?).into_owned())
+                let bytes = heap::try_join(&[self.heap.get_u8(v)?]).map_err(refused)?;
+                Value::Str(String::from_utf8(bytes).expect("a UTF8String is valid UTF-8"))
             }
-            ext_kind::BYTES => Value::Bytes(self.heap.bytes_of(v)?.to_vec()),
+            ext_kind::BYTES => {
+                self.ext_readable(v)?;
+                Value::Bytes(heap::try_join(&[self.heap.bytes_of(v)?]).map_err(refused)?)
+            }
             ext_kind::RECORD if v == 0 => {
                 let n = self.heap.type_entry(s.ty).map_or(0, |t| t.slots as usize);
-                self.ext_read_fields(&vec![0; n], 0, s)?
+                self.ext_read_fields(&vec![0; n], 0, s, arrays)?
             }
             ext_kind::RECORD => {
+                self.ext_readable(v)?;
                 let (_, slots) = self.heap.any_slots(v)?;
-                self.ext_read_fields(slots, 0, s)?
+                self.ext_read_fields(slots, 0, s, arrays)?
             }
             ext_kind::ARRAY => {
-                let slots = self.heap.elems(v)?;
+                if let Arrays::AsNumbers = arrays
+                    && let Some(n) = self.ext_numbers(v, s)?
+                {
+                    let n = n.to_numbers().map_err(|_| RefError::Rt(oom()))?;
+                    return Ok(Value::Numbers(Box::new(n)));
+                }
+                self.ext_readable(v)?;
                 let item = &s.items[0];
-                let w = item.width(&self.module.types);
-                let items = slots
-                    .chunks_exact(w)
-                    .map(|e| self.ext_read_in(e, 0, item))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut items = Vec::new();
+                match self.heap.array_elems(v)? {
+                    heap::Elems::Slots(slots) => {
+                        let elems = slots.chunks_exact(item.width(&self.module.types));
+                        heap::try_reserve(&mut items, elems.len()).map_err(refused)?;
+                        for e in elems {
+                            items.push(self.ext_read_in(e, 0, item, arrays)?);
+                        }
+                    }
+                    heap::Elems::Packed(p) => each!(p, v => {
+                        heap::try_reserve(&mut items, v.len()).map_err(refused)?;
+                        for x in v.iter() {
+                            items.push(self.ext_read_in(&[x.slot()], 0, item, arrays)?);
+                        }
+                    }),
+                }
                 Value::Array(items)
             }
             _ => {
-                return Err(heap::BadRef {
-                    message: format!("a value of kind `{}` is not copied", ext_kind::name(s.kind)),
-                });
+                return Err(RefError::Fatal(format!(
+                    "a value of kind `{}` is not copied",
+                    ext_kind::name(s.kind)
+                )));
             }
         })
     }
@@ -1214,11 +1476,14 @@ impl Isolate {
         slots: &[Slot],
         at: usize,
         s: &ExtShape,
-    ) -> Result<Value, heap::BadRef> {
+        arrays: Arrays,
+    ) -> Result<Value, RefError> {
         let mut k = at;
-        let mut fields = Vec::with_capacity(s.items.len());
+        let mut fields = Vec::new();
+        heap::try_reserve(&mut fields, s.items.len())
+            .map_err(|heap::OutOfMemory| RefError::Rt(oom()))?;
         for item in &s.items {
-            fields.push(self.ext_read_in(slots, k, item)?);
+            fields.push(self.ext_read_in(slots, k, item, arrays)?);
             k += item.width(&self.module.types);
         }
         Ok(Value::Record(fields))
@@ -1226,14 +1491,25 @@ impl Isolate {
 
     /// The value of shape `s` at slot `at` of `slots` (a record laid out flat there, or the value
     /// of the slot).
-    fn ext_read_in(&self, slots: &[Slot], at: usize, s: &ExtShape) -> Result<Value, heap::BadRef> {
-        if s.flat_slots(&self.module.types).is_some() {
-            return self.ext_read_fields(slots, at, s);
+    fn ext_read_in(
+        &self,
+        slots: &[Slot],
+        at: usize,
+        s: &ExtShape,
+        arrays: Arrays,
+    ) -> Result<Value, RefError> {
+        if let Some(number) = slots.get(at).and_then(|&v| Self::ext_number(v, s)) {
+            return Ok(number);
         }
-        let v = *slots.get(at).ok_or_else(|| heap::BadRef {
-            message: format!("slot {at} of a value for an extension is out of range"),
+        if s.flat_slots(&self.module.types).is_some() {
+            return self.ext_read_fields(slots, at, s, arrays);
+        }
+        let v = *slots.get(at).ok_or_else(|| {
+            RefError::Fatal(format!(
+                "slot {at} of a value for an extension is out of range"
+            ))
         })?;
-        self.ext_read(v, s)
+        self.ext_read(v, s, arrays)
     }
 
     /// The Pascal value of shape `s` of a value an extension gave (a record or a dynamic array
@@ -1266,6 +1542,10 @@ impl Isolate {
                 }
             }
             (ext_kind::ARRAY, Value::Nil) => Ok(0),
+            (ext_kind::ARRAY, Value::Numbers(n)) => match self.ext_numbers_slot(*n, s)? {
+                Ok(b) => Ok(b),
+                Err(n) => self.ext_shape_slot(Value::Array(n.to_values()), s, name),
+            },
             (ext_kind::ARRAY, Value::Array(items)) => {
                 if items.is_empty() {
                     return Ok(0);
@@ -1296,12 +1576,10 @@ impl Isolate {
                         };
                         slot.and_then(|slot| {
                             // The block is new: the element is in it, and holds 0
-                            let p = self
-                                .heap
-                                .any_slot_mut(b, i)
-                                .map_err(|e| ValueFail::Fatal(e.message))?;
-                            *p = slot;
-                            Ok(())
+                            self.heap
+                                .any_replace(b, i, slot)
+                                .map(|_| ())
+                                .map_err(|e| ValueFail::Fatal(e.message))
                         })
                     };
                     if r.is_err()
@@ -1325,6 +1603,63 @@ impl Isolate {
             (ext_kind::RECORD | ext_kind::ARRAY, v) => Err(mismatch(&value_text(&v))),
             (k, v) => self.ext_value_slot(v, k, s.ty, s.range, name),
         }
+    }
+
+    /// The dynamic array of shape `s` of the numbers `n`, made as a whole; `Err(n)` when they are
+    /// not of the kind of its elements, for the conversion of each one
+    /// ([`Isolate::ext_shape_slot`]).
+    fn ext_numbers_slot(
+        &mut self,
+        n: Numbers,
+        s: &ExtShape,
+    ) -> Result<Result<Slot, Numbers>, ValueFail> {
+        let item = &s.items[0];
+        /// Whether the range of the elements holds all of `v`, whose type goes from `least` to
+        /// `most`.
+        fn within<T: Copy + Into<i64>>(v: &[T], least: T, most: T, (min, max): (i64, i64)) -> bool {
+            if min <= least.into() && most.into() <= max {
+                return true;
+            }
+            // No way out of the loop, so that it can be vectorized
+            let outside = |bad, &x: &T| bad | (x.into() < min) | (x.into() > max);
+            !v.iter().fold(false, outside)
+        }
+        let (heap, ty, range) = (&mut self.heap, s.ty, item.range);
+        // A buffer of elements as the block holds them becomes the block's, without a copy
+        // (a `collect` that only changes the type of the elements keeps the buffer)
+        let made = match (item.kind, n) {
+            (ext_kind::INT, Numbers::I32(v)) if within(&v, i32::MIN, i32::MAX, range) => {
+                heap.alloc_elems_packed(ty, Packed::I32(v))
+            }
+            (ext_kind::INT, Numbers::U32(v)) if within(&v, u32::MIN, u32::MAX, range) => {
+                heap.alloc_elems_packed(ty, Packed::U32(v))
+            }
+            (ext_kind::INT, Numbers::I64(v)) if within(&v, i64::MIN, i64::MAX, range) => {
+                heap.alloc_elems_owned(ty, v)
+            }
+            // By its bits, which any `UInt64` may have
+            (ext_kind::INT, Numbers::U64(v)) if range == bytecode::FULL_RANGE => {
+                heap.alloc_elems_owned(ty, v.into_iter().map(u64::cast_signed).collect())
+            }
+            (ext_kind::INT, Numbers::I8(v)) if within(&v, i8::MIN, i8::MAX, range) => {
+                heap.alloc_elems(ty, v.iter().map(|&x| x.into()))
+            }
+            (ext_kind::INT, Numbers::I16(v)) if within(&v, i16::MIN, i16::MAX, range) => {
+                heap.alloc_elems(ty, v.iter().map(|&x| x.into()))
+            }
+            (ext_kind::INT, Numbers::U16(v)) if within(&v, u16::MIN, u16::MAX, range) => {
+                heap.alloc_elems(ty, v.iter().map(|&x| x.into()))
+            }
+            (ext_kind::SINGLE, Numbers::F32(v)) => {
+                let bits = v.into_iter().map(f32::to_bits).collect();
+                heap.alloc_elems_packed(ty, Packed::U32(bits))
+            }
+            (ext_kind::DOUBLE, Numbers::F64(v)) => {
+                heap.alloc_elems_owned(ty, v.into_iter().map(f64_slot).collect())
+            }
+            (_, n) => return Ok(Err(n)),
+        };
+        made.map(Ok).map_err(|_| ValueFail::Rt(oom()))
     }
 
     /// `r`, the result of filling `slots`, the first slots of a value of type `ty` (of an
@@ -1547,6 +1882,14 @@ impl Isolate {
     /// Lets go of the references Rust let go of (`docs/design/extensions.md` 3.9).
     pub(super) fn drain_ext_queue(&mut self) -> Result<(), heap::BadRef> {
         while !self.ext.queue.is_taken() {
+            // Before any reference is let go of, which their callable values may be
+            // They are of no call that waits
+            let started = self.sched.call_wait.spawned.len();
+            self.start_asked();
+            self.sched.call_wait.spawned.truncate(started);
+            if let Some(message) = self.ext.fatal.take() {
+                return Err(heap::BadRef { message });
+            }
             // What a prebuilt extension let go of: it may let go of references in turn
             for f in self.ext.queue.take_foreign() {
                 self.with_context(f);
@@ -1594,21 +1937,60 @@ impl Isolate {
         })
     }
 
+    /// Starts the tasks an extension asked for without the isolate (`puy_ext::Tasks`; all those of a
+    /// shared library), as tasks of the call running or polled.
+    pub(super) fn start_asked(&mut self) {
+        if !self.ext.queue.has_starts() {
+            return;
+        }
+        for t in self.ext.queue.take_starts() {
+            match self.spawn_call(t.callable, t.args, t.detached, &t.shared) {
+                // Its future is gone already
+                Ok(()) if t.shared.is_dropped() && !t.detached => {
+                    let id = self.sched.call_wait.spawned.last();
+                    let id = *id.expect("the task that started");
+                    self.cancel_task(id);
+                }
+                Ok(()) => {}
+                Err(e) => t.shared.complete(Err(e)),
+            }
+        }
+        if self.ext.depth == 0 {
+            // `expect_asked` counted on those that could not start too
+            self.sched.update_inline();
+        }
+    }
+
+    /// The host is about to be asked for work: the tasks asked for but not started yet can run
+    /// meanwhile as those that started can, so it is not done where it is called. (In a callback it
+    /// always is.)
+    fn expect_asked(&self) {
+        if self.ext.depth == 0 && self.ext.queue.has_starts() {
+            self.sched.inline.set(false);
+        }
+    }
+
     /// `ctx.spawn_call` / `ctx.spawn_detached` (`docs/spec/extensions.md` 5.7): a task that
-    /// calls `f` with `args`, under the running task's scope unless `detached`
-    /// (`docs/spec/tasks.md` 5.1). The arguments are made Pascal values now, held by the task;
-    /// they are laid out in its registers when it first runs ([`Isolate::ext_task_args`]).
+    /// calls the callable value `f` ([`PasRef::raw`]) with `args`, under the running task's scope
+    /// unless `detached` (`docs/spec/tasks.md` 5.1), whose result goes to `shared`. The arguments
+    /// are made Pascal values now, held by the task; they are laid out in its registers when it
+    /// first runs ([`Isolate::ext_task_args`]).
     fn spawn_call(
         &mut self,
-        f: &PasRef,
+        f: (Slot, RefKind, u32),
         args: Vec<Value>,
         detached: bool,
-    ) -> Result<TaskCall, PasError> {
+        shared: &Rc<TaskShared>,
+    ) -> Result<(), PasError> {
         if self.ext.halting {
             // A callback ran `Halt`: no task starts before the call returns (5.2)
             return Err(PasError::Halt);
         }
-        let (v, _, tag) = f.raw();
+        if self.sched.polls_abandoned {
+            // There is no task it would belong to (5.7)
+            return Err(PasError::invalid_operation(STARTED_ABANDONED));
+        }
+        let (v, _, tag) = f;
         let module = Arc::clone(&self.module);
         let Some(sig) = callable_sig(&module, tag) else {
             return Err(PasError::invalid_operation(NOT_CALLABLE_ARG));
@@ -1624,11 +2006,11 @@ impl Isolate {
                 return Err(self.rt_to_pas(e));
             }
         };
-        let shared = TaskShared::new(id, Rc::clone(&self.ext.queue));
+        shared.started(id);
         self.ext.spawned.insert(
             id,
             Spawned {
-                shared: Rc::clone(&shared),
+                shared: Rc::clone(shared),
                 tag,
                 args: slots,
                 owned,
@@ -1636,7 +2018,19 @@ impl Isolate {
             },
         );
         self.sched.call_wait.spawned.push(id);
-        Ok(TaskCall::started(shared, !detached))
+        Ok(())
+    }
+
+    /// The call the running task waits for was polled: the tasks it started meanwhile are among
+    /// those its future may wait for. A fatal error of making their arguments is given back.
+    pub(super) fn polled(&mut self) -> Option<String> {
+        if !self.sched.call_wait.spawned.is_empty() {
+            let started = std::mem::take(&mut self.sched.call_wait.spawned);
+            if let Some(w) = self.task.cold.host_wait.as_mut() {
+                w.spawned.extend(started);
+            }
+        }
+        self.ext.fatal.take()
     }
 
     /// Whether a task an extension started has not finished.
@@ -1796,6 +2190,8 @@ impl Isolate {
             // A callback ran `Halt`: no more Pascal runs before the call returns (5.2)
             return Err(PasError::Halt);
         }
+        // Those it asked for before the callback start before it, whatever the callback does
+        self.start_asked();
         let (v, _, tag) = f.raw();
         let module = Arc::clone(&self.module);
         let Some(sig) = callable_sig(&module, tag) else {

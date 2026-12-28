@@ -7,6 +7,7 @@
 //! instruction, whose `pc` the caller writes back), `RefError::Fatal` an internal error. A body
 //! never changes the frames or `pc`, so the fast path keeps going in the same frame after it.
 
+use super::packed::each;
 use super::*;
 
 /// The version of a container after a change of its structure (`NextVersion` of
@@ -258,8 +259,7 @@ impl Isolate {
                 Ok(())
             }
             op::word::ARR_LEN => self.op_arr_len(ra, rb),
-            // `BytesGet` / `BytesSet` of an array that is not of bytes (an open array parameter
-            // given a static array of `Byte`), and every case the fast path leaves, read and write
+            // Every case the fast path of `BytesGet` / `BytesSet` leaves reads and writes
             // as `DynGet` / `DynSet` (one call site each, so that they stay inlined here)
             op::word::DYN_GET | op::word::DYN_GET_REF | op::word::BYTES_GET => {
                 self.op_dyn_get(ra, rb, rc, opc == op::word::DYN_GET_REF)
@@ -913,6 +913,82 @@ impl Isolate {
         self.op_concat_u8(ra, rb, rc)
     }
 
+    /// `ArrInsert A Bx`, `ArrInsertArr A Bx`, `ArrDelete A Bx` (`docs/spec/bytecode.md` 2.15) on
+    /// the array `rA`, an owning value read without counting, which the compiler writes back.
+    /// Elements put at the end of an array with no other reference go there in place
+    /// (`docs/spec/types.md` 9.1); any other change makes a new array. Not inlined: the arm of
+    /// `step` stays small.
+    #[inline(never)]
+    pub(super) fn op_arr_edit(&mut self, opc: u8, ra: usize, ty: u32) -> Result<(), RefError> {
+        let arr = self.task.regs[ra];
+        let (b, c) = (self.task.regs[ra + 1], self.task.regs[ra + 2]);
+        let len = self.heap.len(arr)?;
+        let range_error =
+            |i: i64, n: usize| RefError::Rt(rt(exc::RANGE_ERROR, dyn_index_message(i, n)));
+        if opc == op::word::ARR_DELETE {
+            // Deleting moves the elements (`docs/spec/types.md` chapter 3)
+            self.heap.check_copy(arr, 0, len)?;
+            // `Count <= 0` does nothing without looking at `Index` (`docs/spec/types.md` 8.6)
+            if c <= 0 {
+                return Ok(());
+            }
+            if b < 0 || b >= len as i64 {
+                return Err(range_error(b, len));
+            }
+            let end = b.saturating_add(c).min(len as i64) as usize;
+            let pieces = [
+                Piece::Range(arr, 0, b as usize),
+                Piece::Range(arr, end, len),
+            ];
+            return self.replace_arr(ra, ty, &pieces);
+        }
+        // An empty `ArrInsertArr` source leaves the array alone once its position is checked
+        let src = if opc == op::word::ARR_INSERT {
+            Some(Piece::Elem(b))
+        } else {
+            let n = self.heap.len(b)?;
+            (n > 0).then_some(Piece::Range(b, 0, n))
+        };
+        // The elements of `arr` do not move when it grows in place, so lent ones are not touched,
+        // as in `SetLen` (`docs/spec/types.md` chapter 3). Elements a write of the host still reads are not
+        // grown: a new array takes one copy of them
+        self.heap.settle(arr);
+        let at_end = c == len as i64 && self.heap.ref_count(arr)? == 1 && !self.heap.is_shared(arr);
+        if !at_end {
+            self.heap.check_copy(arr, 0, len)?;
+        }
+        match src {
+            Some(Piece::Elem(v)) => self.heap.check_elem(ty, v)?,
+            Some(Piece::Range(r, start, end)) => self.heap.check_copy(r, start, end)?,
+            None => {}
+        }
+        if c < 0 || c > len as i64 {
+            // `Insert` may also put the source at the end (`0..Length`)
+            return Err(range_error(c, len + 1));
+        }
+        let Some(src) = src else {
+            return Ok(());
+        };
+        if at_end {
+            if let Some(done) = self.heap.append_dyn(arr, ty, src)? {
+                return Ok(done?);
+            }
+            // A new array is made after all
+            self.heap.check_copy(arr, 0, len)?;
+        }
+        let at = c as usize;
+        let pieces = [Piece::Range(arr, 0, at), src, Piece::Range(arr, at, len)];
+        self.replace_arr(ra, ty, &pieces)
+    }
+
+    /// Puts a new array of type `ty` made of `pieces` in `rA`, which lets go of the array it held.
+    fn replace_arr(&mut self, ra: usize, ty: u32, pieces: &[Piece]) -> Result<(), RefError> {
+        let new = self.heap.build_dyn(ty, pieces)??;
+        self.heap.release(self.task.regs[ra])?;
+        self.task.regs[ra] = new;
+        Ok(())
+    }
+
     /// `StrIndex A B C`: the code unit `rB[rC]` (always range-checked).
     fn op_str_index(&mut self, ra: usize, rb: usize, rc: usize) -> Result<(), RefError> {
         let s = self.heap.get(self.task.regs[rb])?;
@@ -1052,12 +1128,34 @@ impl Isolate {
     /// The lookup of [`Isolate::op_hash_lookup`] when the table is as the standard library makes it:
     /// the arrays of one-slot elements, the hashes, the next entries and the keys of one length,
     /// no buckets or a power of 2 of them, every entry met in range, the strings compared strings.
-    /// `None` for anything else (keys of bytes, an error), which [`Isolate::hash_chain`] looks at
+    /// `None` for anything else (an error), which [`Isolate::hash_chain`] looks at
     /// again, so that it gives the same entry or reports what it reports.
     #[inline(always)]
     fn hash_lookup_fast(&self, h: Slot, arrays: [Slot; 4], key: Slot, cmp: KeyCmp) -> Option<Slot> {
         let heap = &self.heap;
-        let [buckets, hashes, next, keys] = heap.hash_arrays_fast(arrays)?;
+        let [buckets, hashes, next, keys] = arrays;
+        let chains = heap.hash_arrays_fast([buckets, hashes, next])?;
+        // One loop for each way the keys are held, chosen before it
+        match heap.hash_elems_fast(keys)? {
+            heap::Elems::Slots(keys) => self.hash_follow_fast(h, chains, keys, key, cmp),
+            heap::Elems::Packed(p) => {
+                each!(p, keys => self.hash_follow_fast(h, chains, keys, key, cmp))
+            }
+        }
+    }
+
+    /// [`Isolate::hash_lookup_fast`] of the buckets, the hashes and the next entries, and the
+    /// keys as they are held.
+    #[inline(always)]
+    fn hash_follow_fast<K: packed::Elem>(
+        &self,
+        h: Slot,
+        [buckets, hashes, next]: [&[i64]; 3],
+        keys: &[K],
+        key: Slot,
+        cmp: KeyCmp,
+    ) -> Option<Slot> {
+        let heap = &self.heap;
         let n = next.len();
         if hashes.len() != n || keys.len() != n {
             return None;
@@ -1086,7 +1184,7 @@ impl Isolate {
                 return None;
             }
             if hashes[at] == h {
-                let k = keys[at];
+                let k = keys[at].slot();
                 // The same block (or both empty) is equal without reading it
                 let found = k == key
                     || match wanted {
@@ -1119,20 +1217,10 @@ impl Isolate {
         let fatal = |m: String| Err(RefError::Fatal(m));
         let heap = &self.heap;
         let whats = ["the buckets", "the hashes", "the next entries"];
-        let ([buckets, hashes, next], keys) = match key {
-            // The four arrays at once; keys of bytes (`TDictionary<Byte, V>`) on a path of
-            // their own
-            Some(_) => match heap.hash_arrays(arrays, [whats[0], whats[1], whats[2], "the keys"]) {
-                Ok([b, h, n, k]) => ([b, h, n], heap::Elems::Slots(k)),
-                Err(e) => match Self::hash_byte_keys(heap, arrays, whats) {
-                    Some(found) => found?,
-                    None => return Err(e.into()),
-                },
-            },
-            None => (
-                heap.hash_arrays([arrays[0], arrays[1], arrays[2]], whats)?,
-                heap::Elems::Slots(&[]),
-            ),
+        let [buckets, hashes, next] = heap.hash_arrays([arrays[0], arrays[1], arrays[2]], whats)?;
+        let keys = match key {
+            Some(_) => heap.hash_elems(arrays[3], "the keys")?,
+            None => heap::Elems::Slots(&[]),
         };
         if !buckets.is_empty() && !buckets.len().is_power_of_two() {
             return fatal(format!(
@@ -1194,27 +1282,6 @@ impl Isolate {
         #[cfg(test)]
         executed::add(steps as u64);
         Ok(i.max(-1))
-    }
-
-    /// The arrays of a hash table whose keys are a dynamic array of bytes ([`Heap::hash_keys`]):
-    /// `None` when the keys are not one (the caller reports the error it has), otherwise the
-    /// other three arrays as [`Heap::hash_arrays`] reads them.
-    #[cold]
-    #[allow(clippy::type_complexity)]
-    fn hash_byte_keys<'h>(
-        heap: &'h heap::Heap,
-        arrays: [Slot; 4],
-        whats: [&str; 3],
-    ) -> Option<Result<([&'h [i64]; 3], heap::Elems<'h>), RefError>> {
-        let keys = heap.hash_keys(arrays[3]).ok()?;
-        if !matches!(keys, heap::Elems::Bytes(_)) {
-            return None;
-        }
-        Some(
-            heap.hash_arrays([arrays[0], arrays[1], arrays[2]], whats)
-                .map(|a| (a, keys))
-                .map_err(RefError::from),
-        )
     }
 
     /// `HashRelink A B` (`docs/spec/bytecode.md` 2.23): the chains of the hash table made again.
@@ -1289,16 +1356,12 @@ impl Isolate {
         let (index, first, [buckets, hashes, next, keys, values, used, count, version]) =
             self.hash_table_fields(this, first)?;
         let fatal = |m: String| Err(RefError::Fatal(m));
-        let [b, h, x, k, v] = self.heap.hash_arrays(
-            [buckets, hashes, next, keys, values],
-            [
-                "the buckets",
-                "the hashes",
-                "the next entries",
-                "the keys",
-                "the values",
-            ],
+        let [b, h, x] = self.heap.hash_arrays(
+            [buckets, hashes, next],
+            ["the buckets", "the hashes", "the next entries"],
         )?;
+        let k = self.heap.hash_elems(keys, "the keys")?;
+        let v = self.heap.hash_elems(values, "the values")?;
         let n = x.len();
         if h.len() != n || k.len() != n || v.len() != n {
             return fatal("the arrays of a hash table of different lengths".into());
@@ -1342,6 +1405,8 @@ impl Isolate {
                 }
             }
         }
+        self.own_elems(keys)?;
+        self.own_elems(values)?;
         // The key and the value are counted, as `DynSet` of their kinds counts them (the old
         // ones, the default in an entry not in use, let go of after)
         for (arr, x, kind) in [(keys, key, key_kind), (values, value, value_kind)] {
@@ -1443,6 +1508,8 @@ impl Isolate {
                 self.heap.check_slots(arr, lo, lo + w as i64)?;
             }
         }
+        self.own_elems(keys)?;
+        self.own_elems(values)?;
         match before {
             Some(j) => self.heap.hash_put(next, j, after)?,
             None => self.heap.hash_put(buckets, bucket, after)?,
@@ -1450,12 +1517,8 @@ impl Isolate {
         self.heap.hash_put(next, i, heap::HASH_HOLE)?;
         self.hash_table_counts(index, first, [used, count - 1, next_version(version)])?;
         // The key and the value let go of once the table is whole again, as `DynSet` of the
-        // default lets go of each slot of the element by its kind (a byte is set to 0)
+        // default lets go of each slot of the element by its kind
         for (arr, (ty, w)) in [keys, values].into_iter().zip(shapes) {
-            if self.heap.is_bytes_type(ty) {
-                self.heap.slot_replace(arr, i as i64, 0)?;
-                continue;
-            }
             for k in 0..w {
                 let old = self.heap.hash_put(arr, i * w + k, 0)?;
                 self.heap.release_kind(old, self.heap.slot_kind(ty, k))?;
@@ -1485,6 +1548,9 @@ impl Isolate {
         {
             return Ok(());
         }
+        // The elements a write of the host has read are the array's own again: the fast path
+        // reads the next one
+        self.heap.settle(container);
         let v = self.dyn_slot(container, i)?;
         self.heap.check_slot(container, i)?;
         if managed {
@@ -1658,6 +1724,7 @@ impl Isolate {
         v: Slot,
         managed: bool,
     ) -> Result<(), RefError> {
+        self.own_elems(container)?;
         if managed {
             self.heap.check_share(v)?;
             self.heap.add_ref(v)?;
@@ -1794,6 +1861,7 @@ impl Isolate {
     ) -> Result<(), RefError> {
         self.heap.any_slot(r, i)?;
         self.check_place_slot(r, i, after)?;
+        self.own_elems(r)?;
         if managed {
             self.heap.check_share(v)?;
             self.heap.add_ref(v)?;
@@ -1808,7 +1876,7 @@ impl Isolate {
                 }
             }
         } else {
-            *self.heap.any_slot_mut(r, i)? = v;
+            self.heap.any_replace(r, i, v)?;
         }
         Ok(())
     }

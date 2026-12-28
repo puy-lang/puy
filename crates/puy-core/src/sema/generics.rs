@@ -3122,8 +3122,10 @@ impl<'a, 's> Sema<'a, 's> {
 /// one `class.Create` without arguments calls, chosen among the public overloads found as the
 /// name is found (including those inherited from ancestors), with the default values of its
 /// parameters (the routine is `None` for the built-in `TObject.Create`). `None` when the class
-/// has no such constructor, or more than one of them can be called without arguments (the call
-/// would be ambiguous; the `constructor` constraint is not satisfied).
+/// has no such constructor (the built-in one does not count for an extension class: its instance
+/// would hold no Rust value; `docs/spec/extensions.md` 2.2), or more than one of them can be
+/// called without arguments (the call would be ambiguous; the `constructor` constraint is not
+/// satisfied).
 pub(super) fn default_ctor(
     types: &super::types::TypeTable,
     routines: &[super::RoutineInfo],
@@ -3140,7 +3142,8 @@ pub(super) fn default_ctor(
             .1;
         let builtin = nearest.routine.is_none()
             && nearest.kind == super::types::MethodKind::Constructor
-            && nearest.params.is_empty();
+            && nearest.params.is_empty()
+            && !types.is_extension_class(class);
         return builtin.then(|| (None, Vec::new()));
     }
     let mut callable = set

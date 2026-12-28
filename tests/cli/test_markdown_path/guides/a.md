@@ -1,0 +1,3 @@
+```pascal
+WriteLn(1);
+```

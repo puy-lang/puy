@@ -1,0 +1,2 @@
+error: no unit or declaration named `ToBits` was found
+  = note: a member is looked up with its type: `Single.ToBits`, `Double.ToBits`

@@ -167,9 +167,9 @@ pub struct Stages {
 
 /// The part of `Puy.Serialization` declaring `SerialRttiUseJson<T>` and the part of `Puy.Json`
 /// declaring `TJsonDom`, as (unit, a name the part declares): when a program reads the first and
-/// has `Puy.Json`, it reads the second, whose `UseInRtti` the body of the routine's instantiation
-/// calls (`sema/serial.rs`). No name written leads there, as `Puy.Serialization` does not use
-/// `Puy.Json` (`docs/spec/collections.md` 1.2).
+/// has `Puy.Json`, it reads the second, whose `UseInRtti` or `ReadInRtti` the bodies of the
+/// instantiations of the first's routines call (`sema/serial.rs`). No name written leads there, as
+/// `Puy.Serialization` does not use `Puy.Json` (`docs/spec/collections.md` 1.2).
 const SERIAL_HOOKS_PART: ((&str, &str), (&str, &str)) = (
     ("Puy.Serialization", "SerialRttiUseJson"),
     ("Puy.Json", "TJsonDom"),
@@ -181,6 +181,8 @@ pub(crate) struct Front {
     pub(crate) dir: DirectiveOutput,
     pub(crate) root: SyntaxNode,
     invalid_utf8: bool,
+    /// The positions of the binary operators, in ascending order (`ir::lower::UnitSource`).
+    operators: Vec<TextSize>,
 }
 
 pub(crate) fn front(
@@ -224,11 +226,18 @@ pub(crate) fn front(
         },
         sink,
     );
+    let operators = dir
+        .tokens
+        .iter()
+        .filter(|t| parser::binary_prec(t.kind).is_some())
+        .map(|t| t.range.start())
+        .collect();
     Front {
         file,
         dir,
         root: parsed.root,
         invalid_utf8,
+        operators,
     }
 }
 
@@ -256,6 +265,15 @@ pub fn test_unit_name_of(rel: &str) -> Option<(String, String)> {
     // The last part of the paired name is an identifier, and so is it with `_test` added
     let pair = unit_name_of(&format!("{paired}.pas"))?;
     Some((format!("{pair}{}", &stem[paired.len()..]), pair))
+}
+
+/// Whether the source is a unit rather than a program or a script: its first token is `unit`.
+pub fn is_unit_source(bytes: &[u8]) -> bool {
+    let mut sources = SourceMap::new();
+    let file = sources.add(SourceFile::new("", bytes.to_vec()));
+    let lexed = lexer::lex(file, sources.get(file), &mut DiagnosticSink::new(), false);
+    let first = lexed.tokens.iter().find(|t| !t.kind.is_trivia());
+    first.is_some_and(|t| t.kind == SyntaxKind::UNIT_KW)
 }
 
 /// Whether the file at `path` is named as a test (`*_test.pas`, case-insensitive;
@@ -1961,6 +1979,108 @@ pub fn compile_unused_units(
     ))
 }
 
+/// An example in the documentation for [`compile_example`].
+#[derive(Debug, Clone)]
+pub struct ExampleSource {
+    /// The path of the file the example is in, as shown in diagnostics.
+    pub path: String,
+    /// The path of that file from the package root, for the stack traces.
+    pub module_path: String,
+    /// The text of that file with only the example left: its lines are on their lines, and at
+    /// their columns, of the file. The line before the first is empty.
+    pub text: String,
+    /// The line (from 1) the example starts on.
+    pub line: u32,
+    /// The units a script uses without naming them.
+    pub uses: Vec<String>,
+    /// The path from the working directory to the package root (`None` without a root).
+    pub prefix: Option<String>,
+}
+
+/// Compiles an example in the documentation as a program (`docs/spec/doc-comments.md` 8.1). A
+/// script uses [`ExampleSource::uses`] too, but for those it names itself.
+pub fn compile_example(
+    example: &ExampleSource,
+    provider: &mut dyn SourceProvider,
+    opts: &CompileOptions,
+) -> CompileOutput {
+    let build = BuildConfig {
+        include_root: example.prefix.clone(),
+        ..opts.build.clone()
+    };
+    let mut scratch = SourceMap::new();
+    let file = scratch.add(SourceFile::new(
+        example.path.clone(),
+        example.text.clone().into_bytes(),
+    ));
+    let root = front(
+        file,
+        &mut scratch,
+        provider,
+        &build,
+        &mut DiagnosticSink::new(),
+    )
+    .root;
+    let mut text = example.text.clone();
+    let mut named: Vec<String> = example.uses.clone();
+    if let Some(script) = root.children().find(|n| n.kind() == SyntaxKind::SCRIPT) {
+        // A `uses` after something else is an error (E0414), left as it is
+        let clause = script
+            .children()
+            .next()
+            .filter(|n| n.kind() == SyntaxKind::USES_CLAUSE);
+        let written: Vec<String> = match &clause {
+            Some(_) => uses_items(&root).into_iter().map(|i| i.name).collect(),
+            None => Vec::new(),
+        };
+        let implicit: Vec<&str> = example
+            .uses
+            .iter()
+            .filter(|u| !written.iter().any(|w| w.eq_ignore_ascii_case(u)))
+            .map(String::as_str)
+            .collect();
+        named.extend(written);
+        // The names go on the empty line before the example, so that nothing in it moves: the
+        // `uses` of the example goes on from them
+        let start = scratch
+            .get(file)
+            .line_start(example.line.saturating_sub(2))
+            .into();
+        let keyword = clause
+            .and_then(|c| c.first_token())
+            .filter(|t| t.kind() == SyntaxKind::USES_KW);
+        if !implicit.is_empty() {
+            let end = match keyword {
+                Some(uses) => {
+                    let range: std::ops::Range<usize> = uses.text_range().into();
+                    let blank = " ".repeat(range.len());
+                    text.replace_range(range, &blank);
+                    ","
+                }
+                None => ";",
+            };
+            text.insert_str(start, &format!("uses {}{end}", implicit.join(", ")));
+        }
+    }
+    let mut opts = opts.clone();
+    if let Some(p) = &mut opts.package {
+        p.file = None;
+    }
+    // A name no unit it uses has (E0701)
+    let mut name = "Example".to_string();
+    while named.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+        name.push('_');
+    }
+    opts.script_name = Some(name);
+    opts.run = true;
+    let set = TestSet {
+        prefix: example.prefix.clone(),
+        main_rel: Some(example.module_path.clone()),
+        ..TestSet::default()
+    };
+    compile_inner(&example.path, text.into_bytes(), provider, &opts, &[], &set)
+}
+
 /// [`compile`], with `extra_stdlib` read as units of the standard library ahead of the table of
 /// `puy-stdlib`: the tests compile sources that see the built-ins only the standard library uses
 /// (`docs/spec/collections.md` 12.1) without adding them to the table.
@@ -2455,7 +2575,7 @@ fn compile_inner(
     let mut unit_packages: Vec<u32> = Vec::new();
     let ir = match (&program, has_errors || (is_unit && !is_test)) {
         (Some(p), false) => {
-            let files: Vec<(&DirectiveOutput, FileId)> = p
+            let files: Vec<crate::ir::lower::UnitSource<'_>> = p
                 .units
                 .iter()
                 .map(|u| {
@@ -2463,7 +2583,11 @@ fn compile_inner(
                         .iter()
                         .find(|f| f.file == u.file)
                         .expect("each unit of the program was parsed");
-                    (&fr.dir, u.file)
+                    crate::ir::lower::UnitSource {
+                        dir: &fr.dir,
+                        file: u.file,
+                        operators: &fr.operators,
+                    }
                 })
                 .collect();
             let paths: Vec<String> = p
@@ -3537,11 +3661,9 @@ end.
         }
     }
 
-    // The table of the parts of `System` each part of the standard library uses
-    // (`puy-stdlib/system-uses.txt`) is what the analysis of all of them asks for, every body
-    // analyzed (`docs/spec/stdlib/System/README.md` 2). `PUY_UPDATE_GOLDEN=1` writes it again.
-    #[test]
-    fn system_uses_table() {
+    /// The public units of the standard library compiled together, every body analyzed, with
+    /// what they ask `System` for ([`TestSet::system_uses`]).
+    fn whole_stdlib() -> (CompileOutput, SystemUsesTable) {
         let names: Vec<&str> = puy_stdlib::UNITS
             .iter()
             .map(|u| u.name)
@@ -3568,6 +3690,120 @@ end.
             .map(|d| format!("{:?} {}", d.code, d.message))
             .collect();
         assert_eq!(errors, Vec::<String>::new());
+        (out, table.into_inner())
+    }
+
+    // No method of a `record helper` of the standard library writes `Self`, directly or through
+    // another method: a nested routine may call one on a variable its enclosing routine uses as
+    // a loop variable (`docs/spec/semantics.md` 4.9, `Sema::receiver_of`)
+    #[test]
+    fn stdlib_helpers_do_not_write_self() {
+        use crate::sema::hir::{CallArg, Expr, ExprKind, Place, Routine, RoutineId, VarKind};
+        use crate::sema::hirwalk::{HirVisit, walk_routine};
+        use crate::sema::types::{Ty, TypeKind};
+
+        /// The places of a method that start at its `Self`, and the methods called on one.
+        struct Uses {
+            this: usize,
+            places: usize,
+            calls: Vec<RoutineId>,
+        }
+        impl HirVisit for Uses {
+            fn ty(&mut self, _t: &mut Ty) {}
+            fn place(&mut self, p: &mut Place) {
+                if matches!(p, Place::Var(v, _) if v.0 as usize == self.this) {
+                    self.places += 1;
+                }
+            }
+            fn expr(&mut self, e: &mut Expr) {
+                if let ExprKind::Call { routine, args, .. } = &e.kind
+                    && let Some(CallArg::Ref { place, .. }) = args.first()
+                {
+                    let mut root = place;
+                    while let Place::Field { base, .. } | Place::Elem { base, .. } = root {
+                        root = base;
+                    }
+                    if matches!(root, Place::Var(v, _) if v.0 as usize == self.this) {
+                        self.calls.push(*routine);
+                    }
+                }
+            }
+        }
+
+        /// The names of the methods called from `id` on its `Self` that write it another way
+        /// than by calling a method on it.
+        fn writers(routines: &[Routine], id: RoutineId, seen: &mut Vec<RoutineId>) -> Vec<String> {
+            if seen.contains(&id) {
+                return Vec::new();
+            }
+            seen.push(id);
+            let mut r = routines[id.0 as usize].clone();
+            // The callee of a place passed as a plain `var` argument has no `Self`
+            let Some(this) = r.vars.iter().position(|v| v.kind == VarKind::RecordSelf) else {
+                return vec![r.name];
+            };
+            let mut uses = Uses {
+                this,
+                places: 0,
+                calls: Vec::new(),
+            };
+            walk_routine(&mut r, &mut uses);
+            let mut out = Vec::new();
+            if uses.places > uses.calls.len() || r.vars[this].written_by_nested.is_some() {
+                out.push(r.name);
+            }
+            for c in uses.calls {
+                out.extend(writers(routines, c, seen));
+            }
+            out
+        }
+
+        let (out, _) = whole_stdlib();
+        let hir = out.stages.hir.expect("the standard library compiles");
+        let mut checked = Vec::new();
+        for def in &hir.types.defs {
+            let TypeKind::Helper {
+                is_class: false,
+                methods,
+                ..
+            } = &def.kind
+            else {
+                continue;
+            };
+            let helper = def.name.as_deref().unwrap_or_default();
+            for m in methods {
+                let id = m
+                    .routine
+                    .unwrap_or_else(|| panic!("{helper}.{} has no routine", m.name));
+                let routine = &hir.routines[id.0 as usize];
+                // Its body is Rust, which this test cannot check
+                assert!(!routine.native, "{helper}.{} is native", m.name);
+                let vars = &routine.vars;
+                if !vars.iter().any(|v| v.kind == VarKind::RecordSelf) {
+                    continue;
+                }
+                let name = format!("{helper}.{}", m.name);
+                let found = writers(&hir.routines, id, &mut Vec::new());
+                assert_eq!(found, Vec::<String>::new(), "{name}");
+                checked.push(name);
+            }
+        }
+        for method in [
+            "TStringHelper.ToUpper",
+            "TIntegerHelper.ToHexString",
+            "TDateTimeHelper.ToString",
+            "TInstantZoneHelper.ToLocal",
+        ] {
+            assert!(checked.iter().any(|c| c == method), "{method}: {checked:?}");
+        }
+    }
+
+    // The table of the parts of `System` each part of the standard library uses
+    // (`puy-stdlib/system-uses.txt`) is what the analysis of all of them asks for, every body
+    // analyzed (`docs/spec/stdlib/System/README.md` 2). `PUY_UPDATE_GOLDEN=1` writes it again.
+    #[test]
+    fn system_uses_table() {
+        let (_, table) = whole_stdlib();
         // Embedded, as the tests also run where files cannot be read (`wasm32-wasip2`)
         // The line ends are compared as `\n` (a checkout on Windows may write `\r\n`)
         let old = include_str!("../../puy-stdlib/system-uses.txt").replace("\r\n", "\n");
@@ -3577,7 +3813,7 @@ end.
             .map(|l| format!("{l}\n"))
             .collect();
         let mut new = head;
-        for (part, used) in table.into_inner() {
+        for (part, used) in table {
             let used: Vec<String> = used.into_iter().collect();
             new.push_str(&format!("{part}: {}\n", used.join(" ")));
         }

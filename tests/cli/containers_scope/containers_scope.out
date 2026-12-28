@@ -1,0 +1,39 @@
+mounted
+  /root/data one rw
+  /root/data/sub two ro
+ekPathEscapes: cannot mount `x` on `<work>/root/evil`: 'evil' leads out of the directory
+ekPathEscapes: cannot mount `x` on `<work>/root/evil/sub`: 'evil' leads out of the directory
+ekPathEscapes: cannot mount `x` on `<work>/root/absolute`: 'absolute' leads out of the directory
+ekPathEscapes: cannot mount `x` on `<work>/root/../out`: '..' leads out of the directory
+ekPathEscapes: cannot mount `x` on `<work>/root//data`: '/data' is an absolute path
+ekNotFound: cannot mount `x` on `<work>/root/none`: file not found
+ekOther: cannot mount `x` on `<work>/root/data`: No such device (os error 19)
+ekNotFound: cannot bind `/none` on `<work>/root/data`: file not found
+ekPathEscapes: cannot bind `<work>` on `<work>/root/evil`: 'evil' leads out of the directory
+ekPathEscapes: cannot mount `x` on `<work>/root/link`: 'link' is a symbolic link
+ekOther: cannot unmount `<work>/root/link`: not a mount point
+ekOther: cannot unmount `<work>/root/evil`: not a mount point
+ekPathEscapes: cannot unmount `<work>/root/evil/sub`: 'evil' leads out of the directory
+ekNotFound: cannot unmount `<work>/root/none`: file not found
+ekOther: cannot unmount `<work>/root/plain`: not a mount point
+ekOther: cannot unmount `<work>/root/data`: Device or resource busy (os error 16)
+unmounted
+text
+ekOther: cannot bind `<work>/source` on `<work>/root/file`: Not a directory (os error 20)
+ekOther: cannot bind `<work>/source/file` on `<work>/root/plain`: Not a directory (os error 20)
+bound
+  /source top rw
+  /source/below below rw
+  /root/data top ro
+  /root/data/below below ro
+  /root/plain top ro
+  /root/file top rw
+met both: TRUE
+outside after the race: 1
+ENotSupportedException: cannot mount `x` on `/box/data`: the directory is not one of the host's file system
+ENotSupportedException: cannot unmount `/box/data`: the directory is not one of the host's file system
+ENotSupportedException: cannot mount `x` on `<work>/root/data`: without /proc, this needs the target as a path
+without /proc: TRUE
+ENotSupportedException: cannot unmount `<work>/root/data`: without /proc, this needs the target as a path
+outside: 0 1
+exit code 0

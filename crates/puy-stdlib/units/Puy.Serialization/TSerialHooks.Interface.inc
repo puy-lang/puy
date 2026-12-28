@@ -11,11 +11,20 @@ type
   TSerialJsonText = function(const V: TValue; out Text: string): TSerialTextKind;
 
 var
-  // Set by Puy.Json when the program has it (by the body of SerialRttiUseJson<T>; not meant to
-  // be set by hand). Puy.Logging writes the records and instances of its fields with it.
+  // Set by Puy.Json when the program has it (by the bodies of SerialRttiUseJson<T> and
+  // SerialLogUseJson<T>; not meant to be set by hand). Puy.Logging writes the records
+  // and instances of its fields with it.
   SerialJsonText: TSerialJsonText;
 
-// Gives TSerialRtti the functions it writes and reads a TJSONValue with, and sets
+// Gives TSerialRtti the function it writes a TJSONValue with, and sets
 // SerialJsonText, when the program has Puy.Json: the compiler makes the body of its
 // instantiation (T is not read; empty without Puy.Json). Not meant to be called by hand.
 procedure SerialRttiUseJson<T>;
+// The same for the function TSerialRtti reads a TJSONValue with, apart so that a program that only
+// writes has no reading. Not meant to be called by hand.
+procedure SerialRttiReadJson<T>;
+// SerialRttiUseJson<T> for Puy.Logging. The compiler keeps the call only in a program that can
+// give a log a value SerialJsonText writes (docs/spec/units.md 6.1), so that the
+// conversion weighs nothing on the others; there SerialJsonText may stay unassigned. Not meant to
+// be called by hand.
+procedure SerialLogUseJson<T>;

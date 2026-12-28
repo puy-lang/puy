@@ -85,18 +85,16 @@ begin
     on E: ETomlParseError do
     begin
       var Kind := TSerialErrorKind.sekSyntax;
-      if Pos('maximum nesting depth of ', E.Message) = 1 then
+      if TSerialRules.IsDepthMessage(E.Message) then
         Kind := TSerialErrorKind.sekDepth;
       Exception.RaiseOuterException(
-        ESerializationError.Create(
-          [
-            TSerialError.Create(
-              '',
-              Kind,
-              E.Message
-            )
-          ]
-        )
+        ESerializationError.Create([
+          TSerialError.Create(
+            '',
+            Kind,
+            E.Message
+          )
+        ])
       );
     end;
   end;

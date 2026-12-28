@@ -6,7 +6,7 @@ use super::attrs::AttrSite;
 use super::defaults::Indices;
 use super::expr::{PlaceUse, err_expr};
 use super::hir::*;
-use super::methods::Member;
+use super::methods::{Member, Receiver};
 use super::types::{
     Accessor, ClassMethod, ClassProperty, Const, MethodKind, SelfKind, StaticKind, Ty, TypeId,
     Visibility,
@@ -603,7 +603,7 @@ impl<'a, 's> Sema<'a, 's> {
                 if let Some(e) = self.shared_value(owner, p, *r, &recv, span) {
                     return e;
                 }
-                self.accessor_call(*r, recv, class, args, span)
+                self.accessor_call(*r, recv, class, args, false, span)
             }
         }
     }
@@ -729,13 +729,15 @@ impl<'a, 's> Sema<'a, 's> {
         (!failed).then_some(out)
     }
 
-    /// A call of the accessor method `r` on `recv` (dropped for a static method) with `args`.
+    /// A call of the accessor method `r` on `recv` (dropped for a static method) with `args`;
+    /// `write` for the `write` method.
     fn accessor_call(
         &mut self,
         r: RoutineId,
         recv: Expr,
         class: TypeId,
         args: Vec<Expr>,
+        write: bool,
         span: TextRange,
     ) -> Expr {
         let Some((owner, m)) = self.method_of_routine(r) else {
@@ -745,7 +747,12 @@ impl<'a, 's> Sema<'a, 's> {
         let mut call_args = Vec::new();
         if m.self_kind == SelfKind::Instance && self.types.self_by_ref(owner) {
             // `Self` of a record (`docs/spec/objects.md` chapter 6)
-            let r = self.record_receiver(recv);
+            let how = if write {
+                Receiver::Written
+            } else {
+                self.receiver_of(owner)
+            };
+            let r = self.record_receiver(recv, how);
             call_args.push(r);
         } else if m.self_kind == SelfKind::Instance {
             call_args.push(CallArg::Value(recv));
@@ -939,6 +946,21 @@ impl<'a, 's> Sema<'a, 's> {
         Some((*recv, class, owner, p, indices, range))
     }
 
+    /// Whether `target` names a property.
+    pub(super) fn is_property_target(&mut self, target: &ast::Expr) -> bool {
+        self.dry_run(|s| s.property_target(target).is_some())
+    }
+
+    /// Whether `target` names a property that can be written.
+    pub(super) fn is_writable_property(&mut self, target: &ast::Expr) -> bool {
+        self.dry_run(|s| {
+            let t = s.property_target(target)?;
+            let (_, _, _, p, ..) = s.target_property(&t)?;
+            p.write
+        })
+        .is_some()
+    }
+
     /// `O.P := X` (`docs/spec/objects.md` 2.6), `X[I] := V` (12.1): the write of the field or
     /// `class var`, or the call of the `write` method with the receiver, the indices and `X`,
     /// evaluated in that order. The outer `None` when the target is not a property.
@@ -977,7 +999,7 @@ impl<'a, 's> Sema<'a, 's> {
             }
             Some(Accessor::Field { slot, name, ty }) if self.types.is_record(owner) => {
                 // A field of the record the receiver names (`docs/spec/objects.md` chapter 6)
-                let Some(base) = self.receiver_place(&recv) else {
+                let Some(base) = self.receiver_place(&recv, Receiver::Written) else {
                     self.cannot_assign(whole, "not a variable", None);
                     return Some(None);
                 };
@@ -994,9 +1016,10 @@ impl<'a, 's> Sema<'a, 's> {
                 ty: *ty,
                 name: name.clone(),
             },
-            Some(Accessor::ClassVar(g)) => Place::Global(*g),
+            Some(Accessor::ClassVar(g)) => Place::Global(*g, whole),
             Some(Accessor::Method(_))
-                if self.types.self_by_ref(owner) && self.receiver_place(&recv).is_none() =>
+                if self.types.self_by_ref(owner)
+                    && self.receiver_place(&recv, Receiver::Written).is_none() =>
             {
                 // The write would go to a copy (`docs/spec/objects.md` chapter 6)
                 self.cannot_assign(whole, "not a variable", None);
@@ -1004,7 +1027,7 @@ impl<'a, 's> Sema<'a, 's> {
             }
             Some(Accessor::Method(r)) => {
                 args.push(value);
-                let call = self.accessor_call(*r, *recv, class, args, whole);
+                let call = self.accessor_call(*r, *recv, class, args, true, whole);
                 if !matches!(call.kind, ExprKind::Call { .. }) {
                     return Some(None);
                 }

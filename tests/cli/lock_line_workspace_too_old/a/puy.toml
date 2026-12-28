@@ -1,0 +1,5 @@
+[package]
+name = "a"
+version = "1.0.0"
+toolchain.workspace = true
+edition = "2027"

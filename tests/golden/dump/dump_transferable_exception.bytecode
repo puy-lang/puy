@@ -8,18 +8,21 @@
   65: class DumpTransferableException.EBad ref slots=3 refs=0,1 objs=2 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
   66: class DumpTransferableException.EAfter ref slots=4 refs=0,1,3 objs=2 parent=ty65 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
   67: class System.Classes.Native.TFileHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
-  68: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  69: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  70: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  71: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  68: class System.IOUtils.Native.TScopeHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  69: class System.IOUtils.Native.TTreeHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  70: class System.IOUtils.Native.TLockHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  71: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  72: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  73: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  74: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .global
 .host
   0: Console.Write params=1 ret=0
 .extunit
-  0: System.Classes.Native fingerprint=b5d4964d57102b1c classes=[TFileHandle=ty67]
+  0: System.Classes.Native fingerprint=96aef723323148a1 classes=[TFileHandle=ty67]
   1: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
-  2: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
-  3: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
+  2: System.IOUtils.Native fingerprint=67311abc207dc51e classes=[TScopeHandle=ty68,TTreeHandle=ty69,TLockHandle=ty70]
+  3: System.SysUtils.Native fingerprint=c3fb2011e94fcab6 classes=[]
 .unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
 .unit System.FileSystem.Native file="<ext>/System.FileSystem.Native.pas" init=- fini=- entry=-
 .unit System.IOUtils.Native file="<ext>/System.IOUtils.Native.pas" init=- fini=- entry=-
@@ -27,7 +30,7 @@
 .unit System.SysUtils file="<stdlib>/System.SysUtils.pas" init=- fini=0 entry=-
 .unit DumpTransferableException file="dump_transferable_exception.pas" init=- fini=- entry=1
 .func 0 System.SysUtils.<fini> params=0 regs=1
-  .line 82
+  .line 102
   0000  RetVoid
 .func 1 DumpTransferableException.<main> params=0 regs=13
   .local r0 E

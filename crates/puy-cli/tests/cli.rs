@@ -5,7 +5,8 @@
 //! 2. Runs the cases in `tests/cli/` (things only the CLI produces: inline metadata E2507,
 //!    `puy fix` lines, usage error exit code 2, `--format json`, `-e`, stdin) with the arguments
 //!    in `<name>.cmd` and optional environment overrides in `<name>.env`. A case with
-//!    `<name>.os` runs only on the operating systems it lists; one with `<name>.dir` runs in the
+//!    `<name>.os` runs only on the operating systems it lists; one with `<name>.root` runs as root
+//!    (through `sudo` with `PUY_TEST_SUDO=1`), else it is reported as skipped; one with `<name>.dir` runs in the
 //!    folder it names (from the case's folder).
 //!
 //! `PUY_UPDATE_GOLDEN=1` rewrites `.out` / `.err` / `.code` / `.xml` / `.fixed.pas` in `tests/cli/`.
@@ -20,8 +21,12 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[path = "cli/help_diff.rs"]
+mod help_diff;
 #[path = "cli/prebuilt.rs"]
 mod prebuilt;
+#[path = "cli/switch.rs"]
+mod switch;
 
 fn puy() -> &'static str {
     env!("CARGO_BIN_EXE_puy")
@@ -100,6 +105,16 @@ struct Outcome {
     code: i32,
 }
 
+impl Outcome {
+    fn of(output: std::process::Output) -> Outcome {
+        Outcome {
+            code: exit_code(&output.status),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        }
+    }
+}
+
 /// A run of `puy` that went past its time limit: stopped with its process group, with what it
 /// wrote until then.
 struct TimedOut {
@@ -159,6 +174,11 @@ fn run_limited(
     env: Vec<(String, String)>,
     limit: Duration,
 ) -> Result<Outcome, TimedOut> {
+    command_limited(&mut puy_command(cwd, args, env), Some(stdin), limit).map(Outcome::of)
+}
+
+/// `puy` with arguments in `cwd`, in the environment of the tests.
+fn puy_command(cwd: &Path, args: &[String], env: Vec<(String, String)>) -> Command {
     let mut command = Command::new(puy());
     command
         .args(args)
@@ -174,6 +194,12 @@ fn run_limited(
         .env_remove("PUY_RUNTIME_INFO_FILE")
         .env_remove("PUY_LONG_HOST_OPERATION")
         .env_remove("PUY_RUNTIME_WARNINGS")
+        .env_remove("PUY_VARIABLE_DUMP")
+        // The version of puy the tests are for is this one (`docs/spec/build.md` 8.8)
+        .env_remove("PUY_TOOLCHAIN")
+        .env_remove("PUY_SWITCHED")
+        .env_remove("PUY_ENTRY_VERSION")
+        .env_remove("PUY_TEST_AS_RELEASED")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")
         // Same environment variables as the runner's (puy-testsuite) `FixedEnv`
@@ -191,11 +217,113 @@ fn run_limited(
         // network (`docs/spec/build.md` 8.6); a case names its own mirror in its `.env`
         .env("PUY_TOOLCHAIN_MIRROR", "no-toolchain-mirror")
         .envs(env);
-    command_limited(&mut command, Some(stdin), limit).map(|output| Outcome {
-        code: exit_code(&output.status),
-        stdout: output.stdout,
-        stderr: output.stderr,
-    })
+    command
+}
+
+/// How the cases that need root (`<name>.root`) run, or why they do not.
+#[derive(Clone, Copy)]
+enum AsRoot {
+    /// The tests run as root.
+    Already,
+    /// Through `sudo`, which `PUY_TEST_SUDO=1` allows (CI): the tests never use it by themselves.
+    Sudo,
+    No,
+}
+
+/// Where the runs of `test` through `sudo` work: outside of the checkout. A canceled CI job is killed at
+/// any moment, and what root made until then would stay: in the checkout, the next job of the
+/// runner could not remove it, and would fail before its first step.
+fn sudo_dir(test: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("puy-cli-root-{test}-{}", std::process::id()))
+}
+
+/// Whether `path` is in the [`sudo_dir`] of one of the tests that have one.
+fn in_sudo_dir(path: &Path) -> bool {
+    ["cases", "container"]
+        .iter()
+        .any(|test| path.starts_with(sudo_dir(test)))
+}
+
+impl AsRoot {
+    fn here() -> AsRoot {
+        #[cfg(unix)]
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return AsRoot::Already;
+        }
+        match std::env::var("PUY_TEST_SUDO") {
+            Ok(value) if value == "1" => AsRoot::Sudo,
+            _ => AsRoot::No,
+        }
+    }
+
+    /// [`run_limited`] as root. With `sudo`, `cwd` is in a [`sudo_dir`], and the files the run
+    /// made there are given back to the user of the tests.
+    fn run(
+        self,
+        cwd: &Path,
+        args: &[String],
+        stdin: &[u8],
+        env: Vec<(String, String)>,
+        limit: Duration,
+    ) -> Result<Outcome, TimedOut> {
+        let AsRoot::Sudo = self else {
+            return run_limited(cwd, args, stdin, env, limit);
+        };
+        assert!(in_sudo_dir(cwd), "{}", cwd.display());
+        let command = puy_command(cwd, args, env);
+        let mut sudo = Command::new("sudo");
+        // The user of the tests cannot stop what runs as root: `timeout` does, before the limit
+        let secs = limit.as_secs().saturating_sub(10).max(1).to_string();
+        sudo.args(["-n", "timeout", "--kill-after=5", &secs, "env"])
+            .current_dir(cwd);
+        for (name, _) in command.get_envs().filter(|(_, value)| value.is_none()) {
+            sudo.arg("-u").arg(name);
+        }
+        for (name, value) in command.get_envs() {
+            if let Some(value) = value {
+                let mut pair = name.to_owned();
+                pair.push("=");
+                pair.push(value);
+                sudo.arg(pair);
+            }
+        }
+        sudo.arg(command.get_program()).args(command.get_args());
+        let outcome = command_limited(&mut sudo, Some(stdin), limit).map(Outcome::of);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let owner = fs::metadata(env!("CARGO_TARGET_TMPDIR")).expect("the target directory");
+            let owner = format!("{}:{}", owner.uid(), owner.gid());
+            let given = Command::new("sudo")
+                .args(["-n", "chown", "-R", &owner])
+                .arg(cwd)
+                .status()
+                .expect("run sudo");
+            assert!(given.success(), "cannot give back {}", cwd.display());
+        }
+        outcome
+    }
+}
+
+/// Whether a user without privileges can use a user namespace. AppArmor may forbid it (Ubuntu).
+fn has_user_namespaces() -> bool {
+    let setting = |name: &str| fs::read_to_string(format!("/proc/sys/{name}")).unwrap_or_default();
+    setting("kernel/apparmor_restrict_unprivileged_userns").trim() != "1"
+        && setting("kernel/unprivileged_userns_clone").trim() != "0"
+        && setting("user/max_user_namespaces").trim() != "0"
+}
+
+/// Whether the root of the tests is one of a user namespace, as in an unprivileged container: the
+/// first namespace alone maps every ID.
+fn in_user_namespace() -> bool {
+    let map = fs::read_to_string("/proc/self/uid_map").unwrap_or_default();
+    !map.split_whitespace().eq(["0", "0", "4294967295"])
+}
+
+/// Says that a case did not run, also without `--nocapture`: `eprintln!` would be kept back.
+fn report_skipped(reason: &str, name: &str) {
+    let _ = writeln!(io::stderr(), "skipped ({reason}): {name}");
 }
 
 /// Like Command::output, with supervision and without the environment overrides of run_limited.
@@ -396,7 +524,7 @@ impl Drop for Supervised {
 /// temporary directory (the expected outputs show that path), else one directory there.
 fn puy_home_for(cwd: &Path) -> PathBuf {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    if cwd.starts_with(tmp) {
+    if cwd.starts_with(tmp) || in_sudo_dir(cwd) {
         PathBuf::from("puy-home")
     } else {
         tmp.join("puy-home-source")
@@ -483,6 +611,14 @@ fn parse_cmd(bytes: &[u8]) -> Vec<String> {
     args
 }
 
+/// The last line of the report of a release build of `puy build` (`docs/spec/build.md` 2.7):
+/// `more` is what follows the options every one has.
+fn notices_note(more: &str) -> String {
+    format!(
+        "note: to distribute it, add the notices that `puy licenses --with-text --include-toolchain{more}` writes\n"
+    )
+}
+
 /// Replaces the version of this puy where E2514 names it (`` this puy (`0.0.9`) ``;
 /// `docs/spec/packages.md` 1.4) and where the runtimes of the targets are fetched from and put
 /// (`download/v0.0.9/`, `puy-runtime-0.0.9-`, `toolchains/0.0.9`; `docs/spec/build.md` 8.6) with
@@ -495,6 +631,7 @@ fn mask_version(bytes: &[u8]) -> Vec<u8> {
     String::from_utf8_lossy(bytes)
         .replace(&current, "this puy (`<version>`)")
         .replace(&lock, "toolchain = \"<version>\"")
+        .replace(&format!("{v} (this puy"), "<version> (this puy")
         .replace(&format!("download/v{v}/"), "download/v<version>/")
         .replace(&format!("puy-runtime-{v}-"), "puy-runtime-<version>-")
         .replace(&format!("toolchains/{v}/"), "toolchains/<version>/")
@@ -753,15 +890,94 @@ fn strip_cli_help_lines(stderr: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Unlike the CLI, the runner never reuses freed block numbers during leak checks.
+/// The runner pins the exact numbers in `.err`. Compare identities across the whole CLI report.
+fn renumber_objects(stderr: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(stderr).expect("reports are UTF-8");
+    let mut seen = std::collections::HashMap::new();
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        // Variable lines have at least six spaces before a single name followed by " = ".
+        let Some((name, mut rest)) = line.split_once(" = ").filter(|(name, _)| {
+            let id = name.trim_start();
+            name.starts_with("      ") && !id.is_empty() && !id.contains(' ')
+        }) else {
+            out.push_str(line);
+            continue;
+        };
+        out.push_str(name);
+        out.push_str(" = ");
+        // A doubled quote closes and reopens the literal without changing the state.
+        let mut quoted = false;
+        while let Some(at) = rest.find(['\'', '@']) {
+            let (before, after) = rest.split_at(at + 1);
+            out.push_str(before);
+            rest = after;
+            if before.ends_with('\'') {
+                quoted = !quoted;
+                continue;
+            }
+            let len = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if quoted || len == 0 {
+                continue;
+            }
+            let (number, after) = rest.split_at(len);
+            let next = seen.len() + 1;
+            let id = seen.entry(number).or_insert(next);
+            out.push_str(&format!("#{id}"));
+            rest = after;
+        }
+        out.push_str(rest);
+    }
+    out.into_bytes()
+}
+
+#[test]
+fn renumber_objects_nested_values() {
+    // Nested generic values share the numbering of earlier variables.
+    assert_eq!(
+        renumber_objects(b"      A = TFoo@10\n        B = (X: TBar<Integer>@9; Y: TFoo@10)\n"),
+        b"      A = TFoo@#1\n        B = (X: TBar<Integer>@#2; Y: TFoo@#1)\n"
+    );
+}
+
+#[test]
+fn renumber_objects_preserves_text() {
+    // Messages, stack frames and quoted strings may contain literal at signs.
+    let text =
+        b"error: uncaught exception E: a@7\n  at Test (a@7.pas:1)\n      S = 'it''s@10'#10'@9'\n";
+    assert_eq!(renumber_objects(text), text);
+}
+
+#[test]
+fn renumber_objects_preserves_identity() {
+    // Aliases must remain distinguishable from two distinct instances.
+    assert_eq!(
+        renumber_objects(b"      A = T@1\n      B = T@1\n"),
+        b"      A = T@#1\n      B = T@#1\n"
+    );
+    assert_eq!(
+        renumber_objects(b"      A = T@1\n      B = T@2\n"),
+        b"      A = T@#1\n      B = T@#2\n"
+    );
+}
+
+#[test]
+fn renumber_objects_preserves_types() {
+    // Only the number determines identity, but both class names must survive.
+    assert_eq!(
+        renumber_objects(b"      A = TFoo@1\n      B = TBar@1\n"),
+        b"      A = TFoo@#1\n      B = TBar@#1\n"
+    );
+}
+
 /// Whether `runner_cases_through_puy_run` runs the case: it executes (has `.out`, `.code` or
 /// `.err`) and needs no condition the CLI cannot set.
 fn runs_through_puy_run(pas: &Path) -> bool {
     let src = fs::read(pas).unwrap();
     let cfg = puy_testsuite::parse_config(&src).unwrap();
-    // Skip cases with conditions the CLI cannot set (host presence, limits, release, variables in reports, merged
-    // stderr)
+    // Skip cases with conditions the CLI cannot set (host presence, limits, release, merged stderr)
     if cfg.release
-        || cfg.variable_dump
         || cfg.no_console
         || cfg.no_env
         || cfg.stack_limit.is_some()
@@ -801,6 +1017,9 @@ fn run_case_through_puy_run(pas: &Path) -> Option<String> {
     let err = sibling(pas, "err");
     let name = pas.file_name().unwrap().to_string_lossy().to_string();
     let mut args = vec!["run".to_string()];
+    if cfg.variable_dump {
+        args.push("--variable-dump".into());
+    }
     if let Some(b) = &cfg.stdout_buffering {
         args.push("--stdout-buffering".into());
         args.push(b.clone());
@@ -834,13 +1053,12 @@ fn run_case_through_puy_run(pas: &Path) -> Option<String> {
     expected_err.extend(err.unwrap_or_default());
     let mut f = Vec::new();
     compare("stdout", &out.unwrap_or_default(), &r.stdout, None, &mut f);
-    compare(
-        "stderr",
-        &expected_err,
-        &strip_cli_help_lines(&r.stderr),
-        None,
-        &mut f,
-    );
+    let mut actual_err = strip_cli_help_lines(&r.stderr);
+    if cfg.variable_dump {
+        expected_err = renumber_objects(&expected_err);
+        actual_err = renumber_objects(&actual_err);
+    }
+    compare("stderr", &expected_err, &actual_err, None, &mut f);
     let want_code = code.map(|c| parse_code(&c)).unwrap_or(0);
     if r.code != want_code {
         f.push(format!("exit code: expected {want_code}, got {}", r.code));
@@ -939,9 +1157,86 @@ fn examples_run_cleanly() {
                 r.stdout.len(),
                 String::from_utf8_lossy(&r.stderr)
             ));
+        } else if let Some(reason) = r.stdout.strip_prefix(b"Skipped: ") {
+            // An example that needs a privilege says so itself
+            report_skipped(String::from_utf8_lossy(reason).trim(), name);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The container example as root, where it may not skip itself: with the image it makes, and with
+/// one it is given (the shell of the host and its libraries, packed by `tar`).
+#[cfg(target_os = "linux")]
+#[test]
+fn examples_linux_container_as_root() {
+    let name = "linux_container.pas";
+    let how = AsRoot::here();
+    let dir = match how {
+        AsRoot::No => {
+            report_skipped("needs root, or PUY_TEST_SUDO=1 to use sudo", name);
+            return;
+        }
+        AsRoot::Sudo => sudo_dir("container"),
+        AsRoot::Already => Path::new(env!("CARGO_TARGET_TMPDIR")).join("container-example"),
+    };
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("image/etc")).unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    fs::copy(example.join(name), dir.join(name)).unwrap();
+    fs::write(dir.join("image/etc/name"), "an image of its own\n").unwrap();
+    let packed = command_output(
+        Command::new("sh")
+            .args([
+                "-ec",
+                "for program in /bin/sh /bin/sleep /bin/cat; do
+                   cp -L --parents $program $(ldd $program | grep -o '/[^ ]*') image
+                 done
+                 tar -C image -czf image.tar.gz .",
+            ])
+            .current_dir(&dir),
+    );
+    assert!(
+        packed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    let run = |args: &[&str], stdin: &str| {
+        let mut all = vec!["run".to_string(), name.to_string()];
+        all.extend(args.iter().map(|a| a.to_string()));
+        let r = how
+            .run(&dir, &all, stdin.as_bytes(), Vec::new(), RUN_LIMIT)
+            .unwrap_or_else(|t| panic!("{args:?}: {}", t.message()));
+        let stderr = String::from_utf8_lossy(&r.stderr);
+        assert_eq!((r.code, &*stderr), (0, ""), "{args:?}");
+        String::from_utf8_lossy(&r.stdout).into_owned()
+    };
+    let made = run(&[], "");
+    // Root of a container (Docker's, for one) may lack the privilege; `sudo` in the CI has it
+    if let (AsRoot::Already, Some(reason)) = (how, made.strip_prefix("Skipped: ")) {
+        report_skipped(reason.trim(), name);
+        return;
+    }
+    assert_eq!(
+        made,
+        "The container is running
+host name: box
+process 1: /bin/sh -c
+message:   from the layer of the application
+/opt:      app
+/tmp:      note
+/usr:      read-only
+The container has stopped: exit code 0
+"
+    );
+    assert_eq!(
+        run(&["image.tar.gz"], "cat /etc/name\n"),
+        "The container is running
+an image of its own
+The container has stopped: exit code 0
+"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Whether the package in `dir` has an `[extensions]` table in its `puy.toml`: its custom puy
@@ -968,6 +1263,83 @@ fn examples_test_report_runs_cleanly() {
             .any(|line| line.starts_with("test result: ok. 4 ok;")),
         "{stdout}"
     );
+}
+
+/// The subcommand example with real arguments and files, which `examples_run_cleanly` does not pass:
+/// what it writes, which stream its mistakes go to, and its exit codes.
+#[test]
+fn examples_file_parts_with_arguments() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("file-parts-example");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let name = "file_parts.pas";
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    fs::copy(example.join(name), dir.join(name)).unwrap();
+    fs::write(dir.join("a.txt"), "0123456789").unwrap();
+    let check = |args: &[&str], code: i32, stdout: &str, stderr: &str| {
+        let mut all = vec!["run".to_string(), name.to_string()];
+        all.extend(args.iter().map(|a| a.to_string()));
+        let r = run(&dir, &all, b"");
+        assert_eq!(
+            (
+                r.code,
+                &*String::from_utf8_lossy(&r.stdout),
+                &*String::from_utf8_lossy(&r.stderr)
+            ),
+            (code, stdout, stderr),
+            "{args:?}"
+        );
+    };
+    check(
+        &["split", "--size", "6", "a.txt"],
+        0,
+        "a.txt.001: 6 bytes\na.txt.002: 4 bytes\n",
+        "",
+    );
+    check(
+        &["-q", "join", "-o", "b.txt", "a.txt.001", "a.txt.002"],
+        0,
+        "",
+        "",
+    );
+    assert_eq!(fs::read(dir.join("b.txt")).unwrap(), b"0123456789");
+    // An existing file is kept
+    check(
+        &["join", "-o", "b.txt", "a.txt.001"],
+        1,
+        "",
+        "error: cannot create file 'b.txt': already exists\n",
+    );
+    assert_eq!(fs::read(dir.join("b.txt")).unwrap(), b"0123456789");
+    // An empty file has one part whatever the size: rounding up alone gives none for 1
+    fs::write(dir.join("empty"), "").unwrap();
+    check(
+        &["split", "--size", "1", "empty"],
+        0,
+        "empty.001: 0 bytes\n",
+        "",
+    );
+    check(
+        &["split", "--size", "0", "a.txt"],
+        2,
+        "",
+        "error: invalid value for '--size <BYTES>': must be at least 1 but found 0
+
+Usage: file_parts split [OPTIONS] <FILE>
+Try 'file_parts split --help' for more information.
+",
+    );
+    check(
+        &["-q"],
+        2,
+        "",
+        "error: a subcommand is required
+
+Usage: file_parts [OPTIONS] <COMMAND>
+Try 'file_parts --help' for more information.
+",
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Nesting-limit cases also pass on the main thread with `puy check` (`design/testing.md` 3.9).
@@ -3118,12 +3490,38 @@ fn cli_cases() {
             eprintln!("skipped (tls unavailable): {name}");
             continue;
         }
+        // A case that needs root has `<name>.root`; with `userns` in it, also user namespaces for
+        // users without privileges; with `devices`, the right to make devices.
+        let mut as_root = None;
+        if let Ok(needs) = fs::read_to_string(stem.with_extension("root")) {
+            assert!(
+                matches!(needs.trim(), "" | "userns" | "devices"),
+                "{name}: {name}.root is neither empty nor `userns` nor `devices`"
+            );
+            let how = AsRoot::here();
+            if let AsRoot::No = how {
+                report_skipped("needs root, or PUY_TEST_SUDO=1 to use sudo", &name);
+                continue;
+            }
+            if needs.trim() == "userns" && !has_user_namespaces() {
+                report_skipped("no user namespaces without privileges here", &name);
+                continue;
+            }
+            if needs.trim() == "devices" && in_user_namespace() {
+                report_skipped("root of a user namespace cannot make devices", &name);
+                continue;
+            }
+            as_root = Some(how);
+        }
         let cmd = fs::read(stem.with_extension("cmd"))
             .unwrap_or_else(|_| panic!("{name}: missing {name}.cmd"));
         let args = parse_cmd(&cmd);
         let env = read_env(&stem.with_extension("env"));
         // Copy program inputs, including subdirectories, but omit runner metadata and snapshots.
-        let work = tmp_root.join(&name);
+        let work = match as_root {
+            Some(AsRoot::Sudo) => sudo_dir("cases").join(&name),
+            _ => tmp_root.join(&name),
+        };
         fs::create_dir_all(&work).unwrap();
         for entry in fs::read_dir(&dir).unwrap() {
             let p = entry.unwrap().path();
@@ -3136,6 +3534,7 @@ fn cli_cases() {
                             | "env"
                             | "in"
                             | "os"
+                            | "root"
                             | "tls"
                             | "out"
                             | "err"
@@ -3177,7 +3576,11 @@ fn cli_cases() {
             ),
             Err(_) => RUN_LIMIT,
         };
-        let mut r = match run_limited(&cwd, &args, &stdin, env, limit) {
+        let result = match as_root {
+            Some(how) => how.run(&cwd, &args, &stdin, env, limit),
+            None => run_limited(&cwd, &args, &stdin, env, limit),
+        };
+        let mut r = match result {
             Ok(r) => r,
             Err(t) => {
                 failures.push(format!("[{name}]\n{}", t.message()));
@@ -3273,6 +3676,7 @@ fn cli_cases() {
             failures.push(format!("[{name}]\n{}", f.join("")));
         }
     }
+    let _ = fs::remove_dir_all(sudo_dir("cases"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -3620,6 +4024,38 @@ fn git_sources() {
     );
 }
 
+/// Git may be set to refuse a bare repository it is not told of (`safe.bareRepository`): that of
+/// the cache is named to it.
+#[test]
+fn git_sources_with_explicit_bare_repositories() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("git-explicit-bare");
+    let _ = fs::remove_dir_all(&dir);
+    let repo = dir.join("tz");
+    fs::create_dir_all(&repo).unwrap();
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    let commit = commit_tz(&repo, "0.3.0");
+    let path = repo.to_string_lossy().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+    let app = dir.join("app");
+    let dependency = format!("\"@acme/tz\" = {{ git = \"{url}\", rev = \"{commit}\" }}\n");
+    write_app(&app, "", &dependency);
+    fs::write(app.join("main.pas"), "uses Acme.Tz;\n\nWriteLn(Zone);\n").unwrap();
+    let env = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "safe.bareRepository"),
+        ("GIT_CONFIG_VALUE_0", "explicit"),
+    ];
+    let env = env.map(|(name, value)| (name.to_string(), value.to_string()));
+    let r = run_with_env(
+        &app,
+        &["run".to_string(), "main.pas".to_string()],
+        b"",
+        env.to_vec(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "tz 0.3.0\n");
+}
+
 /// Keep writable executable descriptors out of the test process: a concurrent fork
 /// could inherit one until exec and cause ETXTBSY when another test starts the file.
 #[cfg(unix)]
@@ -3806,8 +4242,9 @@ fn built_executable_runs_its_program() {
     assert_eq!(
         String::from_utf8_lossy(&r.stderr),
         format!(
-            "building release for linux-{0}\nbuilt `dist/linux-{0}/app`\n",
-            host_arch()
+            "building release for linux-{0}\nbuilt `dist/linux-{0}/app`\n{1}",
+            host_arch(),
+            notices_note("")
         )
     );
     let exe = dir.join(format!("dist/linux-{}/app", host_arch()));
@@ -4470,7 +4907,7 @@ fn macos_executable_runs_and_is_signed() {
             "building release for {target}\nbuilt `{shown}`\n  \
              executable keys not used for {target}: icon, dpi-aware, company\n  \
              resources: 1 files, 100000 bytes\n"
-        )
+        ) + &notices_note("")
     );
     fs::remove_dir_all(dir.join("data")).unwrap();
     let exe = dir.join(&shown);
@@ -4574,7 +5011,7 @@ fn build_compressed(dir: &Path) -> PathBuf {
         format!(
             "building release for {target} (compressed)\nbuilt `{shown}`\n  \
              resources: 1 files, 100000 bytes\n"
-        )
+        ) + &notices_note("")
     );
     fs::remove_dir_all(dir.join("data")).unwrap();
     let exe = dir.join(&shown);
@@ -4846,7 +5283,7 @@ fn windows_executable_runs_and_has_its_version() {
              dpi-aware = false (puy.toml [executable.app])\n  \
              company = \"Acme\" (puy.toml [executable])\n  \
              copyright = \"(c) Acme\" (puy.toml [executable])\n"
-        )
+        ) + &notices_note("")
     );
     let exe = dir.join(&shown);
     let out = command_output(
@@ -5180,6 +5617,17 @@ fn runtime_archive_name(target: &str) -> String {
     format!("puy-runtime-{}-{target}.tar.gz", puy_core::VERSION)
 }
 
+/// The notices in the folder `folder` of the archive of a runtime, which name it.
+fn notice_files(folder: &str) -> [(String, Vec<u8>); 3] {
+    ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"].map(|name| {
+        let text = match name {
+            "LICENSE" => "license\n".to_string(),
+            _ => format!("{name} of {folder}\n"),
+        };
+        (format!("{folder}/{name}"), text.into_bytes())
+    })
+}
+
 /// The archive of the runtime of `target` as the releases make it (`docs/spec/build.md` 8.5).
 fn runtime_archive(target: &str, runtime: &[u8], stub: &[u8], description: &str) -> Vec<u8> {
     let folder = format!("puy-runtime-{}-{target}", puy_core::VERSION);
@@ -5188,36 +5636,74 @@ fn runtime_archive(target: &str, runtime: &[u8], stub: &[u8], description: &str)
     } else {
         ""
     };
-    tar_gz(&[
-        (
-            format!("{folder}/describe.json"),
-            description.as_bytes().to_vec(),
-        ),
-        (format!("{folder}/puy-runtime{exe}"), runtime.to_vec()),
-        (format!("{folder}/puy-stub{exe}"), stub.to_vec()),
-        (format!("{folder}/LICENSE"), b"license\n".to_vec()),
-    ])
+    tar_gz(
+        &[
+            (
+                format!("{folder}/describe.json"),
+                description.as_bytes().to_vec(),
+            ),
+            (format!("{folder}/puy-runtime{exe}"), runtime.to_vec()),
+            (format!("{folder}/puy-stub{exe}"), stub.to_vec()),
+        ]
+        .into_iter()
+        .chain(notice_files(&folder))
+        .collect::<Vec<_>>(),
+    )
+}
+
+/// The archive of a runtime of Linux that loads shared libraries, linked with `libc` (`musl` or
+/// `gnu`): with a `puy`, and for musl its loader. `described` is its target as it describes it.
+fn linked_runtime_archive(target: &str, described: &str, libc: &str) -> Vec<u8> {
+    let folder = format!("puy-runtime-{}-{target}", puy_core::VERSION);
+    let own = puy_host::runtime_libc()
+        .map(|own| format!(r#","libc":"{own}""#))
+        .unwrap_or_default();
+    let target_only = format!(r#""target":"{described}""#);
+    let description = runtime_description(described).replacen(
+        &format!("{target_only}{own}"),
+        &format!(r#"{target_only},"libc":"{libc}""#),
+        1,
+    );
+    let mut files = vec![
+        ("describe.json", description.into_bytes()),
+        ("puy", b"the puy".to_vec()),
+        ("puy-runtime", b"the runtime".to_vec()),
+        ("puy-stub", b"the stub".to_vec()),
+    ];
+    if target.ends_with("-musl") {
+        files.push(("ld-musl.so", b"the loader".to_vec()));
+    }
+    let files: Vec<(String, Vec<u8>)> = files
+        .into_iter()
+        .map(|(name, bytes)| (format!("{folder}/{name}"), bytes))
+        .chain(notice_files(&folder))
+        .collect();
+    tar_gz(&files)
 }
 
 /// The archive of the runtime of `web` as the releases make it (`docs/spec/build.md` 8.5): the
 /// runtime `wasm`, the unpacker `WEB_STUB`, the glue and the template of the page `page`.
 fn web_runtime_archive(wasm: &[u8], page: &str) -> Vec<u8> {
     let folder = format!("puy-runtime-{}-web", puy_core::VERSION);
-    tar_gz(&[
-        (
-            format!("{folder}/describe.json"),
-            runtime_description("web").into_bytes(),
-        ),
-        (format!("{folder}/puy-runtime.wasm"), wasm.to_vec()),
-        (format!("{folder}/puy-stub.wasm"), WEB_STUB.to_vec()),
-        (format!("{folder}/puy.js"), b"// the glue\n".to_vec()),
-        (format!("{folder}/index.html"), page.as_bytes().to_vec()),
-        (
-            format!("{folder}/standalone.html"),
-            WEB_STANDALONE.as_bytes().to_vec(),
-        ),
-        (format!("{folder}/LICENSE"), b"license\n".to_vec()),
-    ])
+    tar_gz(
+        &[
+            (
+                format!("{folder}/describe.json"),
+                runtime_description("web").into_bytes(),
+            ),
+            (format!("{folder}/puy-runtime.wasm"), wasm.to_vec()),
+            (format!("{folder}/puy-stub.wasm"), WEB_STUB.to_vec()),
+            (format!("{folder}/puy.js"), b"// the glue\n".to_vec()),
+            (format!("{folder}/index.html"), page.as_bytes().to_vec()),
+            (
+                format!("{folder}/standalone.html"),
+                WEB_STANDALONE.as_bytes().to_vec(),
+            ),
+        ]
+        .into_iter()
+        .chain(notice_files(&folder))
+        .collect::<Vec<_>>(),
+    )
 }
 
 /// Writes a mirror of the releases in `dir` (`download/v<version>/`, as `PUY_TOOLCHAIN_MIRROR`
@@ -5287,6 +5773,7 @@ fn build_fetches_runtime_of_other_target() {
     assert_eq!(
         stderr,
         format!("building release for {target}\nbuilt `app`\n")
+            + &notices_note(&format!(" --target {target} ./app.pas"))
     );
     let installed = dir
         .join("puy-home/toolchains")
@@ -5303,11 +5790,15 @@ fn build_fetches_runtime_of_other_target() {
 
     // The runtime installed is used again, and its stub for `--compress`
     fs::remove_dir_all(dir.join("mirror")).unwrap();
+    // (which counts as a use, for `puy toolchain prune`)
+    let last_used = installed.with_file_name("last-used");
+    fs::remove_file(&last_used).unwrap();
     let r = run_with_mirror(
         &dir,
         &["build", "--compress", "--target", target, "./app.pas"],
     );
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(last_used.is_file());
     let built = fs::read(dir.join("app")).unwrap();
     assert!(built.starts_with(b"FAKE STUB"), "{:?}", &built[..16]);
 }
@@ -5353,6 +5844,184 @@ fn build_fetches_runtime_of_this_computer() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "hello\n");
 }
 
+// `puy licenses --with-text --include-toolchain --target` writes the notices of the runtime that
+// `puy build` makes the executables of, from its archive (`docs/spec/packages.md` 11.3), and in a
+// folder without a package only those.
+#[test]
+fn licenses_of_the_runtime_of_other_target() {
+    let (target, described) = other_linux_target();
+    let dir = toolchain_dir("licenses-other-target");
+    let archive = runtime_archive(target, b"", b"", &runtime_description(described));
+    let web = web_runtime_archive(b"\0asm", "");
+    write_mirror(
+        &dir.join("mirror"),
+        &[
+            (runtime_archive_name(target), archive),
+            (runtime_archive_name("web"), web),
+        ],
+    );
+    for (given, runtime) in [(target, target), ("web", "web"), ("web-standalone", "web")] {
+        let args = [
+            "licenses",
+            "--with-text",
+            "--include-toolchain",
+            "--target",
+            given,
+        ];
+        let r = run_with_mirror(&dir, &args);
+        assert_eq!(String::from_utf8_lossy(&r.stderr), "", "{given}");
+        assert_eq!(r.code, 0, "{given}");
+        let v = puy_core::VERSION;
+        let rule = "=".repeat(72);
+        let folder = format!("puy-runtime-{v}-{runtime}");
+        assert_eq!(
+            String::from_utf8_lossy(&r.stdout),
+            format!(
+                "{rule}\npuy ({runtime}) {v}\nLicense: MIT\n{rule}\n\n\
+                 --- LICENSE ---\n\nlicense\n\n\
+                 --- NOTICE ---\n\nNOTICE of {folder}\n\n\
+                 --- THIRD-PARTY-NOTICES ---\n\nTHIRD-PARTY-NOTICES of {folder}\n\n"
+            ),
+            "{given}"
+        );
+    }
+    let args = [
+        "licenses",
+        "--include-toolchain",
+        "--format",
+        "json",
+        "--target",
+        "web",
+    ];
+    let out = run_with_mirror(&dir, &args).stdout;
+    let out = String::from_utf8_lossy(&out).into_owned();
+    let expected = format!(
+        r#""packages":[],"toolchain":{{"version":"{}","target":"web","license":"MIT","files":["LICENSE","NOTICE","THIRD-PARTY-NOTICES"],"may_differ":false}},"not_included":[],"#,
+        puy_core::VERSION
+    );
+    assert!(out.contains(&expected), "{out}");
+
+    // Cargo builds the runtime of a project with extension crates on this computer
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"app\"\nedition = \"2027\"\n\n[extensions]\ngreet = \"1.0\"\n",
+    )
+    .unwrap();
+    let out = run_with_mirror(&dir, &args).stdout;
+    let out = String::from_utf8_lossy(&out).into_owned();
+    let expected = r#""may_differ":true},"not_included":["greet"],"#;
+    assert!(out.contains(expected), "{out}");
+}
+
+// The report names the notices of each runtime once, also when programs with the same one are not
+// next to each other: `a` and `c` have the static one, `c` as it asks for musl
+// (`docs/spec/build.md` 2.7).
+#[test]
+fn build_names_the_notices_of_each_runtime_once() {
+    let (target, described) = other_linux_target();
+    let gnu = format!("{target}-gnu");
+    let dir = toolchain_dir("build-notices-of-runtimes");
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    for name in ["a", "b", "c"] {
+        fs::write(dir.join(format!("bin/{name}.pas")), "WriteLn(1);\n").unwrap();
+    }
+    fs::write(
+        dir.join("puy.toml"),
+        "[package]\nname = \"app\"\nedition = \"2027\"\n\n\
+         [executable.b]\nlinux-libc = \"gnu\"\n\n[executable.c]\nlinux-libc = \"musl\"\n",
+    )
+    .unwrap();
+    let archive = runtime_archive(target, b"", b"", &runtime_description(described));
+    write_mirror(
+        &dir.join("mirror"),
+        &[
+            (runtime_archive_name(target), archive),
+            (
+                runtime_archive_name(&gnu),
+                linked_runtime_archive(&gnu, described, "gnu"),
+            ),
+        ],
+    );
+    let r = run_with_mirror(&dir, &["build", "--target", target]);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 0, "{stderr}");
+    let notes: String = stderr
+        .split_inclusive('\n')
+        .filter(|line| line.starts_with("note: to distribute it"))
+        .collect();
+    let expected = [target, &gnu].map(|t| notices_note(&format!(" --target {t}")));
+    assert_eq!(notes, expected.concat());
+}
+
+// A `puy` with no notices in it (built with Cargo) takes those of the release for this computer,
+// and says that they may differ from the runtime next to it (`docs/spec/packages.md` 11.3).
+#[test]
+fn licenses_of_the_release_for_a_runtime_built_with_cargo() {
+    ensure_runtime();
+    let described = puy_host::runtime_target();
+    let target = match described.as_str() {
+        "native-linux-x86_64" => "linux-x64",
+        "native-linux-aarch64" => "linux-arm64",
+        "native-macos-x86_64" => "macos-x64",
+        "native-macos-aarch64" => "macos-arm64",
+        "native-windows-x86_64" => "windows-x64",
+        "native-windows-aarch64" => "windows-arm64",
+        _ => return,
+    };
+    let dir = toolchain_dir("licenses-this-computer");
+    let archive = runtime_archive(target, b"", b"", &runtime_description(&described));
+    write_mirror(
+        &dir.join("mirror"),
+        &[(runtime_archive_name(target), archive)],
+    );
+    let r = run_with_mirror(&dir, &["licenses", "--include-toolchain", "app.pas"]);
+    assert_eq!(
+        String::from_utf8_lossy(&r.stderr),
+        format!(
+            "note: the notices of `puy ({target})` are those of the release; a runtime built with \
+             Cargo may hold other versions of the software\n"
+        )
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout),
+        format!(
+            "puy ({target})  {}  MIT  LICENSE, NOTICE, THIRD-PARTY-NOTICES\n",
+            puy_core::VERSION
+        )
+    );
+}
+
+// A toolchain put in place by hand without its notices is an error that says how to get them
+// (`docs/spec/build.md` 8.6), not a document without them.
+#[test]
+fn licenses_of_a_toolchain_without_notices() {
+    let (target, _) = other_linux_target();
+    let dir = toolchain_dir("licenses-no-notices");
+    let toolchain = dir
+        .join("puy-home/toolchains")
+        .join(puy_core::VERSION)
+        .join(target);
+    fs::create_dir_all(&toolchain).unwrap();
+    fs::write(toolchain.join("puy-runtime"), "").unwrap();
+    let args = [
+        "licenses",
+        "--with-text",
+        "--include-toolchain",
+        "--target",
+        target,
+    ];
+    let r = run_with_mirror(&dir, &args);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert_eq!(r.code, 1, "{stderr}");
+    assert!(r.stdout.is_empty());
+    assert!(
+        stderr.starts_with("error[E2515]: cannot read the notices `"),
+        "{stderr}"
+    );
+    let how = format!("install it again with `puy toolchain install --target {target}`\n");
+    assert!(stderr.ends_with(&how), "{stderr}");
+}
+
 // `puy toolchain install --target all` fetches the runtime of every target of the releases, and
 // again finds them installed; `puy toolchain list` shows them (`docs/spec/build.md` 8.7).
 #[test]
@@ -5373,6 +6042,16 @@ fn toolchain_install_all_and_list() {
             (runtime_archive_name(t), archive)
         })
         .collect();
+    let linked = [
+        ("linux-x64-musl", "native-linux-x86_64", "musl"),
+        ("linux-arm64-musl", "native-linux-aarch64", "musl"),
+        ("linux-x64-gnu", "native-linux-x86_64", "gnu"),
+        ("linux-arm64-gnu", "native-linux-aarch64", "gnu"),
+    ];
+    archives.extend(linked.map(|(t, d, libc)| {
+        let archive = linked_runtime_archive(t, d, libc);
+        (runtime_archive_name(t), archive)
+    }));
     archives.push((
         runtime_archive_name("web"),
         web_runtime_archive(b"web", "page"),
@@ -5386,6 +6065,7 @@ fn toolchain_install_all_and_list() {
     let expected: String = targets
         .iter()
         .map(|(t, _)| *t)
+        .chain(linked.map(|(t, ..)| t))
         .chain(["web"])
         .map(|t| format!("installed the runtime for `{t}` in `puy-home/toolchains/{v}/{t}`\n"))
         .collect();
@@ -5429,7 +6109,9 @@ fn toolchain_install_all_and_list() {
     assert_eq!(
         String::from_utf8_lossy(&r.stdout),
         format!(
-            "toolchains `puy-home/toolchains`\n  {v} (this puy): linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, web\n  0.0.1: linux-x64\n"
+            "toolchains `puy-home/toolchains`\n  {v} (this puy): puy, linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, linux-x64-musl, linux-arm64-musl, \
+             linux-x64-gnu, linux-arm64-gnu, web\n  0.0.1: no puy, linux-x64\n\
+             chosen here: {v} (this puy, a development build)\n"
         )
     );
 }
@@ -5567,7 +6249,7 @@ fn build_web_writes_the_folder_of_each_program() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web\nbuilt `dist/web/app/`\n  wasm: 9 bytes\nbuilt `dist/web/tool/`\n  wasm: 9 bytes\n"
+        "building release for web\nbuilt `dist/web/app/`\n  wasm: 9 bytes\nbuilt `dist/web/tool/`\n  wasm: 9 bytes\n".to_string() + &notices_note(" --target web")
     );
     for name in ["app", "tool"] {
         let out = dir.join("dist/web").join(name);
@@ -5633,7 +6315,8 @@ fn build_web_keeps_the_page() {
     assert!(
         stdout.contains(r#""target":"web","emit":"executable""#)
             && stdout.contains(r#""path":"dist/web/app/""#)
-            && stdout.contains(r#""wasm":9,"web_unused":false}"#),
+            && stdout
+                .contains(r#""wasm":9,"web_unused":false,"prebuilt":[],"linux_runtime":null}"#),
         "{stdout}"
     );
 }
@@ -5671,7 +6354,8 @@ fn build_web_outside_a_package() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web\nbuilt `a b&c/`\n  wasm: 9 bytes\n"
+        "building release for web\nbuilt `a b&c/`\n  wasm: 9 bytes\n".to_string()
+            + &notices_note(" --target web \"./a b&c.pas\"")
     );
     assert_eq!(
         fs::read_to_string(dir.join("a b&c/index.html")).unwrap(),
@@ -5687,7 +6371,8 @@ fn build_web_outside_a_package() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web\nbuilt `site/`\n  wasm: 9 bytes\n"
+        "building release for web\nbuilt `site/`\n  wasm: 9 bytes\n".to_string()
+            + &notices_note(" --target web \"./a b&c.pas\"")
     );
     assert!(dir.join("site/a b&c.puyc").is_file());
 }
@@ -5703,7 +6388,7 @@ fn build_web_compress_packs_the_runtime_and_the_program() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web (compressed)\nbuilt `dist/web/app/`\n  wasm: 26 bytes\nbuilt `dist/web/tool/`\n  wasm: 26 bytes\n"
+        "building release for web (compressed)\nbuilt `dist/web/app/`\n  wasm: 26 bytes\nbuilt `dist/web/tool/`\n  wasm: 26 bytes\n".to_string() + &notices_note(" --target web")
     );
     for name in ["app", "tool"] {
         let out = dir.join("dist/web").join(name);
@@ -5858,7 +6543,7 @@ fn build_web_standalone_writes_one_page_per_program() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web-standalone (compressed)\nbuilt `dist/web-standalone/app.html`\n  wasm: 26 bytes\nbuilt `dist/web-standalone/tool.html`\n  wasm: 26 bytes\n"
+        "building release for web-standalone (compressed)\nbuilt `dist/web-standalone/app.html`\n  wasm: 26 bytes\nbuilt `dist/web-standalone/tool.html`\n  wasm: 26 bytes\n".to_string() + &notices_note(" --target web-standalone")
     );
     assert_eq!(
         files_under(&dir.join("dist")),
@@ -5950,6 +6635,8 @@ fn build_web_standalone_outside_a_package_goes_to_the_working_directory() {
     assert_eq!(
         stderr,
         "building release for web-standalone (compressed)\nbuilt `a b&c.html`\n  wasm: 26 bytes\n"
+            .to_string()
+            + &notices_note(" --target web-standalone \"./a b&c.pas\"")
     );
     assert!(dir.join("a b&c.html").is_file());
 }
@@ -6003,6 +6690,7 @@ fn build_web_standalone_output_names_the_file() {
     assert_eq!(
         stderr,
         "building release for web-standalone (compressed)\nbuilt `out/page.htm`\n  wasm: 26 bytes\n"
+            .to_string() + &notices_note(" --target web-standalone \"./a b&c.pas\"")
     );
     assert!(dir.join("out/page.htm").is_file());
 }
@@ -6025,7 +6713,7 @@ fn build_web_standalone_does_not_use_the_web_folder() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web-standalone (compressed)\nbuilt `dist/web-standalone/app.html`\n  wasm: 26 bytes\n  web/ not used for web-standalone: the page in one file cannot load its files\n"
+        "building release for web-standalone (compressed)\nbuilt `dist/web-standalone/app.html`\n  wasm: 26 bytes\n  web/ not used for web-standalone: the page in one file cannot load its files\n".to_string() + &notices_note(" --target web-standalone")
     );
     assert_eq!(files_under(&dir.join("dist")), ["web-standalone/app.html"]);
     assert!(!dir.join("public").exists());
@@ -6045,7 +6733,8 @@ fn build_web_standalone_does_not_use_the_web_folder() {
     assert!(
         stdout.contains(r#""target":"web-standalone","emit":"executable","compressed":true"#)
             && stdout.contains(r#""path":"dist/web-standalone/app.html""#)
-            && stdout.contains(r#""wasm":26,"web_unused":true}"#),
+            && stdout
+                .contains(r#""wasm":26,"web_unused":true,"prebuilt":[],"linux_runtime":null}"#),
         "{stdout}"
     );
     // Without `web/` there is nothing to say
@@ -6063,7 +6752,7 @@ fn build_web_standalone_does_not_use_the_web_folder() {
     );
     let stdout = String::from_utf8_lossy(&r.stdout);
     assert!(
-        stdout.contains(r#""wasm":26,"web_unused":false}"#),
+        stdout.contains(r#""wasm":26,"web_unused":false,"prebuilt":[],"linux_runtime":null}"#),
         "{stdout}"
     );
 }
@@ -6313,7 +7002,8 @@ fn build_web_output_of_the_package() {
     };
     assert_eq!(
         run(&["build", "--target", "web"]),
-        "building release for web\nbuilt `../front/public/puy/app/`\n  wasm: 9 bytes\n"
+        "building release for web\nbuilt `../front/public/puy/app/`\n  wasm: 9 bytes\n".to_string()
+            + &notices_note(" --target web")
     );
     assert_eq!(
         files_under(&dir.join("front/public/puy/app")),
@@ -6326,7 +7016,8 @@ fn build_web_output_of_the_package() {
     assert!(dir.join("front/public/puy/debug/app/style.css").is_file());
     assert_eq!(
         run(&["build", "--target", "web", "-o", "out"]),
-        "building release for web\nbuilt `out/`\n  wasm: 9 bytes\n"
+        "building release for web\nbuilt `out/`\n  wasm: 9 bytes\n".to_string()
+            + &notices_note(" --target web")
     );
     assert!(site.join("out/style.css").is_file());
     // The key is for `web` only
@@ -6379,7 +7070,7 @@ fn build_web_output_of_a_member() {
     assert_eq!(r.code, 0, "{stderr}");
     assert_eq!(
         stderr,
-        "building release for web\nbuilt `front/public/app/`\n  wasm: 9 bytes\nbuilt `dist/web/app/`\n  wasm: 9 bytes\n"
+        "building release for web\nbuilt `front/public/app/`\n  wasm: 9 bytes\nbuilt `dist/web/app/`\n  wasm: 9 bytes\n".to_string() + &notices_note(" --target web")
     );
     assert_eq!(
         fs::read_to_string(dir.join("front/public/app/from.txt")).unwrap(),

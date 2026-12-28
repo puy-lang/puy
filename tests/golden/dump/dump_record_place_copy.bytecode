@@ -44,7 +44,7 @@
   .line 22
   0004  Ret          r0
 .finally r0
-.func 2 DumpRecordPlaceCopy.CopyAll params=4 regs=14
+.func 2 DumpRecordPlaceCopy.CopyAll params=4 regs=15
   .local r0 H
   .local r1 L
   .local r2 I
@@ -52,32 +52,35 @@
   .line 26
   0000  Move         r5, r2
   0001  ElemAt       r6, r1, r5
-  0002  LoadZero     r8
-  0003  Move         r9, r0
-  0004  AggCopy      r8, r6, ty66
+  0002  ObjGet       r8, r0, 0
+  0003  LoadZero     r9
+  0004  Move         r10, r0
+  0005  AggCopy      r9, r6, ty66
   .line 27
-  0006  Move         r5, r3
-  0007  LoadZero     r6
-  0008  Move         r7, r0
-  0009  ElemAt       r8, r1, r5
-  000a  AggCopy      r8, r6, ty66
+  0007  Move         r5, r3
+  0008  ClassType    r6, r0
+  0009  LoadZero     r7
+  000a  Move         r8, r0
+  000b  ElemAt       r9, r1, r5
+  000c  AggCopy      r9, r7, ty66
   .line 28
-  000c  Move         r6, r3
-  000d  Move         r7, r2
-  000e  ElemAt       r8, r1, r7
-  000f  LoadInt      r10, 2
-  0010  ChkIndex     r6, r10, k0
-  0011  MulIntI      r13, r6, 2
-  0012  AddIntI      r13, r13, 2
-  0013  Move         r11, r13
-  0014  Move         r12, r0
-  0015  AggCopy      r11, r8, ty66
+  000e  Move         r6, r3
+  000f  Move         r7, r2
+  0010  ElemAt       r8, r1, r7
+  0011  LoadInt      r10, 2
+  0012  ChkIndex     r6, r10, k0
+  0013  ClassType    r11, r0
+  0014  MulIntI      r14, r6, 2
+  0015  AddIntI      r14, r14, 2
+  0016  Move         r12, r14
+  0017  Move         r13, r0
+  0018  AggCopy      r12, r8, ty66
   .line 29
-  0017  Move         r5, r2
-  0018  Call         r6, f1
-  0019  MoveRef      r4, r6
-  001a  ElemAt       r6, r1, r5
-  001b  AggStore     r6, r4, ty66
+  001a  Move         r5, r2
+  001b  Call         r6, f1
+  001c  MoveRef      r4, r6
+  001d  ElemAt       r6, r1, r5
+  001e  AggStore     r6, r4, ty66
   .line 30
-  001d  RetVoid
+  0020  RetVoid
 .finally r4

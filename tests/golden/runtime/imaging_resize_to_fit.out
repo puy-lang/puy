@@ -1,0 +1,26 @@
+400x300 in 100x100: 100x75, enlarged 100x75
+300x400 in 100x100: 75x100, enlarged 75x100
+400x300 in 100x20: 27x20, enlarged 27x20
+100x50 in 400x400: 100x50, enlarged 400x200
+100x50 in 100x400: 100x50, enlarged 100x50
+100x50 in 100x50: 100x50, enlarged 100x50
+100x50 in 400x40: 80x40, enlarged 80x40
+200x101 in 100x100: 100x51, enlarged 100x51
+300x100 in 100x100: 100x33, enlarged 100x33
+300x101 in 200x200: 200x67, enlarged 200x67
+5000x1 in 10x10: 10x1, enlarged 10x1
+1x5000 in 10x10: 1x10, enlarged 1x10
+3
+1
+default: 50
+Nearest: 100
+width 0: EArgumentOutOfRangeException: TPixelImage.Resize: the size 0 x 1 is not 1 x 1 or more
+height -1: EArgumentOutOfRangeException: TPixelImage.Resize: the size 1 x -1 is not 1 x 1 or more
+too many pixels: EArgumentOutOfRangeException: TPixelImage.Resize: the pixels of 536870912 x 1 do not fit in one TBytes
+largest sides: EArgumentOutOfRangeException: TPixelImage.Resize: the pixels of 2147483647 x 2147483647 do not fit in one TBytes
+fit width 0: EArgumentOutOfRangeException: TPixelImage.ResizeToFit: the size 0 x 1 is not 1 x 1 or more
+fit height -1: EArgumentOutOfRangeException: TPixelImage.ResizeToFit: the size 1 x -1 is not 1 x 1 or more
+fit too many pixels: EArgumentOutOfRangeException: TPixelImage.ResizeToFit: the pixels of 2147483647 x 1073741824 do not fit in one TBytes
+empty: EInvalidOperation: TPixelImage.Resize: the image is empty
+empty with width 0: EInvalidOperation: TPixelImage.Resize: the image is empty
+empty fit: EInvalidOperation: TPixelImage.ResizeToFit: the image is empty

@@ -1,0 +1,4 @@
+INFO  fields a=1 g.x=2
+INFO  values text="a b" ints=[1,2] group.a=1
+INFO  error error="EConvertError: bad id"
+INFO  a field as a value k=TLogField g=TLogField

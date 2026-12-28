@@ -76,4 +76,10 @@ begin
     Write(I, ' ');
   WriteLn;
   WriteLn(SumLater([1, 2, 3]));
+  for var V in ReverseU64([High(UInt64), 1, UInt64(1) shl 63]) do
+    Write(V, ' ');
+  WriteLn;
+  for var V in ReverseSingles([0.1, -2.5]) do
+    Write(V = Single(0.1), ' ', V:0:2, ' ');
+  WriteLn;
 end.

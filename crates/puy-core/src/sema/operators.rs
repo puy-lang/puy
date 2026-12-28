@@ -947,11 +947,57 @@ impl<'a, 's> Sema<'a, 's> {
     ) -> Result<Option<Expr>, ()> {
         match self.conversion_for(e, target, names) {
             ConvPick::None => Ok(None),
-            ConvPick::One(id) => Ok(Some(self.operator_call(id, vec![e.clone()], e.span))),
+            ConvPick::One(id) => {
+                self.check_color_literal(e, target);
+                Ok(Some(self.operator_call(id, vec![e.clone()], e.span)))
+            }
             ConvPick::Ambiguous(best) => {
                 self.ambiguous_operator(names[0], best, e.span);
                 Err(())
             }
         }
+    }
+
+    /// W0050 for a hexadecimal literal of six digits converted to `TRgbaColor` of `Puy.Imaging`
+    /// (`docs/spec/stdlib/Puy.Imaging/README.md` 2.1): `$RRGGBB` is read as `$00RRGGBB`, another
+    /// color with another opacity.
+    fn check_color_literal(&mut self, e: &Expr, target: Ty) {
+        if self.dry_run > 0
+            || !matches!(e.value, Some(super::types::Const::Int(_)))
+            || !self
+                .types
+                .full_name(target)
+                .eq_ignore_ascii_case("Puy.Imaging.TRgbaColor")
+        {
+            return;
+        }
+        let text = self.src(e.span);
+        let Some(digits) = text.strip_prefix('$') else {
+            return;
+        };
+        if !digits.chars().all(|c| c.is_ascii_hexdigit() || c == '_')
+            || digits.chars().filter(|c| *c != '_').count() != 6
+        {
+            return;
+        }
+        // The digits to add, in the case of those written (`$ff0000` gets `ff`)
+        let opacity = if digits.contains(|c: char| c.is_ascii_lowercase()) {
+            "ff"
+        } else {
+            "FF"
+        };
+        let d = Diagnostic::warning(
+            Code::W(50),
+            format!("color `{text}` is read as `$00{digits}`"),
+            Stage::Sema,
+        )
+        .with_primary(self.span(e.span), "")
+        .with_note("a number is a color as `$RRGGBBAA`, with the opacity last")
+        .with_note(format!("write `$00{digits}` if that color is meant"))
+        .with_fix(Fix::suggestion(
+            format!("write `{text}{opacity}` for the opaque color"),
+            vec![TextEdit::insert(self.input.file, e.span.end(), opacity)],
+        ));
+        self.push(d);
     }
 }

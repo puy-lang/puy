@@ -10,6 +10,7 @@ mod enumerators;
 pub mod erase;
 mod expr;
 mod flow;
+mod frees;
 mod generics;
 mod guids;
 mod helpers;
@@ -58,6 +59,10 @@ use types::{Const, Ty, TypeTable};
 /// The note of E0707 for a nested routine or an anonymous method writing a `for` loop variable
 /// of its enclosing routine (`docs/spec/semantics.md` 4.9, `docs/spec/objects.md` 9.12).
 pub(super) const LOOP_VAR_WRITE_NOTE: &str = "a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable";
+
+/// The second note of that E0707 where the write is a method called on the variable, which may
+/// write `Self` (`docs/spec/semantics.md` 4.9).
+pub(super) const LOOP_VAR_RECEIVER_NOTE: &str = "the method can write `Self`; copy the variable to a local variable of this routine and call the method on that";
 
 pub struct SemaInput<'a> {
     pub file: FileId,
@@ -125,8 +130,9 @@ pub struct UnitInterface {
     pub file: FileId,
     /// The name in the unit's heading (the declaration its hint directives are kept under).
     name_span: Option<TextRange>,
-    /// Whether this interface can contribute an E0700 candidate alongside the stdlib index.
-    uses_fix_candidate: bool,
+    /// A unit of the standard library ([`Sema::in_stdlib`]). The other interfaces can contribute
+    /// an E0700 candidate alongside the stdlib index.
+    stdlib: bool,
     /// An internal unit of the standard library (`docs/spec/units.md` 2.2): only the units of
     /// the standard library may use it (E2508 otherwise).
     internal: bool,
@@ -916,12 +922,13 @@ pub fn finish(mut state: ModuleState, sink: &mut DiagnosticSink) -> Program {
         rtti_funcs: invoke::RttiFuncs {
             bridges: state.instances.method_bridges,
             attrs: state.instances.attr_funcs,
-            defaults: state.instances.default_funcs,
+            values: state.instances.value_funcs,
         },
         origins,
         tests,
         texts: state.texts,
         measured,
+        log_json: state.instances.log_json,
     }
 }
 
@@ -1752,6 +1759,8 @@ struct RoutineCtx {
     own_block: Option<VarId>,
     /// The closure-form routines nested in this one.
     members: Vec<RoutineId>,
+    /// The `Free` / `Destroy` statements reported as E3019 so far (`frees.rs`).
+    counted_frees: Vec<frees::CountedFree>,
 }
 
 struct Sema<'a, 's> {
@@ -2498,7 +2507,7 @@ impl<'a, 's> Sema<'a, 's> {
             name: part.name.clone(),
             file: self.input.file,
             name_span: self.unit_name_span,
-            uses_fix_candidate: !self.input.stdlib && !self.input.internal_extension,
+            stdlib: self.in_stdlib(),
             internal: self.in_stdlib() && puy_stdlib::is_internal_name(&part.name),
             exports: part.exports,
             type_spellings: part.type_spellings,
@@ -2531,6 +2540,7 @@ impl<'a, 's> Sema<'a, 's> {
             extension: self.input.extension,
             stdlib: self.input.stdlib,
             measured: false,
+            wrapped_parens: crate::syntax::wrapped_parens(self.input.root, self.input.bytes),
         });
         self.suspend(state);
     }
@@ -3017,7 +3027,7 @@ impl<'a, 's> Sema<'a, 's> {
                     }
                 }
                 ast::ScriptItem::Stmt(ast::Stmt::InlineVar(iv)) => {
-                    if let Some(name_tok) = iv.name() {
+                    for name_tok in iv.names() {
                         let lower = self.text(&name_tok).to_ascii_lowercase();
                         self.script_all_top_vars
                             .push((lower, name_tok.text_range()));
@@ -3107,7 +3117,7 @@ impl<'a, 's> Sema<'a, 's> {
                     let in_interface = self.in_interface_part;
                     match target {
                         Some(UsesTarget::Unit(i))
-                            if self.units[i].internal && !self.in_stdlib() =>
+                            if self.units[i].internal && !self.may_use_internal(i) =>
                         {
                             self.internal_unit(i, range);
                             // Its names are the error type, as those of a unit that could not
@@ -3252,22 +3262,31 @@ impl<'a, 's> Sema<'a, 's> {
         self.input.stdlib || self.input.internal_extension
     }
 
+    /// Whether the file may use the internal unit `i`: the unit of an extension may use the one
+    /// that does its operations on files (`docs/spec/extensions.md` 5.11).
+    fn may_use_internal(&self, i: usize) -> bool {
+        self.in_stdlib()
+            || self.input.extension.is_some() && self.units[i].name == crate::ext::FILES_UNIT
+    }
+
     /// E2508 for an item of `uses` outside the standard library that names the internal unit `i`
-    /// (`docs/spec/units.md` 2.2), with a note naming the unit to use instead.
+    /// (`docs/spec/units.md` 2.2), with a note naming the unit to use instead,
+    /// if there is one.
     fn internal_unit(&mut self, i: usize, range: TextRange) {
         let name = self.units[i].name.clone();
         let public = name.rsplit_once('.').map_or(name.as_str(), |(p, _)| p);
         let note = if public.eq_ignore_ascii_case("System") {
-            "`System` is used implicitly".to_string()
+            Some("`System` is used implicitly".to_string())
         } else {
-            format!("use `{public}` instead")
+            // `Puy.Trace.Native` is not a part of a unit programs can use
+            puy_stdlib::find(public).map(|_| format!("use `{public}` instead"))
         };
         let d = self.error(
             Code::E(2508),
             format!("unit `{name}` is internal to the standard library"),
             range,
         );
-        d.notes.push(note);
+        d.notes.extend(note);
     }
 
     /// E2500 for a unit that is neither in the standard library nor in the package, with the
@@ -3782,7 +3801,7 @@ impl<'a, 's> Sema<'a, 's> {
                     let span = decl.syntax().text_range();
                     init.push(Stmt {
                         kind: StmtKind::Assign {
-                            target: Place::Global(id),
+                            target: Place::Global(id, span),
                             value: e,
                             check: self.checks_at(span.start()),
                             is_init: true,
@@ -4660,11 +4679,13 @@ impl<'a, 's> Sema<'a, 's> {
             group_vars: Vec::new(),
             own_block: None,
             members: Vec::new(),
+            counted_frees: Vec::new(),
         });
     }
 
     fn end_routine(&mut self, body: Vec<Stmt>, end_span: TextRange) -> Routine {
         let ctx = self.cur.take().unwrap();
+        self.remove_last_frees(&ctx);
         let param_count = ctx
             .vars
             .iter()
@@ -5203,8 +5224,9 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     /// Records a write of a variable of an enclosing routine by a nested routine (it cannot be
-    /// the enclosing routine's `for` loop variable; `docs/spec/semantics.md` 4.9).
-    pub(super) fn mark_written(&mut self, id: VarId, at: TextRange) {
+    /// the enclosing routine's `for` loop variable; `docs/spec/semantics.md` 4.9). `receiver` is
+    /// for a method called on it ([`NestedWrite::receiver`]).
+    pub(super) fn mark_written(&mut self, id: VarId, at: TextRange, receiver: bool) {
         let (up, var) = self.var_origin(id);
         if up == 0 || self.dry_run > 0 {
             return;
@@ -5212,7 +5234,8 @@ impl<'a, 's> Sema<'a, 's> {
         let n = self.outer.len();
         let v = &mut self.outer[n - up as usize].vars[var.0 as usize];
         let first = v.written_by_nested.is_none();
-        v.written_by_nested.get_or_insert(at);
+        v.written_by_nested
+            .get_or_insert(NestedWrite { at, receiver });
         // An anonymous method in the body of the loop (`docs/spec/objects.md` 9.6)
         if first && self.ctx_at(up).loop_vars.contains(&var) {
             let text = self.src(at);
@@ -5979,10 +6002,7 @@ impl<'a, 's> Sema<'a, 's> {
                 .uses
                 .iter()
                 .any(|r| r.target == UsesTarget::Unit(i));
-            if u.uses_fix_candidate
-                && !used
-                && (u.exports.iter().any(exported) || exports_generic(u))
-            {
+            if !u.stdlib && !used && (u.exports.iter().any(exported) || exports_generic(u)) {
                 names.push(u.name.as_str());
             }
         }

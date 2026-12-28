@@ -155,7 +155,7 @@ fn resolve(
         fetch,
         dependency_warnings: false,
         report: fetch && opts.format == Format::Text,
-        record_extensions: false,
+        record: false,
         defer_lock: true,
         refresh: true,
         offline: opts.offline || crate::config::offline_by_environment(),

@@ -9,15 +9,21 @@
 //! coverage (`docs/spec/test.md` 16), the runs of each instruction of the measured ones; and, when
 //! the runtime gives it a clock ([`ProbeTotals::profile`]), adds the time that passed since it
 //! last looked to the functions it last saw (3.3), and, told when a task starts to wait and when it
-//! goes on, the time between to where it waited (3.4).
+//! goes on, the time between to where it waited (3.4). A probe that traces
+//! ([`ProbeTotals::trace`]) writes the calls it finds and what it is told as they happen
+//! (`trace.rs`; 3.5), and may follow the reference counts of some instances (`refs.rs`; 3.6).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::VerifiedModule;
+use super::display::Memory;
 use super::profile::{CallTree, Profile, ROOT, Waits};
+use super::refs::RefWatch;
 use super::task::{Frame, TASK_FN};
+use super::trace::{TraceOptions, TraceRun, TraceSink, Tracing};
+use super::vardump;
+use super::{Slot, VerifiedModule};
 use crate::bytecode::{Function, Module};
 
 /// `Seen::inline`, and an entry of the tables of [`inline_positions`]: no inlined call.
@@ -39,6 +45,8 @@ pub struct ProbeTotals {
     /// Milliseconds that the runtime moves forward, by which the functions are profiled.
     /// `None`: the functions are not profiled.
     clock: Option<Arc<AtomicU64>>,
+    /// The program is traced.
+    trace: Option<TraceRun>,
     counted: Mutex<Counted>,
     /// The probes that have not added their counts yet.
     running: AtomicUsize,
@@ -99,33 +107,73 @@ impl ProbeTotals {
     /// Counts the calls, and measures the time of the functions by `clock`: milliseconds that
     /// another thread moves forward while the program runs (this crate has no threads).
     pub fn profile(module: &VerifiedModule, clock: Arc<AtomicU64>) -> Arc<ProbeTotals> {
-        Self::of_module(module, Vec::new(), Some(clock))
+        Self::of_module(module, Vec::new(), Some(clock), None)
     }
 
     /// Counts the calls, and how many times each instruction of the functions marked in
     /// `measured` (by their index) runs.
     pub fn counting(module: &VerifiedModule, measured: Vec<bool>) -> Arc<ProbeTotals> {
-        Self::of_module(module, measured, None)
+        Self::of_module(module, measured, None, None)
+    }
+
+    /// Writes what `options` ask for to `sink` as it happens (`docs/spec/trace.md`).
+    pub fn trace(
+        module: &VerifiedModule,
+        options: TraceOptions,
+        sink: Arc<dyn TraceSink>,
+    ) -> Arc<ProbeTotals> {
+        let run = TraceRun::new(&module.0, options, sink);
+        Self::of_module(module, Vec::new(), None, Some(run))
+    }
+
+    /// The names of the options of the trace that no function of the module is of.
+    pub fn unmatched_trace_names(&self) -> &[String] {
+        self.trace.as_ref().map_or(&[], TraceRun::unmatched)
+    }
+
+    /// The names of `--trace-refs` that no class of the module is of.
+    pub fn unmatched_trace_classes(&self) -> &[String] {
+        let trace = self.trace.as_ref();
+        trace.map_or(&[], TraceRun::unmatched_classes)
+    }
+
+    /// The trace is to have the values of the arguments and the results, which the module was not
+    /// compiled for.
+    pub fn trace_lacks_values(&self) -> bool {
+        self.trace.as_ref().is_some_and(TraceRun::lacks_values)
     }
 
     fn of_module(
         module: &VerifiedModule,
         measured: Vec<bool>,
         clock: Option<Arc<AtomicU64>>,
+        trace: Option<TraceRun>,
     ) -> Arc<ProbeTotals> {
         let module = Arc::clone(&module.0);
         let inlines = module.funcs.iter().map(inline_positions).collect();
-        Self::empty(module, inlines, measured.into(), clock)
+        Self::empty(module, inlines, measured.into(), clock, trace)
     }
 
     /// Totals of their own for another run of the module, counting the same: the tables made from
     /// the module are shared.
     pub fn for_another_run(&self) -> Arc<ProbeTotals> {
+        self.another(self.trace.clone())
+    }
+
+    /// Those of a traced run of the test `name`, whose records say so, and that the worker
+    /// `worker` runs it if given. `None`: nothing is traced.
+    pub fn for_traced_test(&self, name: &str, worker: Option<usize>) -> Option<Arc<ProbeTotals>> {
+        let trace = self.trace.as_ref()?;
+        Some(self.another(Some(trace.for_test(name, worker))))
+    }
+
+    fn another(&self, trace: Option<TraceRun>) -> Arc<ProbeTotals> {
         Self::empty(
             Arc::clone(&self.module),
             Arc::clone(&self.inlines),
             Arc::clone(&self.measured),
             self.clock.clone(),
+            trace,
         )
     }
 
@@ -134,11 +182,13 @@ impl ProbeTotals {
         inlines: Arc<[Box<[u32]>]>,
         measured: Arc<[bool]>,
         clock: Option<Arc<AtomicU64>>,
+        trace: Option<TraceRun>,
     ) -> Arc<ProbeTotals> {
         Arc::new(ProbeTotals {
             inlines,
             measured,
             clock,
+            trace,
             counted: Mutex::new(Counted {
                 counts: ProbeCounts {
                     calls: vec![0; module.funcs.len()],
@@ -211,6 +261,15 @@ struct Seen {
     path: u32,
 }
 
+/// What the probe is shown.
+#[derive(Clone, Copy)]
+pub(super) struct Look<'a> {
+    /// The frames of the running task.
+    pub frames: &'a [Frame],
+    /// Where the values of the variables are.
+    pub memory: Memory<'a>,
+}
+
 /// A task that waits.
 struct Waiting {
     /// The clock when it started to.
@@ -219,6 +278,18 @@ struct Waiting {
     node: u32,
     /// The function and the line shown.
     place: (u32, u32),
+}
+
+/// What is looked at of the code that runs. One value, so that the instrumented loop tests it once
+/// for each instruction whatever is measured.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Watch {
+    /// Nothing: a trace without the calls, or one that stopped.
+    Nothing,
+    /// The frames and the instructions.
+    Code,
+    /// The reference counts too ([`RefWatch`]), before every instruction.
+    Refs,
 }
 
 /// The probe of one isolate. Dropping it adds what it counted to the totals.
@@ -243,6 +314,12 @@ pub(super) struct Probe {
     seen: Vec<Seen>,
     /// `seen` of the tasks that do not run.
     parked: HashMap<u64, Vec<Seen>>,
+    code: Watch,
+    /// The trace has the values of the arguments and the results.
+    values: bool,
+    trace: Option<Box<Tracing>>,
+    /// The instances whose reference counts the trace has.
+    refs: Option<Box<RefWatch>>,
 }
 
 impl Probe {
@@ -254,7 +331,18 @@ impl Probe {
         );
         totals.running.fetch_add(1, Ordering::Relaxed);
         let clock = totals.clock.clone().unwrap_or_default();
+        let trace = totals.trace.as_ref().map(|run| Box::new(Tracing::new(run)));
         Box::new(Probe {
+            code: match &trace {
+                Some(t) if !t.watches_code() => Watch::Nothing,
+                Some(t) if t.watched_classes().is_some() => Watch::Refs,
+                _ => Watch::Code,
+            },
+            values: trace.as_ref().is_some_and(|t| t.shows_values()),
+            refs: trace
+                .as_ref()
+                .and_then(|t| Some(Box::new(RefWatch::new(t.watched_classes()?)))),
+            trace,
             now: clock.load(Ordering::Relaxed),
             clock,
             calls: vec![0; module.funcs.len()],
@@ -317,14 +405,37 @@ impl Probe {
         times.running(path, running)
     }
 
-    /// Whether the times are measured.
-    pub(super) fn is_profiling(&self) -> bool {
-        self.totals.clock.is_some()
+    /// Whether the code has to run in the instrumented loop.
+    pub(super) fn watches_code(&mut self) -> bool {
+        if self.watches() && self.trace.as_ref().is_some_and(|t| !t.watches_code()) {
+            // The trace reached its limit: the rest runs in the plain loop
+            self.code = Watch::Nothing;
+        }
+        self.watches()
+    }
+
+    #[inline]
+    fn watches(&self) -> bool {
+        self.code != Watch::Nothing
+    }
+
+    /// Whether the waits are measured or traced.
+    pub(super) fn watches_waits(&self) -> bool {
+        self.totals.clock.is_some() || self.trace.as_ref().is_some_and(|t| t.watches_tasks())
+    }
+
+    /// The trace, for what is told to it alone.
+    pub(super) fn trace(&mut self) -> Option<&mut Tracing> {
+        self.trace.as_deref_mut()
     }
 
     /// The running task, whose frames the probe has just looked at, waits from now on, at the
     /// line `place.1` of the function `place.0`.
-    pub(super) fn wait_began(&mut self, place: (u32, u32)) {
+    pub(super) fn wait_began(&mut self, place: Option<(u32, u32)>) {
+        if let Some(trace) = &mut self.trace {
+            return trace.wait_began(place);
+        }
+        let Some(place) = place else { return };
         let waiting = Waiting {
             since: self.now,
             node: self.node(),
@@ -335,6 +446,9 @@ impl Probe {
 
     /// The running task goes on: the wait it was in, if any, is over.
     pub(super) fn wait_over(&mut self) {
+        if let Some(trace) = &mut self.trace {
+            return trace.wait_over();
+        }
         if let Some(w) = self.waiting.remove(&self.task) {
             let now = self.clock.load(Ordering::Relaxed);
             self.add_wait(&w, now);
@@ -347,32 +461,107 @@ impl Probe {
         self.waits.add(w.place, ms, 1);
     }
 
-    /// Another task runs, the one numbered `serial`. `ended`: the one that ran is over.
-    pub(super) fn switch(&mut self, serial: u64, ended: bool) {
+    /// Whether the reference counts of some instances are followed: [`Probe::refs_before`] is to
+    /// be told of the instructions.
+    #[inline]
+    pub(super) fn watches_refs(&self) -> bool {
+        self.code == Watch::Refs
+    }
+
+    /// Looks at the reference counts before the instruction at `pc` of the top frame runs.
+    #[inline(never)]
+    pub(super) fn refs_before(&mut self, look: Look<'_>, pc: usize) {
+        self.look_at_refs(look);
+        if let Some(refs) = self.refs.as_mut().filter(|_| self.code == Watch::Refs) {
+            refs.runs(&self.totals.module, look, pc);
+        }
+    }
+
+    fn look_at_refs(&mut self, look: Look<'_>) {
+        if let (true, Some(refs), Some(trace)) = (self.watches(), &mut self.refs, &mut self.trace) {
+            refs.look(&self.totals.module, look, trace);
+        }
+    }
+
+    /// An exception or `Halt` reached the top frame, which is at `pc`: what it holds is let go of
+    /// there.
+    pub(super) fn leaving(&mut self, look: Look<'_>, pc: u32) {
+        self.look_at_refs(look);
+        if let Some(refs) = &mut self.refs {
+            refs.leaves(look, pc);
+        }
+    }
+
+    /// The VM made the instance `h` ([`RefWatch::made`]).
+    pub(super) fn instance_made(&mut self, h: Slot) {
+        if let Some(refs) = self.refs.as_mut().filter(|_| self.code == Watch::Refs) {
+            refs.made(h);
+        }
+    }
+
+    /// The VM works by itself from now on, in the finishing stage ([`RefWatch::ends`]).
+    pub(super) fn refs_end(&mut self, look: Look<'_>, finished: bool) {
+        self.look_at_refs(look);
+        if let Some(refs) = &mut self.refs {
+            refs.ends(finished);
+        }
+    }
+
+    /// The isolate is over.
+    pub(super) fn refs_over(&mut self, look: Look<'_>) {
+        if let (true, Some(mut refs), Some(trace)) =
+            (self.watches(), self.refs.take(), &mut self.trace)
+        {
+            refs.end(&self.totals.module, look, trace);
+        }
+    }
+
+    /// Another task runs, the one numbered `serial`. `ended`: the one that ran, which `look` is
+    /// of, is over.
+    pub(super) fn switch(&mut self, look: Look<'_>, serial: u64, ended: bool) {
         self.look_at_clock();
+        self.look_at_refs(look);
+        if let Some(refs) = &mut self.refs {
+            refs.switch(self.task, serial, ended);
+        }
         let next = self.parked.remove(&serial).unwrap_or_default();
         let prev = std::mem::replace(&mut self.seen, next);
         if !ended {
             self.parked.insert(self.task, prev);
         }
         self.task = serial;
+        if let Some(trace) = &mut self.trace {
+            trace.switch(serial, ended);
+        }
     }
 
     /// Looks at the frames of the running task. Called where a boundary frame (of the destruction
     /// procedure, a callback or a task) is on top too: two calls the VM makes from one with no
     /// instruction between them differ in nothing else.
     #[inline]
-    pub(super) fn frames(&mut self, frames: &[Frame]) {
-        self.look_at_clock();
-        if self.seen.len() != frames.len()
-            || self.seen.last().map(|s| s.func) != frames.last().map(|f| f.func)
-        {
-            self.update(frames);
+    pub(super) fn frames(&mut self, look: Look<'_>) {
+        self.look_at_refs(look);
+        if self.frames_changed(look.frames) {
+            self.update(look.frames, Some(&look.memory));
         }
     }
 
+    /// Whether the frames are others than the probe last saw: [`Probe::update`] is to look at them.
+    /// Always while the reference counts are followed ([`Probe::refs_before`]).
+    #[inline]
+    pub(super) fn frames_changed(&mut self, frames: &[Frame]) -> bool {
+        if self.code != Watch::Code {
+            return self.code == Watch::Refs;
+        }
+        self.look_at_clock();
+        self.seen.len() != frames.len()
+            || self.seen.last().map(|s| s.func) != frames.last().map(|f| f.func)
+    }
+
+    /// Looks at the frames, which changed. `memory`: where the values of the variables are, for a
+    /// probe that shows them.
     #[inline(never)]
-    fn update(&mut self, frames: &[Frame]) {
+    pub(super) fn update(&mut self, frames: &[Frame], memory: Option<&Memory<'_>>) {
         self.seen.truncate(frames.len());
         // Only the top of the stack changes from one look to the next, so the frames below the
         // first one that is the same are too (and a deep recursion is not walked every time)
@@ -381,6 +570,9 @@ impl Probe {
         {
             self.seen.pop();
         }
+        if let Some(trace) = &mut self.trace {
+            trace.left_frames(self.seen.len(), None);
+        }
         for f in &frames[self.seen.len()..] {
             if f.func < TASK_FN {
                 let func = f.func as usize;
@@ -388,6 +580,14 @@ impl Probe {
                 if self.totals.measured.get(func) == Some(&true) && self.words[func].is_empty() {
                     let len = self.totals.module.funcs[func].code.len();
                     self.words[func] = vec![0; len].into();
+                }
+                if let Some(trace) = &mut self.trace {
+                    let module = &self.totals.module;
+                    let args = || {
+                        let memory = memory.filter(|_| self.values)?;
+                        Some(vardump::arguments(*memory, module, f))
+                    };
+                    trace.enter(self.seen.len(), None, f.func, args);
                 }
             }
             self.seen.push(Seen {
@@ -398,10 +598,14 @@ impl Probe {
         }
     }
 
-    /// The instruction at `pc` of the top frame, a function's, runs next.
+    /// The instruction at `pc` of the top frame, a function's, runs next. The probe has looked at
+    /// the frames.
     #[inline]
-    pub(super) fn instruction(&mut self, frames: &[Frame], pc: usize) {
-        self.frames(frames);
+    pub(super) fn instruction(&mut self, pc: usize) {
+        if !self.watches() {
+            // Stopped in a callback of the function that runs (`watches_code`)
+            return;
+        }
         let Some(top) = self.seen.last_mut() else {
             return;
         };
@@ -414,24 +618,79 @@ impl Probe {
         }
         let at = &self.totals.inlines[top.func as usize];
         if !at.is_empty() && at[pc] != top.inline {
-            let from = std::mem::replace(&mut top.inline, at[pc]);
-            top.path = NO_PATH;
-            let (func, to) = (top.func, top.inline);
-            self.inline_changed(func, from, to);
+            self.inline_changed(at[pc], None);
         }
     }
 
-    /// The code of `func` went from the inlined call `from` to `to`: enters the calls around `to`
-    /// that are not around `from`.
-    #[inline(never)]
-    fn inline_changed(&mut self, func: u32, from: u32, to: u32) {
-        let f = &self.totals.module.funcs[func as usize];
-        for k in f.inlines_around(to as usize) {
-            // `NO_INLINE` is no entry of the table
-            if f.inlines_around(from as usize).any(|j| j == k) {
-                break;
+    /// Whether the values are read: the memory is to be shown, and [`Probe::returning`] told of
+    /// the returns.
+    #[inline]
+    pub(super) fn shows_values(&self) -> bool {
+        self.values
+    }
+
+    /// The top frame returns the register `result` (its index in the memory), by the instruction at
+    /// `pc`, which runs next.
+    pub(super) fn returning(&mut self, look: Look<'_>, result: usize, pc: usize) {
+        if self.watches()
+            && self.values
+            && let (Some(trace), Some(top)) = (&mut self.trace, look.frames.last())
+        {
+            let module = &self.totals.module;
+            let value = || vardump::returned(look.memory, module, top, result, pc);
+            trace.returning(look.frames.len() - 1, value);
+        }
+    }
+
+    /// An exception of the class `raised` is about to take the top frame off.
+    pub(super) fn unwinding(&mut self, look: Look<'_>, raised: &str) {
+        if self.watches() && self.trace.is_some() {
+            self.frames(look);
+            self.seen.pop();
+            if let Some(trace) = &mut self.trace {
+                trace.left_frames(self.seen.len(), Some(raised));
             }
+        }
+    }
+
+    /// An exception of the class `raised` goes on at `pc` of the top frame, its handler.
+    pub(super) fn caught(&mut self, look: Look<'_>, pc: usize, raised: &str) {
+        if self.watches() && self.trace.is_some() {
+            self.frames(look);
+            if let Some(top) = self.seen.last() {
+                let at = self.totals.inlines[top.func as usize].get(pc);
+                if let Some(&to) = at.filter(|&&to| to != top.inline) {
+                    self.inline_changed(to, Some(raised));
+                }
+            }
+        }
+    }
+
+    /// The code of the top frame goes on in the inlined call `to`: enters the calls around it that
+    /// are not around the one the code was in, which an exception of the class `raised` left if
+    /// given.
+    #[inline(never)]
+    fn inline_changed(&mut self, to: u32, raised: Option<&str>) {
+        let frame = self.seen.len() - 1;
+        let top = &mut self.seen[frame];
+        let from = std::mem::replace(&mut top.inline, to);
+        top.path = NO_PATH;
+        let f = &self.totals.module.funcs[top.func as usize];
+        let entered = || {
+            // `NO_INLINE` is no entry of the table
+            f.inlines_around(to as usize)
+                .take_while(|&k| !f.inlines_around(from as usize).any(|j| j == k))
+        };
+        for k in entered() {
             self.calls[f.inlines[k].func as usize] += 1;
+        }
+        if let Some(trace) = &mut self.trace {
+            let around: Vec<usize> = f.inlines_around(to as usize).collect();
+            trace.left_inlined(frame, &around, raised);
+            let entered: Vec<usize> = entered().collect();
+            for &k in entered.iter().rev() {
+                trace.enter(frame, Some(k as u32), f.inlines[k].func, || None);
+            }
         }
     }
 }
@@ -453,7 +712,7 @@ impl Drop for Probe {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use puy_ext::{
         CallCtx, CancelMode, Class as ExtClass, ExtFuture, Extension, Function as ExtFunction,
         PasError, Value, fingerprint,
@@ -545,7 +804,7 @@ end.
         Ok(Value::object(Slow))
     }
 
-    static AGAIN: Extension = Extension {
+    pub(in crate::vm) static AGAIN: Extension = Extension {
         unit: "Again",
         source: AGAIN_SOURCE,
         fingerprint: fingerprint(AGAIN_SOURCE),

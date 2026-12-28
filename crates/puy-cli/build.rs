@@ -5,29 +5,15 @@
 //! built in the repository workspace, including exports without Git history (`PUY_WORKSPACE`,
 //! `1` or `0`), whether it is a released build (`PUY_PUBLISHED`, `1` or `0`), and the target triple
 //! (`PUY_BUILD_TARGET`, which `puy --version` prints and the CLI tests use). On Windows,
-//! links the application manifest into `puy`.
+//! links the application manifest into `puy`. Also embeds the notices of a release (`notices`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // Shared with the build script of the Playground, which writes the same identity in what it
 // compiles for release (`docs/spec/playground.md` 8.3)
 #[path = "build_identity.rs"]
 mod build_identity;
 use build_identity::identity;
-
-/// Copies `docs/delphi-diff.md` for `puy help diff` (`docs/spec/doc-comments.md` 6): an empty file
-/// where the documents are not (the public repository, crates.io).
-fn embed_differences(root: &std::path::Path) {
-    let source = root.join("docs/delphi-diff.md");
-    let text = std::fs::read_to_string(&source).unwrap_or_default();
-    if !text.is_empty() {
-        println!("cargo:rerun-if-changed={}", source.display());
-    }
-    let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
-    // A checkout on Windows may have CRLF
-    std::fs::write(out.join("delphi-diff.md"), text.replace("\r\n", "\n"))
-        .expect("the output directory is writable");
-}
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
@@ -48,6 +34,28 @@ fn main() {
     // tests tell a `--target` build's directory `target/<triple>/` (`tests/cli.rs`)
     let triple = std::env::var("TARGET").expect("set by cargo");
     println!("cargo:rustc-env=PUY_BUILD_TARGET={triple}");
-    embed_differences(&root);
+    notices();
     puy_host::link_windows_manifest();
+}
+
+/// Compresses the notices of a release for `src/notices.rs` (`docs/spec/build.md` 8.2): the files
+/// in the folder `PUY_NOTICES_DIR` (an absolute path, which the release workflow sets), each on
+/// its own into `OUT_DIR/<name>.zst`. Without the variable the files are empty, and `puy` takes
+/// the notices from the archive of the runtime.
+fn notices() {
+    println!("cargo:rerun-if-env-changed=PUY_NOTICES_DIR");
+    let from = std::env::var_os("PUY_NOTICES_DIR").filter(|dir| !dir.is_empty());
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("set by cargo"));
+    for name in ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"] {
+        let packed = from.as_ref().map_or_else(Vec::new, |dir| {
+            let path = Path::new(dir).join(name);
+            println!("cargo:rerun-if-changed={}", path.display());
+            let text = std::fs::read(&path)
+                .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+            shiguredo_zstd::encoder::encode(&text)
+                .unwrap_or_else(|e| panic!("cannot compress {}: {e:?}", path.display()))
+        });
+        std::fs::write(out.join(format!("{name}.zst")), packed)
+            .unwrap_or_else(|e| panic!("cannot write {name}.zst: {e}"));
+    }
 }

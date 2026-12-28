@@ -19,6 +19,7 @@ implementation
 
 uses
   Puy.Markdown,
+  Puy.Trace.Native,
   System.Generics.Defaults,
   System.JSON,
   System.Rtti;

@@ -1,0 +1,19 @@
+equal: TRUE TRUE
+last differs: FALSE
+lengths: FALSE FALSE
+empty: TRUE TRUE FALSE
+range equal: TRUE TRUE
+range differs: FALSE FALSE
+empty ranges: TRUE TRUE
+compare: 0 -1 1
+unsigned: -1 1
+prefix: -1 1
+byte before length: 1 -1
+empty: 0 -1 1
+range: 0 -1 -1 0
+starts: TRUE FALSE TRUE FALSE
+starts empty: TRUE TRUE FALSE
+starts range: TRUE FALSE
+ends: TRUE FALSE TRUE FALSE
+ends empty: TRUE TRUE FALSE
+ends range: TRUE FALSE

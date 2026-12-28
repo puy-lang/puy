@@ -730,7 +730,10 @@ begin
   for var I := 0 to High(Items) do
   begin
     Sorted[I].Item := Items[I];
-    Sorted[I].Key := TplFollow(Items[I], Path, 0);
+    var Missing := 0;
+    Sorted[I].Key := TplFollow(Items[I], Path, 0, Missing);
+    if Missing >= 0 then
+      Sorted[I].Key := TValue.Empty;
     if TplCompare(Sorted[I].Key, Sorted[0].Key) = TplNoOrder then
       Exit('');
   end;

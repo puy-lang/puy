@@ -475,7 +475,8 @@ impl<'a, 's> Sema<'a, 's> {
             if e.value.is_some() || matches!(e.kind, ExprKind::Var(_)) {
                 return Box::new(e);
             }
-            let ty = e.ty;
+            // The copy stands for the value in the place, so it keeps where that is written
+            let (ty, at) = (e.ty, e.span);
             let v = this.add_var(String::new(), ty, VarKind::Hidden, span);
             stmts.push(Stmt {
                 kind: StmtKind::Assign {
@@ -493,11 +494,11 @@ impl<'a, 's> Sema<'a, 's> {
                 kind: ExprKind::Var(v),
                 ty,
                 value: None,
-                span,
+                span: at,
             })
         };
         match place {
-            Place::Var(..) | Place::Global(_) => place,
+            Place::Var(..) | Place::Global(..) => place,
             Place::Field {
                 base,
                 index,

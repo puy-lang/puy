@@ -1,0 +1,41 @@
+error[E0796]: type `TTicketBox` cannot be deserialized
+   --> ext_deserialize.pas:22:29
+    |
+ 22 |   var A := TJson.Deserialize<TTicketBox>('{"Ticket":{}}');
+    |                             ^^^^^^^^^^^^
+   ::: <ext>/TestExt.pas:73:3
+ 73 |   TTicket = class sealed(TRefObject)
+    |   ------- declared here
+    |
+    = note: `TTicket` has no visible constructor without parameters
+
+warning[W0001]: unused variable `B` (unused-variable)
+   --> ext_deserialize.pas:23:7
+    |
+ 23 |   var B := TJson.Deserialize<TTokenBox>('{"Token":{}}');
+    |       ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `B`
+
+error[E0796]: type `TTokenBox` cannot be deserialized
+   --> ext_deserialize.pas:23:29
+    |
+ 23 |   var B := TJson.Deserialize<TTokenBox>('{"Token":{}}');
+    |                             ^^^^^^^^^^^
+   ::: <ext>/TestExt.pas:79:3
+ 79 |   TToken = class sealed(TRefObject)
+    |   ------ declared here
+    |
+    = note: `TToken` has no visible constructor without parameters
+
+warning[W0001]: unused variable `C` (unused-variable)
+   --> ext_deserialize.pas:24:7
+    |
+ 24 |   var C := TJson.Deserialize<TGaugeBox>('{"Gauge":{}}');
+    |       ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `C`
+
+error: aborting due to 2 errors; 2 warnings emitted

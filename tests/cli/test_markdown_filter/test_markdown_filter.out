@@ -1,0 +1,8 @@
+running 5 tests (seed 1)
+ok    README.md: The name of Two (example) (Nms)
+ok    README.md: The name of Two (example 2) (Nms)
+ok    README.md: Marks (example) (Nms)
+ok    README.md: Marks (example 2) (Nms)
+ok    README.md: The name of Two (example 4) (Nms)
+
+test result: ok. 5 ok; 0 failed; 0 errors; 0 skipped; 2 filtered out

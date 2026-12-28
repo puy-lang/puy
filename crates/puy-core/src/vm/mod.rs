@@ -19,12 +19,15 @@ mod isolate;
 mod lend;
 mod local;
 mod logging;
+pub mod packed;
 mod pool;
 #[cfg(any(test, feature = "instrument"))]
 mod probe;
 #[cfg(any(test, feature = "instrument"))]
 mod profile;
 mod random;
+#[cfg(any(test, feature = "instrument"))]
+mod refs;
 pub mod report;
 mod resstr;
 mod rtti;
@@ -33,6 +36,8 @@ mod sort;
 mod strconv;
 mod task;
 pub(crate) mod text;
+#[cfg(any(test, feature = "instrument"))]
+mod trace;
 mod transfer;
 mod tvalue;
 mod unicode;
@@ -64,6 +69,27 @@ pub use report::{
 pub use runtime_info::runtime_info_json;
 pub use task::WakeQueue;
 use task::{FRAME_COUNTED_SELF, Frame, PROGRAM_TASK, Scheduler, TASK_FN, Task, TaskState};
+#[cfg(any(test, feature = "instrument"))]
+pub use trace::{
+    DEFAULT_TRACE_LIMIT, TRACE_EVENTS_EXPECTED, TraceEvents, TraceOptions, TraceSink,
+    split_trace_names,
+};
+
+/// What the probe of `$iso` is shown ([`probe::Look`]): a macro, as the probe is borrowed from the
+/// isolate too.
+#[cfg(any(test, feature = "instrument"))]
+macro_rules! look {
+    ($iso:expr) => {
+        probe::Look {
+            frames: &$iso.task.frames,
+            memory: display::Memory {
+                heap: &$iso.heap,
+                regs: &$iso.task.regs,
+                globals: &$iso.globals,
+            },
+        }
+    };
+}
 
 /// A register / global variable slot (8 bytes).
 pub type Slot = i64;
@@ -501,6 +527,69 @@ enum TraceLine {
     Line(u32),
 }
 
+impl TraceLine {
+    fn number(self, module: &Module) -> u32 {
+        match self {
+            TraceLine::Line(l) => l,
+            TraceLine::At(f, pos) => module.funcs[f as usize].line_at(pos),
+        }
+    }
+}
+
+/// [`Isolate::visible_of`] for `module`.
+fn visible_in(module: &Module, positions: &[(u32, u32)]) -> Vec<(u32, TraceLine)> {
+    let mut visible: Vec<(u32, TraceLine)> = Vec::with_capacity(positions.len());
+    for &(f_func, pos) in positions {
+        let func = &module.funcs[f_func as usize];
+        let chain = func.inline_chain(pos);
+        // Outermost first: the function itself at the line of the outermost call, then each
+        // inlined callee at the line of the call inside it, the innermost at `pos`
+        let mut shown = f_func;
+        for &k in chain.iter().rev() {
+            let e = &func.inlines[k];
+            visible.push((shown, TraceLine::Line(e.line)));
+            shown = e.func;
+        }
+        visible.push((shown, TraceLine::At(f_func, pos)));
+    }
+    visible
+}
+
+/// The function and the line the profile and the trace show for the frames `shown` (of
+/// [`visible_in`], innermost first; `docs/spec/profile.md` 3): the innermost frame outside the standard library,
+/// or, in a task without one, the outermost frame outside `Puy.Tasks` (with none but those, the
+/// innermost). A function RTTI calls a method through counts as the standard library's. `None`
+/// without a frame.
+#[cfg(any(test, feature = "instrument"))]
+fn user_place(
+    module: &Module,
+    shown: impl Iterator<Item = (u32, TraceLine)>,
+) -> Option<(u32, u32)> {
+    let mut library = None;
+    for (func, line) in shown {
+        let f = &module.funcs[func as usize];
+        let own = module.package_of(f) != bytecode::NO_PACKAGE;
+        if own && !bytecode::rtti::is_bridge_name(&f.name) {
+            return Some((func, line.number(module)));
+        }
+        if library.is_none() || !task::tasks_unit_function(&f.name) {
+            library = Some((func, line));
+        }
+    }
+    library.map(|(func, line)| (func, line.number(module)))
+}
+
+/// What [`visible_in`] shows of the frames at `positions`, both innermost first, without the
+/// boundary frames.
+#[cfg(any(test, feature = "instrument"))]
+fn visible_outward(
+    module: &Module,
+    positions: impl Iterator<Item = (u32, u32)>,
+) -> impl Iterator<Item = (u32, TraceLine)> {
+    let positions = positions.filter(|p| p.0 < TASK_FN);
+    positions.flat_map(|p| visible_in(module, &[p]).into_iter().rev())
+}
+
 /// A runtime error the VM detects (`semantics.md` 7.1): the class (a built-in type index), the
 /// message and the class's property. It becomes an exception object when raised
 /// (`docs/spec/exceptions.md` 5.5).
@@ -776,6 +865,16 @@ macro_rules! get_str {
 /// The `EOutOfMemory` of a refused allocation (`docs/spec/semantics.md` 7.1).
 fn oom() -> RtError {
     rt(exc::OUT_OF_MEMORY, "out of memory")
+}
+
+/// The `EOutOfMemory` of a write to an array that a write to a file or a stream still reads, when
+/// there is no room for the copy it needs (`docs/spec/semantics.md` 7.1).
+#[cold]
+fn shared_oom() -> RtError {
+    rt(
+        exc::OUT_OF_MEMORY,
+        "out of memory: the array is being written out, and there is no room to copy it",
+    )
 }
 
 /// How many scalar values of the value an `EConvertError` message quotes
@@ -1260,7 +1359,16 @@ impl Isolate {
     fn frames_done(&mut self, mut kind: ExitKind) -> Option<RunOutcome> {
         // What follows (the release of the global variables) is no function's
         #[cfg(any(test, feature = "instrument"))]
-        self.probe_frames();
+        {
+            self.probe_frames();
+            // The program task alone runs them (another one ends while `<init>` waits)
+            if self.sched.current == PROGRAM_TASK {
+                self.trace_unit_ended(match &kind {
+                    ExitKind::UncaughtException(report) => Some(&report.class),
+                    ExitKind::Code(_) => None,
+                });
+            }
+        }
         let Phase::Fini(unit) = self.phase else {
             if self.sched.current == PROGRAM_TASK {
                 self.main_ended();
@@ -1357,6 +1465,8 @@ impl Isolate {
             {
                 self.phase = Phase::Fini(unit);
                 self.push_frame(fini, 0, 0);
+                #[cfg(any(test, feature = "instrument"))]
+                self.trace_unit_began();
                 return None;
             }
             self.fini_next = unit;
@@ -1394,6 +1504,8 @@ impl Isolate {
     /// release job to run (a destructor; `docs/design/objects.md` 3.8), after which the finishing
     /// stage goes on.
     fn release_unit_globals(&mut self, unit: usize) -> Result<bool, BadRef> {
+        #[cfg(any(test, feature = "instrument"))]
+        self.trace_refs_end(false);
         let module = Arc::clone(&self.module);
         let u = &module.units[unit];
         let first = u.first_global as usize;
@@ -1427,6 +1539,8 @@ impl Isolate {
     /// heap, and flushes standard output. The exit code is `ExitCode` now, and 1 instead of 0 when
     /// the program or a `<fini>` failed (`docs/spec/units.md` 5.4).
     fn complete_finishing(&mut self) -> RunOutcome {
+        #[cfg(any(test, feature = "instrument"))]
+        self.trace_refs_end(true);
         let program_failed = self
             .finished
             .as_ref()
@@ -1526,6 +1640,8 @@ impl Isolate {
             e.class = self.stdlib_class(e.class)?;
         }
         let x = self.exception_object(e)?;
+        #[cfg(any(test, feature = "instrument"))]
+        self.trace_made(x);
         // The exception of a cancel scope is remembered (`cancel.rs`)
         self.record_raised(x);
         Ok(x)
@@ -1662,6 +1778,12 @@ impl Isolate {
     /// The unwinding of an exception (`docs/spec/exceptions.md` 6.3).
     fn unwind(&mut self, x: Slot) -> Result<Unwound, BadRef> {
         self.record_trace(x)?;
+        #[cfg(any(test, feature = "instrument"))]
+        let raised = match self.trace() {
+            // Only the calls tell what raised (`Probe::unwinding`, `Probe::caught`)
+            Some(t) if t.watches_code() => self.class_name_of(x)?,
+            _ => String::new(),
+        };
         let module = Arc::clone(&self.module);
         let mut innermost = true;
         while let Some(&fr) = self.task.frames.last() {
@@ -1689,6 +1811,8 @@ impl Isolate {
             }
             let pc = frame_pos(&fr, innermost);
             innermost = false;
+            #[cfg(any(test, feature = "instrument"))]
+            self.trace_leaving(pc);
             let base = fr.base as usize;
             for h in &module.funcs[fr.func as usize].handlers {
                 let r = base + h.reg as usize;
@@ -1725,8 +1849,16 @@ impl Isolate {
                         .last_mut()
                         .expect("the frame being unwound")
                         .pc = h.handler_start;
+                    #[cfg(any(test, feature = "instrument"))]
+                    if let Some(p) = self.probe.as_deref_mut() {
+                        p.caught(look!(self), h.handler_start as usize, &raised);
+                    }
                     return Ok(Unwound::Caught);
                 }
+            }
+            #[cfg(any(test, feature = "instrument"))]
+            if let Some(p) = self.probe.as_deref_mut() {
+                p.unwinding(look!(self), &raised);
             }
             self.release_frame(&fr)?;
             self.task.frames.pop();
@@ -1820,7 +1952,10 @@ impl Isolate {
                 }
                 if fr.func == ext::CALLBACK_FN {
                     // The extension function's call goes on with it once it returns
-                    // (`docs/spec/extensions.md` 5.2)
+                    // (`docs/spec/extensions.md` 5.2). It may do so before the loop sees the
+                    // boundary
+                    #[cfg(any(test, feature = "instrument"))]
+                    self.probe_frames();
                     self.callback_halted();
                     return Ok(true);
                 }
@@ -1829,26 +1964,23 @@ impl Isolate {
                     // other task is canceled, the program task among them
                     // (`docs/spec/tasks.md` 8.2)
                     self.ext_task_halted();
-                    if !self.sched.halting {
-                        self.sched.halting = true;
-                        self.halted = true;
-                        self.isolate_halted();
-                        self.main_ended();
-                        self.cancel_all();
-                        self.start_grace();
-                    }
+                    self.halt_from_task();
                     return Ok(true);
                 }
                 self.give_back(false)?;
                 if fr.func == DTOR_FN {
                     // The rest of the destruction without the destructors (`docs/spec/objects.md`
-                    // 8.5)
+                    // 8.5), told apart from what the destructor's frame held
+                    #[cfg(any(test, feature = "instrument"))]
+                    self.probe_frames();
                     self.dtor_abandon()?;
                     innermost = false;
                     continue;
                 }
                 let pc = from.take().unwrap_or_else(|| frame_pos(&fr, innermost));
                 innermost = false;
+                #[cfg(any(test, feature = "instrument"))]
+                self.trace_leaving(pc);
                 let base = fr.base as usize;
                 for h in &module.funcs[fr.func as usize].handlers {
                     let r = base + h.reg as usize;
@@ -1896,6 +2028,12 @@ impl Isolate {
                 // (`docs/spec/units.md` 5.4)
                 return Ok(true);
             }
+            if self.sched.current != PROGRAM_TASK {
+                // In a destructor the end of a task ran, whose boundary frame is gone (or that of
+                // a task made for it): the task ends once its release job has
+                self.halt_from_task();
+                return Ok(true);
+            }
             Ok(false)
         })();
         match result {
@@ -1908,6 +2046,19 @@ impl Isolate {
                 self.frames_done(ExitKind::Code(self.exit_code_byte()))
             }
             Err(b) => Some(self.fatal(b)),
+        }
+    }
+
+    /// `Halt` in a task other than the program task reached the end of the task: every other task is
+    /// canceled, the program task among them (`docs/spec/tasks.md` 8.2).
+    fn halt_from_task(&mut self) {
+        if !self.sched.halting {
+            self.sched.halting = true;
+            self.halted = true;
+            self.isolate_halted();
+            self.main_ended();
+            self.cancel_all();
+            self.start_grace();
         }
     }
 
@@ -2032,10 +2183,7 @@ impl Isolate {
     /// The package of the function `func` ([`bytecode::NO_PACKAGE`]: the standard library's or an
     /// extension's).
     fn package_of(&self, func: u32) -> u32 {
-        let file = self.module.funcs[func as usize].file;
-        // A function of an included file is the standard library's (3.2)
-        let unit = self.module.units.get(file as usize);
-        unit.map_or(bytecode::NO_PACKAGE, |u| u.package)
+        self.module.package_of(&self.module.funcs[func as usize])
     }
 
     /// The files the program reads (`docs/spec/build.md` 5.3): the module's embedded files, or
@@ -2049,29 +2197,12 @@ impl Isolate {
 
     /// [`Self::visible_frames`] of the frames `positions` ([`Self::frame_positions`]).
     fn visible_of(&self, positions: &[(u32, u32)]) -> Vec<(u32, TraceLine)> {
-        let mut visible: Vec<(u32, TraceLine)> = Vec::with_capacity(positions.len());
-        for &(f_func, pos) in positions {
-            let func = &self.module.funcs[f_func as usize];
-            let chain = func.inline_chain(pos);
-            // Outermost first: the function itself at the line of the outermost call, then each
-            // inlined callee at the line of the call inside it, the innermost at `pos`
-            let mut shown = f_func;
-            for &k in chain.iter().rev() {
-                let e = &func.inlines[k];
-                visible.push((shown, TraceLine::Line(e.line)));
-                shown = e.func;
-            }
-            visible.push((shown, TraceLine::At(f_func, pos)));
-        }
-        visible
+        visible_in(&self.module, positions)
     }
 
     /// The line of a frame of [`Self::visible_frames`].
     fn trace_line(&self, line: TraceLine) -> u32 {
-        match line {
-            TraceLine::Line(l) => l,
-            TraceLine::At(f, pos) => self.module.funcs[f as usize].line_at(pos),
-        }
+        line.number(&self.module)
     }
 
     /// The Pascal routines running, innermost first, with the file and the line each is at, as a
@@ -2251,7 +2382,11 @@ impl Isolate {
         } else if let Some(name) = transfer::original_class_name(&self.heap, x)? {
             properties.push(("OriginalClassName".to_string(), PropValue::Str(name)));
         }
-        let class_types = self.heap.class_chain(ty);
+        // Exception reports stop at Exception, excluding TRefObject and TObject.
+        let mut class_types = self.heap.class_chain(ty);
+        if let Some(end) = class_types.iter().position(|&c| c == exc::EXCEPTION) {
+            class_types.truncate(end + 1);
+        }
         let mut report = ExceptionReport {
             class: self.class_name(x)?,
             class_types,
@@ -2520,7 +2655,7 @@ impl Isolate {
     #[inline]
     fn run_loop(&mut self, budget: &mut u32) -> Step {
         #[cfg(any(test, feature = "instrument"))]
-        if self.probe.is_some() {
+        if self.probe.as_deref_mut().is_some_and(|p| p.watches_code()) {
             return self.run_loop_in::<true>(budget);
         }
         self.run_loop_in::<false>(budget)
@@ -2620,7 +2755,22 @@ impl Isolate {
                 executed::add_one();
                 #[cfg(any(test, feature = "instrument"))]
                 if PROBED && let Some(p) = self.probe.as_deref_mut() {
-                    p.instruction(&self.task.frames, pc);
+                    if p.frames_changed(&self.task.frames) {
+                        if p.watches_refs() {
+                            p.refs_before(look!(self), pc);
+                            regs = reg_window(&mut self.task.regs, base);
+                        }
+                        // The memory is shown only where the values are read: shown at every call,
+                        // it slows the loop down
+                        if p.shows_values() {
+                            let look = look!(self);
+                            p.update(look.frames, Some(&look.memory));
+                            regs = reg_window(&mut self.task.regs, base);
+                        } else {
+                            p.update(&self.task.frames, None);
+                        }
+                    }
+                    p.instruction(pc);
                 }
                 let opc = bytecode::word_op(word);
                 let next = pc + 1;
@@ -3052,6 +3202,14 @@ impl Isolate {
                             // A return from the first frame (<init> → <main>, exit) is left to step
                             slow!();
                         }
+                        #[cfg(any(test, feature = "instrument"))]
+                        if PROBED
+                            && opc == op::word::RET
+                            && self.probe.as_deref().is_some_and(|p| p.shows_values())
+                        {
+                            self.probe_return(base + a!(), pc);
+                            regs = reg_window(&mut self.task.regs, base);
+                        }
                         // Back in the caller (the frame now on top) after the frame is popped.
                         // A job waiting for the frames to come down (a destructor's caller) and
                         // the destruction procedure go through the outer loop
@@ -3180,13 +3338,18 @@ impl Isolate {
                             None => shared!(),
                         }
                     }
-                    // The elements of a dynamic array of bytes (`docs/spec/bytecode.md` 2.9)
-                    op::word::BYTES_GET => match self.heap.bytes_get_fast(regs[b!()], regs[c!()]) {
-                        Some(v) => regs[a!()] = v,
-                        None => shared!(),
-                    },
+                    // The elements of a packed dynamic array (`docs/spec/bytecode.md` 2.9)
+                    op::word::BYTES_GET => {
+                        match self.heap.packed_get_fast(regs[b!()], regs[c!()]) {
+                            Some(v) => regs[a!()] = v,
+                            None => shared!(),
+                        }
+                    }
                     op::word::BYTES_SET => {
-                        match self.heap.bytes_set_fast(regs[a!()], regs[b!()], regs[c!()]) {
+                        match self
+                            .heap
+                            .packed_set_fast(regs[a!()], regs[b!()], regs[c!()])
+                        {
                             Some(()) => {}
                             None => shared!(),
                         }
@@ -3356,6 +3519,10 @@ impl Isolate {
     fn end_probe(&mut self) {
         if let Some(mut p) = self.probe.take() {
             p.look_at_clock();
+            p.refs_over(look!(self));
+            if let Some(trace) = p.trace() {
+                trace.isolate_ended();
+            }
         }
     }
 
@@ -3363,19 +3530,78 @@ impl Isolate {
     #[cfg(any(test, feature = "instrument"))]
     fn probe_frames(&mut self) {
         if let Some(p) = self.probe.as_deref_mut() {
-            p.frames(&self.task.frames);
+            p.frames(look!(self));
+        }
+    }
+
+    /// Tells the isolate's probe that the top frame returns the register `result` (its index in
+    /// `Task::regs`), by the instruction at `pc`.
+    #[cfg(any(test, feature = "instrument"))]
+    fn probe_return(&mut self, result: usize, pc: usize) {
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.returning(look!(self), result, pc);
         }
     }
 
     /// Tells the isolate's probe that the running task waits from now on.
     #[cfg(any(test, feature = "instrument"))]
     fn probe_wait(&mut self) {
-        if self.probe.as_ref().is_some_and(|p| p.is_profiling()) {
+        if self.probe.as_ref().is_some_and(|p| p.watches_waits()) {
             self.probe_frames();
             let place = self.wait_place();
-            if let (Some(p), Some(place)) = (self.probe.as_deref_mut(), place) {
+            if let Some(p) = self.probe.as_deref_mut() {
                 p.wait_began(place);
             }
+        }
+    }
+
+    /// The trace of the isolate, if it has one.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace(&mut self) -> Option<&mut trace::Tracing> {
+        self.probe.as_deref_mut().and_then(|p| p.trace())
+    }
+
+    /// Tells the trace that the running task started the one numbered `serial`.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_task_started(&mut self, serial: u64) {
+        if self.trace().is_some_and(|t| t.watches_tasks()) {
+            self.probe_frames();
+            let place = self.wait_place();
+            if let Some(trace) = self.trace() {
+                trace.task_started(serial, place);
+            }
+        }
+    }
+
+    /// Tells the trace that the running task, which has no frame left, is over.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_task_ended(&mut self) {
+        self.probe_frames();
+        if let Some(trace) = self.trace() {
+            trace.task_ended();
+        }
+    }
+
+    /// Tells the trace that the `<init>` or the `<fini>` just entered runs from now on.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_unit_began(&mut self) {
+        if let Some(trace) = self.trace() {
+            trace.unit_began();
+        }
+    }
+
+    /// Tells the trace that the `<init>` or the `<fini>` that ran is over, by an exception of the
+    /// class `raised` if any.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_unit_ended(&mut self, raised: Option<&str>) {
+        let (event, unit) = match self.phase {
+            Phase::Init(unit) => ("init", unit),
+            Phase::Fini(unit) => ("fini", unit),
+            _ => return,
+        };
+        self.probe_frames();
+        if let Some(trace) = self.trace() {
+            trace.unit_ended(event, unit, raised);
         }
     }
 
@@ -3387,34 +3613,41 @@ impl Isolate {
         }
     }
 
-    /// The function and the line the running task waits at, as the profile shows them
-    /// (`docs/spec/profile.md` 3): the innermost frame outside the standard library, or, in a task
-    /// without one, the outermost frame outside `Puy.Tasks` (with none but those, the innermost).
-    /// `None` without a frame.
+    /// The function and the line the running task waits at ([`user_place`]). `None` without a
+    /// frame.
     #[cfg(any(test, feature = "instrument"))]
     fn wait_place(&self) -> Option<(u32, u32)> {
         let last = self.task.frames.len().checked_sub(1)?;
-        let mut library = None;
-        for (i, f) in self.task.frames.iter().enumerate().rev() {
-            if f.func >= TASK_FN {
-                continue;
-            }
-            for (func, line) in self
-                .visible_of(&[(f.func, frame_pos(f, i == last))])
-                .into_iter()
-                .rev()
-            {
-                if self.package_of(func) != bytecode::NO_PACKAGE {
-                    return Some((func, self.trace_line(line)));
-                }
-                if library.is_none()
-                    || !task::tasks_unit_function(&self.module.funcs[func as usize].name)
-                {
-                    library = Some((func, line));
-                }
-            }
+        let frames = self.task.frames.iter().enumerate().rev();
+        let positions = frames.map(|(i, f)| (f.func, frame_pos(f, i == last)));
+        user_place(&self.module, visible_outward(&self.module, positions))
+    }
+
+    /// Tells the trace, if it follows the reference counts, that the VM made the instance `h` in
+    /// the instruction that runs. Only where neither `New` nor `NewOf` did, which it finds itself.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_made(&mut self, h: Slot) {
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.instance_made(h);
         }
-        library.map(|(func, line)| (func, self.trace_line(line)))
+    }
+
+    /// Tells the trace, if it follows the reference counts, that an exception or `Halt` is about to
+    /// let go of what the top frame, which is at `pc`, holds.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_leaving(&mut self, pc: u32) {
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.leaving(look!(self), pc);
+        }
+    }
+
+    /// Tells the trace, if it follows the reference counts, that the VM lets go of what the
+    /// program holds from now on, in the finishing stage, whose end this is if `finished`.
+    #[cfg(any(test, feature = "instrument"))]
+    fn trace_refs_end(&mut self, finished: bool) {
+        if let Some(p) = self.probe.as_deref_mut() {
+            p.refs_end(look!(self), finished);
+        }
     }
 
     /// `run_loop`'s hand-off of the instruction at `pc` to `step` (kept out of the hot loop so its
@@ -3942,6 +4175,10 @@ impl Isolate {
             }
             op::word::RET | op::word::RET_VOID => {
                 let value = (opc == op::word::RET).then_some(ra);
+                #[cfg(any(test, feature = "instrument"))]
+                if value.is_some() {
+                    self.probe_return(ra, pc);
+                }
                 if try_op!(self.op_ret(value)) {
                     if self
                         .heap
@@ -4273,6 +4510,15 @@ impl Isolate {
                 }
                 match self.heap.set_len(regs[ra], ty, n as usize) {
                     Ok(Ok(v)) => self.task.regs[ra] = v,
+                    // Still shared with the write: the copy at the new length was refused. (An array
+                    // with another reference is copied anyway.)
+                    Ok(Err(_))
+                        if n <= MAX_STRING_LEN as i64
+                            && self.heap.is_shared(self.task.regs[ra])
+                            && self.heap.ref_count(self.task.regs[ra]) == Ok(1) =>
+                    {
+                        return Step::Error(shared_oom());
+                    }
                     Ok(Err(_)) => return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory")),
                     Err(e) => return Step::Fatal(e.message),
                 }
@@ -4324,11 +4570,13 @@ impl Isolate {
             op::word::CONCAT_U8 => try_op!(self.op_concat_u8(ra, rb, rc)),
             op::word::CMP_U8 => {
                 // The byte order of UTF-8 is the code point order (`docs/spec/types.md` 8.5)
-                let o = get_u8!(self.heap, regs[rb]).cmp(get_u8!(self.heap, regs[rc]));
+                let (x, y) = (get_u8!(self.heap, regs[rb]), get_u8!(self.heap, regs[rc]));
+                let o = heap::bytes_compare(x, y);
                 regs[ra] = o as i64;
             }
             op::word::EQ_U8 => {
-                regs[ra] = (get_u8!(self.heap, regs[rb]) == get_u8!(self.heap, regs[rc])) as i64
+                let (x, y) = (get_u8!(self.heap, regs[rb]), get_u8!(self.heap, regs[rc]));
+                regs[ra] = heap::bytes_equal(x, y) as i64;
             }
             op::word::UP_CASE_CHAR => {
                 let u = regs[rb];
@@ -4357,73 +4605,7 @@ impl Isolate {
                 }
             }
             op::word::ARR_INSERT | op::word::ARR_INSERT_ARR | op::word::ARR_DELETE => {
-                // `rA` is the owned array read without counting; the compiler writes it back
-                let arr = regs[ra];
-                let (b, c) = (regs[ra + 1], regs[ra + 2]);
-                let len = match self.heap.len(arr) {
-                    Ok(n) => n,
-                    Err(e) => return Step::Fatal(e.message),
-                };
-                // Inserting and deleting move the elements (`docs/spec/types.md` chapter 3)
-                if self.heap.lending() {
-                    let mut check = self.heap.check_copy(arr, 0, len);
-                    if opc == op::word::ARR_INSERT_ARR {
-                        let n = match self.heap.len(b) {
-                            Ok(n) => n,
-                            Err(e) => return Step::Fatal(e.message),
-                        };
-                        check = check.and_then(|()| self.heap.check_copy(b, 0, n));
-                    } else if opc == op::word::ARR_INSERT {
-                        check = check.and_then(|()| self.heap.check_share(b));
-                    }
-                    if let Err(a) = check {
-                        return RefError::from(a).into_step();
-                    }
-                }
-                let range_error =
-                    |i: i64, n: usize| Step::Error(rt(exc::RANGE_ERROR, dyn_index_message(i, n)));
-                let pieces = if opc == op::word::ARR_DELETE {
-                    // `Count <= 0` does nothing without looking at `Index` (`docs/spec/types.md` 8.6)
-                    if c <= 0 {
-                        None
-                    } else if b < 0 || b >= len as i64 {
-                        return range_error(b, len);
-                    } else {
-                        let start = b as usize;
-                        let end = b.saturating_add(c).min(len as i64) as usize;
-                        Some(vec![
-                            Piece::Range(arr, 0, start),
-                            Piece::Range(arr, end, len),
-                        ])
-                    }
-                } else if c < 0 || c > len as i64 {
-                    // `Insert` may also put the source at the end (`0..Length`)
-                    return range_error(c, len + 1);
-                } else {
-                    let at = c as usize;
-                    let mid = if opc == op::word::ARR_INSERT {
-                        Some(Piece::Elem(b))
-                    } else {
-                        match self.heap.len(b) {
-                            Ok(0) => None,
-                            Ok(n) => Some(Piece::Range(b, 0, n)),
-                            Err(e) => return Step::Fatal(e.message),
-                        }
-                    };
-                    mid.map(|m| vec![Piece::Range(arr, 0, at), m, Piece::Range(arr, at, len)])
-                };
-                if let Some(pieces) = pieces {
-                    match self.heap.build_dyn(bx, &pieces) {
-                        Ok(Ok(v)) => {
-                            try_ref!(self.heap.release(arr));
-                            self.task.regs[ra] = v;
-                        }
-                        Ok(Err(_)) => {
-                            return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory"));
-                        }
-                        Err(e) => return Step::Fatal(e.message),
-                    }
-                }
+                try_op!(self.op_arr_edit(opc, ra, bx))
             }
             // Flat places with a type word (`docs/spec/bytecode.md` 2.8): `bx` is the type word.
             // Not in `exec_op`, so the fast path leaves them to step without an arm of its own
@@ -4435,10 +4617,7 @@ impl Isolate {
             op::word::AGG_STORE => try_op!(self.op_agg_store(ra, rb, bx)),
             op::word::AGG_COPY => try_op!(self.op_agg_copy(ra, rb, bx)),
             op::word::LEND_PLACE => try_op!(self.op_lend_place(ra, rb, c as usize, bx)),
-            op::word::UNIQUE_VAL => match self
-                .check_copy_shared(self.task.regs[ra])
-                .and_then(|()| Ok(self.heap.unique_val(self.task.regs[ra])?))
-            {
+            op::word::UNIQUE_VAL => match self.unique_val(self.task.regs[ra]) {
                 Ok(Ok(v)) => self.task.regs[ra] = v,
                 Ok(Err(_)) => return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory")),
                 Err(e) => return e.into_step(),
@@ -5061,6 +5240,19 @@ impl Isolate {
                     Ok(t) => t,
                     Err(step) => return step,
                 };
+                if self.ext.has_class(ty) {
+                    // Only its Rust functions make its instances (`docs/spec/extensions.md` 2.3)
+                    let name = self
+                        .heap
+                        .type_entry(ty)
+                        .map_or("", |e| class_decl_name(&e.name));
+                    return Step::Error(rt(
+                        exc::INVALID_CAST,
+                        format!(
+                            "class `{name}` has no `native` constructor that can be called through a class reference"
+                        ),
+                    ));
+                }
                 match self.heap.alloc_obj(ty) {
                     Ok(Ok(h)) => {
                         let old = std::mem::replace(&mut self.task.regs[ra], h);
@@ -5667,19 +5859,22 @@ impl Isolate {
                     return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory"));
                 }
                 let s = get_u8!(self.heap, regs[ra]);
-                let n = n as usize;
-                if n != s.len() {
-                    // Only a new value is checked against the room left; the same length
-                    // allocates nothing
+                let (n, len) = (n as usize, s.len());
+                if let Err(e) = check_u8_boundary(s, n) {
+                    return Step::Error(e);
+                }
+                let cut =
+                    n < len && try_op!(self.heap.cut_text(regs[ra], n).map_err(RefError::from));
+                if !cut && n != len {
+                    // Only a new value is checked against the room left; the same length and a
+                    // cut in place allocate nothing
                     if n > self.heap.str_room() {
                         return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory"));
                     }
-                    if let Err(e) = check_u8_boundary(s, n) {
-                        return Step::Error(e);
-                    }
+                    let s = get_u8!(self.heap, regs[ra]);
                     let mut bytes = Vec::new();
                     try_oom!(heap::try_reserve(&mut bytes, n));
-                    bytes.extend_from_slice(&s[..n.min(s.len())]);
+                    bytes.extend_from_slice(&s[..n.min(len)]);
                     bytes.resize(n, 0);
                     match self.alloc_u8(bytes) {
                         Ok(v) => try_ref!(self.put(ra, v)),
@@ -5703,12 +5898,21 @@ impl Isolate {
                 }
             }
             op::intr::STR_DELETE => {
-                let s = try_oom!(get_str!(self.heap, regs[ra]).units());
-                if let Some((start, end)) = delete_range(regs[rb], regs[rb + 1], s.len()) {
-                    let units = try_oom!(try_join(&[&s[..start], &s[end..]]));
-                    match self.alloc_string(try_oom!(PStr::from_units(&units))) {
-                        Ok(v) => try_ref!(self.put(ra, v)),
-                        Err(e) => return Step::Error(e),
+                let len = get_str!(self.heap, regs[ra]).len();
+                if let Some((start, end)) = delete_range(regs[rb], regs[rb + 1], len) {
+                    // Deleting the end cuts the string in place like `StrSetLen`; deleting all of
+                    // it copies nothing (the empty string is 0)
+                    let cut = end == len
+                        && try_op!(self.heap.cut_text(regs[ra], start).map_err(RefError::from));
+                    if end - start == len {
+                        try_ref!(self.put(ra, 0));
+                    } else if !cut {
+                        let s = try_oom!(get_str!(self.heap, regs[ra]).units());
+                        let units = try_oom!(try_join(&[&s[..start], &s[end..]]));
+                        match self.alloc_string(try_oom!(PStr::from_units(&units))) {
+                            Ok(v) => try_ref!(self.put(ra, v)),
+                            Err(e) => return Step::Error(e),
+                        }
                     }
                 }
             }
@@ -5738,10 +5942,15 @@ impl Isolate {
                     {
                         return Step::Error(e);
                     }
-                    let bytes = try_oom!(try_join(&[&s[..start], &s[end..]]));
-                    match self.alloc_u8(bytes) {
-                        Ok(v) => try_ref!(self.put(ra, v)),
-                        Err(e) => return Step::Error(e),
+                    let cut = end == s.len()
+                        && try_op!(self.heap.cut_text(regs[ra], start).map_err(RefError::from));
+                    if !cut {
+                        let s = get_u8!(self.heap, regs[ra]);
+                        let bytes = try_oom!(try_join(&[&s[..start], &s[end..]]));
+                        match self.alloc_u8(bytes) {
+                            Ok(v) => try_ref!(self.put(ra, v)),
+                            Err(e) => return Step::Error(e),
+                        }
                     }
                 }
             }
@@ -5763,6 +5972,19 @@ impl Isolate {
             op::intr::BYTES_FILL => {
                 let (dst, index, count, value) = (regs[ra], regs[rb], regs[rb + 1], regs[rb + 2]);
                 if let Err(e) = self.bytes_fill(dst, index, count, value) {
+                    return e.into_step();
+                }
+            }
+            op::intr::ARRAY_COPY_RANGE => {
+                let (dst, to, src, from, count) =
+                    (regs[ra], regs[rb], regs[rb + 1], regs[rb + 2], regs[rb + 3]);
+                if let Err(e) = self.array_copy_range(dst, to, src, from, count) {
+                    return e.into_step();
+                }
+            }
+            op::intr::ARRAY_FILL_RANGE => {
+                let (dst, index, count, value) = (regs[ra], regs[rb], regs[rb + 1], regs[rb + 2]);
+                if let Err(e) = self.array_fill_range(dst, index, count, value) {
                     return e.into_step();
                 }
             }
@@ -6045,6 +6267,7 @@ impl Isolate {
             op::intr::CHANNEL_OP => try_op!(self.op_channel_op(ra, rb)),
             op::intr::CHANNEL_SEND => try_op!(self.op_channel_send(ra, rb)),
             op::intr::CHANNEL_TAKE => try_op!(self.op_channel_take(ra)),
+            op::intr::CHANNEL_HELD => try_op!(self.op_channel_held(ra, rb)),
             // Deadlines and cancellation (`cancel.rs`)
             op::intr::SCOPE_PUSH => {
                 let (nanos, abandon) = (regs[rb], regs[rb + 1] != 0);
@@ -6235,14 +6458,16 @@ impl Isolate {
                 if n as u64 > MAX_STRING_LEN as u64 {
                     return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory"));
                 }
-                let s = get_str!(self.heap, regs[ra]);
-                let n = n as usize;
-                if n != s.len() {
-                    // Only a new value is checked against the room left; the same length
-                    // allocates nothing
+                let (n, len) = (n as usize, get_str!(self.heap, regs[ra]).len());
+                let cut =
+                    n < len && try_op!(self.heap.cut_text(regs[ra], n).map_err(RefError::from));
+                if !cut && n != len {
+                    // Only a new value is checked against the room left; the same length and a
+                    // cut in place allocate nothing
                     if n > self.heap.str_room() {
                         return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory"));
                     }
+                    let s = get_str!(self.heap, regs[ra]);
                     let mut units = Vec::new();
                     try_oom!(heap::try_reserve(&mut units, n));
                     units.extend(s.iter_units().take(n));
@@ -6350,6 +6575,8 @@ impl Isolate {
                 self.inited = unit;
                 self.phase = Phase::Init(unit);
                 self.push_frame(init, 0, 0);
+                #[cfg(any(test, feature = "instrument"))]
+                self.trace_unit_began();
             }
             None => {
                 self.inited = self.module.units.len();
@@ -6367,6 +6594,8 @@ impl Isolate {
     fn frames_empty_after_return(&mut self) -> Step {
         match self.phase {
             Phase::Init(k) => {
+                #[cfg(any(test, feature = "instrument"))]
+                self.trace_unit_ended(None);
                 self.start_init_from(k + 1);
                 Step::Continue
             }
@@ -6447,6 +6676,16 @@ impl From<BadRef> for RefError {
 }
 
 impl Isolate {
+    /// Makes the elements of the array `r` its own before an instruction writes them
+    /// ([`Heap::take_back`]): copied if a write of the host still reads them, `EOutOfMemory` with
+    /// nothing changed when there is no room for the copy.
+    #[inline]
+    fn own_elems(&mut self, r: Slot) -> Result<(), RefError> {
+        self.heap
+            .take_back(r)
+            .map_err(|OutOfMemory| RefError::Rt(shared_oom()))
+    }
+
     /// Element `i` of a dynamic array or open array block (0 is empty), range-checked.
     fn dyn_slot(&self, container: Slot, i: i64) -> Result<Slot, RefError> {
         match self.heap.elem(container, i)? {
@@ -6483,13 +6722,14 @@ impl Isolate {
         let (lo, hi) = (from.min(to), from.max(to) + count);
         // Slots, as `check_slots` takes them: the first lent slot of the span is refused
         self.heap.check_slots(arr, lo as i64, hi as i64)?;
+        self.own_elems(arr)?;
         self.heap.rotate_slots(arr, lo, hi, count, from < to)?;
         Ok(())
     }
 
     /// `BytesCopy A B` (`I109`; `docs/spec/bytecode.md` 2.22): the `count` bytes at `from` of the
     /// dynamic array of bytes `src` copied to `to` in `dst` (0 is empty), written in place. Both
-    /// ranges are checked as `ArrayMoveRange`'s, then the lent elements of the destination's,
+    /// ranges are checked as `ArrayMoveRange`'s, then checked for lent elements, source first,
     /// before a byte changes.
     fn bytes_copy(
         &mut self,
@@ -6500,10 +6740,14 @@ impl Isolate {
         count: i64,
     ) -> Result<(), RefError> {
         let src_len = self.heap.bytes_of(src)?.len();
-        let dst_len = self.heap.bytes_of_mut(dst)?.len();
+        let dst_len = self.heap.bytes_of(dst)?.len();
         check_array_range(from, count, src_len)?;
         check_array_range(to, count, dst_len)?;
+        self.heap.check_slots(src, from, from + count)?;
         self.heap.check_slots(dst, to, to + count)?;
+        if count > 0 {
+            self.own_elems(dst)?;
+        }
         // In range, so they fit in `usize`
         self.heap
             .copy_bytes(dst, to as usize, src, from as usize, count as usize)?;
@@ -6520,11 +6764,85 @@ impl Isolate {
         count: i64,
         value: i64,
     ) -> Result<(), RefError> {
-        let len = self.heap.bytes_of_mut(dst)?.len();
+        let len = self.heap.bytes_of(dst)?.len();
         check_array_range(index, count, len)?;
         self.heap.check_slots(dst, index, index + count)?;
+        if count == 0 {
+            return Ok(());
+        }
+        self.own_elems(dst)?;
         let (lo, hi) = (index as usize, (index + count) as usize);
         self.heap.bytes_of_mut(dst)?[lo..hi].fill(value as u8);
+        Ok(())
+    }
+
+    /// `UniqueVal` (`docs/spec/bytecode.md` 2.9): the value that takes the place of `r`. A dynamic
+    /// array is written shared, so nothing is copied and a lent element does not matter.
+    fn unique_val(&mut self, r: Slot) -> Result<Result<Slot, OutOfMemory>, RefError> {
+        if r == 0 || self.heap.is_dyn_type(self.heap.agg_type(r)?) {
+            return Ok(Ok(r));
+        }
+        self.check_copy_shared(r)?;
+        Ok(self.heap.unique_val(r)?)
+    }
+
+    /// `ArrayCopyRange A B` (`I219`; `docs/spec/bytecode.md` 2.22): the `count` elements at `from`
+    /// of the array `src` copied to `to` in `dst` (each a dynamic or static array, 0 is empty),
+    /// written in place. Every exception is raised before an element changes: the ranges are
+    /// checked as `ArrayMoveRange`'s, the source's first, then the lent elements of both.
+    fn array_copy_range(
+        &mut self,
+        dst: Slot,
+        to: i64,
+        src: Slot,
+        from: i64,
+        count: i64,
+    ) -> Result<(), RefError> {
+        check_array_range(from, count, self.heap.len(src)?)?;
+        check_array_range(to, count, self.heap.len(dst)?)?;
+        if count == 0 {
+            return Ok(());
+        }
+        let w = self.heap.width_of(self.heap.agg_type(src)?) as i64;
+        self.heap.check_slots(src, from * w, (from + count) * w)?;
+        // In range, so they fit in `usize`
+        let (to, from, count) = (to as usize, from as usize, count as usize);
+        // An element may hold a lent location without being lent itself
+        self.heap.check_copy(src, from, from + count)?;
+        self.open_range(dst, to, count)?;
+        self.heap.copy_elems(dst, to, src, from, count)??;
+        Ok(())
+    }
+
+    /// `ArrayFillRange A B` (`I220`; `docs/spec/bytecode.md` 2.22): the `count` elements at `index`
+    /// of the array `dst` (dynamic or static, 0 is empty) set to `value`, in place. Every
+    /// exception is raised before an element changes, as for `ArrayCopyRange`.
+    fn array_fill_range(
+        &mut self,
+        dst: Slot,
+        index: i64,
+        count: i64,
+        value: Slot,
+    ) -> Result<(), RefError> {
+        check_array_range(index, count, self.heap.len(dst)?)?;
+        if count == 0 {
+            return Ok(());
+        }
+        let ty = self.heap.agg_type(dst)?;
+        self.heap.check_elem(ty, value)?;
+        let (index, count) = (index as usize, count as usize);
+        self.open_range(dst, index, count)?;
+        self.heap.fill_elems(dst, index, count, value)??;
+        Ok(())
+    }
+
+    /// Makes the `count` (not 0) elements at `index`, in range, of the array `dst` ready to be
+    /// written: refused (`Aliased`) when one of them is lent.
+    fn open_range(&mut self, dst: Slot, index: usize, count: usize) -> Result<(), RefError> {
+        let w = self.heap.width_of(self.heap.agg_type(dst)?);
+        let (lo, hi) = (index * w, (index + count) * w);
+        self.heap.check_slots(dst, lo as i64, hi as i64)?;
+        self.own_elems(dst)?;
         Ok(())
     }
 
@@ -6562,6 +6880,7 @@ impl Isolate {
         for i in lo..hi {
             self.heap.check_slot(arr, i as i64)?;
         }
+        self.own_elems(arr)?;
         let compares = self.heap.sort_slots(arr, lo, hi, kind)??;
         #[cfg(test)]
         executed::add(compares);
@@ -6598,7 +6917,10 @@ impl Isolate {
         Ok(match loc {
             Loc::Reg(i) => std::mem::replace(&mut self.task.regs[i], v),
             Loc::Global(i) => std::mem::replace(&mut self.globals[i], v),
-            Loc::Slot(b, i) => self.heap.slot_replace(b, i, v)?,
+            Loc::Slot(b, i) => {
+                self.own_elems(b)?;
+                self.heap.slot_replace(b, i, v)?
+            }
             Loc::ObjSlot(index, i) => self.heap.obj_replace_at(index, i, v)?,
             Loc::Cell(r) => std::mem::replace(self.heap.cell_mut(r)?, v),
         })
@@ -7108,8 +7430,19 @@ mod tests {
         args: &[&str],
         config: IsolateConfig,
     ) -> Run {
+        run_module_on(module, stdin, args, config, |_| {})
+    }
+
+    /// [`run_module`], on the test host as `change` leaves it.
+    fn run_module_on(
+        module: Arc<Module>,
+        stdin: &str,
+        args: &[&str],
+        config: IsolateConfig,
+        change: impl FnOnce(&mut HostSet),
+    ) -> Run {
         let stdout = Rc::new(RefCell::new(Vec::new()));
-        let host = HostSet {
+        let mut host = HostSet {
             console: Some(Box::new(CaptureConsole {
                 stdout: stdout.clone(),
                 stderr: Rc::new(RefCell::new(Vec::new())),
@@ -7118,6 +7451,7 @@ mod tests {
             env: Some(Box::new(MapEnv(vec![("HOME".into(), "/home/x".into())]))),
             ..HostSet::empty()
         };
+        change(&mut host);
         // The runtime's extensions, which the module was compiled with
         let mut config = config;
         if config.extensions.is_empty() {
@@ -7363,6 +7697,145 @@ WriteLn(TCapabilities.ParallelThreads);
         assert_eq!(out(src), "1@1 4@1 9@1 16@1 25@1\n6@0 7@0\n11 21 31 1\n");
     }
 
+    /// The output of `src`, run with isolates that take turns on a host whose process has 4096
+    /// bytes left of its limit.
+    fn out_with_little_room(src: &str) -> String {
+        struct RoomLeft;
+        impl puy_host::MemoryStats for RoomLeft {
+            fn current(&self) -> Option<usize> {
+                Some(1 << 20)
+            }
+            fn peak(&self) -> Option<usize> {
+                None
+            }
+            fn limit(&self) -> Option<usize> {
+                Some((1 << 20) + 4096)
+            }
+        }
+        let run = run_module_on(
+            compiled(src, &crate::driver::test_options(), &[]),
+            "",
+            &[],
+            IsolateConfig {
+                hash_seed: HashSeed::Fixed(0),
+                ..Default::default()
+            },
+            |host| {
+                host.memory = Some(Box::new(RoomLeft));
+                host.isolates = Some(local::LocalIsolates::new(Box::new(|| HostSet {
+                    memory: Some(Box::new(RoomLeft)),
+                    ..HostSet::empty()
+                })));
+            },
+        );
+        run.stdout
+    }
+
+    // What `SendMoved`, and `Send` of a temporary value, move is not held against the room left of
+    // the limit of the process; what has to be copied is (`docs/spec/isolates.md` 3.2, 3.3):
+    // `EOutOfMemory`, and the variable has its value back, still shared.
+    #[test]
+    fn channel_sends_larger_than_the_room_left_move() {
+        let src = "uses System.SysUtils, Puy.Isolates;
+function Make(N: Integer): TArray<Integer>;
+begin
+  SetLength(Result, N);
+  Result[N - 1] := N;
+end;
+var Ch := TChannel<TArray<Integer>>.Create(3);
+TIsolate.Run(procedure begin Ch.TrySend([1]); end).Wait;
+var A := Make(5000);
+WriteLn(Ch.SendMoved(A), ' ', Length(A));
+Ch.Send(Make(6000));
+for var I := 1 to 3 do
+  WriteLn(Length(Ch.Receive));
+A := Make(7000);
+var B := A;
+try
+  Ch.SendMoved(A);
+except
+  on E: EOutOfMemory do WriteLn(E.ClassName, ' ', Length(A));
+end;
+B[0] := 8;
+WriteLn(A[0], ' ', Ch.TrySend([2]));
+try
+  Ch.Send(A);
+except
+  on E: EOutOfMemory do WriteLn(E.ClassName, ' ', Length(A));
+end;
+";
+        assert_eq!(
+            out_with_little_room(src),
+            "TRUE 0\n1\n5000\n6000\nEOutOfMemory 7000\n8 TRUE\nEOutOfMemory 7000\n"
+        );
+    }
+
+    // `TParallel.Map` gives back results larger than what is left of the limit of the process,
+    // as their contents only move, those of a record's fields and of nested arrays too
+    // (`docs/spec/isolates.md` 3.3, 17.2).
+    #[test]
+    fn parallel_results_larger_than_the_room_left_move() {
+        let src = "uses System.SysUtils, Puy.Isolates;
+type
+  TPart = record
+    Text: string;
+    Nums: TArray<Integer>;
+  end;
+var Options := Default(TParallelOptions);
+Options.MaxIsolates := 1;
+Options.ChunkSize := 2;
+var Parts := TParallel.Map<Integer, TPart>([1, 2],
+  function(const X: Integer): TPart
+  begin
+    Result := Default(TPart);
+    Result.Text := StringOfChar('x', 5000 * X);
+    SetLength(Result.Nums, 1000 * X);
+    Result.Nums[999] := X;
+  end, Options);
+for var P in Parts do
+  WriteLn(Length(P.Text), ' ', Length(P.Nums), ' ', P.Nums[999]);
+// The slots of the first inner array are counted after the contents of the second one moved
+var Nested := TParallel.Map<Integer, TArray<TArray<string>>>([1],
+  function(const X: Integer): TArray<TArray<string>>
+  begin
+    Result := [[StringOfChar('p', 5000)], [StringOfChar('q', 6000)]];
+  end, Options);
+WriteLn(Length(Nested[0][0][0]), ' ', Length(Nested[0][1][0]));
+";
+        assert_eq!(
+            out_with_little_room(src),
+            "5000 1000 1\n10000 2000 2\n5000 6000\n"
+        );
+    }
+
+    // A result that has to be copied (two elements refer to it) and does not fit what is left of
+    // the limit of the process raises `EOutOfMemory` out of `TParallel.Map`, and the isolate of
+    // the pool runs the next chunk (`docs/spec/isolates.md` 3.3, 17.3).
+    #[test]
+    fn parallel_result_copied_past_the_room_left_raises() {
+        let src = "uses System.SysUtils, Puy.Isolates;
+var Options := Default(TParallelOptions);
+Options.MaxIsolates := 1;
+try
+  TParallel.Map<Integer, TArray<string>>([1],
+    function(const X: Integer): TArray<string>
+    begin
+      var S := StringOfChar('y', 5000);
+      Result := [S, S];
+    end, Options);
+except
+  on E: Exception do
+    WriteLn(E.ClassName);
+end;
+WriteLn(TParallel.Map<Integer, Integer>([5],
+  function(const X: Integer): Integer
+  begin
+    Result := X * 10;
+  end, Options)[0]);
+";
+        assert_eq!(out_with_little_room(src), "EOutOfMemory\n50\n");
+    }
+
     // A compare-and-branch with a negative immediate runs alike in its short form, the inverted
     // form over a `Jmp` and the `Wide` form (codegen.rs `far_compare_skips_over_jmp`,
     // `wide_compare_with_negative_immediate`; M3-58, M5-287)
@@ -7396,7 +7869,8 @@ WriteLn(TCapabilities.ParallelThreads);
                  4 <1000|-69><1000|-69>\n\
                  TTag TRUE\n\
                  <1000|-69>!\n\
-                 87\n",
+                 87\n\
+                 -4999999999 -5000000000\n",
                 "{pad}"
             );
         }
@@ -7451,9 +7925,9 @@ type
   end;
   TTable<T> = class
   private
-    FBuckets: TArray<Integer>;
+    FBuckets: TArray<Int64>;
     FHashes: TArray<Int64>;
-    FNext: TArray<Integer>;
+    FNext: TArray<Int64>;
     FKeys: TArray<T>;
   public
     procedure Put(const Key: T; Hash: Int64);
@@ -8275,14 +8749,14 @@ begin
   WriteLn(A[0], ' ', A[999]);
 end.
 ";
-        // The array takes 800,000 bytes; the room of the whole sort as many again
+        // The array takes 400,000 bytes; the room of the whole sort as many again
         let r = run_with_stdlib(
             src,
             "",
             &[],
             IsolateConfig {
                 hash_seed: HashSeed::Fixed(0),
-                memory_limit: Some(1_200_000),
+                memory_limit: Some(600_000),
                 ..Default::default()
             },
             &[TEST_STDLIB],
@@ -8450,34 +8924,34 @@ interface
 type
   TBad = class
   private
-    FBuckets: TArray<Integer>;
+    FBuckets: TArray<Int64>;
     FHashes: TArray<Int64>;
-    FNext: TArray<Integer>;
-    FKeys: TArray<Integer>;
+    FNext: TArray<Int64>;
+    FKeys: TArray<Int64>;
   public
-    function Qualified(Key: Integer): Integer;
-    function Swapped(Key: Integer): Integer;
-    function Locals(Key: Integer): Integer;
-    function Fine(Key: Integer): Integer;
+    function Qualified(Key: Int64): Integer;
+    function Swapped(Key: Int64): Integer;
+    function Locals(Key: Int64): Integer;
+    function Fine(Key: Int64): Integer;
   end;
 implementation
-function TBad.Qualified(Key: Integer): Integer;
+function TBad.Qualified(Key: Int64): Integer;
 begin
   Result := HashLookup(Key, Self.FBuckets, FHashes, FNext, FKeys);
 end;
-function TBad.Swapped(Key: Integer): Integer;
+function TBad.Swapped(Key: Int64): Integer;
 begin
   Result := HashLookup(Key, FBuckets, FHashes, FKeys, FNext);
 end;
-function TBad.Locals(Key: Integer): Integer;
+function TBad.Locals(Key: Int64): Integer;
 var
-  B, N: TArray<Integer>;
+  B, N: TArray<Int64>;
 begin
   B := nil;
   N := nil;
   Result := HashLookup(Key, B, FHashes, N, FKeys);
 end;
-function TBad.Fine(Key: Integer): Integer;
+function TBad.Fine(Key: Int64): Integer;
 begin
   Result := HashLookup(Key, FBuckets, FHashes, FNext, FKeys);
 end;
@@ -8528,9 +9002,9 @@ interface
 type
   TBad = class
   private
-    FBuckets: TArray<Integer>;
+    FBuckets: TArray<Int64>;
     FHashes: TArray<Int64>;
-    FNext: TArray<Integer>;
+    FNext: TArray<Int64>;
     FKeys: TArray<Integer>;
     FValues: TArray<string>;
     FUsed, FCount, FGap, FVersion: Integer;
@@ -11080,6 +11554,22 @@ end.";
         }
     }
 
+    // The instructions that move the elements of an array in place take them back from a write of
+    // the host first. Pascal code reaches `ArrayMoveRange` only for the arrays inside the
+    // collections, which are never written out, so no case does this
+    #[test]
+    fn elements_in_use_are_not_moved_in_place() {
+        let src = "program T;\nvar G: TArray<Byte>;\nbegin G := [1, 2, 3]; end.";
+        let outcome = finish_with(src, false, |iso| {
+            let arr = iso.globals[0];
+            let given = iso.heap.share_bytes(arr).unwrap();
+            assert!(iso.array_move_range(arr, 0, 2, 1).is_ok());
+            assert_eq!(iso.heap.bytes_of(arr).unwrap(), [2, 3, 1]);
+            assert_eq!(given.bytes().unwrap(), [1, 2, 3]);
+        });
+        assert!(matches!(outcome, RunOutcome::Finished(_)), "{outcome:?}");
+    }
+
     // A record block freed while its fields only drop counts is the block the next `Unique` of
     // 0 of its size takes back, emptied (`Heap::spare`); under leak checking it is not.
     #[test]
@@ -11344,6 +11834,17 @@ end.
             assert_eq!(status.kind, ExitKind::Code(0), "{chunks:?}");
             assert_eq!(output, expected, "{chunks:?}");
         }
+    }
+
+    #[test]
+    fn a_line_goes_on_after_eof_reads_ahead() {
+        // The `Eof` at the trailing blanks of a line takes the next bytes of the host, which moves
+        // the bytes of the line in the buffer; the rest of the line is read from there.
+        let src = "var S: string; var N: Integer; var C: Char;\nReadLn(S);\nRead(N, C);\nWrite(N, ' ', Eof, ' ');\nRead(S);\nWriteLn(Length(S), S, '|', Eof);\nRead(C, N);\nWriteLn(Ord(C), ' ', N);";
+        let chunks = ["dropped line\n12 \t \n", "3\n"];
+        let (status, output, _) = run_slow_input(src, &chunks);
+        assert_eq!(status.kind, ExitKind::Code(0));
+        assert_eq!(output, "12 FALSE 2\t |FALSE\n10 3\n");
     }
 
     #[test]
@@ -12078,6 +12579,96 @@ end.";
         assert!(ratio < 6.0, "{ratio}");
     }
 
+    // Cutting the end off a string whose place holds its only reference and then appending does not
+    // copy the string each time, for SetLength and for Delete, both forms of a `string` and a
+    // UTF8String, and every kind of place (types.md 9.1)
+    #[test]
+    fn append_after_cutting_the_end_is_amortized_constant() {
+        let places = [
+            ("string", "S", "var S: {T} = ''; I: Integer;"),
+            ("string", "G", "var I: Integer;"),
+            ("string", "V", "var I: Integer;"),
+            ("string", "R.S", "var R: TRec = Default(TRec); I: Integer;"),
+            ("string", "GA[1]", "var I: Integer;"),
+            ("string", "GO.F", "var I: Integer;"),
+            ("UTF8String", "S", "var S: {T} = ''; I: Integer;"),
+            ("UTF8String", "V", "var I: Integer;"),
+        ];
+        let cuts = [
+            "SetLength({P}, Length({P}) - 1)",
+            "Delete({P}, Length({P}), 1)",
+            "Delete({P}, Length({P}), MaxInt)",
+        ];
+        for (ty, place, decl) in places {
+            for (first, units) in [("a", 1), ("é", if ty == "string" { 1 } else { 2 })] {
+                for cut in cuts {
+                    let src = format!(
+                        "program T;
+                         type
+                           TRec = record N: Integer; S: {ty}; end;
+                           TBox = class(TRefObject) F: {ty}; end;
+                         var G: {ty}; GA: array of {ty}; GO: TBox;
+                         procedure P(var V: {ty});
+                         {decl}
+                         begin
+                           {place} := '{first}';
+                           for I := 1 to {{N}} do
+                           begin
+                             {place} := {place} + 'ab,';
+                             {cut};
+                           end;
+                           WriteLn(Length({place}));
+                         end;
+                         var T: {ty};
+                         begin
+                           T := ''; SetLength(GA, 2); GO := TBox.Create; P(T);
+                         end."
+                    )
+                    .replace("{T}", ty)
+                    .replace("{P}", place);
+                    let ratio = reserved_ratio(&src, 2000, |m| format!("{}\n", 2 * m + units));
+                    assert!(ratio < 6.0, "{ty} {place} {first} {cut}: {ratio}");
+                }
+            }
+        }
+    }
+
+    // Cutting a long string in place gives its capacity back once less than a quarter is used, so
+    // that short strings cut from long ones fit in the usage limit: 200 of them are kept, each cut
+    // from 100,000 characters (types.md 9.1)
+    #[test]
+    fn cutting_a_long_string_gives_the_capacity_back() {
+        for (ty, unit) in [("string", "a"), ("string", "é"), ("UTF8String", "a")] {
+            let src = format!(
+                "program T;
+                 var A: array of {ty}; S: {ty}; I: Integer;
+                 begin
+                   SetLength(A, 200);
+                   for I := 0 to High(A) do
+                   begin
+                     SetLength(S, 100000);
+                     S := S + '{unit}';
+                     SetLength(S, 40);
+                     A[I] := S;
+                     S := '';
+                   end;
+                   WriteLn(Length(A[199]));
+                 end."
+            );
+            let r = run_with(
+                &src,
+                "",
+                &[],
+                IsolateConfig {
+                    hash_seed: HashSeed::Fixed(0),
+                    memory_limit: Some(2_000_000),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(r.stdout, "40\n", "{ty} {unit}");
+        }
+    }
+
     // Growing a dynamic array one element at a time with SetLength is amortized O(1) for every
     // kind of place, including `Length` of a global read in the same statement (types.md 9.1)
     #[test]
@@ -12105,6 +12696,119 @@ end.";
             let ratio = reserved_ratio(&src, 2000, |m| format!("{m}\n"));
             assert!(ratio < 6.0, "{idx} {place}: {ratio}");
         }
+    }
+
+    // Appending to a dynamic array with `A := A + X` grows the place's own array with capacity to
+    // spare, so n appends reserve O(n) in all, for every kind of place (types.md 9.1)
+    #[test]
+    fn array_append_is_amortized_constant() {
+        let places = [
+            ("var A: array of Integer = nil; I: Integer;", "A", ""),
+            ("var I: Integer;", "GA", ""),
+            ("var I: Integer;", "V", ""),
+            ("var R: TRec = Default(TRec); I: Integer;", "R.A", ""),
+            ("var I: Integer;", "GR.A", ""),
+            (
+                "var M: array of array of Integer = nil; I: Integer;",
+                "M[1]",
+                "SetLength(M, 2);",
+            ),
+            ("var O: TObj; I: Integer;", "O.R.A", "O := TObj.Create; try"),
+            ("var O: TObj; I: Integer;", "O.A", "O := TObj.Create; try"),
+        ];
+        // One element, an element from a call (which could change the place), several elements,
+        // and several operands
+        let operands = [("[I]", 1), ("[F(I)]", 1), ("[I, F(I)]", 2), ("[I] + B", 3)];
+        for (decl, place, setup) in places {
+            let done = if setup.ends_with("try") {
+                "finally O.Free; end;"
+            } else {
+                ""
+            };
+            for (operand, per) in operands {
+                let src = format!(
+                    "program T;
+                     type
+                       TRec = record N: Integer; A: array of Integer; end;
+                       TObj = class R: TRec; A: array of Integer; end;
+                     var GA, B: array of Integer; GR: TRec;
+                     function F(X: Integer): Integer;
+                     begin Result := X; if X < 0 then GA := nil; end;
+                     procedure P(var V: TArray<Integer>);
+                     {decl}
+                     begin
+                       {setup}
+                       for I := 1 to {{N}} do {place} := {place} + {operand};
+                       WriteLn(Length({place}));
+                       {done}
+                     end;
+                     var T: TArray<Integer>;
+                     begin T := nil; B := [1, 2]; P(T); end."
+                );
+                let ratio = reserved_ratio(&src, 1000, |m| format!("{}\n", per * m));
+                assert!(ratio < 6.0, "{place} + {operand}: {ratio}");
+            }
+        }
+    }
+
+    // Appending is amortized O(1) for every layout of the elements: strings (counted), records
+    // laid out flat in the array, and bytes (types.md 9.1); and so is `Insert` at the end
+    #[test]
+    fn array_append_of_other_elements_is_amortized_constant() {
+        let cases = [
+            ("string", "A := A + ['x'];"),
+            ("TPt", "A := A + [P];"),
+            ("Byte", "A := A + [I mod 256];"),
+            ("Byte", "A := A + [1, 2] ; SetLength(A, I);"),
+            ("Integer", "Insert(I, A, Length(A));"),
+            ("Integer", "Insert([I], A, Length(A));"),
+        ];
+        for (elem, stmt) in cases {
+            let src = format!(
+                "program T;
+                 type TPt = record X, Y: Integer; S: string; end;
+                 var A: TArray<{elem}>; P: TPt; I: Integer;
+                 begin
+                   for I := 1 to {{N}} do begin {stmt} end;
+                   WriteLn(Length(A));
+                 end."
+            );
+            let ratio = reserved_ratio(&src, 1000, |m| format!("{m}\n"));
+            assert!(ratio < 6.0, "{elem} {stmt}: {ratio}");
+        }
+    }
+
+    // An array keeps growing in place when a function shared by several instantiations and code
+    // that names its own type append to it in turn (generics.md 7: the shared function has the
+    // type of the first instantiation)
+    #[test]
+    fn array_append_in_a_shared_function_is_amortized_constant() {
+        let src = "program T;
+             type
+               TFoo = class end;
+               TBar = class end;
+               TBag<T> = class
+                 Items: TArray<T>;
+                 procedure Add(const X: T); virtual;
+               end;
+             procedure TBag<T>.Add(const X: T);
+             begin Items := Items + [X]; end;
+             var Foos: TBag<TFoo>; Bars: TBag<TBar>; I: Integer;
+             begin
+               Foos := TBag<TFoo>.Create;
+               Foos.Add(nil);
+               Bars := TBag<TBar>.Create;
+               for I := 1 to {N} do
+               begin
+                 Bars.Add(nil);
+                 Bars.Items := Bars.Items + [nil];
+               end;
+               WriteLn(Length(Bars.Items));
+               Foos.Free;
+               Bars.Free;
+             end.";
+        let ratio = reserved_ratio(src, 1000, |m| format!("{}\n", 2 * m));
+        assert!(ratio < 6.0, "{ratio}");
     }
 
     // Growing a dynamic array of bytes (one byte per element; types.md 9) one element at a time
@@ -12688,12 +13392,27 @@ end.";
         }
     }
 
+    /// The dynamic arrays of `Int64` (type 64) and of a two-slot record (type 65).
+    fn plain_and_flat_arrays() -> Vec<bytecode::TypeEntry> {
+        use crate::bytecode::{SLOT_PLAIN, TYPE_DYNARRAY, TypeEntry};
+        vec![
+            TypeEntry {
+                kind: TYPE_DYNARRAY,
+                refs: vec![SLOT_PLAIN],
+                width: 1,
+                name: "array of Int64".into(),
+                ..TypeEntry::default()
+            },
+            flat_types().remove(1),
+        ]
+    }
+
     /// An isolate whose `<main>` makes `r10` a dynamic array of `values` (type 64, `Int64`), or
     /// with `flat` of `values.len()` two-slot records (type 65), then runs `ArraySortRange` on all
     /// of it with the comparison `kind` (`I96`) and halts; stopped before its first instruction.
     /// Returns the isolate and the number of instructions before the sort.
     fn sort_isolate(values: &[i32], kind: i32, flat: bool) -> (Isolate, usize) {
-        use crate::bytecode::{SLOT_PLAIN, TYPE_DYNARRAY, TypeEntry, encode};
+        use crate::bytecode::encode;
         let mut code = if flat {
             vec![
                 word_bx(op::LOAD_INT, 0, values.len() as i32),
@@ -12714,18 +13433,8 @@ end.";
             encode(op::LOAD_ZERO, 20, 0, 0),
             encode(op::HALT, 20, 0, 0),
         ]);
-        let types = vec![
-            TypeEntry {
-                kind: TYPE_DYNARRAY,
-                refs: vec![SLOT_PLAIN],
-                width: 1,
-                name: "array of Int64".into(),
-                ..TypeEntry::default()
-            },
-            flat_types().remove(1),
-        ];
         let iso = funcs_isolate(
-            types,
+            plain_and_flat_arrays(),
             vec![ConstEntry::Str("ab".into())],
             vec![TestFunc {
                 params: 0,
@@ -12784,6 +13493,69 @@ end.";
                 other => panic!("{i}: {other:?}"),
             }
         }
+    }
+
+    /// Runs the intrinsic `id` on `r0`, an array of two two-slot records, with `args` in `r20` on
+    /// (`r10` is an array of two `Int64`s), and returns the message it stops the isolate with.
+    fn array_write_fatal(id: u8, args: [u32; 4]) -> String {
+        use crate::bytecode::encode;
+        let mut code = int_array(&[2, 1]);
+        code.extend([
+            encode(op::MOVE_REF, 10, 0, 0),
+            word_bx(op::LOAD_INT, 0, 2),
+            word_bx(op::NEW_ARR, 0, 65),
+        ]);
+        code.extend(args);
+        code.extend([
+            encode(op::INTRINSIC, 0, 20, u32::from(id)),
+            encode(op::HALT, 20, 0, 0),
+        ]);
+        let mut iso = funcs_isolate(
+            plain_and_flat_arrays(),
+            vec![ConstEntry::Str("ab".into())],
+            vec![TestFunc {
+                params: 0,
+                regs: 30,
+                managed: &[0, 10],
+                code,
+            }],
+        );
+        match iso.run(10_000) {
+            RunOutcome::Fatal(e) => e.message,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    // An `ArrayCopyRange` between arrays whose elements take another number of slots, which the
+    // standard library does not make, stops the isolate (bytecode.md 2.22).
+    fn array_copy_refuses_another_width() {
+        let message = array_write_fatal(
+            op::intr::ARRAY_COPY_RANGE,
+            [
+                word_bx(op::LOAD_INT, 20, 0),
+                crate::bytecode::encode(op::MOVE, 21, 10, 0),
+                word_bx(op::LOAD_INT, 22, 0),
+                word_bx(op::LOAD_INT, 23, 1),
+            ],
+        );
+        assert!(message.contains("have another width"), "{message}");
+    }
+
+    #[test]
+    // An `ArrayFillRange` of an array of records with a value that is no heap block, which the
+    // standard library does not make, stops the isolate (bytecode.md 2.22).
+    fn array_fill_refuses_a_value_that_is_no_block() {
+        let message = array_write_fatal(
+            op::intr::ARRAY_FILL_RANGE,
+            [
+                word_bx(op::LOAD_INT, 20, 0),
+                word_bx(op::LOAD_INT, 21, 1),
+                word_bx(op::LOAD_INT, 22, 9),
+                word_bx(op::LOAD_INT, 23, 0),
+            ],
+        );
+        assert!(message.contains("heap reference 9"), "{message}");
     }
 
     /// Code that halts with `k + 1` for the first `k` whose register `expected[k].0` does not

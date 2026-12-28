@@ -4,7 +4,7 @@
   1: utf8 "xyz"
   2: str "\n"
 .type
-  64: dynarray TArray<Integer> slots=0 elem=val
+  64: dynarray TArray<Integer> int32 slots=0 elem=val
   65: array DumpSlice.TFive slots=5 elem=val
 .global
   0: ref S
@@ -28,11 +28,11 @@
   0007  LoadInt      r26, 3
   0008  NewArr       r26, ty64
   0009  LoadZero     r27
-  000a  DynSet       r26, r27, r23
+  000a  BytesSet     r26, r27, r23
   000b  LoadInt      r27, 1
-  000c  DynSet       r26, r27, r24
+  000c  BytesSet     r26, r27, r24
   000d  LoadInt      r27, 2
-  000e  DynSet       r26, r27, r25
+  000e  BytesSet     r26, r27, r25
   000f  MoveRef      r2, r26
   0010  StoreGlobalRef r2, g2
   0011  Release      r2

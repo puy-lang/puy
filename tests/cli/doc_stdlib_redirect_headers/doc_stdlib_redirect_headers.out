@@ -1,0 +1,17 @@
+# Puy.Net.HttpClient.THTTPClient.HandleRedirects
+
+```pascal
+property HandleRedirects: Boolean read FHandleRedirects write FHandleRedirects;
+```
+
+Whether to follow redirects, at most `MaxRedirects`; `True` at first. Otherwise the 3xx is
+the answer.
+
+A redirect to another host, port or scheme than those of the first URL does not get
+`Authorization`, `Cookie` and `Proxy-Authorization`, whether they are from `CustomHeaders`
+or from the `Headers` of the request. It does get any other header, such as an `X-Api-Key`.
+The cookies of `CookieManager` go where they belong.
+
+After 303, except for `HEAD`, and after 301 and 302 for `POST`, the next request is a `GET`
+without the body. The other redirects send the body again; when `Source` cannot seek back,
+the 3xx is the answer.

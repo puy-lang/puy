@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<!--
+  The page of chart.pas. After `puy build --target web chart.pas`, copy this file over
+  chart/index.html, then serve the folder (for example with chat_server.pas --root). It gives the
+  program the canvas, and has it draw again when the size of the canvas or the values change.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chart</title>
+<style>
+  body { margin: 1rem; font-family: system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 16rem; margin: 0 0 1rem; }
+  pre { white-space: pre-wrap; font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<canvas id="chart"></canvas>
+<button id="more">One more on Friday</button>
+<h2>What the program wrote</h2>
+<pre id="output"></pre>
+<script type="module">
+  import { start } from "./puy.js";
+
+  const output = document.getElementById("output");
+  const show = (text) => output.append(text.endsWith("\n") ? text : `${text}\n`);
+  const canvas = document.getElementById("chart");
+  const values = [
+    { name: "Mon", value: 3 },
+    { name: "Tue", value: 5 },
+    { name: "Wed", value: 2 },
+    { name: "Thu", value: 7 },
+    { name: "Fri", value: 4 },
+  ];
+
+  const run = start({
+    wasm: new URL("chart.wasm", import.meta.url),
+    payload: new URL("chart.puyc", import.meta.url),
+    onStdout: show,
+    onStderr: show,
+  });
+
+  const draw = () => run.call("draw", values).catch((e) => show(`${e}`));
+
+  // The canvas has as many pixels as the screen shows, and the program draws in the pixels of CSS:
+  // the scale is under what the program draws. Setting the size clears the canvas and its scale
+  const fit = () => {
+    canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
+    canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
+    canvas.getContext("2d").scale(devicePixelRatio, devicePixelRatio);
+    draw();
+  };
+
+  // A page that uses fonts of its own waits for them first: the canvas does not
+  await document.fonts.ready;
+  run.canvases.set("chart", canvas);
+  // Calls `fit` for the first time too
+  new ResizeObserver(fit).observe(canvas);
+  document.getElementById("more").addEventListener("click", () => {
+    values[4].value++;
+    draw();
+  });
+</script>
+</body>
+</html>

@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use super::packed::{Elem as _, each};
 use super::report::{ExceptionReport, RuntimeWarning, WarningField};
 use super::task::{NumberHash, TaskId};
 use super::tvalue::Value;
@@ -221,7 +222,10 @@ impl Isolate {
         if r == 0 {
             return Ok(Vec::new());
         }
-        Ok(self.heap.any_slots(r)?.1.to_vec())
+        Ok(match self.heap.array_elems(r)? {
+            heap::Elems::Slots(s) => s.to_vec(),
+            heap::Elems::Packed(p) => each!(p, v => v.iter().map(|x| x.slot()).collect()),
+        })
     }
 
     /// The fields of a record laid out in the three arrays of `LogWrite` / `LogEmit` (the keys,
@@ -551,11 +555,19 @@ impl Isolate {
                 // A record or static array laid out flat: a `TValue` and a `TInstant` are read,
                 // any other is written as the name of its type
                 if elem_name == TVALUE_NAME {
-                    let slots = self.heap.any_slots(v.r)?.1;
-                    let x = Value::from_slots(&slots[i * w..i * w + 3]);
+                    let x = if v.r == 0 {
+                        Value::from_slots(&[0; 3])
+                    } else {
+                        let slots = self.heap.any_slots(v.r)?.1;
+                        Value::from_slots(&slots[i * w..i * w + 3])
+                    };
                     self.log_value(x, trailer, depth + 1)?
                 } else if elem_name == TINSTANT_NAME {
-                    let nanos = self.heap.any_slot(v.r, i * w)?;
+                    let nanos = if v.r == 0 {
+                        0
+                    } else {
+                        self.heap.any_slot(v.r, i * w)?
+                    };
                     LogValue::Str(crate::log::LogTimestamp::utc(nanos).rfc3339())
                 } else {
                     LogValue::Str(self.rtti_short_name(elem))

@@ -1,0 +1,88 @@
+ETimeoutError
+waiting
+[js] TypeError: puy: the canvas "chart" is not a canvas
+[js] TypeError: puy: the canvas "chart" is not a canvas
+[js] TypeError: puy: the canvas "chart" is not a canvas
+[js] TypeError: puy: the name of the canvas is not a string
+[js] deleted: false
+[chart] save
+size 100 50
+[chart] fillStyle = #112233ff
+[chart] strokeStyle = #112233ff
+[chart] beginPath
+[chart] moveTo 0 0
+[chart] lineTo 1 0
+[chart] lineTo 1 1
+[chart] lineTo 0 1
+[chart] closePath
+[chart] fill nonzero
+[chart] save
+[chart] transform 3 0 0 3 0 0
+[chart] beginPath
+[chart] moveTo 0 0
+[chart] lineTo 1 0
+[chart] lineTo 1 1
+[chart] lineTo 0 1
+[chart] closePath
+[chart] fill nonzero
+EInvalidOperation: TBrowserCanvas: the canvas "chart" is already open
+drawn
+[chart] fillStyle = blue
+[chart] textBaseline = top
+[chart] miterLimit = 4
+[chart] lineDashOffset = 2
+EInvalidOperation: TBrowserCanvas: the canvas "drawn on" is already open
+[chart] textBaseline = alphabetic
+[chart] fillStyle = #112233ff
+[chart] beginPath
+[chart] moveTo 0 0
+[chart] lineTo 1 0
+[chart] lineTo 1 1
+[chart] lineTo 0 1
+[chart] closePath
+[chart] fill nonzero
+scale 1
+drawn again
+[js] deleted: true
+EInvalidOperation: TBrowserCanvas: the canvas "resized" is already open
+[chart] save
+[chart] textBaseline = alphabetic
+size 100 50 3
+[chart] fillStyle = #112233ff
+[chart] strokeStyle = #112233ff
+[chart] beginPath
+[chart] moveTo 0 0
+[chart] lineTo 1 0
+[chart] lineTo 1 1
+[chart] lineTo 0 1
+[chart] closePath
+[chart] fill nonzero
+[chart] beginPath
+[chart] moveTo 0 0
+[chart] lineTo 1 0
+[chart] lineTo 1 1
+[chart] lineTo 0 1
+[chart] closePath
+[chart] fill nonzero
+EArgumentException: TBrowserCanvas.Open: the page gave no canvas under the name "chart"
+[chart] save
+[chart] transform 1 0 0 1 1 1
+[chart] globalAlpha = 0.5
+[chart] beginPath
+[chart] moveTo 0 0
+[chart] lineTo 1 0
+[chart] lineTo 1 1
+[chart] lineTo 0 1
+[chart] closePath
+[chart] fill nonzero
+drawn on the new size
+[last] save
+[last] save
+drawn on the last
+[last] save
+EInvalidOperation: TBrowserCanvas: the canvas "end" is already open
+done
+[chart] restore
+[chart] restore
+[chart] left: 3 0 0 3 0 0, top, 1, 0 saved
+[last] left: 2 0 0 2 0 0, alphabetic, 1, 1 saved

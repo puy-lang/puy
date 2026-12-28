@@ -6,7 +6,7 @@ use super::ConstPool;
 use crate::bytecode::op;
 use crate::bytecode::vars::{CATCH_ALL, Catch, FuncVars, VarInfo};
 use crate::ir::opt::names_only_to_read;
-use crate::ir::{BlockId, Function, Inst, InstKind, Operand, Reg};
+use crate::ir::{BlockId, Function, Inst, InstKind, Operand, Position, Reg};
 use crate::sema::hir::VarKind;
 use crate::sema::types::Ty;
 use crate::syntax::ast::ParamMode;
@@ -18,8 +18,29 @@ struct Shown {
     /// The variable holding its cell, when a closure captured it.
     cell: Option<u32>,
     by_ref: bool,
-    /// `E` of `on E`: the blocks of its `except` block, outside which it has no value.
-    scope: Option<(BlockId, BlockId)>,
+    /// `VarInfo::from_value`.
+    from_value: bool,
+    /// Where it can be seen, when that is not the whole function (`VarReg::scope`).
+    scope: Option<(Position, Position)>,
+}
+
+impl Shown {
+    fn seen_at(&self, at: Position) -> bool {
+        self.scope
+            .is_none_or(|(start, end)| start <= at && at < end)
+    }
+
+    /// Whether a nested routine may write it. None sees an inline variable; an anonymous method
+    /// does, but only once it is made, which uses the variable's cell ([`step`]).
+    fn written_by_nested(&self, f: &Function) -> bool {
+        self.scope.is_none() && f.vars[self.var as usize].shared
+    }
+
+    /// Control gets to `at` with the variable `assigned`: where its scope starts, it has no value
+    /// (it may have had one in the last iteration of a loop), nor has it outside.
+    fn arrive(&self, at: Position, assigned: bool) -> bool {
+        assigned && self.seen_at(at) && self.scope.is_none_or(|(start, _)| start != at)
+    }
 }
 
 /// Follows, as the code is laid out, where each variable is not assigned yet.
@@ -27,12 +48,17 @@ pub(super) struct VarTracker {
     shown: Vec<Shown>,
     /// Per block, per variable shown: whether some path to its start assigns it.
     assigned: Vec<Vec<bool>>,
+    /// Where the instruction laid out next is in the function.
+    here: Position,
     /// Per variable shown: whether it is assigned at the instruction laid out next.
     now: Vec<bool>,
     /// Per variable shown: where the range being laid out starts, when it is unassigned there.
     open: Vec<Option<usize>>,
     /// Per variable shown: the ranges, as indexes of instructions laid out.
     ranges: Vec<Vec<(usize, usize)>>,
+    /// Per variable shown: where its scope starts and ends, as indexes of instructions laid out,
+    /// once they are reached.
+    scopes: Vec<(Option<usize>, Option<usize>)>,
 }
 
 impl VarTracker {
@@ -43,16 +69,18 @@ impl VarTracker {
         VarTracker {
             shown,
             assigned,
+            here: Position::default(),
             now: vec![true; n],
             open: vec![None; n],
             ranges: vec![Vec::new(); n],
+            scopes: vec![(None, None); n],
         }
     }
 
     /// The block `b` starts at the instruction `at`.
     pub(super) fn block(&mut self, b: BlockId, at: usize) {
         let state = std::mem::take(&mut self.assigned[b as usize]);
-        self.set(state, at);
+        self.arrive(Position { block: b, inst: 0 }, state, at);
     }
 
     /// `inst` is laid out next, at the instruction `at`. While a call runs, a nested routine may
@@ -65,7 +93,7 @@ impl VarTracker {
             .shown
             .iter()
             .zip(&self.now)
-            .map(|(s, &assigned)| assigned || f.vars[s.var as usize].shared)
+            .map(|(s, &assigned)| assigned || s.written_by_nested(f))
             .collect();
         self.set(state, at);
     }
@@ -74,12 +102,35 @@ impl VarTracker {
     pub(super) fn after(&mut self, f: &Function, inst: &Inst, at: usize) {
         let mut state = self.now.clone();
         step(f, &self.shown, inst, &mut state);
+        let next = Position {
+            inst: self.here.inst + 1,
+            ..self.here
+        };
+        self.arrive(next, state, at);
+    }
+
+    /// The position `here` of the function, which control gets to in `state`, is at the
+    /// instruction `at`.
+    fn arrive(&mut self, here: Position, mut state: Vec<bool>, at: usize) {
+        self.here = here;
+        for ((s, assigned), scope) in self.shown.iter().zip(&mut state).zip(&mut self.scopes) {
+            *assigned = s.arrive(here, *assigned);
+            if let Some((start, end)) = s.scope {
+                if start == here {
+                    scope.0 = Some(at);
+                }
+                if end == here {
+                    scope.1 = Some(at);
+                }
+            }
+        }
         self.set(state, at);
     }
 
     fn set(&mut self, state: Vec<bool>, at: usize) {
         for (i, &assigned) in state.iter().enumerate() {
-            match (assigned, self.open[i]) {
+            // The ranges are those of the scope only
+            match (assigned || !self.shown[i].seen_at(self.here), self.open[i]) {
                 (true, Some(_)) => self.close(i, at),
                 (false, None) => self.open[i] = Some(at),
                 _ => {}
@@ -116,23 +167,34 @@ impl VarTracker {
             .shown
             .iter()
             .zip(&self.ranges)
-            .map(|(s, ranges)| {
+            .zip(&self.scopes)
+            .filter_map(|((s, ranges), scope)| {
+                let scope = match s.scope {
+                    None => (0, end),
+                    // One that ends with the code ends past the last block
+                    Some(_) => (scope.0?, scope.1.unwrap_or(end)),
+                };
+                // Declared in code that was left out, or in none
+                if scope.0 == scope.1 {
+                    return None;
+                }
                 types.push(f.vars[s.var as usize].ty);
                 let r = reg(Reg::Var(s.var));
                 let local = locals
                     .iter()
                     .position(|l| u32::from(l.0) == r)
                     .expect("a variable shown has a name");
-                VarInfo {
+                Some(VarInfo {
                     local: local as u32,
                     ty: 0,
                     by_ref: s.by_ref,
-                    scoped: s.scope.is_some(),
+                    from_value: s.from_value,
+                    scope: (positions[scope.0] as u32, positions[scope.1] as u32),
                     unassigned: ranges
                         .iter()
                         .map(|&(a, b)| (positions[a] as u32, positions[b] as u32))
                         .collect(),
-                }
+                })
             })
             .collect();
         let catches = f
@@ -195,26 +257,11 @@ fn shown(f: &Function) -> Vec<Shown> {
                 var: i as u32,
                 cell,
                 by_ref,
-                scope: (v.kind == VarKind::Exception).then(|| exception_scope(f, i as u32)),
+                from_value: by_ref && v.kind == VarKind::Param(ParamMode::Value),
+                scope: v.scope,
             }
         })
         .collect()
-}
-
-/// The `except` block that sets the exception variable `v`.
-fn exception_scope(f: &Function, v: u32) -> (BlockId, BlockId) {
-    let sets = |b: BlockId| {
-        f.blocks[b as usize].insts.iter().any(|i| {
-            i.op == op::MOVE
-                && matches!(&i.kind, InstKind::Plain(ops) if ops[0] == Operand::Reg(Reg::Var(v)))
-        })
-    };
-    // The inner entries come first
-    f.tries
-        .iter()
-        .filter(|t| !t.finally)
-        .find(|t| (t.handler.0..=t.handler.1).any(sets))
-        .map_or((1, 0), |t| t.handler)
 }
 
 fn names(inst: &Inst, r: Reg) -> bool {
@@ -254,7 +301,7 @@ fn step(f: &Function, shown: &[Shown], inst: &Inst, state: &mut [bool]) {
             },
         };
         // A nested routine may write it, before the call is over
-        *assigned |= call && f.vars[s.var as usize].shared;
+        *assigned |= call && s.written_by_nested(f);
     }
 }
 
@@ -275,8 +322,19 @@ fn flow(f: &Function, shown: &[Shown]) -> Vec<Vec<bool>> {
             .clone()
             .expect("a block on the work list has a state");
         let block = &f.blocks[b as usize];
-        for inst in &block.insts {
+        let arrive = |inst: usize, state: &mut [bool]| {
+            let at = Position {
+                block: b,
+                inst: inst as u32,
+            };
+            for (s, assigned) in shown.iter().zip(state) {
+                *assigned = s.arrive(at, *assigned);
+            }
+        };
+        arrive(0, &mut state);
+        for (k, inst) in block.insts.iter().enumerate() {
             step(f, shown, inst, &mut state);
+            arrive(k + 1, &mut state);
         }
         let mut targets: Vec<BlockId> = Vec::new();
         block.term.each_target(|t| targets.push(t));
@@ -287,20 +345,15 @@ fn flow(f: &Function, shown: &[Shown]) -> Vec<Vec<bool>> {
                 .map(|t| t.handler.0),
         );
         for t in targets {
-            // Outside its `except` block, the exception variable has no value
-            let mut into = state.clone();
-            for (s, assigned) in shown.iter().zip(&mut into) {
-                *assigned &= s.scope.is_none_or(|(a, z)| (a..=z).contains(&t));
-            }
             let changed = match &mut start[t as usize] {
                 None => {
-                    start[t as usize] = Some(into);
+                    start[t as usize] = Some(state.clone());
                     true
                 }
                 Some(old) => {
                     let mut changed = false;
-                    for (o, i) in old.iter_mut().zip(into) {
-                        changed |= i && !*o;
+                    for (o, i) in old.iter_mut().zip(&state) {
+                        changed |= *i && !*o;
                         *o |= i;
                     }
                     changed

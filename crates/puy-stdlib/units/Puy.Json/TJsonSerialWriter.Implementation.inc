@@ -14,15 +14,13 @@ end;
 // A call the JSON writer refused (outside the order of TSerialWriter's calls).
 function TJsonSerialWriter.CallError(const E: EJSONException): ESerializationError;
 begin
-  Result := ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid writer call: ' + E.Message
-      )
-    ]
-  );
+  Result := ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid writer call: ' + E.Message
+    )
+  ]);
 end;
 
 procedure TJsonSerialWriter.BeginObject(const TypeName: string);

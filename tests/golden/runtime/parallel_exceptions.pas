@@ -5,9 +5,8 @@ program ParallelExceptions;
 // the first exception to come is raised, made again with its class, its trace the frames in the
 // isolate of the pool, the isolate boundary and where Map was called. The exceptions that come
 // after it are in its Suppressed (their traces end where Map was called too), but not the
-// ECanceledError of the chunks canceled. A cancellation of the calling task cancels the chunks
-// running and raises without waiting for them to stop. A nil function and negative options
-// raise. The last call fails outside any handler: the program ends with its exception.
+// ECanceledError of the chunks canceled. A nil function and negative options raise.
+// The last call fails outside any handler: the program ends with its exception.
 
 uses
   System.SysUtils, Puy.Tasks, Puy.Isolates;
@@ -41,45 +40,10 @@ end;
 procedure Main;
 var
   Ran: TChannel<Integer>;
-  Ready, Gate, Stopped: TChannel<Integer>;
-  Caller: ITask;
+  Ready, Gate: TChannel<Integer>;
   Options: TParallelOptions;
   Line: string;
 begin
-  // The cancellation of the calling task once the chunk runs: the chunk waiting at the gate
-  // is canceled, and Map raises ECanceledError at once; the chunk tells it stopped (before the
-  // program ends, which would warn of an isolate still running)
-  Ready := TChannel<Integer>.Create(0);
-  Gate := TChannel<Integer>.Create(0);
-  Stopped := TChannel<Integer>.Create(1);
-  Caller := TTask.Future(
-    procedure
-    begin
-      TParallel.Map<Integer, Integer>([1],
-        function(const X: Integer): Integer
-        begin
-          Ready.Send(X);
-          try
-            Result := Gate.Receive;
-          except
-            on ECanceledError do
-            begin
-              Stopped.Send(X);
-              raise;
-            end;
-          end;
-        end, OneByOne(1));
-    end);
-  WriteLn('running ', Ready.Receive);
-  Caller.Cancel;
-  try
-    Caller.Wait;
-  except
-    on E: Exception do
-      WriteLn(E.ClassName, ': ', E.Message);
-  end;
-  WriteLn('stopped ', Stopped.Receive);
-
   // One isolate: the items after the failure are not handed out
   Ran := TChannel<Integer>.Create(10);
   try

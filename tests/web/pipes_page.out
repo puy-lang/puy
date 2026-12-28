@@ -1,0 +1,16 @@
+both read 25
+three of six: 3
+three of six: 3
+closing
+read 2, then 5
+three.
+64 KiB written
+one more: FALSE
+one more: TRUE, read 65537
+write: ekBrokenPipe: cannot write to pipe: broken pipe
+waiting write: ekBrokenPipe: cannot write to pipe: broken pipe
+waiting read: EStreamError: the stream is closed
+read: ETimeoutError: the time limit of 20 ms was exceeded
+then 4
+ETimeoutError
+of the write: 65536

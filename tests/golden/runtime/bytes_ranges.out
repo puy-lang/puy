@@ -1,0 +1,15 @@
+equal A: bytes 1..3 are out of an array of 3 bytes
+equal B: bytes 1..3 are out of an array of 3 bytes
+equal negative count: bytes 0..-2 are out of an array of 3 bytes
+equal empty past the end: bytes 4..3 are out of an array of 3 bytes
+compare A: bytes 0..3 are out of an array of 3 bytes
+compare B: bytes -1..0 are out of an array of 4 bytes
+index byte from: bytes 4..3 are out of an array of 3 bytes
+index byte from negative: bytes -1..-2 are out of an array of 3 bytes
+index byte range: bytes 2..2147483648 are out of an array of 3 bytes
+index bytes from: bytes 2147483647..2147483646 are out of an array of 3 bytes
+index bytes range: bytes 2147483647..4294967293 are out of an array of 3 bytes
+last index byte: bytes 0..3 are out of an array of 3 bytes
+last index bytes: bytes 1..3 are out of an array of 3 bytes
+starts: bytes 0..3 are out of an array of 3 bytes
+ends: bytes 3..3 are out of an array of 3 bytes

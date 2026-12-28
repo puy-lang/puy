@@ -1,0 +1,19 @@
+warning[W0001]: unused variable `Dated` (unused-variable)
+    --> commandline_definition.pas:196:9
+     |
+ 196 |     var Dated: TRangeOwnDate;
+     |         ^^^^^ declared here
+     |
+     = note: remove `Dated` and its assignments if the value is not needed
+     = note: disable with `{$WARN unused-variable OFF}`
+
+warning[W0001]: unused variable `Res` (unused-variable)
+    --> commandline_definition.pas:197:9
+     |
+ 197 |     var Res: TCommandLineResult;
+     |         ^^^ declared here
+     |
+     = note: remove `Res` and its assignments if the value is not needed
+     = note: disable with `{$WARN unused-variable OFF}`
+
+warning: 2 warnings emitted

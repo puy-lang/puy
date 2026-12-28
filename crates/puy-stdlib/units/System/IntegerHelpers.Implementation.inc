@@ -476,3 +476,270 @@ function TInt64Helper.ToSingle: Single;
 begin
   Result := Self;
 end;
+
+// --- Truncate, ShiftRightArithmetic and MultiplyHigh ---
+
+// Their results do not depend on the checks of the program: they work in wrapping arithmetic,
+// with the overflow and range checks off up to the end of this section.
+{$IFOPT Q+} {$DEFINE INTEGER_Q_ON}
+  {$Q-}
+{$ENDIF}
+{$IFOPT R+} {$DEFINE INTEGER_R_ON}
+  {$R-}
+{$ENDIF}
+
+class function TByteHelper.Truncate(X: Byte): Byte;
+begin
+  Result := Byte(X);
+end;
+
+class function TByteHelper.Truncate(X: Word): Byte;
+begin
+  Result := Byte(X);
+end;
+
+class function TByteHelper.Truncate(X: Cardinal): Byte;
+begin
+  Result := Byte(X);
+end;
+
+class function TByteHelper.Truncate(X: UInt64): Byte;
+begin
+  Result := Byte(X);
+end;
+
+class function TByteHelper.Truncate(X: Int64): Byte;
+begin
+  Result := Byte(X);
+end;
+
+class function TShortIntHelper.Truncate(X: Byte): ShortInt;
+begin
+  Result := ShortInt(X);
+end;
+
+class function TShortIntHelper.Truncate(X: Word): ShortInt;
+begin
+  Result := ShortInt(X);
+end;
+
+class function TShortIntHelper.Truncate(X: Cardinal): ShortInt;
+begin
+  Result := ShortInt(X);
+end;
+
+class function TShortIntHelper.Truncate(X: UInt64): ShortInt;
+begin
+  Result := ShortInt(X);
+end;
+
+class function TShortIntHelper.Truncate(X: Int64): ShortInt;
+begin
+  Result := ShortInt(X);
+end;
+
+class function TWordHelper.Truncate(X: Byte): Word;
+begin
+  Result := Word(X);
+end;
+
+class function TWordHelper.Truncate(X: Word): Word;
+begin
+  Result := Word(X);
+end;
+
+class function TWordHelper.Truncate(X: Cardinal): Word;
+begin
+  Result := Word(X);
+end;
+
+class function TWordHelper.Truncate(X: UInt64): Word;
+begin
+  Result := Word(X);
+end;
+
+class function TWordHelper.Truncate(X: Int64): Word;
+begin
+  Result := Word(X);
+end;
+
+class function TSmallIntHelper.Truncate(X: Byte): SmallInt;
+begin
+  Result := SmallInt(X);
+end;
+
+class function TSmallIntHelper.Truncate(X: Word): SmallInt;
+begin
+  Result := SmallInt(X);
+end;
+
+class function TSmallIntHelper.Truncate(X: Cardinal): SmallInt;
+begin
+  Result := SmallInt(X);
+end;
+
+class function TSmallIntHelper.Truncate(X: UInt64): SmallInt;
+begin
+  Result := SmallInt(X);
+end;
+
+class function TSmallIntHelper.Truncate(X: Int64): SmallInt;
+begin
+  Result := SmallInt(X);
+end;
+
+class function TCardinalHelper.Truncate(X: Byte): Cardinal;
+begin
+  Result := Cardinal(X);
+end;
+
+class function TCardinalHelper.Truncate(X: Word): Cardinal;
+begin
+  Result := Cardinal(X);
+end;
+
+class function TCardinalHelper.Truncate(X: Cardinal): Cardinal;
+begin
+  Result := Cardinal(X);
+end;
+
+class function TCardinalHelper.Truncate(X: UInt64): Cardinal;
+begin
+  Result := Cardinal(X);
+end;
+
+class function TCardinalHelper.Truncate(X: Int64): Cardinal;
+begin
+  Result := Cardinal(X);
+end;
+
+class function TIntegerHelper.Truncate(X: Byte): Integer;
+begin
+  Result := Integer(X);
+end;
+
+class function TIntegerHelper.Truncate(X: Word): Integer;
+begin
+  Result := Integer(X);
+end;
+
+class function TIntegerHelper.Truncate(X: Cardinal): Integer;
+begin
+  Result := Integer(X);
+end;
+
+class function TIntegerHelper.Truncate(X: UInt64): Integer;
+begin
+  Result := Integer(X);
+end;
+
+class function TIntegerHelper.Truncate(X: Int64): Integer;
+begin
+  Result := Integer(X);
+end;
+
+class function TUInt64Helper.Truncate(X: Byte): UInt64;
+begin
+  Result := UInt64(X);
+end;
+
+class function TUInt64Helper.Truncate(X: Word): UInt64;
+begin
+  Result := UInt64(X);
+end;
+
+class function TUInt64Helper.Truncate(X: Cardinal): UInt64;
+begin
+  Result := UInt64(X);
+end;
+
+class function TUInt64Helper.Truncate(X: UInt64): UInt64;
+begin
+  Result := UInt64(X);
+end;
+
+class function TUInt64Helper.Truncate(X: Int64): UInt64;
+begin
+  Result := UInt64(X);
+end;
+
+class function TInt64Helper.Truncate(X: Byte): Int64;
+begin
+  Result := Int64(X);
+end;
+
+class function TInt64Helper.Truncate(X: Word): Int64;
+begin
+  Result := Int64(X);
+end;
+
+class function TInt64Helper.Truncate(X: Cardinal): Int64;
+begin
+  Result := Int64(X);
+end;
+
+class function TInt64Helper.Truncate(X: UInt64): Int64;
+begin
+  Result := Int64(X);
+end;
+
+class function TInt64Helper.Truncate(X: Int64): Int64;
+begin
+  Result := Int64(X);
+end;
+
+function TShortIntHelper.ShiftRightArithmetic(Count: Integer): ShortInt;
+begin
+  // The sign bits of the 64-bit value come into the 32 bits that are kept
+  Result := ShortInt(Int64(Self) shr (Count and 31));
+end;
+
+function TSmallIntHelper.ShiftRightArithmetic(Count: Integer): SmallInt;
+begin
+  // The sign bits of the 64-bit value come into the 32 bits that are kept
+  Result := SmallInt(Int64(Self) shr (Count and 31));
+end;
+
+function TIntegerHelper.ShiftRightArithmetic(Count: Integer): Integer;
+begin
+  // The sign bits of the 64-bit value come into the 32 bits that are kept
+  Result := Integer(Int64(Self) shr (Count and 31));
+end;
+
+function TInt64Helper.ShiftRightArithmetic(Count: Integer): Int64;
+begin
+  if Self < 0 then
+    Result := not (not Self shr Count)
+  else
+    Result := Self shr Count;
+end;
+
+class function TUInt64Helper.MultiplyHigh(A, B: UInt64): UInt64;
+begin
+  // The products of the 32-bit halves. Neither sum of a product and a carry reaches 2^64
+  var ALow := A and $FFFFFFFF;
+  var AHigh := A shr 32;
+  var BLow := B and $FFFFFFFF;
+  var BHigh := B shr 32;
+  var Middle := AHigh * BLow + (ALow * BLow) shr 32;
+  var Cross := ALow * BHigh + (Middle and $FFFFFFFF);
+  Result := AHigh * BHigh + (Middle shr 32) + (Cross shr 32);
+end;
+
+class function TInt64Helper.MultiplyHigh(A, B: Int64): Int64;
+begin
+  // As an unsigned value, a negative operand is 2^64 larger, which adds the other operand to
+  // the upper half
+  Result := Int64(UInt64.MultiplyHigh(UInt64(A), UInt64(B)));
+  if A < 0 then
+    Dec(Result, B);
+  if B < 0 then
+    Dec(Result, A);
+end;
+
+{$IFDEF INTEGER_Q_ON}
+  {$Q+} {$UNDEF INTEGER_Q_ON}
+{$ENDIF}
+{$IFDEF INTEGER_R_ON}
+  {$R+} {$UNDEF INTEGER_R_ON}
+{$ENDIF}

@@ -1,7 +1,9 @@
 //! The Markdown of a documentation comment (`docs/spec/doc-comments.md` 2, 3): the fixed
-//! headings, the code blocks and the hidden lines of the examples.
+//! headings, the code blocks and the hidden lines of the examples. A Markdown file is read the
+//! same way for its examples (chapter 9).
 
 use super::Place;
+use crate::source::{FileId, SourceMap};
 use puy_markdown::{Document, NodeId, NodeKind};
 
 /// A documentation comment taken apart.
@@ -48,6 +50,16 @@ pub struct CodeBlock {
     pub code: String,
     /// With the hidden lines, their mark removed (`None` when there is none).
     pub full_code: Option<String>,
+    /// The lines that run, the hidden ones among them without their mark.
+    pub lines: Vec<CodeLine>,
+}
+
+/// A line of the code of an example: without its indent, it is the end of the line of the file at
+/// `place`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeLine {
+    pub place: Place,
+    pub text: String,
 }
 
 /// The mark of the lines of an example that run but are not shown.
@@ -55,7 +67,33 @@ const HIDDEN: &str = "//#";
 
 impl Comment {
     pub fn parse(comment: &super::Comment) -> Comment {
-        let source: Vec<&str> = comment.lines.iter().map(|l| l.text.as_str()).collect();
+        let lines = comment.lines.iter().map(|l| (l.text.as_str(), l.place));
+        Self::parse_lines(&lines.collect::<Vec<_>>())
+    }
+
+    /// The Markdown file `file` of `sources`, taken apart as a comment.
+    pub fn parse_file(sources: &SourceMap, file: FileId) -> Comment {
+        let source = sources.get(file);
+        let lines: Vec<String> = (0..source.line_count())
+            .map(|i| {
+                let text = String::from_utf8_lossy(source.line_bytes(i));
+                match text.strip_prefix('\u{feff}') {
+                    // A byte order mark is no part of the text
+                    Some(rest) if i == 0 => rest.to_string(),
+                    _ => text.into_owned(),
+                }
+            })
+            .collect();
+        let lines: Vec<_> = lines
+            .iter()
+            .zip(1..)
+            .map(|(text, line)| (text.as_str(), Place { file, line }))
+            .collect();
+        Self::parse_lines(&lines)
+    }
+
+    fn parse_lines(given: &[(&str, Place)]) -> Comment {
+        let source: Vec<&str> = given.iter().map(|(text, _)| *text).collect();
         let doc = puy_markdown::parse(&source.join("\n"), &puy_markdown::Options::default());
         let mut hidden = vec![false; source.len()];
         let mut code_blocks = Vec::new();
@@ -74,9 +112,11 @@ impl Comment {
             let mut code = String::new();
             let mut full = String::new();
             let mut any_hidden = false;
+            let mut lines = Vec::new();
             let is_pascal = info.split_whitespace().next() == Some("pascal");
             for (i, line) in literal.lines().enumerate() {
                 let shown = line.trim_start();
+                let from = full.len();
                 match shown.strip_prefix(HIDDEN).filter(|_| is_pascal) {
                     Some(rest) => {
                         any_hidden = true;
@@ -92,14 +132,21 @@ impl Comment {
                         full.push_str(line);
                     }
                 }
+                if let Some((_, place)) = given.get(first + i) {
+                    lines.push(CodeLine {
+                        place: *place,
+                        text: full[from..].to_string(),
+                    });
+                }
                 full.push('\n');
             }
-            let at = first.min(comment.lines.len() - 1);
+            let at = first.min(given.len() - 1);
             code_blocks.push(CodeBlock {
                 info: info.clone(),
-                place: comment.lines[at].place,
+                place: given[at].1,
                 code,
                 full_code: any_hidden.then_some(full),
+                lines,
             });
         });
         // Where each line is among those shown
@@ -148,6 +195,14 @@ impl Comment {
         };
         out.split();
         out
+    }
+
+    /// The text of the last heading before the line `line` (from 0) of the comment; `None` before
+    /// the first, and for one without text.
+    pub fn heading_before(&self, line: usize) -> Option<&str> {
+        let before = |h: &&Heading| self.source_lines[h.line] < line;
+        let last = self.headings.iter().take_while(before).last()?;
+        Some(last.title.trim()).filter(|t| !t.is_empty())
     }
 
     /// Fills the parts: each fixed heading goes up to the next heading of level 1.
@@ -427,6 +482,12 @@ mod tests {
             c.code_blocks[0].full_code.as_deref(),
             Some("Setup;\nRun;\n")
         );
+        let lines: Vec<(u32, &str)> = c.code_blocks[0]
+            .lines
+            .iter()
+            .map(|l| (l.place.line, l.text.as_str()))
+            .collect();
+        assert_eq!(lines, [(11, "Setup;"), (12, "Run;")]);
         assert_eq!(c.code_blocks[1].code, "//# x\n");
         assert_eq!(c.code_blocks[1].full_code, None);
     }

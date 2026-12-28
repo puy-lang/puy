@@ -3,6 +3,7 @@ Usage: puy <command> [options] [args]
        puy [options] -e '<statements>' [args...]
        puy help [command]
        puy help diff [words...]              (the differences from Delphi)
+       puy +<version> <command> ...          (with that version of puy)
 
 Commands:
   run                     Compile and run a program
@@ -22,7 +23,7 @@ Commands:
   init                    Make a package
   publish                 Write the package to a local repository
   cache                   Clean up the cache or show its size
-  toolchain               Install or list the runtimes of the targets
+  toolchain               Install, list or remove the versions of puy and the runtimes
   licenses                List the licenses of the package and its dependencies
   extensions              List the extension units of this puy
   doc                     Show the documentation of a unit or a declaration

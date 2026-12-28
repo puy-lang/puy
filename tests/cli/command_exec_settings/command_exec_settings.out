@@ -1,0 +1,11 @@
+process exit code 0: same process
+arguments exit code 0: name,a b,,2
+environment exit code 0: kept,added,
+cleared exit code 0: ,added
+directory exit code 0: in sub
+files exit code 0: 
+null exit code 0: 
+signals signal SIGPIPE: 
+self exit code 0: again x
+input
+error

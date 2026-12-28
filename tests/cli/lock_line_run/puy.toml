@@ -1,0 +1,9 @@
+# `puy run` adds the dependency to `puy.lock`, whose puy stays
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+toolchain = "0.0.1"
+
+[dependencies]
+"@acme/util" = { path = "util" }

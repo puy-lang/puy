@@ -33,6 +33,10 @@
 // hands it to the program (`run.network.fetch`). The page of file:// and an origin that is not secure have
 // no Service Worker: the output says so instead.
 //
+// The processes (6.12): while the program has child processes (each a Worker of its own, which the
+// Worker of the program starts), they are listed under the output or the preview, and the one
+// chosen is sent SIGTERM or SIGKILL.
+//
 // The diagnostics (6.8): the line numbers beside the field (`#gutter`) mark the lines of the
 // diagnostics shown in the output, in the file shown, and their positions are underlined
 // (`#marks`, over the colored text); a diagnostic in the output goes to its position when clicked.
@@ -53,7 +57,8 @@
 // compile, "fatal" after a fatal error of the runtime) and `dataset.restarted` ("1" when the
 // Worker was made again). The buttons of the ports (`#ports button`) have the port in
 // `dataset.port`; `#ports` has `dataset.ports`, the ports the program serves on (space-separated),
-// on the page of file:// too.
+// on the page of file:// too. The rows of the processes (`#process-rows tr`) have the PID in
+// `dataset.pid`, and `#processes` is hidden without children.
 //
 // The same page opens from file:// as `playground.html` of the Playground's zip (9.2): the page
 // then holds the modules (compressed), the Worker's script, the examples and the files of the
@@ -68,6 +73,14 @@ import { projectPathError } from "./playground.js";
 // How long the stop button waits for an interrupted program before it ends the Worker
 // (docs/design/wasm.md 5.3)
 const STOP_GRACE_MS = 1000;
+// How long the Worker of a program with child processes has to answer that it ends them, before it
+// is ended itself (it may be busy inside one call of the runtime), and how long it then has to do
+// so: longer than the glue waits for a chain of as many busy ones as may run (puy.js,
+// WORKER_WAIT_MS and WORKER_GONE_MS; 4 children)
+const WORKER_ANSWER_MS = 1000;
+const WORKER_END_MS = 5000;
+// How often the times of the processes shown are written again (6.12)
+const PROCESS_TIME_MS = 200;
 // The memory limits offered, in MiB, and the default (docs/design/wasm.md 5.4)
 const MEMORY_LIMITS_MIB = [64, 128, 256, 512, 1024];
 const DEFAULT_MEMORY_MIB = 256;
@@ -179,6 +192,10 @@ const menuToggle = $("menu-toggle");
 const outputPane = $("output-pane");
 const previewTab = $("preview-tab");
 const portsBox = $("ports");
+const processesBox = $("processes");
+const processRows = $("process-rows");
+const terminateButton = $("terminate");
+const killButton = $("kill");
 const previewFrame = $("preview");
 const previewNewTab = $("preview-new-tab");
 
@@ -1149,10 +1166,27 @@ function startWorker() {
 
 // Ends the Worker and makes another: after a program that did not stop, or a fatal error
 function restart() {
-  worker.terminate();
+  if (processItems.size === 0) {
+    worker.terminate();
+  } else {
+    // The Workers of the children go first: the browser may keep those of a Worker terminated with
+    // others under it (puy.js, WORKER_GONE_MS). It runs nothing meanwhile, and is not heard any more
+    const old = worker;
+    let timer = setTimeout(() => old.terminate(), WORKER_ANSWER_MS);
+    old.onmessage = ({ data }) => {
+      if (data.type === "ending") {
+        clearTimeout(timer);
+        timer = setTimeout(() => old.terminate(), WORKER_END_MS);
+      }
+    };
+    old.onerror = null;
+    old.postMessage({ type: "end" });
+  }
   output.dataset.restarted = "1";
   endRelays("the worker was restarted");
   showPorts([]);
+  // The children ended with the Worker
+  showProcesses([]);
   startWorker();
 }
 
@@ -1202,6 +1236,122 @@ function showPorts(ports) {
       return button;
     }),
   );
+}
+
+// The rows of the processes shown (6.12), by PID: `{ row, radio, state, time, started }`, and the
+// timer that keeps their times
+const processItems = new Map();
+let processTimer = null;
+
+// Shows the processes of the program (6.12) while it has children: a tree by who started whom,
+// each with its state, its time and its arguments. The one chosen stays chosen while it runs.
+function showProcesses(processes) {
+  const shown = processes.length > 1 ? processes : [];
+  const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 2;
+  const pids = new Set(shown.map((p) => p.pid));
+  for (const pid of processItems.keys()) {
+    if (!pids.has(pid)) {
+      processItems.delete(pid);
+    }
+  }
+  const rows = [];
+  const add = (parent, depth) => {
+    for (const p of shown) {
+      if (p.ppid !== parent) {
+        continue;
+      }
+      if (!processItems.has(p.pid)) {
+        processItems.set(p.pid, processItem(p, depth));
+      }
+      const item = processItems.get(p.pid);
+      item.state.textContent = p.state;
+      rows.push(item.row);
+      add(p.pid, depth + 1);
+    }
+  };
+  // The first process, which the program is, has no parent
+  add(0, 0);
+  // Only when the rows changed: one put again under the pointer would lose its click
+  if (rows.length !== processRows.children.length || rows.some((row, i) => row !== processRows.children[i])) {
+    // It takes the focus from the row that has it
+    const focused = processRows.contains(document.activeElement) ? document.activeElement : null;
+    processRows.replaceChildren(...rows);
+    focused?.focus({ preventScroll: true });
+  }
+  processesBox.hidden = rows.length === 0;
+  if (atEnd) {
+    // The list takes its room from the output, whose last lines stay in sight
+    output.scrollTop = output.scrollHeight;
+  }
+  showProcessTimes();
+  showSignalButtons();
+  if (rows.length === 0) {
+    clearInterval(processTimer);
+    processTimer = null;
+  } else {
+    processTimer ??= setInterval(showProcessTimes, PROCESS_TIME_MS);
+  }
+}
+
+// The row of the process `p`, `depth` parents under the program
+function processItem(p, depth) {
+  const row = document.createElement("tr");
+  row.dataset.pid = String(p.pid);
+  const cell = (text) => {
+    const td = document.createElement("td");
+    td.textContent = text;
+    row.append(td);
+    return td;
+  };
+  const radio = document.createElement("input");
+  radio.type = "radio";
+  radio.name = "process";
+  radio.value = String(p.pid);
+  radio.onchange = showSignalButtons;
+  const label = document.createElement("label");
+  label.append(radio, String(p.pid));
+  label.style.paddingLeft = `${depth}rem`;
+  cell("").append(label);
+  cell(p.ppid === 0 ? "" : String(p.ppid));
+  const state = cell(p.state);
+  const time = cell("");
+  // An argument that would not be seen as one is quoted
+  cell(p.ppid === 0 && p.args.length === 0 ? "(the program)" : p.args.map((a) => (/^[^\s"]+$/.test(a) ? a : JSON.stringify(a))).join(" "));
+  row.onclick = () => {
+    radio.checked = true;
+    showSignalButtons();
+  };
+  return { row, radio, state, time, started: p.started };
+}
+
+function showProcessTimes() {
+  for (const { time, started } of processItems.values()) {
+    // Rounded down, so that a minute is never shown as 60.0 s
+    const seconds = Math.floor(Math.max(0, Date.now() - started) / 100) / 10;
+    time.textContent =
+      seconds < 60 ? `${seconds.toFixed(1)} s` : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  }
+}
+
+// The PID of the process chosen, or null
+function chosenProcess() {
+  for (const [pid, { radio }] of processItems) {
+    if (radio.checked) {
+      return pid;
+    }
+  }
+  return null;
+}
+
+function showSignalButtons() {
+  terminateButton.disabled = killButton.disabled = chosenProcess() === null;
+}
+
+function signalProcess(signal) {
+  const pid = chosenProcess();
+  if (pid !== null) {
+    worker.postMessage({ type: "signal", pid, signal });
+  }
 }
 
 // Why this page has no preview (6.10, 6.11)
@@ -1429,6 +1579,9 @@ function receive(data) {
       break;
     case "ports":
       showPorts(data.ports);
+      break;
+    case "processes":
+      showProcesses(data.processes);
       break;
     case "exit":
       if (data.exitCode === null) {
@@ -1845,6 +1998,8 @@ uploadFile.onchange = () => {
   uploadFiles(files);
 };
 openPageButton.onclick = openPage;
+terminateButton.onclick = () => signalProcess("SIGTERM");
+killButton.onclick = () => signalProcess("SIGKILL");
 renameButton.onclick = renameFile;
 deleteButton.onclick = deleteFile;
 entryButton.onclick = makeEntry;

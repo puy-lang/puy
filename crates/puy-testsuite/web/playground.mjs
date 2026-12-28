@@ -30,6 +30,10 @@
 // their groups and chosen across them.
 // Then the examples of a package's folder (docs/spec/playground.md 6.2): the project of units shows
 // its files in the tree and runs, and the Web app opens its page with "Open page", which calls it.
+// Then the child processes (docs/spec/playground.md 6.12): an example shares its work among them, at
+// most 4 run at once, they are listed while they run and the one chosen is sent SIGTERM or SIGKILL,
+// they read the data, and none runs after the program ended, was stopped, or lost its Worker; the
+// template's page of the Web app preview starts as many.
 // Then the Build (docs/spec/playground.md 10.1): the targets offered, the runtime of linux-x64
 // fetched only for a program that compiles, checked against runtimes.json and kept in the Cache API,
 // the executable downloaded and run, and the zip of web extracted and opened over HTTP.
@@ -260,6 +264,24 @@ async function tree(page) {
   return page.evaluate(`(${treeOf})()`);
 }
 
+// The previous project may already have the expected file count, even for the same example.
+// Mark its files and choose the example in one step, then wait for the new tree.
+async function openExample(page, example, files) {
+  await page.evaluate((value) => {
+    for (const file of document.querySelectorAll(".tree-file")) {
+      file.setAttribute("data-stale", "");
+    }
+    const select = document.getElementById("example");
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }, example);
+  await page.waitForFunction(
+    (count) => document.querySelectorAll(".tree-file").length === count && !document.querySelector(".tree-file[data-stale]"),
+    files,
+    { timeout: TIMEOUT_MS },
+  );
+}
+
 // Shows the file `path` of the project: clicks it in the tree.
 async function choose(page, path) {
   await page.click(`.tree-file[data-path="${path}"]`);
@@ -283,8 +305,7 @@ async function fileAction(page, selector, answer) {
 // The files of the project on the page (docs/spec/playground.md 6.6): adds, renames and deletes
 // files from a project of one program, makes another program the entry, and exports the result.
 async function projectFiles(page, work) {
-  await page.selectOption("#example", "hello.pas");
-  await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+  await openExample(page, "hello.pas", 1);
   // A unit added holds the frame of a unit of its name, and the program uses it
   {
     const added = await fileAction(page, "#add-unit", "Greet");
@@ -455,8 +476,7 @@ async function clickDiagnostic(page, index) {
 
 // The diagnostics in the source (docs/spec/playground.md 6.8)
 async function diagnosticMarks(page) {
-  await page.selectOption("#example", "hello.pas");
-  await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+  await openExample(page, "hello.pas", 1);
   const marks = () => page.evaluate(`(${marksOf})()`);
   // The line numbers follow the field's lines, stay at its left when it scrolls sideways, and
   // scroll with it down
@@ -599,8 +619,7 @@ async function setField(page, text, start, end = start) {
 // Shift+Tab indent the lines selected, Ctrl+/ comments them out and back, each is one step of the
 // undo, and the pair at the caret is shown
 async function editingAids(page) {
-  await page.selectOption("#example", "hello.pas");
-  await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+  await openExample(page, "hello.pas", 1);
   const undo = async () => {
     await page.keyboard.press("Control+z");
     return (await field(page)).text;
@@ -763,8 +782,7 @@ async function editingAids(page) {
 // kind of their tokens gets its `hl-<kind>` span, the inside of `<script>` and `<style>` is colored
 // in its language, a text file is not colored, and the sources are still colored as Pascal
 async function otherLanguages(page) {
-  await page.selectOption("#example", "hello.pas");
-  await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+  await openExample(page, "hello.pas", 1);
   // The colored texts of each kind in the file `name` added to the data with `text`
   const colorsOf = async (name, text) => {
     await fileAction(page, "#add-data", name);
@@ -961,9 +979,9 @@ async function layout(browser, base) {
     const expectedGroups = [
       "OPTGROUP:Basics: Hello, FizzBuzz, Primes, Strings, Arrays, Closures, Exceptions",
       "OPTGROUP:Types and classes: Records, Enumerations and sets, Classes, Interfaces, Generics, Operator overloading, Vectors, A tree, Collections, Reflection",
-      "OPTGROUP:Library: Tasks, Files, SQLite, Translations",
+      "OPTGROUP:Library: Tasks, Child processes, Files, SQLite, Translations",
       "OPTGROUP:Projects: To-do list (units)",
-      "OPTGROUP:Servers: Guestbook (HTTP server), Text statistics (Web app)",
+      "OPTGROUP:Servers: Guestbook (HTTP server), Pre-forked HTTP server (child processes), Text statistics (Web app)",
     ];
     check("the examples are in their groups", JSON.stringify(groups) === JSON.stringify(expectedGroups), JSON.stringify(groups));
     // An example of each group chosen in turn, the last going back to the first group
@@ -1328,8 +1346,7 @@ async function webAppPreview(browser, base, work) {
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(`${base}/index.html`);
     await idle(page);
-    await page.selectOption("#example", "hello.pas");
-    await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+    await openExample(page, "hello.pas", 1);
     const hiddenBefore = await page.isHidden("#open-page");
     // "+ Web" offers index.html first
     let offered = null;
@@ -1404,8 +1421,8 @@ async function webAppPreview(browser, base, work) {
       broken.status === "The program does not compile: the page was not opened." && (await page.textContent("#output")).includes("E0700"),
       JSON.stringify(broken),
     );
-    // Without web/index.html: the template's page, which gets the memory limit of the page and may
-    // start no child processes
+    // Without web/index.html: the template's page, which gets the memory limit of the page and
+    // the limit of the child processes
     await choose(page, "web/index.html");
     await fileAction(page, "#delete", true);
     await choose(page, "src/main.pas");
@@ -1413,8 +1430,8 @@ async function webAppPreview(browser, base, work) {
     const template = await openPage(page, (text) => text.includes("from the template"));
     const options = await frame.evaluate(() => document.getElementById("puy-options").textContent);
     check(
-      "the template's page gets the memory limit of the page",
-      template.text.includes("from the template") && options === '{"memoryLimit":268435456,"process":null}',
+      "the template's page gets the memory limit of the page and the limit of the children",
+      template.text.includes("from the template") && options === '{"memoryLimit":268435456,"process":{"limit":4}}',
       JSON.stringify({ template, options }),
     );
     // The zip: web/ after the data and dist/ without standalone.html; it imports back
@@ -1431,8 +1448,7 @@ async function webAppPreview(browser, base, work) {
         said.includes("The zip has no dist/standalone.html: one page that opens from file:// cannot read the files of web/."),
       `${names.join(" ")}\n${said}`,
     );
-    await page.selectOption("#example", "hello.pas");
-    await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+    await openExample(page, "hello.pas", 1);
     const hiddenHello = await page.isHidden("#open-page");
     const back = await importZip(page, exported);
     await choose(page, "web/img/logo.png");
@@ -1485,8 +1501,7 @@ async function folderExamples(browser, base) {
     await page.goto(`${base}/index.html`);
     await idle(page);
     // The project of units: the tree and the run
-    await page.selectOption("#example", "todo/");
-    await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 3, null, { timeout: TIMEOUT_MS });
+    await openExample(page, "todo/", 3);
     const todo = await tree(page);
     const source = await page.inputValue("#source");
     const r = await run(page);
@@ -1504,8 +1519,7 @@ async function folderExamples(browser, base) {
       JSON.stringify({ todo, r, expected }),
     );
     // The Web app: its page of web/, opened with "Open page", calls the program
-    await page.selectOption("#example", "web/text_stats/");
-    await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 4, null, { timeout: TIMEOUT_MS });
+    await openExample(page, "web/text_stats/", 4);
     const app = await tree(page);
     const opened = await openPage(page, (text) => text.includes("Counted by Pascal."));
     const frame = await (await page.$("#preview")).contentFrame();
@@ -1531,6 +1545,203 @@ async function folderExamples(browser, base) {
     );
     check("no errors of the page with the examples of folders", errors.length === 0, errors.join("\n"));
     check("the examples of folders ask for nothing outside the folder", outside.length === 0, outside.join("\n"));
+  } finally {
+    await context.close();
+  }
+}
+
+// A program with a tree of processes: a child, which computes until it is ended, and a grandchild,
+// which waits. `root` is what the first process does next.
+const processTree = (root) => `program Tree;
+uses Puy.Process, System.IOUtils, System.SysUtils;
+
+procedure Compute;
+begin
+  var N: Int64 := 0;
+  while True do
+    Inc(N);
+end;
+
+function Start(const Name: string): TChildProcess;
+begin
+  Result := TCommand.CreateSelf.Args([Name, 'two words']).Spawn;
+end;
+
+begin
+  if ParamStr(1) = 'child' then
+  begin
+    var Grandchild := Start('grandchild');
+    WriteLn('the grandchild: ', Grandchild.Wait.ToString);
+    Compute;
+  end;
+  if ParamStr(1) = 'grandchild' then
+  begin
+    WriteLn(TFile.ReadAllText('src/main.pas').Substring(0, 12), ' started');
+    Sleep(60000);
+  end;
+  var Child := Start('child');
+${root}
+end.
+`;
+
+// Waits until `count` processes are listed, all running (0: until the list is gone), and answers the rows: the
+// text of each cell but the time, and how deep it is in the tree.
+async function processesShown(page, count) {
+  await page.waitForFunction(
+    (n) => {
+      const rows = [...document.querySelectorAll("#process-rows tr")];
+      return (
+        rows.length === n &&
+        rows.every((row) => row.cells[2].textContent === "running") &&
+        document.getElementById("processes").hidden === (n === 0)
+      );
+    },
+    count,
+    { timeout: TIMEOUT_MS },
+  );
+  return page.$$eval("#process-rows tr", (rows) =>
+    rows.map((row) => {
+      const [pid, parent, state, , args] = [...row.cells].map((c) => c.textContent);
+      return [row.querySelector("label").style.paddingLeft, pid, parent, state, args].join("|");
+    }),
+  );
+}
+
+// Waits until the page has `count` Workers, those that a Worker started among them, and answers
+// whether it came to that: the Worker of the page and one for each child process.
+async function workersLeft(page, count) {
+  for (let i = 0; i < 50 && page.workers().length !== count; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return page.workers().length === count;
+}
+
+// The child processes on the page (docs/spec/playground.md 6.12).
+async function childProcesses(browser, base) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`${base}/index.html`);
+    await idle(page);
+    const start = async (root) => {
+      await page.fill("#source", processTree(root));
+      await page.click("#run");
+      await page.waitForFunction(() => document.getElementById("output").textContent.includes("program Tree started"), null, {
+        timeout: TIMEOUT_MS,
+      });
+      const rows = await processesShown(page, 3);
+      check("each child process is a Worker", await workersLeft(page, 3), String(page.workers().length));
+      return rows;
+    };
+    const over = async () => {
+      await page.waitForFunction(() => document.getElementById("output").dataset.exitCode !== undefined, null, { timeout: TIMEOUT_MS });
+      await idle(page);
+      const rows = await processesShown(page, 0);
+      return { ...(await shown(page)), rows, alone: await workersLeft(page, 1) };
+    };
+    const signal = async (pid, button) => {
+      await page.click(`#process-rows tr[data-pid="${pid}"]`);
+      await page.click(button);
+    };
+
+    // What the program writes comes some time after the list changed
+    const said = (text) =>
+      page.waitForFunction((t) => document.getElementById("output").textContent.includes(t), text, { timeout: TIMEOUT_MS });
+
+    // The examples: the most rows the list had while they ran. A worker of the server may be stopped
+    // before it watches the signals: the supervisor writes what it says then, after its name
+    for (const [example, most, expected] of [
+      ["web/share_work.pas", 5, /^primes below 2000000: 148933\nalone: \d+ ms\nprimes below 2000000: 148933\nwith 4 children: \d+ ms\n$/],
+      ["prefork_server.pas", 3, /request 4: 200 hello from worker [12]\nworker-1: (exit code 0|signal SIGTERM)\nworker-2: (exit code 0|signal SIGTERM)\n$/],
+    ]) {
+      await openExample(page, example, 1);
+      await page.evaluate(() => {
+        window.mostRows = 0;
+        const rows = document.getElementById("process-rows");
+        window.rowsSeen = new MutationObserver(() => (window.mostRows = Math.max(window.mostRows, rows.children.length)));
+        window.rowsSeen.observe(rows, { childList: true });
+      });
+      const r = await run(page);
+      const seen = await page.evaluate(() => (window.rowsSeen.disconnect(), window.mostRows));
+      check(
+        `the example ${example} runs with child processes, listed while they run`,
+        r.exitCode === "0" && expected.test(r.text.stdout) && !(r.text.stderr ?? "").replace(/^worker-\d +\| .*\n/gm, "") && seen === most && (await page.isHidden("#processes")),
+        JSON.stringify({ ...r, source: "", seen }),
+      );
+    }
+
+    // The list, and the signals to the one chosen
+    const rows = await start("  WriteLn('the child: ', Child.Wait.ToString);\n  Sleep(60000);");
+    const unchosen = await page.isDisabled("#kill");
+    check(
+      "the processes are listed as a tree while the program has children",
+      JSON.stringify(rows) ===
+        JSON.stringify(["0rem|2||running|(the program)", '1rem|3|2|running|child "two words"', '2rem|4|3|running|grandchild "two words"']) &&
+        unchosen &&
+        /^\d+\.\d s$/.test(await page.textContent('#process-rows tr[data-pid="4"] td:nth-child(4)')),
+      JSON.stringify({ rows, unchosen }),
+    );
+    await signal(4, "#terminate");
+    const left = await processesShown(page, 2);
+    await said("the grandchild: signal SIGTERM\n");
+    await signal(3, "#kill");
+    await processesShown(page, 0);
+    await said("the child: signal SIGKILL\n");
+    const signaled = await shown(page);
+    await page.click("#stop");
+    const interrupted = await over();
+    check(
+      "SIGTERM and SIGKILL end the process chosen, and the list goes with the last child",
+      left.length === 2 &&
+        signaled.exitCode === null &&
+        signaled.text.stdout.includes("the grandchild: signal SIGTERM\n") &&
+        signaled.text.stdout.includes("the child: signal SIGKILL\n") &&
+        interrupted.exitCode === "130" &&
+        interrupted.alone,
+      JSON.stringify({ left, signaled, interrupted }),
+    );
+    // A signal to the program itself ends it all
+    await start("  Child.Wait;");
+    await signal(2, "#kill");
+    const killed = await over();
+    check("SIGKILL to the program ends its children too", killed.exitCode === "137" && killed.alone, JSON.stringify(killed));
+    // Stop: a program that waits, and one that must lose its Worker
+    await start("  Child.Wait;");
+    await page.click("#stop");
+    const stopped = await over();
+    check(
+      "stop ends the children with the program",
+      stopped.exitCode === "130" && !stopped.restarted && stopped.alone,
+      JSON.stringify(stopped),
+    );
+    await start("  Compute;");
+    await page.click("#stop");
+    const restarted = await over();
+    check(
+      "no child or grandchild is left when the Worker is made again",
+      restarted.exitCode === "stopped" && restarted.restarted && restarted.alone,
+      JSON.stringify(restarted),
+    );
+    // The limit, in a run and in the template's page of the Web app preview, whose children are not
+    // listed
+    const many =
+      "program Many;\nuses Puy.Process, System.SysUtils;\nbegin\n  if ParamStr(1) <> '' then\n  begin\n    Sleep(60000);\n    Exit;\n  end;\n" +
+      "  for var I := 1 to 5 do\n    try\n      WriteLn('started ', TCommand.CreateSelf.Arg('child').Spawn.Pid);\n" +
+      "    except\n      on E: EInOutError do\n        WriteLn(E.Message);\n    end;\nend.\n";
+    const limited = "started 3\nstarted 4\nstarted 5\nstarted 6\ncannot start `puy:self`: the limit of 4 processes is reached\n";
+    const few = await run(page, many);
+    check("a program has at most 4 children", few.exitCode === "0" && few.text.stdout === limited, JSON.stringify(few));
+    await fileAction(page, "#add-web", "note.txt");
+    await choose(page, "src/main.pas");
+    const template = await openPage(page, (text) => text.includes("the limit of"));
+    check(
+      "a program in the template's page has at most 4 children",
+      template.text === limited && (await page.isHidden("#processes")),
+      JSON.stringify(template),
+    );
+    check("no errors of the page with child processes", errors.length === 0, errors.join("\n"));
   } finally {
     await context.close();
   }
@@ -1940,8 +2151,7 @@ async function playgroundZip(browser) {
     const sqlite = await run(page);
     check("playground.html runs the example of SQLite", sqlite.exitCode === "0" && !sqlite.text.stderr, JSON.stringify(sqlite));
     // The example of a package's folder: its files are in the page too
-    await page.selectOption("#example", "todo/");
-    await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 3, null, { timeout: TIMEOUT_MS });
+    await openExample(page, "todo/", 3);
     const todo = await run(page);
     check(
       "playground.html runs the example of units",
@@ -1972,6 +2182,20 @@ async function playgroundZip(browser) {
         (await page.isHidden("#preview-tab")),
       JSON.stringify({ portButtons, serving }),
     );
+    // No Worker for a child without the URL of its script: the program is told why (6.12)
+    await openExample(page, "web/share_work.pas", 1);
+    const alone = await run(page);
+    const refused = await run(page, "program Main;\nuses Puy.Process;\nbegin\n  TCommand.CreateSelf.Spawn;\nend.\n");
+    check(
+      "playground.html starts no child processes and says why",
+      alone.exitCode === "0" &&
+        alone.text.stdout.endsWith("this page starts no child processes\n") &&
+        refused.exitCode === "1" &&
+        refused.text.stderr.includes("the Playground opened from a file cannot start processes (use the one of a web server)") &&
+        (await page.isHidden("#processes")),
+      JSON.stringify({ alone, refused }),
+    );
+    await openExample(page, "hello.pas", 1);
     const [download] = await Promise.all([page.waitForEvent("download", { timeout: TIMEOUT_MS }), clickInMenu(page, "#export")]);
     // Stop a busy program: the Worker made again from the Blob URL with the module kept runs again
     const stopped = await runAndStop(
@@ -2453,8 +2677,7 @@ try {
   }
   // The zip exported imports back; a zip of a newer format is refused and the project is kept
   {
-    await page.selectOption("#example", "hello.pas");
-    await page.waitForFunction(() => document.querySelectorAll(".tree-file").length === 1, null, { timeout: TIMEOUT_MS });
+    await openExample(page, "hello.pas", 1);
     const r = await importZip(page, exported);
     await choose(page, "src/Greet.pas");
     const greet = await page.inputValue("#source");
@@ -2485,6 +2708,7 @@ try {
   await serverPreview(browser, base);
   await webAppPreview(browser, base, work);
   await folderExamples(browser, base);
+  await childProcesses(browser, base);
   await builds(browser);
   siteRuntimes();
   await playgroundZip(browser);

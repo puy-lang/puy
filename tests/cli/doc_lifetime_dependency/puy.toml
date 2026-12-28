@@ -1,0 +1,7 @@
+# The ancestors go through a dependency to one of its own dependencies
+[package]
+name = "app"
+edition = "2027"
+
+[dependencies]
+"@acme/geo" = { path = "geo" }

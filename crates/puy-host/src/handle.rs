@@ -2,8 +2,10 @@
 //!
 //! A stream, a listener or a socket of the host can lend its handle ([`OsHandleSource`]: the
 //! handle stays the host's, and a [`OsHandlePin`] keeps it open while the extension uses it) or
-//! hand it over ([`OwnedOsHandle`]: the host forgets it). wasm32 targets have no OS handles; the
-//! types exist there without values, so that the traits are the same on every target.
+//! hand it over ([`OwnedOsHandle`]: the host forgets it). wasm32 targets have no OS handles: a host
+//! there may make handles of its own ([`HostHandle`]; the browser's stand for the listeners and the
+//! pipe ends that a process passes to its children), so that the traits are the same on every
+//! target.
 
 use std::any::Any;
 #[cfg(not(any(unix, windows)))]
@@ -15,6 +17,59 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::windows::io::{
     BorrowedHandle, BorrowedSocket, OwnedHandle, OwnedSocket, RawHandle, RawSocket,
 };
+
+/// A handle the host made itself, where there is no OS to make one: a number that only its host
+/// understands, and what the host does with it. It has nothing for an extension to read or write.
+#[cfg(not(any(unix, windows)))]
+#[derive(Clone, Copy, Debug)]
+pub struct HostHandle {
+    pub number: u32,
+    pub ops: &'static HostHandleOps,
+}
+
+/// What a host does with a [`HostHandle`].
+#[cfg(not(any(unix, windows)))]
+#[derive(Debug)]
+pub struct HostHandleOps {
+    /// Makes another handle to the same object, as `dup` does.
+    pub duplicate: fn(u32) -> std::io::Result<u32>,
+    /// Closes a handle that `duplicate` made.
+    pub close: fn(u32),
+}
+
+#[cfg(not(any(unix, windows)))]
+impl PartialEq for HostHandle {
+    fn eq(&self, other: &HostHandle) -> bool {
+        self.number == other.number && std::ptr::eq(self.ops, other.ops)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+impl Eq for HostHandle {}
+
+/// A [`HostHandle`] handed over: dropping it closes it.
+#[cfg(not(any(unix, windows)))]
+#[derive(Debug)]
+pub struct OwnedHostHandle(HostHandle);
+
+#[cfg(not(any(unix, windows)))]
+impl OwnedHostHandle {
+    /// Takes over the open handle `handle`, which nobody else closes.
+    pub fn new(handle: HostHandle) -> OwnedHostHandle {
+        OwnedHostHandle(handle)
+    }
+
+    pub fn get(&self) -> HostHandle {
+        self.0
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+impl Drop for OwnedHostHandle {
+    fn drop(&mut self) {
+        (self.0.ops.close)(self.0.number);
+    }
+}
 
 /// An OS handle by its number, as the host lends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +83,9 @@ pub enum RawOsHandle {
     /// A Windows handle that is not a socket (a pipe).
     #[cfg(windows)]
     Handle(RawHandle),
+    /// A handle of the host's own, where there is no OS.
+    #[cfg(not(any(unix, windows)))]
+    Host(HostHandle),
 }
 
 /// An OS handle lent for the lifetime `'a`.
@@ -42,10 +100,9 @@ pub enum BorrowedOsHandle<'a> {
     /// A Windows handle that is not a socket (a pipe).
     #[cfg(windows)]
     Handle(BorrowedHandle<'a>),
-    /// No value: wasm32 targets have no OS handles.
+    /// A handle of the host's own, where there is no OS.
     #[cfg(not(any(unix, windows)))]
-    #[doc(hidden)]
-    None(PhantomData<&'a ()>, std::convert::Infallible),
+    Host(HostHandle, PhantomData<&'a ()>),
 }
 
 impl BorrowedOsHandle<'_> {
@@ -60,7 +117,11 @@ impl BorrowedOsHandle<'_> {
             #[cfg(windows)]
             Self::Handle(handle) => handle.try_clone_to_owned().map(OwnedOsHandle::Handle),
             #[cfg(not(any(unix, windows)))]
-            Self::None(_, never) => match never {},
+            Self::Host(HostHandle { number, ops }, _) => {
+                let number = (ops.duplicate)(number)?;
+                let handle = OwnedHostHandle::new(HostHandle { number, ops });
+                Ok(OwnedOsHandle::Host(handle))
+            }
         }
     }
 }
@@ -77,6 +138,9 @@ pub enum OwnedOsHandle {
     /// A Windows handle that is not a socket (a pipe).
     #[cfg(windows)]
     Handle(OwnedHandle),
+    /// A handle of the host's own, where there is no OS.
+    #[cfg(not(any(unix, windows)))]
+    Host(OwnedHostHandle),
 }
 
 impl OwnedOsHandle {
@@ -95,6 +159,8 @@ impl OwnedOsHandle {
                 use std::os::windows::io::AsHandle;
                 BorrowedOsHandle::Handle(handle.as_handle())
             }
+            #[cfg(not(any(unix, windows)))]
+            Self::Host(ref handle) => BorrowedOsHandle::Host(handle.get(), PhantomData),
         }
     }
 }
@@ -133,6 +199,8 @@ impl OsHandlePin {
             RawOsHandle::Handle(handle) => {
                 BorrowedOsHandle::Handle(unsafe { BorrowedHandle::borrow_raw(handle) })
             }
+            #[cfg(not(any(unix, windows)))]
+            RawOsHandle::Host(handle) => BorrowedOsHandle::Host(handle, PhantomData),
         }
     }
 }

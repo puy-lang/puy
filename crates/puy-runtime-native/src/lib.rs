@@ -16,7 +16,8 @@ use puy_core::vm::{
     ExitStatus, Isolate, IsolateConfig, IsolateError, RunOutcome, VerifiedModule, VmError,
 };
 use puy_host::{
-    AbsentSet, HostError, HostErrorKind, HostFuture, HostSet, InlineHint, OutStream, ready,
+    AbsentSet, HostError, HostErrorKind, HostFuture, HostSet, InlineHint, OutStream, RawMode,
+    StdStream, TerminalSize, ready,
 };
 
 #[cfg(all(not(target_family = "wasm"), target_pointer_width = "64"))]
@@ -36,6 +37,8 @@ mod profile;
 mod reactor;
 mod runtime_info;
 mod settings;
+mod terminal;
+mod trace;
 // Tested on Linux only: elsewhere (macOS) the thread-locals may be gone before the destructors
 // of the keys run, and the layer is only used with musl
 #[cfg(any(target_env = "musl", all(test, target_os = "linux")))]
@@ -82,7 +85,9 @@ mod net;
 pub use fs::StdFs;
 pub use io_backend::{IO_BACKEND_VAR, IoBackendSetting, io_backend_setting, set_io_backend};
 pub use log::{LogOutput, LogWriter, ProcessLog, set_log_output};
-pub use os::{StdOs, run_self_arguments, set_outer_executable, set_self_arguments};
+pub use os::{
+    StdOs, executable_folder, run_self_arguments, set_outer_executable, set_self_arguments,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{IO_THREADS_VAR, io_threads, io_threads_setting, set_io_threads};
 pub use profile::{PROFILE_OUT_VAR, PROFILE_VAR, PROFILE_WAITS_OUT_VAR, ProfileOutput, Profiler};
@@ -96,8 +101,12 @@ pub use settings::{
     BufferingSetting, ConfigValue, LOG_FORMAT_VAR, LOG_LEVEL_VAR, LOG_OUTPUT_VAR, LOG_TIME_VAR,
     LogArgs, ProfileArgs, RANDOM_SEED_VAR, RuntimeConfig, RuntimeInfoArg, SETTINGS,
     SHUTDOWN_GRACE_VAR, STDOUT_BUFFERING_VAR, SettingSpec, SettingsFor, StartupSettings,
-    VARIABLE_DUMP_VAR, VariableDumpArg, config_of_module, read_settings, setting_message_parts,
-    setting_name, setting_spec,
+    TRACE_LIMIT_EXPECTED, TraceArgs, VARIABLE_DUMP_VAR, VariableDumpArg, config_of_module,
+    read_settings, setting_message_parts, setting_name, setting_spec,
+};
+pub use trace::{
+    TRACE_EVENTS_VAR, TRACE_FORMAT_VAR, TRACE_LIMIT_VAR, TRACE_OUT_VAR, TRACE_REFS_VAR,
+    TRACE_VALUES_VAR, TRACE_VAR, TraceOutput, Tracer,
 };
 
 #[cfg(any(unix, windows))]
@@ -109,7 +118,7 @@ mod poll_set;
 #[cfg(any(unix, windows))]
 mod process;
 #[cfg(any(unix, windows))]
-pub use process::{become_subreaper, reaps_orphans, set_reap_orphans};
+pub use process::{become_subreaper, continue_start, reaps_orphans, set_reap_orphans};
 #[cfg(target_os = "linux")]
 mod service;
 #[cfg(any(unix, windows))]
@@ -158,6 +167,8 @@ pub struct StdConsole {
     // WASI does every call at once
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     inline: InlineHint,
+    /// The raw modes entered and not left yet
+    raw_modes: Vec<u64>,
 }
 
 impl StdConsole {
@@ -166,7 +177,19 @@ impl StdConsole {
         StdConsole {
             buf: Vec::new(),
             inline,
+            raw_modes: Vec::new(),
         }
+    }
+}
+
+/// An isolate that ends without unwinding its tasks (a fatal error, an embedder that drops it)
+/// leaves its raw modes here.
+impl Drop for StdConsole {
+    fn drop(&mut self) {
+        for id in self.raw_modes.drain(..) {
+            terminal::leave_raw(id);
+        }
+        terminal::settle();
     }
 }
 
@@ -189,6 +212,12 @@ fn write_stream(stream: OutStream, bytes: &[u8]) -> Result<(), HostError> {
 /// the Windows console std converts from UTF-16, so a lone surrogate becomes an `InvalidData`
 /// error, which surfaces as EInOutError as is.
 fn read_stdin(buf: &mut [u8]) -> Result<usize, HostError> {
+    // std takes Ctrl+Z at the end of a read of the Windows console for the end of input, which
+    // in raw mode is a key like the others
+    #[cfg(windows)]
+    if let Some(read) = terminal::read_raw(buf) {
+        return read.map_err(|e| HostError::from_io(&e));
+    }
     loop {
         match std::io::stdin().lock().read(buf) {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -244,6 +273,29 @@ impl puy_host::Console for StdConsole {
         #[cfg(target_family = "wasm")]
         let r = read_stdin(buf);
         ready(r.map(|n| buf[..n].to_vec()))
+    }
+
+    fn is_terminal(&mut self, stream: StdStream) -> bool {
+        match stream {
+            StdStream::Input => std::io::stdin().is_terminal(),
+            StdStream::Output => stdout_is_terminal(),
+            StdStream::Error => stderr_is_terminal(),
+        }
+    }
+
+    fn terminal_size(&mut self) -> Result<TerminalSize, HostError> {
+        terminal::size()
+    }
+
+    fn enter_raw_mode(&mut self, mode: RawMode) -> Result<u64, HostError> {
+        let id = terminal::enter_raw(mode)?;
+        self.raw_modes.push(id);
+        Ok(id)
+    }
+
+    fn leave_raw_mode(&mut self, id: u64) {
+        self.raw_modes.retain(|&mode| mode != id);
+        terminal::leave_raw(id);
     }
 }
 
@@ -309,13 +361,14 @@ impl puy_host::Random for OsRandom {
 }
 
 /// Global allocator wrapper that counts usage. Use it as `#[global_allocator]` in the runtime
-/// executable. On musl, small blocks go through a cache per thread in front of `malloc`
+/// executable. On musl, blocks of up to 32 KiB go through a cache per thread in front of `malloc`
 /// (`thread_cache`); the usage counts the sizes asked for either way.
 pub struct CountingAlloc;
 
-/// The class of the cache of small blocks that serves a request, on the builds that have it.
+/// The class of the cache per thread that serves a request (up to 32 KiB), on the builds that
+/// have it.
 #[inline]
-fn small_class(size: usize, align: usize) -> Option<usize> {
+fn cache_class(size: usize, align: usize) -> Option<usize> {
     #[cfg(target_env = "musl")]
     {
         thread_cache::class_of(size, align)
@@ -336,7 +389,7 @@ fn small_class(size: usize, align: usize) -> Option<usize> {
 // by 32 bytes and made the benchmarks that hardly allocate up to a third slower
 // (`docs/design/vm.md` 3.14, `docs/notes/benchmark-m5g/M5-392.md`).
 //
-// SAFETY: small blocks of the musl builds go through the cache, which hands out blocks of
+// SAFETY: blocks of up to 32 KiB of the musl builds go through the cache, which hands out blocks of
 // `malloc` at least as large as asked and aligned to its classes; the rest is delegated to the
 // shared counting allocator. The usage is recorded only for successful allocations and
 // resizings.
@@ -344,7 +397,7 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
     #[inline(never)]
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         let layout = std::hint::black_box(layout);
-        let p = match small_class(layout.size(), layout.align()) {
+        let p = match cache_class(layout.size(), layout.align()) {
             #[cfg(target_env = "musl")]
             Some(class) => {
                 // SAFETY: the class comes from `class_of`
@@ -368,7 +421,7 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
     #[inline(never)]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
         let (ptr, layout) = std::hint::black_box((ptr, layout));
-        match small_class(layout.size(), layout.align()) {
+        match cache_class(layout.size(), layout.align()) {
             #[cfg(target_env = "musl")]
             Some(class) => {
                 puy_host::alloc::count_free(layout.size());
@@ -382,12 +435,12 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
     #[inline(never)]
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
         let (ptr, layout, new_size) = std::hint::black_box((ptr, layout, new_size));
-        let small = small_class(layout.size(), layout.align()).is_some()
-            || small_class(new_size, layout.align()).is_some();
-        let p = if small {
+        let cached = cache_class(layout.size(), layout.align()).is_some()
+            || cache_class(new_size, layout.align()).is_some();
+        let p = if cached {
             #[cfg(target_env = "musl")]
             {
-                // SAFETY: the block was allocated for `layout`, by the cache if it is small
+                // SAFETY: the block was allocated for `layout`, by the cache if it serves it
                 let p = unsafe { thread_cache::realloc(ptr, layout, new_size) };
                 if !p.is_null() {
                     puy_host::alloc::count_resize(layout.size(), new_size);
@@ -395,7 +448,7 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
                 p
             }
             #[cfg(not(target_env = "musl"))]
-            unreachable!("only the musl builds have small classes")
+            unreachable!("only the musl builds have the cache")
         } else {
             unsafe { puy_host::alloc::CountingAlloc.realloc(ptr, layout, new_size) }
         };
@@ -433,6 +486,7 @@ pub fn write_fatal(w: &mut impl std::fmt::Write, code: &str, message: &str) -> s
 /// F0003 for an allocation inside Rust that the system refused: written to standard error, then
 /// exit code 101 like the panic hook (`docs/spec/diagnostics.md` 4.9).
 fn out_of_memory(size: usize) -> ! {
+    terminal::restore_at_exit();
     let text = puy_core::diagnostics::fatal::out_of_memory(
         size,
         RUNNING.load(Ordering::Relaxed),
@@ -755,6 +809,7 @@ fn run_isolate(
 
 /// Ends the process with F0001 and the text of the fatal error (`VmError::text`).
 fn fatal_runtime_error(message: &str) -> ! {
+    terminal::restore_at_exit();
     let mut text = String::new();
     let _ = write_fatal(&mut text, "F0001", message);
     let mut err = std::io::stderr().lock();
@@ -769,10 +824,41 @@ fn fatal_runtime_error(message: &str) -> ! {
 /// (`docs/spec/build.md` 6; [`install_extensions`]). The compiler (the units it finds) and the
 /// isolate (the functions it binds) take the same set.
 pub fn extensions() -> puy_core::ext::ExtensionSet {
+    let mut set = linked_extensions();
+    let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    for extension in loaded.iter().flat_map(|(_, extensions)| extensions) {
+        set.add(extension);
+    }
+    set
+}
+
+/// The extensions linked into the runtime: [`extensions`] without those of shared libraries.
+pub fn linked_extensions() -> puy_core::ext::ExtensionSet {
     match CUSTOM.get() {
         Some(custom) => custom.set.clone(),
         None => puy_stdlib_ext::extensions(),
     }
+}
+
+/// The prebuilt extensions this process loaded, by their names, with the units of each.
+type Loaded = Vec<(String, Vec<&'static puy_core::ext::Extension>)>;
+
+static LOADED: std::sync::Mutex<Loaded> = std::sync::Mutex::new(Vec::new());
+
+/// Loads the libraries of the prebuilt extensions a program uses and makes them the process's
+/// extensions after the others (`docs/spec/build.md` 6.11), before the first isolate of the
+/// program is made. One that was loaded for a program before (`puy test` runs the tests of every
+/// member of a workspace) is not loaded again.
+#[cfg(all(not(target_family = "wasm"), target_pointer_width = "64"))]
+pub fn install_libraries(libraries: &[c_abi::Library]) -> Result<(), c_abi::LoadError> {
+    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    for library in libraries {
+        if !loaded.iter().any(|(name, _)| name == library.name) {
+            let extensions = c_abi::load_library(library)?;
+            loaded.push((library.name.to_string(), extensions));
+        }
+    }
+    Ok(())
 }
 
 pub use puy_core::ext::NativeCrate;

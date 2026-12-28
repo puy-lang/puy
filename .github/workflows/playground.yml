@@ -104,6 +104,7 @@ jobs:
           target/release/puy run crates/puy-playground/pascal/runtimes.pas -- "$VERSION" dist/release dist/runtimes $TARGETS
           node crates/puy-playground/js/assemble.mjs "$wasm/puy_playground.wasm" dist/runtimes "$site"
           cp LICENSE NOTICE "$site/"
+          rustup component add rust-src
           python3 .github/scripts/third-party-notices.py wasm32-unknown-unknown puy-playground puy-runtime-web puy-stub-web > "$site/THIRD-PARTY-NOTICES"
           node crates/puy-playground/js/standalone.mjs "$site" dist/playground.template.html
           target/release/puy run crates/puy-playground/pascal/release.pas -- "$site" dist/playground.template.html

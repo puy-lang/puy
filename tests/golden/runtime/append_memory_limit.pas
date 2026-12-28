@@ -49,6 +49,26 @@ begin
   end;
 end;
 
+procedure FillByAppending(var Kept, Filled: Boolean);
+var
+  A: array of Integer = nil;
+  N: Integer = 0;
+begin
+  try
+    while True do
+    begin
+      A := A + [N];
+      Inc(N);
+    end;
+  except
+    on E: EOutOfMemory do
+    begin
+      Kept := Length(A) = N;
+      Filled := Length(A) > 5000;
+    end;
+  end;
+end;
+
 var
   Kept: Boolean = False;
   Filled: Boolean = False;
@@ -57,4 +77,6 @@ begin
   WriteLn('string: ', Kept, ' ', Filled);
   FillArray(Kept, Filled);
   WriteLn('array: ', Kept, ' ', Filled);
+  FillByAppending(Kept, Filled);
+  WriteLn('append: ', Kept, ' ', Filled);
 end.

@@ -2,11 +2,15 @@
 //! extensions when the isolate is made (F0007), and the extension sections of a module that no
 //! compiler writes.
 
+use puy_core::ext::__private::{FromValue, IntoValue, SliceArg};
 use std::sync::Arc;
 
 use puy_core::bytecode::{Module, ext_kind};
 use puy_core::driver::{CompileOptions, compile};
-use puy_core::ext::{Class, Extension, ExtensionSet, Function, PasError, Value, fingerprint};
+use puy_core::ext::{
+    Class, Extension, ExtensionSet, Function, Numbers, PasError, Value, fingerprint,
+};
+use puy_core::ir::lower::declared_extensions;
 use puy_core::source::MemorySourceProvider;
 use puy_core::vm::{HashSeed, Isolate, IsolateConfig, IsolateError};
 use puy_testsuite::ext::TEST_EXT;
@@ -103,6 +107,69 @@ fn missing_function_or_class_is_f0007() {
         binding_error(ExtensionSet::new().with(no_class)),
         "extension class `TestExt.TCounter` is not in this runtime"
     );
+}
+
+// A class without methods is looked up by name too, though the program does not use it.
+#[test]
+fn missing_class_without_methods_is_f0007() {
+    let classes: Vec<Class> = TEST_EXT
+        .classes
+        .iter()
+        .filter(|c| c.name != "TToken")
+        .copied()
+        .collect();
+    let changed = leak(Extension {
+        classes: Box::leak(classes.into_boxed_slice()),
+        ..TEST_EXT
+    });
+    assert_eq!(
+        binding_error(ExtensionSet::new().with(changed)),
+        "extension class `TestExt.TToken` is not in this runtime"
+    );
+}
+
+// Of the classes without `native` methods, only the sealed children of `TRefObject` that declare
+// nothing are extension classes: the others are ordinary classes the extension does not register.
+#[test]
+fn only_empty_sealed_classes_are_extension_classes() {
+    const SOURCE: &str = "unit Shapes;\n\ninterface\n\ntype\n  \
+        TEmpty = class sealed(TRefObject)\n  end;\n  \
+        TOpen = class(TRefObject)\n  end;\n  \
+        TManual = class sealed(TObject)\n  end;\n  \
+        TChild = class sealed(TOpen)\n  end;\n  \
+        TField = class sealed(TRefObject)\n  public\n    X: Integer;\n  end;\n  \
+        TShared = class sealed(TRefObject)\n  public\n    class var X: Integer;\n  end;\n  \
+        IMark = interface\n  end;\n  \
+        TMarked = class sealed(TRefObject, IMark)\n  end;\n  \
+        TLimits = class sealed(TRefObject)\n  public\n    const Max = 10;\n  end;\n  \
+        TTag<T> = class sealed(TRefObject)\n  end;\n  \
+        TTags = TTag<Integer>;\n\n\
+        implementation\n\nend.\n";
+    let extension = leak(Extension {
+        unit: "Shapes",
+        source: SOURCE,
+        fingerprint: fingerprint(SOURCE),
+        functions: &[],
+        classes: &[],
+        capabilities: &[],
+    });
+    let opts = CompileOptions {
+        extensions: ExtensionSet::new().with(extension),
+        ..Default::default()
+    };
+    let program = "program P;\nuses Shapes;\nvar T: TTag<string>;\nbegin\n  T := nil;\nend.\n";
+    let mut provider = MemorySourceProvider::new();
+    let out = compile("p.pas", program.into(), &mut provider, &opts);
+    let errors: Vec<&str> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let declared = declared_extensions(&out.stages.hir.expect("analyzed"));
+    let classes: Vec<&[String]> = declared.iter().map(|d| d.classes.as_slice()).collect();
+    assert_eq!(classes, [["TEmpty"]]);
 }
 
 // The extension sections are written to `.puyc` and read back as they were.
@@ -331,6 +398,28 @@ function StrThenBig: TStrPair; native;
 function NothingThenBig: TStrPair; native;
 function StrThenBigInArray: TArray<TStrPair>; native;
 function NothingThenBigInArray: TArray<TStrPair>; native;
+function WideNumbers: TArray<Word>; native;
+function WideOwnedNumbers: TArray<Word>; native;
+function NegativeNumbers: TArray<Word>; native;
+function RealNumbers: TArray<Integer>; native;
+function NumbersForRecord: TPair; native;
+function OtherNumbers(Reals: Boolean): TArray<Double>; native;
+function SpareNumbers(Spare: Boolean): TArray<Int64>; native;
+function SparePacked(Spare: Boolean): TArray<Integer>; native;
+function FirstInteger(const A: TArray<Cardinal>): Integer; native;
+function FirstSingle(const A: TArray<Double>): Single; native;
+function MakeInteger: TArray<Integer>; native;
+function InPlaceInteger(const A: TArray<Integer>): Integer; native;
+function MakeCardinal: TArray<Cardinal>; native;
+function InPlaceCardinal(const A: TArray<Cardinal>): Integer; native;
+function MakeInt64: TArray<Int64>; native;
+function InPlaceInt64(const A: TArray<Int64>): Integer; native;
+function MakeUInt64: TArray<UInt64>; native;
+function InPlaceUInt64(const A: TArray<UInt64>): Integer; native;
+function MakeSingle: TArray<Single>; native;
+function InPlaceSingle(const A: TArray<Single>): Integer; native;
+function MakeDouble: TArray<Double>; native;
+function InPlaceDouble(const A: TArray<Double>): Integer; native;
 
 implementation
 
@@ -401,7 +490,84 @@ fn nothing_then_big_in_array(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value
     Ok(Value::Array(vec![first, bad]))
 }
 
-/// An extension whose functions break what their declarations say.
+fn numbers(n: Numbers) -> Result<Value, PasError> {
+    Ok(Value::Numbers(Box::new(n)))
+}
+
+fn wide_numbers(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    numbers(Numbers::I32(vec![1, 65535, 65536]))
+}
+
+fn wide_owned_numbers(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    numbers(Numbers::I64(vec![1, 1 << 40, 65535]))
+}
+
+fn negative_numbers(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    numbers(Numbers::I16(vec![0, -1]))
+}
+
+fn real_numbers(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    numbers(Numbers::F64(vec![1.5]))
+}
+
+fn other_numbers(ctx: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    numbers(if ctx.boolean(0)? {
+        Numbers::F32(vec![0.5, -2.0])
+    } else {
+        Numbers::U16(vec![7, 65535])
+    })
+}
+
+fn spare_numbers(ctx: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let mut v = Vec::with_capacity(if ctx.boolean(0)? { 4096 } else { 3 });
+    v.extend([1, 2, 3]);
+    numbers(Numbers::I64(v))
+}
+
+fn spare_packed(ctx: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let mut v = Vec::with_capacity(if ctx.boolean(0)? { 4096 } else { 3 });
+    v.extend([1, 2, 3]);
+    numbers(Numbers::I32(v))
+}
+
+fn first_integer(ctx: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let a: Vec<i32> = puy_core::ext::__private::slice_copy(ctx, 0)?;
+    Ok(Value::from(a[0]))
+}
+
+fn first_single(ctx: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let a: Vec<f32> = puy_core::ext::__private::slice_copy(ctx, 0)?;
+    Ok(Value::from(a[0]))
+}
+
+thread_local! {
+    /// Where the elements [`make`] gave last are.
+    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// An array of 1, 2 and 3.
+fn make<T: From<u8> + IntoValue>(_: &mut puy_core::ext::CallCtx<'_>) -> Result<Value, PasError> {
+    let v: Vec<T> = [1, 2, 3].map(T::from).into();
+    MADE.set(v.as_ptr().addr());
+    Ok(T::vec_into_value(v))
+}
+
+/// The number of elements when they are borrowed from the buffer [`make`] gave, else -1.
+fn in_place<T: From<u8> + PartialEq + FromValue>(
+    ctx: &mut puy_core::ext::CallCtx<'_>,
+) -> Result<Value, PasError> {
+    let n = match puy_core::ext::__private::slice_arg::<T>(ctx, 0)? {
+        SliceArg::Borrowed(s)
+            if s.as_ptr().addr() == MADE.get() && *s == [1, 2, 3].map(T::from) =>
+        {
+            3
+        }
+        _ => -1,
+    };
+    Ok(Value::Int(n))
+}
+
+/// An extension whose functions break what their declarations say, or tell where arrays are.
 static BAD_EXT: Extension = Extension {
     unit: "BadExt",
     source: BAD_SOURCE,
@@ -420,6 +586,28 @@ static BAD_EXT: Extension = Extension {
         Function::sync("NothingThenBig", nothing_then_big),
         Function::sync("StrThenBigInArray", str_then_big_in_array),
         Function::sync("NothingThenBigInArray", nothing_then_big_in_array),
+        Function::sync("WideNumbers", wide_numbers),
+        Function::sync("WideOwnedNumbers", wide_owned_numbers),
+        Function::sync("NegativeNumbers", negative_numbers),
+        Function::sync("RealNumbers", real_numbers),
+        Function::sync("NumbersForRecord", real_numbers),
+        Function::sync("OtherNumbers", other_numbers),
+        Function::sync("SpareNumbers", spare_numbers),
+        Function::sync("SparePacked", spare_packed),
+        Function::sync("FirstInteger", first_integer),
+        Function::sync("FirstSingle", first_single),
+        Function::sync("MakeInteger", make::<i32>),
+        Function::sync("InPlaceInteger", in_place::<i32>),
+        Function::sync("MakeCardinal", make::<u32>),
+        Function::sync("InPlaceCardinal", in_place::<u32>),
+        Function::sync("MakeInt64", make::<i64>),
+        Function::sync("InPlaceInt64", in_place::<i64>),
+        Function::sync("MakeUInt64", make::<u64>),
+        Function::sync("InPlaceUInt64", in_place::<u64>),
+        Function::sync("MakeSingle", make::<f32>),
+        Function::sync("InPlaceSingle", in_place::<f32>),
+        Function::sync("MakeDouble", make::<f64>),
+        Function::sync("InPlaceDouble", in_place::<f64>),
     ],
     classes: &[],
     capabilities: &[],
@@ -502,6 +690,89 @@ fn records_and_arrays_against_the_declaration_are_fatal() {
         fatal_of("WriteLn(ArrayForRecord.A);"),
         "extension function `ArrayForRecord` gave Array([Int(0), Int(1), Int(2), Int(3), Int(4), \
          Int(5), Int(6… for a value of kind `record`"
+    );
+}
+
+// An array of numbers given as a whole is checked as one given element by element: the first
+// element outside the declared type, and elements or a value of another kind.
+#[test]
+fn numbers_against_the_declaration_are_fatal() {
+    for (name, message) in [
+        (
+            "WideNumbers",
+            "gave 65536, outside the range 0..65535 of its type",
+        ),
+        (
+            "WideOwnedNumbers",
+            "gave 1099511627776, outside the range 0..65535 of its type",
+        ),
+        (
+            "NegativeNumbers",
+            "gave -1, outside the range 0..65535 of its type",
+        ),
+        ("RealNumbers", "gave Float(1.5) for a value of kind `int`"),
+    ] {
+        assert_eq!(
+            fatal_of(&format!("WriteLn(Length({name}));")),
+            format!("extension function `{name}` {message}")
+        );
+    }
+    assert_eq!(
+        fatal_of("WriteLn(NumbersForRecord.A);"),
+        "extension function `NumbersForRecord` gave F64([1.5]) for a value of kind `record`"
+    );
+}
+
+// Numbers of another type than the elements', which their type can hold, are converted one by one
+// as the elements of a `Value::Array` are.
+#[test]
+fn numbers_of_another_type_are_converted() {
+    // `Big` ends the run after the elements were right
+    let body = "if (OtherNumbers(True)[1] = -2) and (OtherNumbers(False)[1] = 65535) then \
+                WriteLn(Big) else WriteLn(ShortRecord.A);";
+    assert_eq!(
+        fatal_of(body),
+        "extension function `Big` gave 1000, outside the range 0..255 of its type"
+    );
+}
+
+// The `Vec` of numbers a function gives becomes the array's block, and a slice of numbers a
+// function takes is that block: neither is copied, for each type an array holds as Rust does
+// (`docs/spec/extensions.md` 3).
+#[test]
+fn numbers_are_passed_in_place() {
+    for t in ["Integer", "Cardinal", "Int64", "UInt64", "Single", "Double"] {
+        let body =
+            format!("if InPlace{t}(Make{t}) = 3 then WriteLn(Big) else WriteLn(ShortRecord.A);");
+        assert_eq!(
+            fatal_of(&body),
+            "extension function `Big` gave 1000, outside the range 0..255 of its type",
+            "{t}"
+        );
+    }
+}
+
+// The room a buffer has to spare is not kept with the array it becomes, nor counted as used.
+#[test]
+fn spare_room_of_numbers_is_given_back() {
+    for name in ["SpareNumbers", "SparePacked"] {
+        let used = |spare| {
+            let body = format!("var A := {name}({spare}); if Length(A) = 3 then WriteLn(Big);");
+            fatal_and_memory(&body).1
+        };
+        assert_eq!(used("True"), used("False"), "{name}");
+    }
+}
+
+// An array argument read as numbers of another type than declared is converted one by one: an
+// element that does not fit raises, and is not cut to the lower bits.
+#[test]
+fn arguments_of_another_type_are_converted() {
+    let body = "if (FirstInteger([7]) = 7) and (FirstSingle([1.5]) = 1.5) then \
+                try FirstInteger([1, 2147483648]) except WriteLn(Big) end;";
+    assert_eq!(
+        fatal_of(body),
+        "extension function `Big` gave 1000, outside the range 0..255 of its type"
     );
 }
 
@@ -631,6 +902,25 @@ fn run_guarded(stmt: &str) -> (Option<puy_core::vm::VmError>, String) {
     run_program(&src, None)
 }
 
+// A task started with an argument of another kind than its declaration is a fatal error found by the
+// VM: it ends the isolate also when the call goes on after its caller was canceled, where the call's
+// own failure is dropped (docs/spec/c-abi.md 6).
+#[test]
+fn a_wrong_start_after_a_cancel_is_fatal() {
+    let src = "program P;\nuses Puy.Tasks, TestExt.Offload;\nbegin\n  \
+         var T := TTask.Future(procedure begin\n    \
+         SpawnWronglyAfter(function(X: Integer): Integer begin\n      \
+         for var I := 1 to 5 do TTask.Yield;\n      Result := X end);\n  end);\n  \
+         TTask.Yield;\n  T.Cancel;\n  WriteLn('canceled');\n  T.Wait;\n  \
+         WriteLn('not reached');\nend.\n";
+    let (fatal, out) = run_program(src, None);
+    assert_eq!(out, "canceled\n");
+    assert_eq!(
+        fatal.expect("a fatal error").message,
+        "extension function `a callback` gave Str(\"one\") for a value of kind `int`"
+    );
+}
+
 /// A console whose writes complete only from the event loop, as a stream of the browser; what is
 /// written in place (`Console::write_in_place`) it takes without a wait.
 struct LoopConsole(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
@@ -751,4 +1041,20 @@ fn extension_fatal_from_a_waiting_future_ends_the_isolate() {
     assert_eq!(fatal.text(), "fatal later (in `TestExt.FatalLater`)");
     assert!(!fatal.internal);
     assert_eq!(out, "");
+}
+
+// An extension that uses files without `files` in its attribute is told so by a fatal error
+// (docs/spec/extensions.md 5.11): the unit that does the operations is not in the program.
+#[test]
+fn files_without_the_attribute_are_fatal() {
+    let src = "program P;\nuses TestExt.FilesUnsaid;\nbegin\n  LoadUnsaid('any');\nend.\n";
+    let (fatal, _) = run_program(src, None);
+    let fatal = fatal.expect("the run ends with a fatal error");
+    assert!(!fatal.internal);
+    assert_eq!(
+        fatal.text(),
+        "the unit of an extension that uses files must say so: `files` in `#[pascal_module]`, or \
+         `uses System.FileSystem.Internal` in its declarations (in \
+         `TestExt.FilesUnsaid.LoadUnsaid`)"
+    );
 }

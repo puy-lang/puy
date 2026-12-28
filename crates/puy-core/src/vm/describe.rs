@@ -27,6 +27,9 @@ pub fn runtime_description(
     w.field_string("schema", "puy.runtime-description/1");
     w.field_string("version", crate::VERSION);
     w.field_string("target", target);
+    if let Some(libc) = puy_host::runtime_libc() {
+        w.field_string("libc", libc);
+    }
     w.field_string("profile", profile);
     w.field_string(
         "fingerprint",

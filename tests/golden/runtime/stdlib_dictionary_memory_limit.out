@@ -1,0 +1,10 @@
+Integer, Integer: failed TRUE, kept TRUE, finished TRUE
+Integer, Byte: failed TRUE, kept TRUE, finished TRUE
+Byte, Integer: failed TRUE, kept TRUE, finished TRUE
+Byte, Byte: failed TRUE, kept TRUE, finished TRUE
+Integer, Integer: cleared FALSE, count 0, filled TRUE
+Integer, Byte: cleared FALSE, count 0, filled TRUE
+Byte, Integer: cleared FALSE, count 0, filled TRUE
+Byte, Byte: cleared FALSE, count 0, filled TRUE
+out of memory, capacity 4, 2 4
+owned: emptied TRUE, kept TRUE, wrong 0

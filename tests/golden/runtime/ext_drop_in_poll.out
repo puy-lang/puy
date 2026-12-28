@@ -1,0 +1,31 @@
+0   clean-up of 1
+  the extension: 2
+15   task 1: ECanceledError
+canceled: TRUE
+15   clean-up of 2
+  the extension: 3
+30   task 2: ECanceledError
+canceled: TRUE
+30   its own future: ECanceledError
+40   destroying plain
+40   destroyed plain
+destroyed: TRUE
+40   destroying waiting
+60   destroyed waiting
+destroyed: TRUE
+61   destroying raising
+61   destroyed raising
+destroyed: TRUE
+61   destroying plain
+61   destroyed plain
+destroyed: TRUE
+61   destroying waiting
+81   destroyed waiting
+destroyed: TRUE
+82   destroying raising
+82   destroyed raising
+destroyed: TRUE
+92 abandoned
+92   destroying silent
+92   destroyed silent
+192 main ends

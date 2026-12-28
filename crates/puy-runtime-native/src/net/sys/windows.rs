@@ -176,7 +176,7 @@ pub(in crate::net) fn report_closed_ports(socket: &impl AsRawSocket, on: bool) -
     })
 }
 
-fn decode_address(storage: &SOCKADDR_STORAGE) -> io::Result<SocketAddr> {
+pub(in crate::net) fn decode_address(storage: &SOCKADDR_STORAGE) -> io::Result<SocketAddr> {
     match storage.ss_family {
         AF_INET => {
             // SAFETY: the family says the storage holds a SOCKADDR_IN.
@@ -200,7 +200,7 @@ fn decode_address(storage: &SOCKADDR_STORAGE) -> io::Result<SocketAddr> {
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "the source address has an unknown family",
+            "the address has an unknown family",
         )),
     }
 }

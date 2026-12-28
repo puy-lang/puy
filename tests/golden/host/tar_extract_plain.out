@@ -1,0 +1,15 @@
+file: ok
+file: ok
+ETarError: cannot extract the entry "App::Cpan.3": the name contains ":"
+ETarError: cannot extract the entry "C:/x": the name contains ":"
+ETarError: cannot extract the entry "..\x": the name contains "\"
+ETarError: cannot extract the entry "dir./x": the name contains a part that ends with "." or a space
+ETarError: cannot extract the entry "dir /x": the name contains a part that ends with "." or a space
+ETarError: cannot extract the entry "dir/nul.txt": the name contains a device name of Windows
+ETarError: cannot extract the entry "com1": the name contains a device name of Windows
+ETarError: cannot extract the entry "CONOUT$.x": the name contains a device name of Windows
+com: ok
+content FALSE
+content changed
+content changed
+the archive exceeds the size limit of 13 bytes

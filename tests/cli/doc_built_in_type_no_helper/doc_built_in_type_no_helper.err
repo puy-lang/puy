@@ -1,0 +1,2 @@
+error: no unit or declaration named `PTypeInfo` was found
+  = note: `PTypeInfo` is built into the compiler, which has no declaration of it to show

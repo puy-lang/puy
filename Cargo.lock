@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "puy"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "libc",
@@ -588,6 +588,7 @@ dependencies = [
  "puy-stdlib-ext",
  "puy-testsuite",
  "puy-toml",
+ "puy-unpack",
  "rcgen",
  "ring",
  "rustls",
@@ -596,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "puy-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
  "puy-ext",
@@ -610,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "puy-exe"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.2.17",
  "puy-host",
@@ -620,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "puy-ext"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "puy-ext-abi",
  "puy-ext-macros",
@@ -629,14 +630,14 @@ dependencies = [
 
 [[package]]
 name = "puy-ext-abi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "puy-ext-macros"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -645,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "puy-fmt"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -654,18 +655,18 @@ dependencies = [
 
 [[package]]
 name = "puy-host"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "puy-markdown"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "puy-playground"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "puy-core",
  "puy-exe",
@@ -678,21 +679,22 @@ dependencies = [
 
 [[package]]
 name = "puy-po"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "puy-runtime"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "puy-core",
  "puy-host",
  "puy-runtime-native",
+ "puy-unpack",
 ]
 
 [[package]]
 name = "puy-runtime-native"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -702,6 +704,7 @@ dependencies = [
  "puy-host",
  "puy-stdlib-ext",
  "puy-tls-roots",
+ "puy-unpack",
  "rcgen",
  "ring",
  "rustls",
@@ -715,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-wasi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -724,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "puy-runtime-web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "puy-core",
  "puy-host",
@@ -733,23 +736,25 @@ dependencies = [
 
 [[package]]
 name = "puy-stdlib"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "shiguredo_zstd",
 ]
 
 [[package]]
 name = "puy-stdlib-ext"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "getrandom 0.2.17",
  "libc",
+ "libm",
  "md-5",
  "puy-ext",
  "puy-markdown",
  "puy-tls-roots",
  "puy-toml",
+ "puy-yaml",
  "rcgen",
  "regex",
  "ring",
@@ -761,32 +766,30 @@ dependencies = [
 
 [[package]]
 name = "puy-stub"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "puy-host",
- "ring",
- "shiguredo_zstd",
- "windows-sys 0.61.2",
+ "puy-unpack",
 ]
 
 [[package]]
 name = "puy-stub-web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "shiguredo_zstd",
 ]
 
 [[package]]
 name = "puy-test-extension"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "puy-ext",
 ]
 
 [[package]]
 name = "puy-testsuite"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "puy-core",
@@ -805,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "puy-tls-roots"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ring",
  "rustls-pki-types",
@@ -816,7 +819,25 @@ dependencies = [
 
 [[package]]
 name = "puy-toml"
-version = "0.3.0"
+version = "0.4.0"
+
+[[package]]
+name = "puy-unpack"
+version = "0.4.0"
+dependencies = [
+ "libc",
+ "puy-host",
+ "ring",
+ "shiguredo_zstd",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "puy-yaml"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "quote"

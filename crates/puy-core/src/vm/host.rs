@@ -381,9 +381,17 @@ impl Isolate {
         if self.task.pending.is_none() {
             return Ok(true);
         }
-        let Poll::Ready(mut result) = self.poll_running_call() else {
+        let polled = self.poll_running_call();
+        if let Some(message) = self.polled() {
+            return Err(PollError::Fatal(super::heap::BadRef { message }));
+        }
+        let Poll::Ready(mut result) = polled else {
             // The records it wrote (`ext_log.rs`) come before the wait
-            return Ok(!self.ext.log.is_empty() && self.hold_pending());
+            return if self.ext.log.is_empty() {
+                Ok(false)
+            } else {
+                self.hold_pending().map_err(PollError::Fatal)
+            };
         };
         let p = self.task.pending.take().expect("a call is pending");
         if !self.ext.log.is_empty() {
@@ -402,7 +410,9 @@ impl Isolate {
         let mut cx = Context::from_waker(&waker);
         let p = self.task.pending.as_mut().expect("a call is pending");
         if let HostCall::Future(f) = &mut p.call {
-            return f.as_mut().poll(&mut cx);
+            let r = f.as_mut().poll(&mut cx);
+            self.start_asked();
+            return r;
         }
         // A foreign call sees the isolate, so it is out of the task meanwhile
         let mut p = self.task.pending.take().expect("a call is pending");
@@ -421,7 +431,9 @@ impl Isolate {
 /// The exception of a host error (`docs/spec/bytecode.md` chapter 4), for the VM's own
 /// synchronous host calls: the mapping of [`puy_ext::host_exception`].
 pub(super) fn host_rt_error(e: &puy_host::HostError) -> RtError {
-    let (not_supported, code, kind) = puy_ext::host_exception(e);
+    let Some((not_supported, code, kind)) = puy_ext::host_exception(e) else {
+        return oom();
+    };
     RtError {
         class: if not_supported {
             exc::NOT_SUPPORTED

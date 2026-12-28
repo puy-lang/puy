@@ -1,0 +1,13 @@
+error[E2513]: invalid value for `executable.linux-libc`: expected `"musl"` or `"gnu"`, found `"glibc"`
+  --> puy.toml:6:14
+   |
+ 6 | linux-libc = "glibc"
+   |              ^^^^^^^
+
+error[E2513]: expected a string for `executable.a.linux-libc`, found a boolean
+  --> puy.toml:9:14
+   |
+ 9 | linux-libc = true
+   |              ^^^^
+
+error: aborting due to 2 errors

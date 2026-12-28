@@ -41,8 +41,8 @@ pub(super) struct RttiWants {
     /// `RttiAttrFunc`: the attributes' instances.
     pub attrs: bool,
     /// `ValueTest`: the typed conversion through RTTI compares values with the default value of
-    /// their type (`docs/spec/rtti.md` 7.6).
-    pub defaults: bool,
+    /// their type, and reads the elements of the containers (`docs/spec/rtti.md` 7.6).
+    pub values: bool,
     /// `RttiMemberField`, `RttiAttrFunc`: the members of the types are returned (1.3).
     pub members: bool,
     /// `RttiFindType`, `RttiTypeCount`: types are found by name (1.3).
@@ -63,7 +63,7 @@ impl RttiWants {
                 self.attrs = true;
                 self.members = true;
             }
-            Builtin::ValueTest => self.defaults = true,
+            Builtin::ValueTest => self.values = true,
             Builtin::RttiMemberField => self.members = true,
             Builtin::RttiFindType | Builtin::RttiTypeCount => self.names = true,
             _ => {}
@@ -304,7 +304,7 @@ impl Inst<'_> {
                 }
             }
         }
-        if wants.defaults {
+        if wants.values {
             // Only the types of the members (fields and properties of the records and classes):
             // `[SerialOmitDefault]` compares a member's value, never a top-level one
             let mut member_types: Vec<Ty> = Vec::new();
@@ -340,8 +340,17 @@ impl Inst<'_> {
                     continue;
                 }
                 let r = self.default_func(ty, tvalue);
-                self.inst.default_funcs.insert(ty, r);
+                self.inst.value_funcs.insert(ty, r);
                 roots.push(r);
+            }
+            // The containers, wherever they are: a top-level value, an element or a type argument
+            // is written too
+            for t in 0..self.types.defs.len() {
+                let ty = Ty::Class(TypeId(t as u32));
+                if let Some(r) = self.items_func(ty, tvalue) {
+                    self.inst.value_funcs.insert(ty, r);
+                    roots.push(r);
+                }
             }
         }
         if wants.attrs {
@@ -761,6 +770,54 @@ impl Inst<'_> {
         r
     }
 
+    /// The function giving the elements of the container a `TValue` of the static type `ty` holds
+    /// as an array (`docs/spec/rtti.md` 7.6): `Result := ValueWrap(ValueCast(T, V).ToArray,
+    /// TypeInfo(TArray<…>))`, the call of the code the compiler generates for `SerialWrite<T>`.
+    /// `None` for a type the conversion does not write as a container.
+    fn items_func(&mut self, ty: Ty, tvalue: Ty) -> Option<RoutineId> {
+        let Ty::Class(id) = ty else { return None };
+        if !self.is_container(ty) || self.types.is_generic(id) || self.types.has_param(ty) {
+            return None;
+        }
+        let (routine, dispatch, ret) = self
+            .named_method(id, "ToArray", 0)
+            .expect("a container has `ToArray`");
+        let array = ret.expect("`ToArray` returns the elements");
+        let g = Gen {
+            span: TextRange::default(),
+        };
+        let mut v = g.decl("V", tvalue, VarKind::Param(ParamMode::Const));
+        v.written = false;
+        let vars = vec![v, g.decl("Result", tvalue, VarKind::Result)];
+        let builtin = |func, args, ty| g.expr(ExprKind::Builtin { func, args }, ty);
+        let info = |ty| g.expr(ExprKind::TypeInfo(ty), Ty::TypeInfo);
+        let list = builtin(Builtin::ValueCast, vec![info(ty), g.var(0, tvalue)], ty);
+        let call = g.expr(
+            ExprKind::Call {
+                routine,
+                args: vec![CallArg::Value(list)],
+                dispatch,
+            },
+            array,
+        );
+        let body = vec![g.assign(
+            1,
+            builtin(Builtin::ValueWrap, vec![call, info(array)], tvalue),
+        )];
+        let name = format!("<items:{}>", self.types.full_name(ty));
+        let unit = self.unit_of(id);
+        let hir = g.routine(name.clone(), vars, 1, tvalue, body, unit);
+        let params = vec![ParamInfo {
+            name: "V".into(),
+            ty: tvalue,
+            mode: ParamMode::Const,
+            span: TextRange::default(),
+            default: None,
+            attrs: None,
+        }];
+        Some(self.add_generated(name, hir, params, tvalue, unit))
+    }
+
     /// The function making the instance of the attribute `a` (`docs/spec/rtti.md` 7.4):
     /// `Result := TFooAttribute.Create(…)` with its constant arguments. `None` if its class is
     /// not known.
@@ -817,7 +874,8 @@ pub struct RttiFuncs {
     pub bridges: HashMap<(TypeId, u32), RoutineId>,
     /// The function of each attribute of `Program::attrs`, by its index.
     pub attrs: HashMap<usize, RoutineId>,
-    /// The function telling whether a `TValue` holds the default value of a record or static
-    /// array type (`docs/spec/rtti.md` 7.6), by the type.
-    pub defaults: HashMap<Ty, RoutineId>,
+    /// The function the typed conversion through RTTI calls with a `TValue` of a type
+    /// (`docs/spec/rtti.md` 7.6), by the type: whether it holds the default value (a record or
+    /// static array), its elements as an array (a container).
+    pub values: HashMap<Ty, RoutineId>,
 }

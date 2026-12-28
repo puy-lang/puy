@@ -1,0 +1,30 @@
+source: 97x61 253c097d
+png 0: 18040 ecda6566
+read back: 97x61 253c097d
+png 1: 18039 78c05e2d
+read back: 97x61 253c097d
+png 2: 18039 78c05e2d
+read back: 97x61 253c097d
+jpeg 30 FALSE: 1194 0e5292dc
+read back: 97x61 699539a3
+jpeg 30 TRUE: 1209 98b5385f
+read back: 97x61 1a94daa8
+jpeg 85 FALSE: 2969 e16a3c78
+read back: 97x61 d1a89a22
+jpeg 85 TRUE: 3451 119c3e61
+read back: 97x61 3f379f4d
+jpeg 100 FALSE: 7308 10d12566
+read back: 97x61 7c67afcd
+jpeg 100 TRUE: 12831 8819e2ca
+read back: 97x61 da7f8467
+smaller 0: 31x17 7846349b
+larger 0: 150x111 43858ee4
+to fit 0: 40x25 a097922f
+smaller 1: 31x17 582902bd
+larger 1: 150x111 18d945ff
+to fit 1: 40x25 32801eb1
+smaller 2: 31x17 8af70b7c
+larger 2: 150x111 fe8f2f6e
+to fit 2: 40x25 8968b56a
+moved: 50x80 4559d935
+EImageError: TPixelImage.Decode: invalid PNG: the data ends too early

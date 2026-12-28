@@ -75,7 +75,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         "test",
         "[options] [paths...]",
         "Run the tests",
-        "Run the tests of the package (or the test files and folders given).",
+        "Run the tests of the package and the examples in its documentation comments and in the\n\
+         Markdown files `[test]` of `puy.toml` names (or those of the files and folders given).",
     ),
     command(
         "bench",
@@ -193,26 +194,44 @@ pub const COMMANDS: &[CommandSpec] = &[
     command(
         "toolchain",
         "<command> [options]",
-        "Install or list the runtimes of the targets",
-        "Install the runtimes of the targets of `puy build`, or list those installed.",
+        "Install, list or remove the versions of puy and the runtimes",
+        "Install other versions of puy and the runtimes of the targets of `puy build`, or list or \
+         remove those installed.",
     ),
     command(
         "toolchain install",
-        "--target <target|all> [options]",
-        "Fetch the runtime of a target",
-        "Fetch the runtime of a target (`all`: of every target) into the toolchains of `PUY_HOME`.",
+        "[version|latest] [--target <target|all>] [options]",
+        "Fetch a version of puy, or the runtime of a target",
+        "Fetch a version of puy, or with `--target` the runtime of a target (of this version \
+         without one), into the toolchains of `PUY_HOME`.",
     ),
     command(
         "toolchain list",
         "[options]",
-        "List the runtimes installed",
-        "List the versions and targets of the runtimes in the toolchains of `PUY_HOME`.",
+        "List the versions and the runtimes installed",
+        "List the versions in the toolchains of `PUY_HOME`, with their `puy` and runtimes, and \
+         show the version the working directory is for. Nothing is fetched.",
+    ),
+    command(
+        "toolchain remove",
+        "<version>... [options]",
+        "Remove versions",
+        "Remove versions, with their runtimes, from the toolchains of `PUY_HOME`. The version of \
+         this puy stays.",
+    ),
+    command(
+        "toolchain prune",
+        "[options]",
+        "Remove the versions that have not been used for a while",
+        "Remove the versions that have not been used for a while, with their runtimes, from the \
+         toolchains of `PUY_HOME`. The version of this puy stays.",
     ),
     command(
         "licenses",
-        "[options]",
+        "[file] [options]",
         "List the licenses of the package and its dependencies",
-        "List the licenses of the package and its dependencies.",
+        "List the licenses of the package and its dependencies, or write the notices to distribute \
+         with the outputs of `puy build` (`--with-text --include-toolchain`).",
     ),
     command(
         "extensions",
@@ -385,6 +404,48 @@ pub const OPTIONS: &[OptionSpec] = &[
         Scope::Only(PROFILE),
     ),
     opt(
+        "--trace",
+        "",
+        "Write the calls, the tasks and the units as they run (=NAME: of a unit or function, repeatable)",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--trace-events",
+        "KINDS",
+        "With --trace: only these of calls, tasks, init and template (separated by commas)",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--trace-format",
+        "text|json",
+        "With --trace or --trace-refs: form of the records (default: text, json with --format json)",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--trace-limit",
+        "N",
+        "With --trace or --trace-refs: stop after N records (default: 100000; 0: no limit)",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--trace-out",
+        "FILE",
+        "With --trace or --trace-refs: write to FILE instead of standard error",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--trace-refs",
+        "CLASS",
+        "Write how the reference counts of the instances of CLASS change (repeatable; *: any text)",
+        Scope::Only(PROFILE),
+    ),
+    opt(
+        "--trace-values",
+        "",
+        "With --trace: write the arguments and the results of the calls too",
+        Scope::Only(PROFILE),
+    ),
+    opt(
         "--dump",
         "tokens|cst|hir|ir|bytecode",
         "Print a stage of the compiler",
@@ -405,7 +466,7 @@ pub const OPTIONS: &[OptionSpec] = &[
     opt(
         "--variable-dump",
         "",
-        "With --debug: let `PUY_VARIABLE_DUMP=1` show the variables",
+        "With --debug: let `PUY_VARIABLE_DUMP=1` and `PUY_TRACE_VALUES=1` show the variables",
         Scope::Only(BUILD),
     ),
     opt(
@@ -475,6 +536,12 @@ pub const OPTIONS: &[OptionSpec] = &[
         "--require-admin",
         "true|false",
         "Whether a Windows executable runs as administrator",
+        Scope::Only(BUILD),
+    ),
+    opt(
+        "--separate-extensions",
+        "true|false",
+        "Whether the libraries of prebuilt extensions go next to the executable, not into it",
         Scope::Only(BUILD),
     ),
     opt(
@@ -731,10 +798,28 @@ pub const OPTIONS: &[OptionSpec] = &[
         Scope::Only(&["licenses"]),
     ),
     opt(
+        "--include-toolchain",
+        "",
+        "Add Puy and the third-party software in the runtime of the outputs of `puy build`",
+        Scope::Only(&["licenses"]),
+    ),
+    opt(
+        "--target",
+        "TARGET",
+        "With `--include-toolchain`: the target of `puy build` (default: this computer's)",
+        Scope::Only(&["licenses"]),
+    ),
+    opt(
         "--max-age",
         "DAYS",
         "Remove what has not been used for DAYS days (default: `cache.max-age`, else 90)",
         Scope::Only(&["cache prune"]),
+    ),
+    opt(
+        "--max-age",
+        "DAYS",
+        "Remove the versions that have not been used for DAYS days (default: 90)",
+        Scope::Only(&["toolchain prune"]),
     ),
     opt(
         "--locked",
@@ -777,7 +862,7 @@ pub const OPTIONS: &[OptionSpec] = &[
     opt(
         "--offline",
         "",
-        "Never use the network to fetch the runtime (also `PUY_OFFLINE=1`)",
+        "Never use the network to fetch (also `PUY_OFFLINE=1`)",
         Scope::Only(&["toolchain install"]),
     ),
     opt(
@@ -846,6 +931,12 @@ const COLUMN: usize = 26;
 
 fn command_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|c| c.name == name)
+}
+
+/// Whether `name` is a command of `puy` (of one word).
+#[cfg(not(target_os = "wasi"))]
+pub fn is_command(name: &str) -> bool {
+    command_spec(name).is_some_and(|c| !c.name.contains(' '))
 }
 
 /// The commands of a command with commands (`i18n`, `cache`, `toolchain`, `extensions`).
@@ -964,8 +1055,15 @@ pub fn help(topic: Option<&CommandSpec>) -> String {
              puy [options] <file> [args...]        (same as `puy run`)\n       \
              puy [options] -e '<statements>' [args...]\n       \
              puy help [command]\n       \
-             puy help diff [words...]              (the differences from Delphi)\n\nCommands:\n",
+             puy help diff [words...]              (the differences from Delphi)\n",
         );
+        // WASI starts no other `puy` (`docs/spec/build.md` 8.8)
+        if cfg!(not(target_os = "wasi")) {
+            out.push_str(
+                "       puy +<version> <command> ...          (with that version of puy)\n",
+            );
+        }
+        out.push_str("\nCommands:\n");
         for c in COMMANDS.iter().filter(|c| !c.name.contains(' ')) {
             push_row(&mut out, c.name, c.summary);
         }
@@ -1066,6 +1164,9 @@ pub struct Options {
     /// `--profile`, `--profile-out` and `--profile-waits-out` of `run` (over `PUY_PROFILE`,
     /// `PUY_PROFILE_OUT` and `PUY_PROFILE_WAITS_OUT`), `test` and `bench`.
     pub profile: crate::runtime::ProfileArgs,
+    /// `--trace` and the options that go with it of `run` (over `PUY_TRACE` and the others), `test`
+    /// and `bench`.
+    pub trace: crate::runtime::TraceArgs,
     pub keep_line_endings: bool,
     /// `--locked`: the lock file must not change (`docs/spec/packages.md` 7.2).
     pub locked: bool,
@@ -1099,6 +1200,7 @@ impl Default for Options {
             runtime_info: None,
             variable_dump: false,
             profile: crate::runtime::ProfileArgs::default(),
+            trace: crate::runtime::TraceArgs::default(),
             keep_line_endings: false,
             locked: false,
             dependency_warnings: false,
@@ -1172,10 +1274,8 @@ pub enum Command {
     Cache(CacheCommand),
     /// `puy toolchain` (`docs/spec/build.md` 8.7).
     Toolchain(ToolchainCommand),
-    /// `puy licenses [--with-text]` (`docs/spec/packages.md` 11.3).
-    Licenses {
-        with_text: bool,
-    },
+    /// `puy licenses` (`docs/spec/packages.md` 11.3).
+    Licenses(LicensesArgs),
     /// `puy build` (`docs/spec/build.md` 2).
     Build(Box<BuildArgs>),
     /// `puy extensions` (`docs/spec/build.md` 6.6).
@@ -1208,6 +1308,8 @@ pub enum Command {
 pub const TARGETS: &[&str] = &[
     "linux-x64",
     "linux-arm64",
+    "linux-x64-musl",
+    "linux-arm64-musl",
     "linux-x64-gnu",
     "linux-arm64-gnu",
     "macos-x64",
@@ -1218,6 +1320,19 @@ pub const TARGETS: &[&str] = &[
     "web",
     "web-standalone",
 ];
+
+/// The arguments of `puy licenses` (`docs/spec/packages.md` 11.3).
+#[derive(Debug, Clone, Default)]
+pub struct LicensesArgs {
+    /// The program (`None`: the package around the working directory)
+    pub file: Option<String>,
+    /// `--with-text`
+    pub with_text: bool,
+    /// `--include-toolchain`
+    pub include_toolchain: bool,
+    /// `--target`
+    pub target: Option<String>,
+}
 
 /// The arguments of `puy build` (`docs/spec/build.md` 2.1).
 #[derive(Debug, Clone, Default)]
@@ -1283,10 +1398,28 @@ pub enum CacheCommand {
 /// What `puy toolchain` does (`docs/spec/build.md` 8.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolchainCommand {
-    /// Fetches the runtime of the target (`all`: of every target of the releases)
-    Install { target: String },
-    /// Lists the runtimes installed
+    /// Fetches the runtime of `target` (`all`: of every target of the releases), or without one the
+    /// `puy` of `version`. One of the two is given
+    Install {
+        version: Option<Wanted>,
+        target: Option<String>,
+    },
+    /// Lists the versions and the runtimes installed
     List,
+    /// Removes these versions
+    Remove {
+        versions: Vec<crate::manifest::Version>,
+    },
+    /// Removes the versions that have not been used for the days of `--max-age`
+    Prune { max_age: Option<u64> },
+}
+
+/// The version `puy toolchain install` is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    Version(crate::manifest::Version),
+    /// The newest release
+    Latest,
 }
 
 /// The arguments of `puy add` (`docs/spec/packages.md` 9.5).
@@ -1441,13 +1574,57 @@ pub struct Parsed {
     pub options: Options,
 }
 
-/// The value of `option`, `--profile-out` or `--profile-waits-out`.
-fn profile_out(option: &str, v: &str) -> Result<String, String> {
+/// The value of `option`, `--profile-out`, `--profile-waits-out` or `--trace-out`.
+fn file_name_of(option: &str, v: &str) -> Result<String, String> {
     if v.is_empty() || v.starts_with("--") {
         return Err(usage_error(&format!("`{option}` needs a file name")));
     }
     Ok(v.to_string())
 }
+
+/// Takes the value `v` of `option`, one of the options of the trace but `--trace`.
+fn trace_option(
+    trace: &mut crate::runtime::TraceArgs,
+    option: &str,
+    v: &str,
+) -> Result<(), String> {
+    let invalid =
+        |expected: &str| usage_error(&format!("invalid value `{v}` for `{option}`: {expected}"));
+    match option {
+        "--trace-events" => {
+            let events = puy_core::vm::TraceEvents::parse(v)
+                .ok_or_else(|| invalid(puy_core::vm::TRACE_EVENTS_EXPECTED))?;
+            trace.events = Some(events);
+        }
+        "--trace-format" => {
+            let format = puy_core::log::LogFormat::parse(v)
+                .ok_or_else(|| invalid("expected `text` or `json`"))?;
+            trace.format = Some(format);
+        }
+        "--trace-limit" => {
+            let limit = v
+                .parse()
+                .map_err(|_| invalid(crate::runtime::TRACE_LIMIT_EXPECTED))?;
+            trace.limit = Some(limit);
+        }
+        "--trace-refs" => {
+            let classes = puy_core::vm::split_trace_names(v)
+                .ok_or_else(|| usage_error("`--trace-refs` needs the name of a class"))?;
+            trace.refs.extend(classes);
+        }
+        _ => trace.out = Some(file_name_of(option, v)?),
+    }
+    Ok(())
+}
+
+/// The options [`trace_option`] takes: those of the trace with a value.
+const TRACE_OPTIONS: [&str; 5] = [
+    "--trace-events",
+    "--trace-format",
+    "--trace-limit",
+    "--trace-out",
+    "--trace-refs",
+];
 
 /// The value of `--runtime-info` (the same as `PUY_RUNTIME_INFO`).
 fn runtime_info_when(v: &str) -> Result<crate::runtime::RuntimeInfoWhen, String> {
@@ -1605,7 +1782,7 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
     let mut publish_to: Option<String> = None;
     let mut dry_run = false;
     let mut max_age = None;
-    let mut with_text = false;
+    let mut licenses = LicensesArgs::default();
     let mut yank: Option<(String, bool)> = None;
     let mut build = BuildArgs::default();
     let mut fmt = FmtArgs::default();
@@ -1753,19 +1930,40 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             "--profile" => opts.profile.on = true,
             "--profile-out" => {
                 let v = next_value(argv, &mut i, "--profile-out")?;
-                opts.profile.out = Some(profile_out("--profile-out", &v)?);
+                opts.profile.out = Some(file_name_of("--profile-out", &v)?);
             }
             s if s.starts_with("--profile-out=") => {
                 let v = &s["--profile-out=".len()..];
-                opts.profile.out = Some(profile_out("--profile-out", v)?);
+                opts.profile.out = Some(file_name_of("--profile-out", v)?);
             }
             "--profile-waits-out" => {
                 let v = next_value(argv, &mut i, "--profile-waits-out")?;
-                opts.profile.waits_out = Some(profile_out("--profile-waits-out", &v)?);
+                opts.profile.waits_out = Some(file_name_of("--profile-waits-out", &v)?);
             }
             s if s.starts_with("--profile-waits-out=") => {
                 let v = &s["--profile-waits-out=".len()..];
-                opts.profile.waits_out = Some(profile_out("--profile-waits-out", v)?);
+                opts.profile.waits_out = Some(file_name_of("--profile-waits-out", v)?);
+            }
+            "--trace" => opts.trace.on = true,
+            s if s.starts_with("--trace=") => {
+                let v = &s["--trace=".len()..];
+                let names = puy_core::vm::split_trace_names(v).ok_or_else(|| {
+                    usage_error("`--trace=` needs the name of a unit or a function")
+                })?;
+                opts.trace.on = true;
+                opts.trace.names.extend(names);
+            }
+            "--trace-values" => opts.trace.values = true,
+            s if TRACE_OPTIONS.contains(&s) => {
+                let v = next_value(argv, &mut i, s)?;
+                trace_option(&mut opts.trace, s, &v)?;
+            }
+            s if s
+                .split_once('=')
+                .is_some_and(|(o, _)| TRACE_OPTIONS.contains(&o)) =>
+            {
+                let (option, v) = s.split_once('=').expect("the guard saw it");
+                trace_option(&mut opts.trace, option, v)?;
             }
             "--debug" => {
                 build.debug = true;
@@ -1801,7 +1999,7 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                     _ => &mut e.copyright,
                 } = Some(ExecutableSource::Argument.setting(v));
             }
-            "--dpi-aware" | "--require-admin" => {
+            "--dpi-aware" | "--require-admin" | "--separate-extensions" => {
                 let v = next_value(argv, &mut i, &a)?;
                 let flag = match v.as_str() {
                     "true" => true,
@@ -1812,10 +2010,10 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                         )));
                     }
                 };
-                *if a == "--dpi-aware" {
-                    &mut build.executable.dpi_aware
-                } else {
-                    &mut build.executable.require_admin
+                *match a.as_str() {
+                    "--dpi-aware" => &mut build.executable.dpi_aware,
+                    "--require-admin" => &mut build.executable.require_admin,
+                    _ => &mut build.executable.separate_extensions,
                 } = Some(ExecutableSource::Argument.setting(flag));
             }
             "--subsystem" => {
@@ -1844,9 +2042,8 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             "--no-cache" => opts.no_cache = true,
             "--rebuild-extensions" => opts.rebuild_extensions = true,
             "--upgrade" => upgrade = true,
-            "--with-text" => {
-                with_text = true;
-            }
+            "--with-text" => licenses.with_text = true,
+            "--include-toolchain" => licenses.include_toolchain = true,
             "--max-age" => {
                 max_age = Some(next_value(argv, &mut i, "--max-age")?);
             }
@@ -2129,11 +2326,53 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
     } else if opts.profile.waits_out.is_some() {
         return Err(usage_error("`--profile-waits-out` needs `--profile`"));
     }
+    let trace = &opts.trace;
+    let traces = match (trace.on, !trace.refs.is_empty()) {
+        (true, _) => Some("--trace"),
+        (false, true) => Some("--trace-refs"),
+        (false, false) => None,
+    };
+    if let Some(option) = traces {
+        // The numbers would be of the trace, and each would slow down what the other measures
+        for (other, given) in [
+            ("--compare", bench.compare.is_some()),
+            ("--profile", opts.profile.on),
+            ("--coverage", test.coverage),
+        ] {
+            if given {
+                return Err(usage_error(&format!(
+                    "`{option}` and `{other}` cannot be combined"
+                )));
+            }
+        }
+    }
+    // What is of the records of `--trace` only, and what is of any
+    for (option, given) in [
+        ("--trace-events", trace.events.is_some()),
+        ("--trace-values", trace.values),
+    ] {
+        if given && !trace.on {
+            return Err(usage_error(&format!("`{option}` needs `--trace`")));
+        }
+    }
+    for (option, given) in [
+        ("--trace-format", trace.format.is_some()),
+        ("--trace-limit", trace.limit.is_some()),
+        ("--trace-out", trace.out.is_some()),
+    ] {
+        if given && traces.is_none() {
+            return Err(usage_error(&format!(
+                "`{option}` needs `--trace` or `--trace-refs`"
+            )));
+        }
+    }
     if cmd == "build" {
         build.output = i18n_output.take();
-        if let Some(t) = build.target.as_deref().filter(|t| *t == "all") {
-            return Err(invalid_target(t));
-        }
+    }
+    if (cmd == "build" || cmd == "licenses")
+        && let Some(t) = build.target.as_deref().filter(|t| *t == "all")
+    {
+        return Err(invalid_target(t));
     }
     if let Some(stmts) = eval {
         if command.is_some() || !positional.is_empty() {
@@ -2466,11 +2705,20 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
             })
         }
         "licenses" => {
-            if !positional.is_empty() || !rest.is_empty() {
-                return Err(usage_error("`licenses` takes no arguments"));
+            let mut operands = positional.into_iter().chain(rest);
+            licenses.file = operands.next();
+            if operands.next().is_some() {
+                return Err(usage_error("`licenses` takes at most one program"));
+            }
+            if licenses.file.as_deref() == Some("-") {
+                return Err(usage_error("`licenses` cannot read from stdin"));
+            }
+            licenses.target = build.target;
+            if licenses.target.is_some() && !licenses.include_toolchain {
+                return Err(usage_error("`--target` needs `--include-toolchain`"));
             }
             Ok(Parsed {
-                command: Command::Licenses { with_text },
+                command: Command::Licenses(licenses),
                 options: opts,
             })
         }
@@ -2538,6 +2786,7 @@ fn parse_with(argv: &[OsString], topic: &mut Option<String>) -> Result<Parsed, S
                 command: Command::Toolchain(toolchain_command(
                     &operands,
                     build.target,
+                    max_age,
                     &given,
                     topic,
                 )?),
@@ -2722,36 +2971,77 @@ fn invalid_target(v: &str) -> String {
     ))
 }
 
-/// `puy toolchain install --target <target|all>` / `list` (`docs/spec/build.md` 8.7).
+/// `puy toolchain install [version|latest] [--target <target|all>]` / `list` /
+/// `remove <version>...` / `prune [--max-age <days>]` (`docs/spec/build.md` 8.7).
 fn toolchain_command(
     operands: &[String],
     target: Option<String>,
+    max_age: Option<String>,
     given: &[&str],
     topic: &mut Option<String>,
 ) -> Result<ToolchainCommand, String> {
     let (name, rest) = match operands {
-        [] => return Err(usage_error("`toolchain` needs `install` or `list`")),
+        [] => {
+            return Err(usage_error(
+                "`toolchain` needs `install`, `list`, `remove` or `prune`",
+            ));
+        }
         [name, rest @ ..] => (name.as_str(), rest),
     };
-    if !matches!(name, "install" | "list") {
+    if !matches!(name, "install" | "list" | "remove" | "prune") {
         return Err(unknown_subcommand("toolchain", name));
     }
     *topic = Some(format!("toolchain {name}"));
     check_options(given, &format!("toolchain {name}"))?;
-    if !rest.is_empty() {
-        return Err(usage_error(&format!(
-            "`toolchain {name}` takes no arguments"
-        )));
-    }
     if name == "list" {
-        return Ok(ToolchainCommand::List);
+        return match rest {
+            [] => Ok(ToolchainCommand::List),
+            _ => Err(usage_error("`toolchain list` takes no arguments")),
+        };
     }
-    match target {
-        Some(target) => Ok(ToolchainCommand::Install { target }),
-        None => Err(usage_error(
-            "`toolchain install` needs `--target <target>` (`all` for every target)",
-        )),
+    if name == "prune" {
+        return match rest {
+            [] => Ok(ToolchainCommand::Prune {
+                max_age: max_age.as_deref().map(days_given).transpose()?,
+            }),
+            _ => Err(usage_error("`toolchain prune` takes no arguments")),
+        };
     }
+    if name == "remove" {
+        if rest.is_empty() {
+            return Err(usage_error("`toolchain remove` needs a version"));
+        }
+        let version = |text: &String| {
+            crate::manifest::Version::parse(text).ok_or_else(|| {
+                usage_error(&format!(
+                    "invalid version `{text}`: expected a version (`0.4.0`)"
+                ))
+            })
+        };
+        return Ok(ToolchainCommand::Remove {
+            versions: rest.iter().map(version).collect::<Result<_, _>>()?,
+        });
+    }
+    let version = match rest {
+        [] => None,
+        [text] if text == "latest" => Some(Wanted::Latest),
+        [text] => match crate::manifest::Version::parse(text) {
+            Some(version) => Some(Wanted::Version(version)),
+            None => {
+                return Err(usage_error(&format!(
+                    "invalid version `{text}`: expected a version (`0.4.0`) or `latest`"
+                )));
+            }
+        },
+        _ => return Err(usage_error("`toolchain install` takes one version")),
+    };
+    if version.is_none() && target.is_none() {
+        return Err(usage_error(
+            "`toolchain install` needs a version (or `latest`), or `--target <target>` \
+             (`all` for every target)",
+        ));
+    }
+    Ok(ToolchainCommand::Install { version, target })
 }
 
 /// `puy cache clean` / `prune [--max-age <days>]` / `info` (`docs/spec/packages.md` 9.9).
@@ -2780,17 +3070,20 @@ fn cache_command(
     }
     match (command, max_age) {
         (_, None) => Ok(command),
-        (CacheCommand::Prune { .. }, Some(v)) => match v.parse::<u64>() {
-            Ok(days) if days > 0 && v.bytes().all(|b| b.is_ascii_digit()) => {
-                Ok(CacheCommand::Prune {
-                    max_age: Some(days),
-                })
-            }
-            _ => Err(usage_error(&format!(
-                "invalid value `{v}` for `--max-age`: expected a whole number of days, 1 or more"
-            ))),
-        },
+        (CacheCommand::Prune { .. }, Some(v)) => Ok(CacheCommand::Prune {
+            max_age: Some(days_given(&v)?),
+        }),
         (_, Some(_)) => unreachable!("`--max-age` belongs to `cache prune` only"),
+    }
+}
+
+/// The value of `--max-age`.
+fn days_given(v: &str) -> Result<u64, String> {
+    match v.parse::<u64>() {
+        Ok(days) if days > 0 && v.bytes().all(|b| b.is_ascii_digit()) => Ok(days),
+        _ => Err(usage_error(&format!(
+            "invalid value `{v}` for `--max-age`: expected a whole number of days, 1 or more"
+        ))),
     }
 }
 

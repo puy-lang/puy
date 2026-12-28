@@ -1,0 +1,8 @@
+Usage: puy toolchain prune [options]
+
+Remove the versions that have not been used for a while, with their runtimes, from the toolchains of `PUY_HOME`. The version of this puy stays.
+
+Options:
+  --max-age DAYS          Remove the versions that have not been used for DAYS days (default: 90)
+
+Run `puy --help` for the options common to every command.

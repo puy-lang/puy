@@ -305,6 +305,22 @@ pub mod native {
         Ok(PasString::from(s))
     }
 
+    /// Encode one byte per character, replacing unrepresentable characters and lone surrogates.
+    #[pascal_function]
+    pub fn encode_latin1(s: PasStr<'_>) -> Vec<u8> {
+        match s {
+            PasStr::Ascii(a) => a.to_vec(),
+            PasStr::Utf16(_) => s.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect(),
+        }
+    }
+
+    /// ISO-8859-1 maps every byte directly to its code unit, including $80..$9F.
+    #[pascal_function]
+    pub fn decode_latin1(b: &[u8], index: i32, count: i32) -> Result<PasString, PasError> {
+        let bytes = range(b, index, count)?;
+        Ok(PasString::from_utf16(bytes.iter().copied().map(u16::from).collect()))
+    }
+
     /// The milliseconds of a day.
     const MS_PER_DAY: i64 = 86_400_000;
     /// The days from 1899-12-30 to 1970-01-01 (`UnixDateDelta`).

@@ -1,0 +1,10 @@
+error[E3019]: `Free` is not supported in Puy
+  --> refcount_free_script.pas:9:5
+   |
+ 9 |   F.Free;
+   |     ^^^^
+   |
+   = note: assign `nil` instead; reference counted objects are freed automatically
+   = fix: replace with `F := nil`
+
+error: aborting due to 1 error

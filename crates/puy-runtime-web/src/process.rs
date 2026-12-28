@@ -14,7 +14,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -23,11 +22,13 @@ use std::task::{Context, Poll, Wake, Waker};
 use puy_core::vm::StdoutBuffering;
 use puy_host::{
     ByteStream, Child, Console, ExitStatus, HostError, HostErrorKind, HostFuture, HostSet, KillHow,
-    OutStream, PipeEnds, Process, ProcessUnavailable, SpawnSpec, StdioSpec, ready,
+    NamedPipeListener, OutStream, PipeEnds, PipeNamespace, Process, ProcessUnavailable, SpawnSpec,
+    StdioSpec, ready,
 };
 
 use crate::config::write_record;
-use crate::sockets::GlueStream;
+use crate::pipes::PipeEnd;
+use crate::sockets::PageNet;
 use crate::value::JsValue;
 use crate::wait::{self, Completion, Operation, Settled};
 
@@ -306,8 +307,37 @@ impl Process for PageProcess {
     }
 
     fn pipe(&mut self) -> Result<PipeEnds, HostError> {
-        crate::pipes::open()
+        Ok(crate::pipes::open())
     }
+
+    /// The names of the named pipes, which the processes of the tree share.
+    fn named_pipe_namespace(&mut self) -> Result<PipeNamespace, HostError> {
+        named_pipes()?;
+        Ok(PipeNamespace::Directory(
+            crate::listeners::PIPE_DIRECTORY.to_string(),
+        ))
+    }
+
+    fn named_pipe_connect(&mut self, path: &str) -> HostFuture<Option<Box<dyn ByteStream>>> {
+        match named_pipes() {
+            Ok(net) => crate::listeners::pipe_connect(&net, path),
+            Err(e) => ready(Err(e)),
+        }
+    }
+
+    fn named_pipe_listen(&mut self, path: &str) -> HostFuture<Box<dyn NamedPipeListener>> {
+        match named_pipes() {
+            Ok(net) => crate::listeners::pipe_listen(&net, path),
+            Err(e) => ready(Err(e)),
+        }
+    }
+}
+
+/// The named pipes of the tree; none when the embedder's own table of the processes has no
+/// network.
+fn named_pipes() -> Result<PageNet, HostError> {
+    crate::sockets::pipes()
+        .ok_or_else(|| HostError::unsupported("named pipes are not available on this host"))
 }
 
 /// The request of a child as records.
@@ -317,6 +347,9 @@ fn encode(spec: &SpawnSpec) -> Result<Vec<u8>, HostError> {
         return Err(refused(
             "running the child as another user is not supported",
         ));
+    }
+    if spec.linux.is_some() {
+        return Err(HostError::unsupported(puy_host::LINUX_START_UNSUPPORTED));
     }
     let mut out = Vec::new();
     write_record(&mut out, TAG_PROGRAM, spec.program.as_bytes());
@@ -376,7 +409,7 @@ struct Started {
     value: JsValue,
     pid: u32,
     /// The parent's ends of its standard streams.
-    stdio: [Option<GlueStream>; 3],
+    stdio: [Option<PipeEnd>; 3],
 }
 
 impl Started {
@@ -393,13 +426,12 @@ impl Started {
 fn child_of(done: &Completion) -> Result<Started, HostError> {
     let kind = match done.status {
         0 => {
-            let none = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
             return Ok(Started {
                 value: JsValue::from_handle(word(done, 0)),
                 pid: word(done, 1),
                 stdio: std::array::from_fn(|n| match word(done, 2 + n) {
                     0 => None,
-                    handle => Some(GlueStream::new(JsValue::from_handle(handle), none, none)),
+                    handle => Some(PipeEnd::new(JsValue::from_handle(handle))),
                 }),
             });
         }
@@ -558,6 +590,7 @@ mod tests {
             kill_on_parent_exit: false,
             user: None,
             listeners: Vec::new(),
+            linux: None,
         }
     }
 
@@ -593,6 +626,13 @@ mod tests {
                     ..spec()
                 },
                 "running the child as another user is not supported in the browser",
+            ),
+            (
+                SpawnSpec {
+                    linux: Some(Box::default()),
+                    ..spec()
+                },
+                "namespaces, cgroups and capabilities are only supported on Linux",
             ),
             (
                 SpawnSpec {

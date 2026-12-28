@@ -5,6 +5,9 @@
 //! a unit name to its source and does no I/O, so it builds for `wasm32-wasip2` and
 //! `wasm32-unknown-unknown` like `puy-core`.
 //!
+//! The documentation comments (`///`) are not in these sources: they are embedded on their own,
+//! and [`Unit::documented_source`] puts them back for `puy doc`.
+//!
 //! A large unit is kept in one file per type: its own file names the others with `{$I}` lines,
 //! which the build (`build.rs`) replaces with the pieces of the files that make up the source.
 //! The table of units is made by the build from the files under `units/`. The files of a type
@@ -83,12 +86,18 @@ pub struct File {
 }
 
 impl File {
-    /// The text of the file. The first read of a file of a unit unpacks the files of that unit.
+    /// The text of the file, with empty lines in place of its documentation comments. The first
+    /// read of a file of a unit unpacks the files of that unit.
     pub fn text(&self) -> &'static str {
         match self.text {
             Text::Plain(text) => text,
             Text::Packed { files, start, end } => &files.text()[start as usize..end as usize],
         }
+    }
+
+    /// The text of the file with its documentation comments, as it is written under `units/`.
+    pub fn documented_text(&self) -> String {
+        docs::join(self.text(), docs_of(self.path))
     }
 }
 
@@ -105,7 +114,8 @@ pub enum Text {
     },
 }
 
-/// The files of a unit joined and compressed with Zstandard by the build (`build.rs`).
+/// The files of a unit (or the documentation comments of all) joined and compressed with Zstandard
+/// by the build (`build.rs`).
 #[derive(Debug)]
 pub struct PackedFiles {
     zstd: &'static [u8],
@@ -124,8 +134,8 @@ impl PackedFiles {
 
     fn text(&'static self) -> &'static str {
         self.text.get_or_init(|| {
-            let bytes = shiguredo_zstd::decoder::decode(self.zstd)
-                .expect("the build compressed the files of the unit");
+            let bytes =
+                shiguredo_zstd::decoder::decode(self.zstd).expect("the build compressed the text");
             String::from_utf8(bytes).expect("the build read the files as UTF-8")
         })
     }
@@ -145,7 +155,33 @@ pub struct Piece {
 pub const NO_PART: u32 = u32::MAX;
 
 impl Unit {
-    /// The source of the unit with all its parts: the pieces joined.
+    /// The source of the unit with all its parts and its documentation comments, as it is written
+    /// under `units/`. Unpacks the comments of all units: only for showing them.
+    pub fn documented_source(&self) -> String {
+        let whole = [Piece {
+            file: 0,
+            start: 0,
+            end: self.files[0].text().len() as u32,
+            part: NO_PART,
+        }];
+        let pieces = if self.pieces.is_empty() {
+            &whole
+        } else {
+            self.pieces
+        };
+        pieces
+            .iter()
+            .map(|p| {
+                let file = &self.files[p.file as usize];
+                let lines_before = file.text()[..p.start as usize].matches('\n').count();
+                let docs = skip_lines(docs_of(file.path), lines_before);
+                docs::join(self.text(p), docs)
+            })
+            .collect()
+    }
+
+    /// The source of the unit with all its parts: the pieces joined, with empty lines in place of
+    /// the documentation comments.
     pub fn source(&self) -> Cow<'static, str> {
         self.source_with(|_| true)
     }
@@ -186,6 +222,25 @@ pub struct Unavailable {
 }
 
 include!(concat!(env!("OUT_DIR"), "/units.rs"));
+
+/// The documentation comments of the file at `path` of a unit, on the lines they have in it
+/// ([`docs::split`]).
+fn docs_of(path: &str) -> &'static str {
+    DOC_FILES
+        .iter()
+        .find(|(p, ..)| *p == path)
+        .map_or("", |&(_, start, end)| {
+            &DOCS.text()[start as usize..end as usize]
+        })
+}
+
+/// The text after its first `n` lines.
+fn skip_lines(text: &str, n: usize) -> &str {
+    let len = text.split_inclusive('\n').take(n).map(str::len).sum();
+    &text[len..]
+}
+
+mod docs;
 
 mod date_types;
 pub use date_types::DATE_TYPE_NAMES;
@@ -297,14 +352,32 @@ mod tests {
         }
     }
 
-    // The packed text of every file is the file under `units/`, byte for byte: the ranges the
-    // build records in the unpacked text are those of the files.
+    // The packed text of every file with its documentation comments is the file under `units/`,
+    // byte for byte: the ranges the build records in the unpacked texts are those of the files.
     #[test]
     fn packed_texts_are_the_files() {
         let units = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("units");
         for f in UNITS.iter().flat_map(|u| u.files) {
             let text = std::fs::read_to_string(units.join(f.path)).expect("the file of the unit");
-            assert!(f.text() == text, "{}", f.path);
+            assert!(f.documented_text() == text, "{}", f.path);
+        }
+    }
+
+    // `puy doc` gets the comments on their lines, in a unit with included files and in one
+    // without, and the compiler gets none of them.
+    #[test]
+    fn documentation_is_apart_from_the_source() {
+        for (unit, comment) in [
+            ("System.SysUtils", "/// `C in CharSet`."),
+            ("Puy.Process", "/// The kinds of the namespaces of Linux."),
+        ] {
+            let u = find(unit).expect("the unit");
+            let (source, documented) = (u.source(), u.documented_source());
+            assert!(!source.contains(comment), "{unit}");
+            let line = documented.lines().position(|l| l.trim() == comment);
+            let line = line.unwrap_or_else(|| panic!("{unit}: no {comment:?}"));
+            assert_eq!(source.lines().nth(line), Some(""), "{unit}");
+            assert_eq!(source.lines().count(), documented.lines().count(), "{unit}");
         }
     }
 

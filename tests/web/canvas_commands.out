@@ -1,0 +1,100 @@
+[page] save
+[page] textBaseline = alphabetic
+2 1 2
+[page] fillStyle = #11223344
+[page] strokeStyle = #11223344
+[page] beginPath
+[page] moveTo 1 2
+[page] lineTo 4 2
+[page] lineTo 4 6
+[page] lineTo 1 6
+[page] closePath
+[page] fill nonzero
+[page] save
+[page] transform 1 0 0 1 5 6
+[page] globalAlpha = 0.5
+[page] beginPath
+[page] moveTo 0 0
+[page] lineTo 1 0
+[page] lineTo 1 1
+[page] lineTo 0 1
+[page] closePath
+[page] fill nonzero
+[page] restore
+[page] beginPath
+[page] moveTo 0 0
+[page] lineTo 1 0
+[page] lineTo 1 1
+[page] lineTo 0 1
+[page] closePath
+[page] fill nonzero
+[page] fillStyle = linear(0 0 0 9) 0 #ff0000ff 1 #0000ff80
+[page] strokeStyle = linear(0 0 0 9) 0 #ff0000ff 1 #0000ff80
+[page] lineWidth = 2
+[page] lineCap = round
+[page] lineJoin = bevel
+[page] miterLimit = 4
+[page] setLineDash [3 1]
+[page] lineDashOffset = 0.5
+[page] beginPath
+[page] moveTo 0 0
+[page] quadraticCurveTo 1 1 2 0
+[page] bezierCurveTo 3 1 4 1 5 0
+[page] closePath
+[page] stroke
+[page] fillStyle = radial(1 1 0 1 1 5) 0.5 #00ff00ff
+[page] strokeStyle = radial(1 1 0 1 1 5) 0.5 #00ff00ff
+[page] beginPath
+[page] moveTo 0 0
+[page] quadraticCurveTo 1 1 2 0
+[page] bezierCurveTo 3 1 4 1 5 0
+[page] closePath
+[page] fill evenodd
+[page] beginPath
+[page] moveTo 0 0
+[page] quadraticCurveTo 1 1 2 0
+[page] bezierCurveTo 3 1 4 1 5 0
+[page] closePath
+[page] clip nonzero
+[page] fillStyle = radial(1 1 0 1 1 5) 0.5 #00ff00ff
+[page] strokeStyle = radial(1 1 0 1 1 5) 0.5 #00ff00ff
+[page] fillStyle = linear(0 0 0 9) 0 #ff0000ff 1 #0000ff80
+[page] strokeStyle = linear(0 0 0 9) 0 #ff0000ff 1 #0000ff80
+[page] fillStyle = #000000ff
+[page] strokeStyle = #000000ff
+[page] font = 400 12.5px "Foo 3", "\"Bar", "a\\b", "Baz", Sans-Serif
+[page] textAlign = center
+[page] fillText "Grüße 日本" 7 8
+[page] font = italic 700 9px sans-serif
+[page] textAlign = right
+[page] fillText "x" 0 0
+4 8 2
+[page] drawImage image 2x1 [1 2 3 4 5 6 7 8] 0 0 2 1 1 1 2 1
+[page] imageSmoothingEnabled = false
+[page] globalAlpha = 0.25
+[page] drawImage image 2x1 [1 2 3 4 5 6 7 8] 1 0 1 1 0 0 8 8
+[page] getImageData 0 0 4 2 srgb
+4x2 31
+a second time: EInvalidOperation: TBrowserCanvas: the canvas "page" is already open
+an image too large: EInvalidOperation: TBrowserCanvas: cannot make an image of 101 by 1 pixels: too large
+Flush: EInvalidOperation: TBrowserCanvas: the fake fails
+Flush again: done
+MeasureText: EInvalidOperation: TBrowserCanvas: the fake fails
+[page] getImageData 0 0 4 2 srgb
+ToImage: EInvalidOperation: TBrowserCanvas: the fake fails
+[page] save
+[page] transform 3 0 0 3 0 0
+2
+[page] restore
+[page] restore
+released
+missing: EArgumentException: TBrowserCanvas.Open: the page gave no canvas under the name "missing"
+webgl: EInvalidOperation: TBrowserCanvas: the canvas "webgl" has no 2D context: it is in use for something else, as WebGL
+broken: EInvalidOperation: TBrowserCanvas: the canvas "broken" cannot be opened: it was given to a worker
+[page] save
+[page] textBaseline = alphabetic
+[page] save
+stopping
+[page] restore
+[page] restore
+[page] left: 2 0 0 2 0 0, top, red, 0 saved

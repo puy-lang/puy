@@ -132,17 +132,24 @@ fn main() -> io::Result<()> {
                         stdout.write_all(b"\n")?;
                         stdout.flush()?;
                     }
-                    "spawn" => {
+                    // "spawn_id" also writes the process ID of the descendant.
+                    "spawn" | "spawn_id" => {
                         // The descendant deliberately outlives this step and owns the same stdio.
                         let started = std::env::current_exe().and_then(|program| {
                             std::process::Command::new(program).arg(value).spawn()
                         });
-                        if started.is_err() {
-                            line(
-                                io::stderr(),
-                                &format!("puy-test-child: cannot spawn {value}"),
-                            )?;
-                            std::process::exit(101);
+                        match started {
+                            Ok(child) if name == "spawn_id" => {
+                                line(io::stdout(), &child.id().to_string())?;
+                            }
+                            Ok(_) => {}
+                            Err(_) => {
+                                line(
+                                    io::stderr(),
+                                    &format!("puy-test-child: cannot spawn {value}"),
+                                )?;
+                                std::process::exit(101);
+                            }
                         }
                     }
                     "sleep" | "ready_sleep" => {

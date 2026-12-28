@@ -12,6 +12,8 @@
 
 #![no_std]
 
+pub mod wakers;
+
 use core::ffi::c_void;
 use core::marker::{PhantomData, PhantomPinned};
 
@@ -55,6 +57,11 @@ pub const PUY_ARRAY: u32 = 9;
 pub const PUY_OBJECT: u32 = 10;
 pub const PUY_NEW_OBJECT: u32 = 11;
 pub const PUY_REF: u32 = 12;
+pub const PUY_INT32S: u32 = 13;
+pub const PUY_UINT32S: u32 = 14;
+pub const PUY_INT64S: u32 = 15;
+pub const PUY_SINGLES: u32 = 16;
+pub const PUY_DOUBLES: u32 = 17;
 
 /// The number of a class in a [`PUY_NEW_OBJECT`] (`PUY_CLASS` in C): the class `class_index` of
 /// the unit `unit_index` of the registration table.
@@ -84,6 +91,11 @@ pub union PuyValueData {
     pub items: *const PuyValue,
     pub object: *mut c_void,
     pub r#ref: u64,
+    pub int32s: *const i32,
+    pub uint32s: *const u32,
+    pub int64s: *const i64,
+    pub singles: *const f32,
+    pub doubles: *const f64,
 }
 
 // What a `PuyError` carries besides its class and message
@@ -340,7 +352,7 @@ pub struct PuyLogRecord {
 // ---- The function table `core` ----
 
 pub const PUY_CORE_NAME: &str = "core";
-pub const PUY_CORE_REVISION: u32 = 1;
+pub const PUY_CORE_REVISION: u32 = 3;
 
 /// The function table [`PUY_CORE_NAME`].
 #[repr(C)]
@@ -356,6 +368,13 @@ pub struct PuyCore {
         new_size: u64,
     ) -> *mut c_void,
     pub mem_free: unsafe extern "C" fn(block: *mut c_void, size: u64, align: u64),
+    pub mem_try_alloc: unsafe extern "C" fn(size: u64, align: u64) -> *mut c_void,
+    pub mem_try_realloc: unsafe extern "C" fn(
+        block: *mut c_void,
+        old_size: u64,
+        align: u64,
+        new_size: u64,
+    ) -> *mut c_void,
     pub retain: unsafe extern "C" fn(isolate: *mut PuyIsolate, r: u64) -> u64,
     pub release: unsafe extern "C" fn(isolate: *mut PuyIsolate, r: u64),
     pub ref_count: unsafe extern "C" fn(isolate: *mut PuyIsolate, r: u64) -> u32,
@@ -400,4 +419,161 @@ pub struct PuyCore {
         unsafe extern "C" fn(isolate: *mut PuyIsolate, level: u32, logger: *const PuyStr) -> u32,
     pub log: unsafe extern "C" fn(isolate: *mut PuyIsolate, record: *const PuyLogRecord),
     pub fatal: unsafe extern "C" fn(message: *const PuyStr) -> !,
+}
+
+// ---- The function table `task` ----
+
+pub const PUY_TASK_NAME: &str = "task";
+pub const PUY_TASK_REVISION: u32 = 1;
+
+// The flags of `PuyTask.spawn`
+pub const PUY_SPAWN_DETACHED: u32 = 1;
+
+/// Work for another thread.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PuyJob {
+    pub size: u32,
+    pub reserved: u32,
+    pub data: *mut c_void,
+    pub run: Option<unsafe extern "C" fn(data: *mut c_void)>,
+    pub drop: Option<unsafe extern "C" fn(data: *mut c_void)>,
+}
+
+/// A serial worker: the runtime's own type, only pointed at here.
+#[repr(C)]
+pub struct PuyLane {
+    opaque: [u8; 0],
+    // As that of `PuyResult`
+    marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+/// The function table [`PUY_TASK_NAME`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PuyTask {
+    pub size: u32,
+    pub revision: u32,
+    pub spawn: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        callable: u64,
+        args: *const PuyValue,
+        count: u32,
+        flags: u32,
+    ) -> *const PuyWait,
+    pub set_wait_target: unsafe extern "C" fn(isolate: *mut PuyIsolate, target: *const PuyStr),
+    pub offload:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, job: *const PuyJob) -> *const PuyWait,
+    pub lane_new: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        lane: *mut *mut PuyLane,
+        result: *mut PuyResult,
+    ) -> PuyStatus,
+    pub lane_run: unsafe extern "C" fn(lane: *mut PuyLane, job: *const PuyJob) -> *const PuyWait,
+    pub lane_free: unsafe extern "C" fn(lane: *mut PuyLane),
+}
+
+// ---- The function table `file` ----
+
+pub const PUY_FILE_NAME: &str = "file";
+pub const PUY_FILE_REVISION: u32 = 1;
+
+// The mode of `PuyFiles.open`
+pub const PUY_FILE_READ: u32 = 0;
+pub const PUY_FILE_WRITE: u32 = 1;
+pub const PUY_FILE_READ_WRITE: u32 = 2;
+pub const PUY_FILE_CREATE: u32 = 3;
+
+// The origin of `PuyFiles.seek`
+pub const PUY_SEEK_START: u32 = 0;
+pub const PUY_SEEK_CURRENT: u32 = 1;
+pub const PUY_SEEK_END: u32 = 2;
+
+// What a path names
+pub const PUY_KIND_FILE: u32 = 0;
+pub const PUY_KIND_DIRECTORY: u32 = 1;
+pub const PUY_KIND_SYMLINK: u32 = 2;
+pub const PUY_KIND_OTHER: u32 = 3;
+
+// The time of `PuyFiles.set_time`
+pub const PUY_TIME_CREATED: u32 = 0;
+pub const PUY_TIME_ACCESSED: u32 = 1;
+pub const PUY_TIME_MODIFIED: u32 = 2;
+
+/// The function table [`PUY_FILE_NAME`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PuyFiles {
+    pub size: u32,
+    pub revision: u32,
+    pub open: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        mode: u32,
+    ) -> *const PuyWait,
+    pub read:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, file: u64, count: u64) -> *const PuyWait,
+    pub write: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        file: u64,
+        bytes: *const c_void,
+        len: u64,
+    ) -> *const PuyWait,
+    pub seek: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        file: u64,
+        offset: i64,
+        origin: u32,
+    ) -> *const PuyWait,
+    pub file_size: unsafe extern "C" fn(isolate: *mut PuyIsolate, file: u64) -> *const PuyWait,
+    pub set_size:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, file: u64, size: u64) -> *const PuyWait,
+    pub flush: unsafe extern "C" fn(isolate: *mut PuyIsolate, file: u64) -> *const PuyWait,
+    pub close: unsafe extern "C" fn(isolate: *mut PuyIsolate, file: u64) -> *const PuyWait,
+    pub read_all:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, path: *const PuyStr) -> *const PuyWait,
+    pub write_all: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        bytes: *const c_void,
+        len: u64,
+    ) -> *const PuyWait,
+    pub info: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        follow_link: u32,
+    ) -> *const PuyWait,
+    pub list: unsafe extern "C" fn(isolate: *mut PuyIsolate, path: *const PuyStr) -> *const PuyWait,
+    pub create_dir: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        recursive: u32,
+    ) -> *const PuyWait,
+    pub remove_dir:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, path: *const PuyStr) -> *const PuyWait,
+    pub remove_file:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, path: *const PuyStr) -> *const PuyWait,
+    pub rename: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        new_path: *const PuyStr,
+    ) -> *const PuyWait,
+    pub copy: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        dest: *const PuyStr,
+    ) -> *const PuyWait,
+    pub set_time: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        time: u32,
+        nanos: i64,
+    ) -> *const PuyWait,
+    pub set_read_only: unsafe extern "C" fn(
+        isolate: *mut PuyIsolate,
+        path: *const PuyStr,
+        read_only: u32,
+    ) -> *const PuyWait,
+    pub canonicalize:
+        unsafe extern "C" fn(isolate: *mut PuyIsolate, path: *const PuyStr) -> *const PuyWait,
 }

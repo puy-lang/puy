@@ -34,6 +34,12 @@ begin
   FName := AName;
 end;
 
+constructor YamlNameAttribute.Create(const AName: string);
+begin
+  inherited Create;
+  FName := AName;
+end;
+
 constructor SerialNamingAttribute.Create(ANaming: TSerialNaming);
 begin
   inherited Create;

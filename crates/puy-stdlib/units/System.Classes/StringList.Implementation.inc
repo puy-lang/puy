@@ -349,15 +349,24 @@ procedure TStrings.LoadFromStream(const Stream: TStream; Encoding: TEncoding);
 var
   Buffer: TBytes;
 begin
-  var N := Stream.Size - Stream.Position;
-  if N > MaxInt then
-    raise EOutOfMemory.Create(
-      'the ' + IntToStr(N) + ' bytes of the stream do not fit in ' +
-          'one TBytes'
-    );
-  SetLength(Buffer, Integer(N));
-  if N > 0 then
-    Stream.ReadBuffer(Buffer, Integer(N));
+  if Stream.CanSeek then
+  begin
+    var N := Stream.Size - Stream.Position;
+    if N > MaxInt then
+      raise EOutOfMemory.Create(
+        'the ' + IntToStr(N) + ' bytes of the stream do not fit in ' +
+            'one TBytes'
+      );
+    SetLength(Buffer, Integer(N));
+    if N > 0 then
+      Stream.ReadBuffer(Buffer, Integer(N));
+  end
+  else
+  begin
+    var BytesStream := TBytesStream.Create;
+    BytesStream.LoadFromStream(Stream);
+    Buffer := BytesStream.Bytes;
+  end;
   var Skip := TEncoding.GetBufferEncoding(Buffer, Encoding);
   var S := Encoding.GetString(Buffer, Skip, Length(Buffer) - Skip);
   BeginUpdate;

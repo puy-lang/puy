@@ -47,3 +47,4 @@ error[E2513]: a member of a workspace cannot have `[sources]`
     = note: write the sources in `[workspace.sources]` of the workspace root
 
 error: aborting due to 7 errors
+help: for more information about E0700, try `puy explain E0700`

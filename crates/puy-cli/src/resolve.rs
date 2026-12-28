@@ -65,6 +65,7 @@ impl Upgrade {
     }
 }
 
+#[derive(Clone)]
 pub struct Options {
     /// The versions of the lock file: tried first when they are in range
     pub locked: BTreeMap<String, Version>,
@@ -699,7 +700,26 @@ pub struct NoSolution {
 impl NoSolution {
     /// The packages the derivation names (the root among them).
     pub fn packages(&self) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
+        let terms = self.derivation().into_iter().flat_map(|i| &i.terms);
+        terms.map(|t| t.package.clone()).collect()
+    }
+
+    /// The lowest version of puy that a package version of the derivation needs, among those that
+    /// need a newer one.
+    pub fn lowest_toolchain(&self) -> Option<Version> {
+        let needed = self
+            .derivation()
+            .into_iter()
+            .filter_map(|i| match &i.cause {
+                Cause::Toolchain(v) => Some(v),
+                _ => None,
+            });
+        needed.min().cloned()
+    }
+
+    /// The incompatibilities the failure is derived from, with itself.
+    fn derivation(&self) -> Vec<&Incompat> {
+        let mut out = Vec::new();
         let mut stack = vec![self.failure];
         let mut seen = BTreeSet::new();
         while let Some(id) = stack.pop() {
@@ -707,7 +727,7 @@ impl NoSolution {
                 continue;
             }
             let incompat = &self.incompats[id];
-            out.extend(incompat.terms.iter().map(|t| t.package.clone()));
+            out.push(incompat);
             if let Cause::Conflict(a, b) = &incompat.cause {
                 stack.push(*a);
                 stack.push(*b);

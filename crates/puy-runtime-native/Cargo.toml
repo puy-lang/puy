@@ -16,6 +16,7 @@ getrandom.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mio.workspace = true
 puy-ext-abi.workspace = true
+puy-unpack.workspace = true
 puy-stdlib-ext = { workspace = true, features = ["sqlite", "tls"] }
 rustls.workspace = true
 rustls-webpki.workspace = true
@@ -31,18 +32,25 @@ rustls-platform-verifier.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 rcgen.workspace = true
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Pipes",

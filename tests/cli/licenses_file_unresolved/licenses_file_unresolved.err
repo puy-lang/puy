@@ -1,0 +1,9 @@
+error[E2512]: cannot read `none/puy.toml` of the path dependency `@acme/util`: file not found
+  --> puy.toml:9:1
+   |
+ 9 | "@acme/util" = { path = "none" }
+   | ^^^^^^^^^^^^
+   |
+   = note: a path dependency is a directory with `puy.toml`
+
+error: aborting due to 1 error

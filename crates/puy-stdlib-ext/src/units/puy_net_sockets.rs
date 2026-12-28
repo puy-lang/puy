@@ -11,9 +11,11 @@ pub mod native {
 
     use puy_ext::prelude::*;
     use puy_ext::{
-        HostError, HostErrorKind, SocketOption, SocketOptionValue, TcpListener, TcpStream, UdpSocket,
-        UnixListener, UnixStream,
+        ByteStream, BytesArg, HostError, HostErrorKind, NetworkInterface, SocketOption,
+        SocketOptionValue, TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream,
     };
+
+    use crate::stream_write::write_part;
 
     #[pascal_class(name = "TPollSource", unit = "Puy.IO.Native")]
     pub type PollSource = crate::puy_io::native::PollSource;
@@ -43,6 +45,53 @@ pub mod native {
                     PasError::host(&err, message)
                 })?;
             Ok(addresses.into_iter().map(|ip| address_bytes(&ip)).collect())
+        }
+    }
+
+    /// An address (4 or 16 bytes in network order) and the bits of its subnet's prefix.
+    #[pascal_record(name = "TNativeInterfaceAddress")]
+    pub struct NativeInterfaceAddress {
+        pub address: Vec<u8>,
+        pub prefix_length: i32,
+    }
+
+    #[pascal_record(name = "TNativeNetworkInterface")]
+    pub struct NativeNetworkInterface {
+        pub name: String,
+        pub index: i32,
+        pub addresses: Vec<NativeInterfaceAddress>,
+        pub is_up: bool,
+        pub is_loopback: bool,
+    }
+
+    /// The network interfaces of the machine (`TNetworkInterface.All`).
+    #[pascal_function(cancel = "detach")]
+    pub fn list_interfaces(
+        ctx: &mut CallCtx<'_>,
+    ) -> impl Future<Output = Result<Vec<NativeNetworkInterface>, PasError>> + 'static {
+        let call = ctx.host().net().map(|net| net.interfaces());
+        async move {
+            let interfaces = call?
+                .await
+                .map_err(|err| failed_or_unsupported(&err, "list the network interfaces"))?;
+            Ok(interfaces.into_iter().map(native_interface).collect())
+        }
+    }
+
+    fn native_interface(interface: NetworkInterface) -> NativeNetworkInterface {
+        NativeNetworkInterface {
+            name: interface.name,
+            index: i32::try_from(interface.index).unwrap_or(i32::MAX),
+            addresses: interface
+                .addresses
+                .iter()
+                .map(|address| NativeInterfaceAddress {
+                    address: address_bytes(&address.ip),
+                    prefix_length: i32::from(address.prefix_length),
+                })
+                .collect(),
+            is_up: interface.is_up,
+            is_loopback: interface.is_loopback,
         }
     }
 
@@ -242,7 +291,8 @@ pub mod native {
         Err(PasError::argument(format!("{operation}: {problem}")))
     }
 
-    fn unix_failed(err: &HostError, operation: &str) -> PasError {
+    /// Like [`failed`], but a host without the operation says so in its own words.
+    fn failed_or_unsupported(err: &HostError, operation: &str) -> PasError {
         if err.kind == HostErrorKind::Unsupported {
             PasError::host(err, err.message.clone())
         } else {
@@ -259,7 +309,7 @@ pub mod native {
         let call = ctx.host().net().map(|net| net.unix_connect(&path));
         async move {
             let stream = call?.await
-                .map_err(|err| unix_failed(&err, &format!("connect to '{path}'")))?;
+                .map_err(|err| failed_or_unsupported(&err, &format!("connect to '{path}'")))?;
             Ok(UnixHandle::new(stream))
         }
     }
@@ -270,7 +320,7 @@ pub mod native {
         let backlog = u32::try_from(backlog)
             .map_err(|_| PasError::range_error(format!("backlog {backlog} out of range")))?;
         let listener = ctx.host().net()?.unix_listen(path, backlog)
-            .map_err(|err| unix_failed(&err, &format!("listen on '{path}'")))?;
+            .map_err(|err| failed_or_unsupported(&err, &format!("listen on '{path}'")))?;
         Ok(UnixListenerHandle { listener: Some(listener), closed: Rc::default() })
     }
 
@@ -294,26 +344,30 @@ pub mod native {
         }
     }
 
-    /// Binds a listener to the address and port and starts listening.
-    #[pascal_function]
+    /// Binds a listener to the address and port and starts listening. Abandoning the call gives
+    /// the port up.
+    #[pascal_function(cancel = "drop")]
     pub fn tcp_listen(
         ctx: &mut CallCtx<'_>,
         address: &[u8],
         port: i32,
         backlog: i32,
-    ) -> Result<TcpListenerHandle, PasError> {
-        let at = socket_address(address, port)?;
-        let backlog = u32::try_from(backlog)
-            .map_err(|_| PasError::range_error(format!("backlog {backlog} out of range")))?;
-        let listener = ctx
-            .host()
-            .net()?
-            .tcp_listen(at, backlog)
-            .map_err(|err| failed(&err, &format!("listen on {at}")))?;
-        Ok(TcpListenerHandle {
-            listener: Some(listener),
-            closed: Rc::default(),
-        })
+    ) -> impl Future<Output = Result<TcpListenerHandle, PasError>> + 'static {
+        let call = socket_address(address, port).and_then(|at| {
+            let backlog = u32::try_from(backlog)
+                .map_err(|_| PasError::range_error(format!("backlog {backlog} out of range")))?;
+            Ok((at, ctx.host().net()?.tcp_listen(at, backlog)))
+        });
+        async move {
+            let (at, call) = call?;
+            let listener = call
+                .await
+                .map_err(|err| failed(&err, &format!("listen on {at}")))?;
+            Ok(TcpListenerHandle {
+                listener: Some(listener),
+                closed: Rc::default(),
+            })
+        }
     }
 
     /// The listeners the parent process passed (`TTcpListener.PassedListeners`), until Pascal
@@ -385,17 +439,11 @@ pub mod native {
 
         /// Writes the `Count` bytes of `Bytes` at `Offset`.
         #[pascal_function(cancel = "drop")]
-        pub fn write(&mut self, bytes: &[u8], offset: i32, count: i32)
+        pub fn write(&mut self, ctx: &mut CallCtx<'_>, bytes: BytesArg, offset: i32, count: i32)
             -> impl Future<Output = Result<(), PasError>> + 'static
         {
-            let part = usize::try_from(offset)
-                .ok()
-                .zip(usize::try_from(count).ok())
-                .and_then(|(o, n)| bytes.get(o..o.checked_add(n)?));
-            let part = part.ok_or_else(|| PasError::range_error(format!(
-                "bytes {offset}..+{count} out of {} bytes", bytes.len()
-            )));
-            let call = part.and_then(|part| Ok(self.stream()?.write(part)));
+            let stream = self.stream().map(|s| &mut **s as &mut dyn ByteStream);
+            let call = write_part(ctx, stream, bytes, offset, count);
             let is_closed = Rc::clone(&self.closed);
             async move {
                 let result = call?.await;
@@ -541,17 +589,11 @@ pub mod native {
 
         /// Writes the `Count` bytes of `Bytes` at `Offset`.
         #[pascal_function(cancel = "drop")]
-        pub fn write(&mut self, bytes: &[u8], offset: i32, count: i32)
+        pub fn write(&mut self, ctx: &mut CallCtx<'_>, bytes: BytesArg, offset: i32, count: i32)
             -> impl Future<Output = Result<(), PasError>> + 'static
         {
-            let part = usize::try_from(offset)
-                .ok()
-                .zip(usize::try_from(count).ok())
-                .and_then(|(o, n)| bytes.get(o..o.checked_add(n)?));
-            let part = part.ok_or_else(|| PasError::range_error(format!(
-                "bytes {offset}..+{count} out of {} bytes", bytes.len()
-            )));
-            let call = part.and_then(|part| Ok(self.stream()?.write(part)));
+            let stream = self.stream().map(|s| &mut **s as &mut dyn ByteStream);
+            let call = write_part(ctx, stream, bytes, offset, count);
             let is_closed = Rc::clone(&self.closed);
             async move {
                 let result = call?.await;

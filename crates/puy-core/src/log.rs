@@ -557,7 +557,7 @@ impl LogRecord {
 
 /// The message on the text line: a control character escaped as in JSON, so that the record
 /// stays on its line.
-fn push_message(out: &mut String, message: &str) {
+pub(crate) fn push_message(out: &mut String, message: &str) {
     for c in message.chars() {
         if c.is_control() {
             write_json_escaped(out, c.encode_utf8(&mut [0; 4]))
@@ -569,7 +569,7 @@ fn push_message(out: &mut String, message: &str) {
 }
 
 /// ` key=value` on the text line, the key after `prefix` (`http.` in a group).
-fn text_field(out: &mut String, prefix: &str, f: &LogField) {
+pub(crate) fn text_field(out: &mut String, prefix: &str, f: &LogField) {
     let key = format!("{prefix}{}", f.key);
     let value = match &f.value {
         LogValue::Json(_) => return,
@@ -632,7 +632,7 @@ fn float_text(x: f64) -> String {
 }
 
 /// `key: value` in JSON.
-fn json_field(w: &mut JsonWriter, key: &str, value: &LogValue) {
+pub(crate) fn json_field(w: &mut JsonWriter, key: &str, value: &LogValue) {
     match value {
         LogValue::Null => w.field_null(key),
         LogValue::Bool(b) => w.field_bool(key, *b),

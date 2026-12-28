@@ -146,3 +146,42 @@ begin
   Def.Observe(R);
   Result := Def.HelpText(-1, W);
 end;
+
+// The type Value was read as: the class of an instance, which may be a subcommand of T
+class function TCommandLine.RuntimeType<T>(const Value: T): TRttiType;
+begin
+  var Ctx := TRttiContext.Create;
+  Result := Ctx.GetType(TypeInfo(T));
+  if not Result.IsInstance then
+    Exit;
+  var Instance := TValue.From<T>(Value).AsObject;
+  if Instance = nil then
+    raise EArgumentNilException.Create('the value of the arguments is nil');
+  Result := Ctx.GetType(Instance.ClassType);
+end;
+
+class function TCommandLine.Error<T>(
+  const Value: T;
+  const Message: string
+): TCommandLineResult;
+begin
+  Result := CommandLineOwnError(RuntimeType<T>(Value), False, '', Message);
+end;
+
+class function TCommandLine.Error<T>(
+  const Value: T;
+  const Member, Message: string
+): TCommandLineResult;
+begin
+  Result := CommandLineOwnError(RuntimeType<T>(Value), True, Member, Message);
+end;
+
+class procedure TCommandLine.Fail<T>(const Value: T; const Message: string);
+begin
+  Finish(Error<T>(Value, Message));
+end;
+
+class procedure TCommandLine.Fail<T>(const Value: T; const Member, Message: string);
+begin
+  Finish(Error<T>(Value, Member, Message));
+end;

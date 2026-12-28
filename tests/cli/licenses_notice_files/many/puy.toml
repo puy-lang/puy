@@ -1,0 +1,5 @@
+[package]
+name = "many"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"

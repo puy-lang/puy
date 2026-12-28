@@ -1,0 +1,8 @@
+Create base kind
+AfterConstruction base kind
+BeforeDestruction base kind
+Destroy base kind
+Create child kind
+AfterConstruction child kind
+BeforeDestruction child kind
+Destroy child kind

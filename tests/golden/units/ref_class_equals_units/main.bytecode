@@ -108,7 +108,7 @@
   003b  LoadGlobal   r30, g0
   003c  AssignObj    r19, r30
   003d  Move         r29, r19
-  003e  CallVirtual  r28, 4
+  003e  CallMethod   r28, f7
   003f  Move         r27, r28
   0040  BoolToStr    r17, r27
   0041  ConcatStr    r7, r7, r17
@@ -119,7 +119,7 @@
   0046  LoadGlobal   r31, g2
   0047  AssignObj    r23, r31
   0048  Move         r30, r23
-  0049  CallVirtual  r29, 4
+  0049  CallMethod   r29, f8
   004a  Move         r28, r29
   004b  BoolToStr    r21, r28
   004c  ConcatStr    r7, r7, r21

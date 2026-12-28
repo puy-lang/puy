@@ -161,6 +161,42 @@ pub(crate) fn callback_sig(types: &TypeTable, ty: Ty) -> Option<ExtSig> {
     })
 }
 
+/// Whether `class`, a class of an extension's unit, is an extension class, whose instances hold a
+/// Rust value (`docs/spec/extensions.md` 2.2): it has a `native` method (`native` tells which
+/// routines are), or it is a `class sealed(TRefObject)` that declares no members and is not
+/// generic, as `#[pascal_class]` without `#[pascal_methods]` declares it.
+fn is_extension_class(
+    types: &TypeTable,
+    class: TypeId,
+    native: impl Fn(RoutineId) -> bool,
+) -> bool {
+    let TypeKind::Class {
+        parent,
+        sealed,
+        fields,
+        methods,
+        statics,
+        properties,
+        intfs,
+        ..
+    } = &types.get(class).kind
+    else {
+        return false;
+    };
+    if methods.iter().filter_map(|m| m.routine).any(native) {
+        return true;
+    }
+    *sealed
+        && *parent == Some(TREFOBJECT)
+        && fields.is_empty()
+        && methods.is_empty()
+        && statics.is_empty()
+        && properties.is_empty()
+        && intfs.is_empty()
+        && !types.is_generic(class)
+        && types.instance_of(class).is_none()
+}
+
 impl Sema<'_, '_> {
     /// Whether `native` (at `at`) may be written on the routine being declared: only in the unit of
     /// an extension, and not on a nested routine (E0770) nor with `forward` (E0771).
@@ -264,9 +300,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// E0772: what an extension class (a class of an extension's unit with a `native` method)
-    /// cannot be (`docs/spec/extensions.md` 2.2): it is `class sealed(TRefObject)` without
-    /// fields, and all its methods are `native`. `at` is the class's name.
+    /// E0772: what an extension class with a `native` method cannot be
+    /// (`docs/spec/extensions.md` 2.2): it is `class sealed(TRefObject)` without fields, and all
+    /// its methods are `native`. `at` is the class's name.
     pub(super) fn check_extension_class(&mut self, class: TypeId, at: TextRange) {
         let TypeKind::Class {
             parent,
@@ -321,15 +357,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether `class` is an extension class: a class of an extension's unit with a `native`
-    /// method (`docs/spec/extensions.md` 2.2).
-    pub(super) fn is_extension_class(&self, class: TypeId) -> bool {
-        match &self.types.get(class).kind {
-            TypeKind::Class { methods, .. } => methods
-                .iter()
-                .filter_map(|m| m.routine)
-                .any(|r| self.routines[r.0 as usize].native),
-            _ => false,
+    /// Records `class`, a class of an extension's unit whose methods and interfaces are declared,
+    /// when it is an extension class ([`is_extension_class`]).
+    pub(super) fn note_extension_class(&mut self, class: TypeId) {
+        if is_extension_class(&self.types, class, |r| self.routines[r.0 as usize].native) {
+            self.types.extension_classes.insert(class);
         }
     }
 

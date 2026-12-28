@@ -1,0 +1,172 @@
+; puyc format 0
+.const
+  0: str "\n"
+.global
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpCaseSearch file="dump_case_search.pas" init=- fini=- entry=0
+.func 0 DumpCaseSearch.<main> params=0 regs=8
+  .line 39
+  0000  LoadInt      r4, 9
+  0001  Call         r4, f1
+  0002  Move         r3, r4
+  0003  IntToStr     r0, r3
+  0004  LoadInt      r5, 9
+  .inline f2 DumpCaseSearch.Few line=39
+  .line 31
+  0005  LoadZero     r4
+  .line 33
+  0006  JmpIfEqIntI  r5, 16, -> 0017
+  0007  JmpIfEqIntI  r5, 14, -> 0017
+  0008  JmpIfEqIntI  r5, 12, -> 0017
+  0009  JmpIfEqIntI  r5, 10, -> 0017
+  000a  JmpIfEqIntI  r5, 8, -> 0017
+  000b  JmpIfEqIntI  r5, 6, -> 0017
+  000c  JmpIfEqIntI  r5, 4, -> 0017
+  000d  JmpIfEqIntI  r5, 2, -> 0017
+  .line 34
+  000e  JmpIfEqIntI  r5, 1, -> 0019
+  000f  JmpIfEqIntI  r5, 3, -> 0019
+  0010  JmpIfEqIntI  r5, 5, -> 0019
+  0011  JmpIfEqIntI  r5, 7, -> 0019
+  0012  JmpIfEqIntI  r5, 9, -> 0019
+  0013  JmpIfEqIntI  r5, 11, -> 0019
+  0014  JmpIfEqIntI  r5, 13, -> 0019
+  0015  JmpIfEqIntI  r5, 15, -> 0019
+  .line 32
+  0016  Jmp          -> 001a
+  .line 33
+  0017  LoadInt      r4, 1
+  .line 32
+  0018  Jmp          -> 001a
+  .line 34
+  0019  LoadInt      r4, 2
+  .endinline
+  .line 39
+  001a  IntToStr     r1, r4
+  001b  ConcatStr    r0, r0, r1
+  001c  LoadConst    r2, k0
+  001d  ConcatStr    r0, r0, r2
+  001e  CallHost     r0, h0
+  .line 40
+  001f  RetVoid
+.finally r0, r1, r2
+.func 1 DumpCaseSearch.Many params=1 regs=3
+  .local r0 N
+  .local r1 Result
+  .line 9
+  0000  LoadZero     r1
+  .line 10
+  0001  JmpIfGeIntI  r0, 11, -> 000c
+  0002  JmpIfGeIntI  r0, 5, -> 0008
+  0003  LoadInt      r2, -300
+  0004  JmpIfEqInt   r0, r2, -> 002b
+  0005  JmpIfLtIntI  r0, 1, -> 0019
+  0006  JmpIfLeIntI  r0, 3, -> 001d
+  0007  Jmp          -> 001f
+  0008  JmpIfEqIntI  r0, 5, -> 0021
+  0009  JmpIfEqIntI  r0, 6, -> 0023
+  000a  JmpIfLeIntI  r0, 9, -> 0025
+  000b  Jmp          -> 0019
+  000c  JmpIfGeIntI  r0, 30, -> 0011
+  000d  JmpIfEqIntI  r0, 11, -> 0027
+  000e  JmpIfEqIntI  r0, 12, -> 0029
+  000f  JmpIfEqIntI  r0, 20, -> 001b
+  0010  Jmp          -> 0019
+  0011  JmpIfGeIntI  r0, 32, -> 0014
+  0012  JmpIfEqIntI  r0, 30, -> 002f
+  0013  Jmp          -> 0031
+  0014  JmpIfEqIntI  r0, 32, -> 0033
+  0015  LoadInt      r2, 1000
+  0016  JmpIfLtInt   r0, r2, -> 0019
+  0017  LoadInt      r2, 2000
+  0018  JmpIfLeInt   r0, r2, -> 002d
+  .line 25
+  0019  LoadInt      r1, 14
+  .line 10
+  001a  Jmp          -> 0034
+  .line 11
+  001b  LoadInt      r1, 1
+  .line 10
+  001c  Jmp          -> 0034
+  .line 12
+  001d  LoadInt      r1, 2
+  .line 10
+  001e  Jmp          -> 0034
+  .line 13
+  001f  LoadInt      r1, 3
+  .line 10
+  0020  Jmp          -> 0034
+  .line 14
+  0021  LoadInt      r1, 4
+  .line 10
+  0022  Jmp          -> 0034
+  .line 15
+  0023  LoadInt      r1, 5
+  .line 10
+  0024  Jmp          -> 0034
+  .line 16
+  0025  LoadInt      r1, 6
+  .line 10
+  0026  Jmp          -> 0034
+  .line 17
+  0027  LoadInt      r1, 7
+  .line 10
+  0028  Jmp          -> 0034
+  .line 18
+  0029  LoadInt      r1, 8
+  .line 10
+  002a  Jmp          -> 0034
+  .line 19
+  002b  LoadInt      r1, 9
+  .line 10
+  002c  Jmp          -> 0034
+  .line 20
+  002d  LoadInt      r1, 10
+  .line 10
+  002e  Jmp          -> 0034
+  .line 21
+  002f  LoadInt      r1, 11
+  .line 10
+  0030  Jmp          -> 0034
+  .line 22
+  0031  LoadInt      r1, 12
+  .line 10
+  0032  Jmp          -> 0034
+  .line 23
+  0033  LoadInt      r1, 13
+  .line 27
+  0034  Ret          r1
+.func 2 DumpCaseSearch.Few params=1 regs=3
+  .local r0 N
+  .local r1 Result
+  .line 31
+  0000  LoadZero     r1
+  .line 33
+  0001  JmpIfEqIntI  r0, 16, -> 0012
+  0002  JmpIfEqIntI  r0, 14, -> 0012
+  0003  JmpIfEqIntI  r0, 12, -> 0012
+  0004  JmpIfEqIntI  r0, 10, -> 0012
+  0005  JmpIfEqIntI  r0, 8, -> 0012
+  0006  JmpIfEqIntI  r0, 6, -> 0012
+  0007  JmpIfEqIntI  r0, 4, -> 0012
+  0008  JmpIfEqIntI  r0, 2, -> 0012
+  .line 34
+  0009  JmpIfEqIntI  r0, 1, -> 0014
+  000a  JmpIfEqIntI  r0, 3, -> 0014
+  000b  JmpIfEqIntI  r0, 5, -> 0014
+  000c  JmpIfEqIntI  r0, 7, -> 0014
+  000d  JmpIfEqIntI  r0, 9, -> 0014
+  000e  JmpIfEqIntI  r0, 11, -> 0014
+  000f  JmpIfEqIntI  r0, 13, -> 0014
+  0010  JmpIfEqIntI  r0, 15, -> 0014
+  .line 32
+  0011  Jmp          -> 0015
+  .line 33
+  0012  LoadInt      r1, 1
+  .line 32
+  0013  Jmp          -> 0015
+  .line 34
+  0014  LoadInt      r1, 2
+  .line 36
+  0015  Ret          r1

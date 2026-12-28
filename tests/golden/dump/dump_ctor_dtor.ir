@@ -25,7 +25,7 @@ bb1:
   Move         t2, t1
   CallMethod   -, f1(t2, t3)
   Move         t7, t1
-  CallVirtual  -, DumpCtorDtor.TNamed.AfterConstruction[1](t7)
+  CallMethod   -, f3(t7)
   LoadZero     t5
   Jmp          bb2
 bb2:

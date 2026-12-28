@@ -1,6 +1,19 @@
 type
   TCommandLineArgKind = (cakFlag, cakCount, cakValue, cakList);
 
+  // The values a number takes ([Range]). The integer bounds are those of an integer member; the
+  // real ones are set for both, and the texts are those the help and the errors show
+  TCommandLineRange = record
+    HasMin: Boolean;
+    HasMax: Boolean;
+    IntMin: Int64;
+    IntMax: Int64;
+    RealMin: Double;
+    RealMax: Double;
+    MinText: string;
+    MaxText: string;
+  end;
+
   // One member of the type: an option or a positional argument (docs/spec/stdlib/
   // Puy.CommandLine/README.md 3, 4)
   TCommandLineArg = record
@@ -9,13 +22,20 @@ type
     // The long name (without --), the short name (#0 for none)
     Long: string;
     Short: Char;
+    // Takes no name (true for the members of [AfterDoubleDash] too)
     Positional: Boolean;
+    // [AfterDoubleDash]: a cakList takes the arguments after --, a cakFlag tells whether --
+    // was given
+    AfterDash: Boolean;
     Required: Boolean;
     Kind: TCommandLineArgKind;
     ValueName: string;
     Help: string;
     // The member as definition errors name it (TArgs.Port)
     Owner: string;
+    // The declared name of the member
+    Member: string;
+    Range: TCommandLineRange;
   end;
 
   // The arguments of the top-level type or of one subcommand (a class of [SerialSubtypes]):
@@ -112,7 +132,11 @@ type
     FElem: Integer;
     FPaths: TArray<string>;
     function Text(out S: string): Boolean;
+    // The value read is that of [Count]: Read tells whether the count N is in the range
+    function TakeCount(out N: Int64; out Read: Boolean): Boolean;
     function Bad(Kind: TSerialErrorKind; const At, Message: string): Boolean;
+    // Records that S is outside the range of the member; False
+    function Outside(const S: string): Boolean;
     function TryReadReal(const TypeName: string; out V: Double): Boolean;
   public
     constructor Create(const Def: TCommandLineDef; const P: TCommandLineParse);
@@ -300,10 +324,17 @@ begin
 end;
 
 // The argument as the help and the errors show it: <NAME> / [NAME] (with ... when repeated)
-// for a positional one, --name <NAME> (--name for a flag, --name... when counted) for an option
+// for a positional one, [-- <NAME>...] / -- <NAME>... for the one after --, --name <NAME>
+// (--name for a flag, --name... when counted) for an option
 function CommandLineDisplay(const A: TCommandLineArg): string;
 begin
-  if A.Positional then
+  if A.AfterDash then
+  begin
+    Result := '-- <' + A.ValueName + '>...';
+    if not A.Required then
+      Result := '[' + Result + ']';
+  end
+  else if A.Positional then
   begin
     if A.Required then
       Result := '<' + A.ValueName + '>'
@@ -340,6 +371,95 @@ begin
     Result := '<' + A.ValueName + '>'
   else
     Result := '--' + A.Long;
+end;
+
+// The error of a value given for A, or of the program's own check of it
+function CommandLineInvalid(const A: TCommandLineArg; const Message: string): string;
+begin
+  Result := 'invalid value for ''' + CommandLineNamed(A) + ''': ' + Message;
+end;
+
+// The range as the help shows it ('' for none)
+function CommandLineRangeShown(const R: TCommandLineRange): string;
+begin
+  if R.HasMin and R.HasMax then
+    Result := '[range: ' + R.MinText + '..' + R.MaxText + ']'
+  else if R.HasMin then
+    Result := '[min: ' + R.MinText + ']'
+  else if R.HasMax then
+    Result := '[max: ' + R.MaxText + ']'
+  else
+    Result := '';
+end;
+
+// The range as the errors tell it
+function CommandLineRangeRule(const R: TCommandLineRange): string;
+begin
+  if R.HasMin and R.HasMax then
+    Result := 'must be from ' + R.MinText + ' to ' + R.MaxText
+  else if R.HasMin then
+    Result := 'must be at least ' + R.MinText
+  else
+    Result := 'must be at most ' + R.MaxText;
+end;
+
+function CommandLineHolds(const R: TCommandLineRange; V: Int64): Boolean;
+begin
+  Result := not (R.HasMin and (V < R.IntMin)) and not (R.HasMax and (V > R.IntMax));
+end;
+
+function CommandLineHoldsReal(const R: TCommandLineRange; V: Double): Boolean;
+begin
+  Result := not (R.HasMin and (V < R.RealMin)) and not (R.HasMax and (V > R.RealMax));
+end;
+
+procedure CommandLineRangeTypeFail(const Owner: string);
+begin
+  CommandLineFail('`[Range]` of `' + Owner + '` requires an integer or real type');
+end;
+
+// The range of [Range] on the member Owner, whose values are of type T
+function CommandLineMakeRange(
+  const RA: RangeAttribute;
+  const Owner: string;
+  const T: TRttiType
+): TCommandLineRange;
+begin
+  Result := System.Default(TCommandLineRange);
+  var IsInteger := T.TypeKind in [TTypeKind.tkInteger, TTypeKind.tkInt64];
+  // The date types are floats to RTTI. A program's own type made from TDateTime looks like a
+  // real type here, and ReadDateTime reports it
+  var IsReal := (T.TypeKind = TTypeKind.tkFloat) and
+      (T.QualifiedName <> 'System.TDateTime') and (T.QualifiedName <> 'System.TDate') and
+      (T.QualifiedName <> 'System.TTime');
+  if not (IsInteger or IsReal) then
+    CommandLineRangeTypeFail(Owner);
+  if RA.FIsReal then
+  begin
+    if IsInteger then
+      CommandLineFail('`[Range]` of `' + Owner + '` requires integer bounds');
+    if not (RA.FRealMin <= RA.FRealMax) then
+      CommandLineFail('the `[Range]` of `' + Owner + '` is empty');
+    Result.HasMin := RA.FRealMin <> NegInfinity;
+    Result.HasMax := RA.FRealMax <> Infinity;
+    Result.RealMin := RA.FRealMin;
+    Result.RealMax := RA.FRealMax;
+    Result.MinText := FloatToStr(RA.FRealMin);
+    Result.MaxText := FloatToStr(RA.FRealMax);
+  end
+  else
+  begin
+    if RA.FIntMin > RA.FIntMax then
+      CommandLineFail('the `[Range]` of `' + Owner + '` is empty');
+    Result.HasMin := RA.FIntMin <> Low(Int64);
+    Result.HasMax := RA.FIntMax <> High(Int64);
+    Result.IntMin := RA.FIntMin;
+    Result.IntMax := RA.FIntMax;
+    Result.RealMin := RA.FIntMin;
+    Result.RealMax := RA.FIntMax;
+    Result.MinText := IntToStr(RA.FIntMin);
+    Result.MaxText := IntToStr(RA.FIntMax);
+  end;
 end;
 
 // Whether a value of the types the command line holds is written as one text
@@ -493,6 +613,7 @@ begin
     Exit;
   var A := System.Default(TCommandLineArg);
   A.Owner := Owner.Name + '.' + Name;
+  A.Member := Name;
   var SN := Member.GetAttribute<SerialNameAttribute>;
   if SN <> nil then
     A.Key := SN.Name
@@ -549,8 +670,50 @@ begin
       '`' + A.Owner + '` has type `' + MemberType.Name +
           '`, which cannot be a command line argument'
     );
+  var RA := Member.GetAttribute<RangeAttribute>;
+  if RA <> nil then
+  begin
+    // The type of one value: the element of repeated ones, the inside of a Nullable
+    if Elem <> nil then
+      T := Elem;
+    A.Range := CommandLineMakeRange(RA, A.Owner, T);
+  end;
+  if Member.HasAttribute<AfterDoubleDashAttribute> then
+  begin
+    if not (A.Kind in [TCommandLineArgKind.cakList, TCommandLineArgKind.cakFlag]) then
+      CommandLineFail(
+        '`[AfterDoubleDash]` of `' + A.Owner +
+            '` requires repeated values or `Boolean`'
+      );
+    if A.Positional then
+      CommandLineFail(
+        '`[Positional]` of `' + A.Owner +
+            '` cannot be combined with `[AfterDoubleDash]`'
+      );
+    if A.Short <> #0 then
+      CommandLineFail(
+        '`[Short]` of `' + A.Owner +
+            '` cannot be combined with `[AfterDoubleDash]`'
+      );
+    if A.Required and (A.Kind = TCommandLineArgKind.cakFlag) then
+      CommandLineFail(
+        '`[Required]` of `' + A.Owner +
+            '` cannot be combined with `[AfterDoubleDash]` on a `Boolean`'
+      );
+    A.Positional := True;
+    A.AfterDash := True;
+  end;
   SetLength(S.Args, Length(S.Args) + 1);
   S.Args[High(S.Args)] := A;
+end;
+
+// The member of [AfterDoubleDash] of the kind (cakList or cakFlag); -1 for none
+function CommandLineAfterDash(const S: TCommandLineShape; Kind: TCommandLineArgKind): Integer;
+begin
+  for var I := 0 to High(S.Args) do
+    if S.Args[I].AfterDash and (S.Args[I].Kind = Kind) then
+      Exit(I);
+  Result := -1;
 end;
 
 procedure TCommandLineDef.CheckShape(const S: TCommandLineShape);
@@ -559,6 +722,16 @@ begin
   for var I := 0 to High(S.Args) do
   begin
     var A := S.Args[I];
+    if A.AfterDash then
+    begin
+      var First := CommandLineAfterDash(S, A.Kind);
+      if First < I then
+        CommandLineFail(
+          '`[AfterDoubleDash]` is used by both `' + S.Args[First].Owner +
+              '` and `' + A.Owner + '`'
+        );
+      Continue;
+    end;
     if A.Positional then
     begin
       if A.Kind in [TCommandLineArgKind.cakFlag, TCommandLineArgKind.cakCount] then
@@ -825,9 +998,16 @@ begin
     else
     begin
       var K := -1;
+      if Rest then
+        K := CommandLineAfterDash(S, TCommandLineArgKind.cakList);
+      if K >= 0 then
+      begin
+        P.AddValue(K, A);
+        Continue;
+      end;
       var N := 0;
       for var J := 0 to High(S.Args) do
-        if S.Args[J].Positional then
+        if S.Args[J].Positional and not S.Args[J].AfterDash then
         begin
           if N = Next then
           begin
@@ -845,6 +1025,16 @@ begin
           Inc(Next);
       end;
     end;
+  end;
+  // Told to the shape in use at the end: `--` may come before the subcommand. False is told
+  // too, whatever value the member had
+  var Given := CommandLineAfterDash(S, TCommandLineArgKind.cakFlag);
+  if Given >= 0 then
+  begin
+    if Rest then
+      P.AddValue(Given, 'true')
+    else
+      P.AddValue(Given, 'false');
   end;
 end;
 
@@ -889,8 +1079,7 @@ begin
           Err := TSerialError.Create(
             CommandLinePath(A),
             E.Kind,
-            'invalid value for ''' +
-                CommandLineNamed(A) + ''': ' + E.Message
+            CommandLineInvalid(A, E.Message)
           );
       end;
     end;
@@ -917,9 +1106,14 @@ begin
       Result := Result + ' [COMMAND]';
   end
   else
+  begin
     for var A in S.Args do
-      if A.Positional then
+      if A.Positional and not A.AfterDash then
         Result := Result + ' ' + CommandLineDisplay(A);
+    var K := CommandLineAfterDash(S, TCommandLineArgKind.cakList);
+    if K >= 0 then
+      Result := Result + ' ' + CommandLineDisplay(S.Args[K]);
+  end;
 end;
 
 function TCommandLineDef.HelpText(Sub: Integer; const W: TCommandLineDefaults): string;
@@ -945,9 +1139,22 @@ begin
   Descs := nil;
   var Opts: TArray<string> := nil;
   var OptDescs: TArray<string> := nil;
+  // The row of the arguments after --, the last of Arguments: as in the usage
+  var AfterLeft: TArray<string> := nil;
+  var AfterDesc: TArray<string> := nil;
   for var A in S.Args do
   begin
+    // Whether -- was given is not an argument of its own
+    if A.AfterDash and (A.Kind = TCommandLineArgKind.cakFlag) then
+      Continue;
     var D := A.Help;
+    var Bounds := CommandLineRangeShown(A.Range);
+    if Bounds <> '' then
+    begin
+      if D <> '' then
+        D := D + ' ';
+      D := D + Bounds;
+    end;
     var V: string;
     if W.TextOf(A.Key, V) then
     begin
@@ -959,6 +1166,12 @@ begin
     begin
       if Commands then
         Continue;
+      if A.AfterDash then
+      begin
+        AfterLeft := [CommandLineDisplay(A)];
+        AfterDesc := [D];
+        Continue;
+      end;
       Lefts := Lefts + [CommandLineDisplay(A)];
       Descs := Descs + [D];
     end
@@ -971,6 +1184,8 @@ begin
       OptDescs := OptDescs + [D];
     end;
   end;
+  Lefts := Lefts + AfterLeft;
+  Descs := Descs + AfterDesc;
   if Length(Lefts) > 0 then
     Result := Result + #10'Arguments:'#10 + CommandLineRows(Lefts, Descs);
   Opts := Opts + ['-h, --help'];
@@ -995,6 +1210,65 @@ begin
       ' --help'' for more information.'#10;
 end;
 
+// Whether the class C is one of the subcommands T lists; its place among them in Sub
+function CommandLineSubOf(const T, C: TRttiType; out Sub: Integer): Boolean;
+begin
+  Sub := -1;
+  var Ctx := TRttiContext.Create;
+  for var A in T.GetAttributes do
+    if A is SerialSubtypesAttribute then
+      for var S in SerialSubtypesAttribute(A).Types do
+      begin
+        Inc(Sub);
+        if Ctx.GetType(S).Handle = C.Handle then
+          Exit(True);
+      end;
+  Sub := -1;
+  Result := False;
+end;
+
+// The result of an error the program found in arguments read as T (a subcommand's class shows
+// the subcommand): about the argument of the member Member when HasMember
+function CommandLineOwnError(
+  const T: TRttiType;
+  HasMember: Boolean;
+  const Member, Message: string
+): TCommandLineResult;
+begin
+  var Top := T;
+  var Sub := -1;
+  var X := T;
+  while X <> nil do
+  begin
+    if CommandLineSubOf(X, T, Sub) then
+    begin
+      Top := X;
+      Break;
+    end;
+    X := X.BaseType;
+  end;
+  var Def := TCommandLineDef.Create(Top.Handle);
+  var Err := TSerialError.Create('', TSerialErrorKind.sekInvalidValue, Message);
+  if HasMember then
+  begin
+    var Args := Def.Shape(Sub).Args;
+    var K := High(Args);
+    while (K >= 0) and
+        not (SameText(Args[K].Member, Member) and
+        not (Args[K].AfterDash and (Args[K].Kind = TCommandLineArgKind.cakFlag))) do
+      Dec(K);
+    if K < 0 then
+      CommandLineFail('`' + T.Name + '` has no argument named `' + Member + '`');
+    Err.Path := CommandLinePath(Args[K]);
+    Err.Message := CommandLineInvalid(Args[K], Message);
+  end;
+  Result := System.Default(TCommandLineResult);
+  Result.Outcome := TCommandLineOutcome.coError;
+  Result.ExitCode := 2;
+  Result.Errors := [Err];
+  Result.Text := Def.ErrorText(Sub, Result.Errors);
+end;
+
 constructor TCommandLineReader.Create(const Def: TCommandLineDef; const P: TCommandLineParse);
 begin
   var Options := TSerialOptions.Default;
@@ -1011,6 +1285,15 @@ function TCommandLineReader.Bad(Kind: TSerialErrorKind; const At, Message: strin
 begin
   AddError(Kind, At, Message);
   Result := False;
+end;
+
+function TCommandLineReader.Outside(const S: string): Boolean;
+begin
+  Result := Bad(
+    TSerialErrorKind.sekOutOfRange,
+    Path,
+    CommandLineRangeRule(FShape.Args[FArg].Range) + ' but found ' + ShownValue(S)
+  );
 end;
 
 // The text of the value read (moving past it); False when no text is to be read
@@ -1033,6 +1316,19 @@ begin
   else
     Result := False;
   end;
+end;
+
+function TCommandLineReader.TakeCount(out N: Int64; out Read: Boolean): Boolean;
+begin
+  N := 0;
+  Read := False;
+  Result := (FState = TCommandLineReaderState.crsValue) and
+      (FShape.Args[FArg].Kind = TCommandLineArgKind.cakCount);
+  if not Result then
+    Exit;
+  N := FParse.Counts[FArg];
+  FState := TCommandLineReaderState.crsObject;
+  Read := CommandLineHolds(FShape.Args[FArg].Range, N) or Outside(IntToStr(N));
 end;
 
 function TCommandLineReader.Peek: TSerialKind;
@@ -1155,13 +1451,9 @@ end;
 function TCommandLineReader.ReadInt64(out V: Int64): Boolean;
 begin
   V := 0;
-  if (FState = TCommandLineReaderState.crsValue) and
-      (FShape.Args[FArg].Kind = TCommandLineArgKind.cakCount) then
-  begin
-    V := FParse.Counts[FArg];
-    FState := TCommandLineReaderState.crsObject;
-    Exit(True);
-  end;
+  var Read: Boolean;
+  if TakeCount(V, Read) then
+    Exit(Read);
   var S: string;
   if not Text(S) then
     Exit(False);
@@ -1204,12 +1496,21 @@ begin
     )
   else
     V := Int64(Magnitude);
+  if not CommandLineHolds(FShape.Args[FArg].Range, V) then
+    Exit(Outside(S));
   Result := True;
 end;
 
 function TCommandLineReader.ReadUInt64(out V: UInt64): Boolean;
 begin
   V := 0;
+  var N: Int64;
+  var Read: Boolean;
+  if TakeCount(N, Read) then
+  begin
+    V := UInt64(N);
+    Exit(Read);
+  end;
   var S: string;
   if not Text(S) then
     Exit(False);
@@ -1234,6 +1535,13 @@ begin
       )
     );
   V := Magnitude;
+  var R := FShape.Args[FArg].Range;
+  // A value above High(Int64) is above every bound
+  var Holds := not R.HasMax;
+  if V <= UInt64(High(Int64)) then
+    Holds := CommandLineHolds(R, Int64(V));
+  if not Holds then
+    Exit(Outside(S));
   Result := True;
 end;
 
@@ -1265,6 +1573,9 @@ begin
       )
     );
   end;
+  // Before the value is rounded to Single: 0.7 is not below a bound of 0.7
+  if not CommandLineHoldsReal(FShape.Args[FArg].Range, V) then
+    Exit(Outside(S));
   Result := True;
 end;
 
@@ -1322,6 +1633,8 @@ begin
             ' cannot be represented as `Currency`'
       )
     );
+  if not CommandLineHoldsReal(FShape.Args[FArg].Range, StrToFloat(S)) then
+    Exit(Outside(S));
   Result := True;
 end;
 
@@ -1344,6 +1657,9 @@ begin
   var S: string;
   if not Text(S) then
     Exit(False);
+  var R := FShape.Args[FArg].Range;
+  if R.HasMin or R.HasMax then
+    CommandLineRangeTypeFail(FShape.Args[FArg].Owner);
   if not TSerialRules.TryStringToDateTime(S, V) then
   begin
     V := 0;

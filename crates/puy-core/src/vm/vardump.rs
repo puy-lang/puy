@@ -6,6 +6,8 @@
 
 use super::heap::BadRef;
 use super::report::FrameVars;
+#[cfg(any(test, feature = "instrument"))]
+use super::task::Frame;
 use super::task::{is_boundary, tasks_unit_function};
 use super::{DTOR_FN, FINALLY_HALT, Isolate, Slot, TASK_FN, display, frame_pos};
 use crate::bytecode::vars::{CATCH_ALL, Then, VarInfo, VarsSection};
@@ -189,34 +191,19 @@ impl Isolate {
         let shown: Vec<&VarInfo> = section.funcs[fr.func as usize]
             .vars
             .iter()
-            .filter(|v| !(v.scoped && v.unassigned_at(fr.pc)))
+            .filter(|v| v.seen_at(fr.pc))
             .collect();
         let vars = shown
             .iter()
             .take(MAX_VARS)
             .map(|v| {
-                let (reg, name) = &names[v.local as usize];
-                let slot = self
-                    .task
-                    .regs
-                    .get(fr.base + *reg as usize)
-                    .copied()
-                    .unwrap_or(0);
-                let value = if v.unassigned_at(fr.pc) || (v.by_ref && slot == 0) {
-                    NOT_ASSIGNED.to_string()
-                } else {
-                    let memory = display::Memory {
-                        heap: &self.heap,
-                        regs: &self.task.regs,
-                        globals: &self.globals,
-                    };
-                    if v.by_ref {
-                        display::show_ref(memory, module.debug.as_ref(), slot, v.ty)
-                    } else {
-                        display::show(memory, module.debug.as_ref(), slot, v.ty)
-                    }
+                let memory = display::Memory {
+                    heap: &self.heap,
+                    regs: &self.task.regs,
+                    globals: &self.globals,
                 };
-                (name.clone(), value)
+                let name = names[v.local as usize].1.clone();
+                (name, value_of(memory, module, fr, v, v.by_ref))
             })
             .collect();
         FrameVars {
@@ -224,4 +211,78 @@ impl Isolate {
             omitted: shown.len().saturating_sub(MAX_VARS),
         }
     }
+}
+
+/// The text of the variable `v` of the frame `fr`, whose register holds a reference slot to it if
+/// `by_ref`.
+fn value_of(
+    memory: display::Memory<'_>,
+    module: &Module,
+    fr: Live,
+    v: &VarInfo,
+    by_ref: bool,
+) -> String {
+    let reg = module.funcs[fr.func as usize].locals[v.local as usize].0;
+    let slot = memory.regs.get(fr.base + reg as usize);
+    let slot = slot.copied().unwrap_or(0);
+    if v.unassigned_at(fr.pc) || (by_ref && slot == 0) {
+        NOT_ASSIGNED.to_string()
+    } else if by_ref {
+        display::show_ref(memory, module.debug.as_ref(), slot, v.ty)
+    } else {
+        display::show(memory, module.debug.as_ref(), slot, v.ty)
+    }
+}
+
+/// The names and the values of the arguments of the function of `frame`, which has just been
+/// entered, in the order of their declarations (the trace; `docs/spec/trace.md` 2). Empty in a
+/// module without the variable information section.
+#[cfg(any(test, feature = "instrument"))]
+pub(super) fn arguments(
+    memory: display::Memory<'_>,
+    module: &Module,
+    frame: &Frame,
+) -> Vec<(String, String)> {
+    let Some(section) = &module.vars else {
+        return Vec::new();
+    };
+    let f = &module.funcs[frame.func as usize];
+    let fr = Live {
+        func: frame.func,
+        base: frame.base as usize,
+        pc: 0,
+    };
+    // The arguments are in the first registers
+    let vars = section.funcs[frame.func as usize].vars.iter();
+    vars.filter(|v| f.locals[v.local as usize].0 < f.params)
+        .map(|v| {
+            let name = f.locals[v.local as usize].1.clone();
+            (
+                name,
+                value_of(memory, module, fr, v, v.by_ref && !v.from_value),
+            )
+        })
+        .collect()
+}
+
+/// The value the function of `frame` returns in the register `result` (its index in the memory), by
+/// the instruction at `pc`, which runs next.
+#[cfg(any(test, feature = "instrument"))]
+pub(super) fn returned(
+    memory: display::Memory<'_>,
+    module: &Module,
+    frame: &Frame,
+    result: usize,
+    pc: usize,
+) -> Option<String> {
+    let section = module.vars.as_ref()?;
+    let f = &module.funcs[frame.func as usize];
+    let fr = Live {
+        func: frame.func,
+        base: frame.base as usize,
+        pc: pc as u32,
+    };
+    let mut vars = section.funcs[frame.func as usize].vars.iter();
+    let var = vars.find(|v| fr.base + f.locals[v.local as usize].0 as usize == result)?;
+    Some(value_of(memory, module, fr, var, false))
 }

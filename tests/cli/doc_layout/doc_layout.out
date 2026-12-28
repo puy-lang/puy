@@ -6,7 +6,7 @@ const Page = '''
     x
     ```
     ''';
-type TCounter = class
+type TCounter = class // not reference counted: call Free
   class var Total: Integer;
   var Value: Integer;
 end;

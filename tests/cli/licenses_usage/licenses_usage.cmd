@@ -1,1 +1,1 @@
-licenses extra
+licenses app.pas extra

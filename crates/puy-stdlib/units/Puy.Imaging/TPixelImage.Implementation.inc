@@ -2,15 +2,21 @@ const
   // The bytes of a pixel: R, G, B, A
   PixelSize = 4;
 
-// Raises unless an image of Width by Height pixels can be made: each side is 1 or more, and the
-// pixels fit in one TBytes
-procedure CheckNewImageSize(const Method: string; Width, Height: Integer);
+// Raises unless each side is 1 or more
+procedure CheckSides(const Method: string; Width, Height: Integer);
 begin
   if (Width < 1) or (Height < 1) then
     raise EArgumentOutOfRangeException.CreateFmt(
       'TPixelImage.%s: the size %d x %d is not 1 x 1 or more',
       [Method, Width, Height]
     );
+end;
+
+// Raises unless an image of Width by Height pixels can be made: each side is 1 or more, and the
+// pixels fit in one TBytes
+procedure CheckNewImageSize(const Method: string; Width, Height: Integer);
+begin
+  CheckSides(Method, Width, Height);
   if Int64(Width) * Height > MaxInt div PixelSize then
     raise EArgumentOutOfRangeException.CreateFmt(
       'TPixelImage.%s: the pixels of %d x %d do not fit in one TBytes',

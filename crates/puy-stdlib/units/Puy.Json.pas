@@ -6,8 +6,8 @@ unit Puy.Json;
 // Split as System.Math: Name.Interface.inc holds the declarations and Name.Implementation.inc
 // the bodies of one group, read only when a program names one of them.
 // TJsonDom's group is also read with the group of Puy.Serialization that declares
-// SerialRttiUseJson<T>, whose instantiation's body calls TJsonDom.UseInRtti
-// (docs/spec/collections.md 1.2).
+// SerialRttiUseJson<T> and SerialRttiReadJson<T>, whose instantiations' bodies call
+// TJsonDom.UseInRtti and ReadInRtti (docs/spec/collections.md 1.2).
 
 interface
 

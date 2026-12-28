@@ -260,7 +260,9 @@ impl Isolate {
                 return Err(self.heap.aliased_slot(r, i as i64, twice).into());
             }
             // The compiler made a record or static array container unique (`any_replace`
-            // checks it)
+            // checks it). The callee's value goes back when it returns, so the array takes its
+            // elements back from a write of the host now, and shares them with none meanwhile
+            self.own_elems(r)?;
             let value = self.heap.any_replace(r, i, 0)?;
             return self.finish_lend(ra, loan, value);
         };
@@ -614,6 +616,8 @@ impl Isolate {
     ) -> Result<(), RefError> {
         let (r, i) = self.find_again(loan, walked)?;
         let kind = self.heap.slot_kind(self.heap.any_shape(r)?.0, i);
+        // Another array may have taken the place of the one that lent the value
+        self.own_elems(r)?;
         let old = self.heap.any_replace(r, i, value)?;
         self.heap.release_kind(old, kind)?;
         Ok(())

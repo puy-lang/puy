@@ -5,3 +5,4 @@ error[E0700]: undeclared identifier `Missing`
    |         ^^^^^^^
 
 error: aborting due to 1 error
+help: for more information about E0700, try `puy explain E0700`

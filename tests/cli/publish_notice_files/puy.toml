@@ -1,0 +1,6 @@
+[package]
+name = "@acme/kit"
+version = "1.0.0"
+edition = "2027"
+license = "MIT"
+exclude = ["NOTICE.old"]

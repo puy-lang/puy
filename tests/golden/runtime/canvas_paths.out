@@ -1,0 +1,36 @@
+starts with a line: M1,2L3,4
+starts with quad: M1,2Q1,2,3,4
+starts with curve: M1,2C1,2,3,4,5,6
+same point: M1,2
+back to the start: M1,2L3,4ZL5,6
+close alone: empty
+close a point: M1,2
+close twice: M1,2L3,4Z
+rect: M1,2L11,2L11,22L1,22Z
+rect negative: M1,2L-9,2L-9,22L1,22Z
+rect flat: M1,2L11,2L1,2Z
+rect point: M1,2
+round rect: M5,0L25,0C27.76,0,30,2.24,30,5L30,15C30,17.76,27.76,20,25,20L5,20C2.24,20,0,17.76,0,15L0,5C0,2.24,2.24,0,5,0Z
+round rect full: M10,0L20,0C25.52,0,30,4.48,30,10C30,15.52,25.52,20,20,20L10,20C4.48,20,0,15.52,0,10C0,4.48,4.48,0,10,0Z
+round rect negative: M25,0L5,0C2.24,0,0,2.24,0,5L0,15C0,17.76,2.24,20,5,20L25,20C27.76,20,30,17.76,30,15L30,5C30,2.24,27.76,0,25,0Z
+round rect 0: M0,0L30,0L30,20L0,20Z
+arc quarter: M10,0C10,5.52,5.52,10,0,10
+arc half: M10,0C10,5.52,5.52,10,0,10C-5.52,10,-10,5.52,-10,0
+arc long way: M10,0C10,5.52,5.52,10,0,10C-5.52,10,-10,5.52,-10,0C-10,-5.52,-5.52,-10,0,-10
+arc counter: M10,0C10,-5.52,5.52,-10,0,-10
+arc counter long: M10,0C10,-5.52,5.52,-10,0,-10
+arc circle: M10,0C10,5.52,5.52,10,0,10C-5.52,10,-10,5.52,-10,0C-10,-5.52,-5.52,-10,0,-10C5.52,-10,10,-5.52,10,0
+arc 3 turns: M10,0C10,5.52,5.52,10,0,10C-5.52,10,-10,5.52,-10,0C-10,-5.52,-5.52,-10,0,-10C5.52,-10,10,-5.52,10,0
+arc turn back: M10,0C10,5.52,5.52,10,0,10C-5.52,10,-10,5.52,-10,0C-10,-5.52,-5.52,-10,0,-10C5.52,-10,10,-5.52,10,0
+arc none: M10,0
+arc radius 0: M1,2
+arc after a line: M0,0L30,0C30,5.52,25.52,10,20,10
+arc huge: M0,0
+not a number: MNAN,1LNAN,NANMNAN,NAN
+append: M0,0L1,1L2,2M0,0L1,1L2,2
+appended: M0,0L1,1
+path: M0,0L1,1L9,9
+clone: M0,0L1,1L5,5
+empty: TRUE FALSE
+cleared: M7,7
+arrays: 0 1 0 0 1 1

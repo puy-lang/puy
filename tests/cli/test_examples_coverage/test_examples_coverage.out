@@ -1,0 +1,10 @@
+running 3 tests (seed 1)
+ok    One_test.FirstIsOne (Nms)
+ok    One.First (example) (Nms)
+ok    Two.Second (example) (Nms)
+
+test result: ok. 3 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out
+
+coverage: 33.3% of lines (1 of 3)
+  src/One.pas   50.0%  1/2  not run: 22
+  src/Two.pas    0.0%  0/1  not run: 14

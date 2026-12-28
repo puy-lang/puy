@@ -1,0 +1,10 @@
+error[E3000]: `with` is not supported in Puy
+   --> explain_hint.pas:10:3
+    |
+ 10 |   with N do
+    |   ^^^^
+    |
+    = note: use an inline variable (`var R := …;`) and qualify the fields with it
+
+error: aborting due to 1 error
+help: for more information about E3000, try `puy explain E3000`

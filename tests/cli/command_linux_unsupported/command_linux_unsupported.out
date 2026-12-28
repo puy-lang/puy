@@ -1,0 +1,6 @@
+new: cannot start `/bin/foo`: namespaces, cgroups and capabilities are only supported on Linux
+enter: cannot start `/bin/foo`: namespaces, cgroups and capabilities are only supported on Linux
+cgroup: cannot start `/bin/foo`: namespaces, cgroups and capabilities are only supported on Linux
+groups: cannot start `/bin/foo`: namespaces, cgroups and capabilities are only supported on Linux
+capabilities: cannot start `/bin/foo`: namespaces, cgroups and capabilities are only supported on Linux
+privileges: cannot start `/bin/foo`: namespaces, cgroups and capabilities are only supported on Linux

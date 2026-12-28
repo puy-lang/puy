@@ -62,6 +62,13 @@ pub(super) fn builtin_helper_names() -> impl Iterator<Item = &'static str> {
     BUILTIN_HELPERS.iter().filter_map(|(n, _)| *n)
 }
 
+/// The named built-in helpers, each with the type it is for and its member.
+pub(super) fn builtin_helpers() -> impl Iterator<Item = (&'static str, Ty, BuiltinHelper)> {
+    BUILTIN_HELPERS
+        .iter()
+        .filter_map(|(n, member)| n.map(|n| (n, builtin_target(n), *member)))
+}
+
 pub(super) fn builtin_helper_id(lower: &str) -> Option<TypeId> {
     BUILTIN_HELPERS
         .iter()
@@ -1001,10 +1008,19 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
-    /// `X.Name` on a value that is neither an instance nor a class reference, when the type has no
-    /// such member (`docs/spec/objects.md` 10.4): the helpers' member, or E0700 for a record (the
-    /// record has no such member) or a procedural value (9.10), or the E3200 of the built-in types'
-    /// helpers (M5).
+    /// Look up a record field by name, ignoring ASCII case, and return its declared type.
+    pub(super) fn record_field_type(&self, ty: Ty, name: &str) -> Option<Ty> {
+        self.types
+            .fields(ty)
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(name))
+            .map(|f| f.ty)
+    }
+
+    /// Resolve a helper member on a value (objects.md 10.4). If none matches,
+    /// a call to a non-callable record field gets E0704 unless its type is already in error.
+    /// Missing members of records and procedural values (9.10) get E0700, as do missing
+    /// standard members. Built-in types awaiting helper support get E3200 (M5).
     /// `declared` is the subrange type of the value when `recv` has its base type (a subrange
     /// type's own helpers come first; 10.4, step 3), otherwise `recv`'s type.
     pub(super) fn value_member(
@@ -1046,6 +1062,17 @@ impl<'a, 's> Sema<'a, 's> {
         match ty {
             Ty::Error => {}
             Ty::Record(_) => {
+                if let Some(field_ty) = self.record_field_type(ty, name) {
+                    if !field_ty.is_error() {
+                        let text = self.src(whole);
+                        self.error(
+                            Code::E(704),
+                            format!("`{text}` is not a procedure or function"),
+                            whole,
+                        );
+                    }
+                    return Resolved::Error;
+                }
                 let t = self.tn(ty);
                 self.error(Code::E(700), format!("`{t}` has no field `{name}`"), range);
             }

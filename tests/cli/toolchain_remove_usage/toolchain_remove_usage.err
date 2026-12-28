@@ -1,0 +1,2 @@
+error: `toolchain remove` needs a version
+Try `puy toolchain remove --help` for more information.

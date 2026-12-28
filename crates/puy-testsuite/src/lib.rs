@@ -9,6 +9,7 @@ pub mod kept_formatted;
 pub mod loopback;
 pub mod memfs;
 pub mod pipes;
+pub mod slowfs;
 
 /// One case (a set of files sharing the same stem).
 #[derive(Debug)]
@@ -199,6 +200,9 @@ pub struct CaseConfig {
     /// `test-fs`: the `Fs` and `Os` of the `HostSet` are a file system in memory and a fixed OS
     /// ([`memfs`]); without it both are `None`.
     pub test_fs: bool,
+    /// `test-fs=slow`: a write to a file waits while the isolate has another task, until the
+    /// program creates a directory ([`slowfs`]).
+    pub slow_fs: bool,
     /// `no-fs`: the case depends on `Fs` and `Os` being `None`, as the runner leaves them without
     /// `test-fs` (the `puy` command, which has them, does not run it).
     pub no_fs: bool,
@@ -331,6 +335,10 @@ pub fn parse_config(src: &[u8]) -> Result<CaseConfig, String> {
             "merge-stderr" => cfg.merge_stderr = true,
             "test-ext" => cfg.test_ext = true,
             "test-fs" => cfg.test_fs = true,
+            "test-fs=slow" => {
+                cfg.test_fs = true;
+                cfg.slow_fs = true;
+            }
             "no-fs" => cfg.no_fs = true,
             "no-process" => cfg.no_process = true,
             "test-net" => cfg.test_net = true,

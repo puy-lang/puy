@@ -310,6 +310,8 @@ pub const CODES: &[CodeInfo] = &[
     w(47, 7, "unknown-doc-exception"),
     w(48, 7, "xml-doc-comment"),
     w(49, 7, "unused-doc-comment"),
+    // The colors of `Puy.Imaging` (`docs/spec/stdlib/Puy.Imaging/README.md` 2.1)
+    w(50, 7, "six-digit-color"),
     // 4.9 Fatal errors
     f(1, 1),
     f(2, 1),

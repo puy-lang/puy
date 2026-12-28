@@ -5,13 +5,15 @@
   64: class TestExt.TCounter ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
   65: class TestExt.THolder ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
   66: class TestExt.TTicket ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
-  67: class TestExt.ETestError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  68: class TestExt.ETestRange ref transferable slots=2 refs=0,1 parent=ty3 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  67: class TestExt.TToken ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  68: class TestExt.TGauge ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  69: class TestExt.ETestError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  70: class TestExt.ETestRange ref transferable slots=2 refs=0,1 parent=ty3 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .global
 .host
   0: Console.Write params=1 ret=0
 .extunit
-  0: TestExt fingerprint=15c7e76c269abb50 classes=[TCounter=ty64,THolder=ty65,TTicket=ty66]
+  0: TestExt fingerprint=682f4ba0cad97ee8 classes=[TCounter=ty64,THolder=ty65,TTicket=ty66,TToken=ty67,TGauge=ty68]
 .ext
   0: Negate unit=0 params=[int] ret=int[0..1]
   1: Add unit=0 params=[int,int] ret=int[-2147483648..2147483647]

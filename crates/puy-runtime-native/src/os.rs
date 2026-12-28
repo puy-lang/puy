@@ -256,6 +256,36 @@ fn self_command() -> Vec<String> {
     std::iter::once(exe).chain(args.iter().cloned()).collect()
 }
 
+#[cfg(not(target_family = "wasm"))]
+use puy_unpack::executable::current_exe;
+#[cfg(target_family = "wasm")]
+use std::env::current_exe;
+
+/// The executable that unpacked or handed over to this one, if one did.
+#[cfg(target_os = "linux")]
+pub(crate) fn outer_executable() -> Option<&'static std::path::Path> {
+    OUTER_EXECUTABLE.get().map(|path| path.as_path())
+}
+
+/// The running executable as it was started: the outer one for a runtime that was unpacked.
+fn running_executable() -> Option<std::path::PathBuf> {
+    let outer = OUTER_EXECUTABLE.get().cloned();
+    outer.or_else(|| current_exe().ok())
+}
+
+/// The folder the running executable is in, with the links to the executable followed: where its
+/// files are, however it was started.
+pub fn executable_folder() -> Option<std::path::PathBuf> {
+    let path = running_executable()?;
+    let real = std::fs::canonicalize(&path).unwrap_or(path);
+    // The loader of Windows does not take every path of the form `\\?\`
+    let real = match real.to_str() {
+        Some(text) if cfg!(windows) => strip_verbatim(text.to_string()).into(),
+        _ => real,
+    };
+    Some(real.parent()?.to_path_buf())
+}
+
 /// The running executable as `std::env::current_exe` reports it (the compressed executable for
 /// a runtime it unpacked), or with `resolve_links` its canonical path (falling back to the
 /// reported one if that fails). `''` where there is none.
@@ -263,12 +293,8 @@ fn executable_path(resolve_links: bool) -> String {
     if cfg!(target_os = "wasi") {
         return String::new();
     }
-    let path = match OUTER_EXECUTABLE.get() {
-        Some(outer) => outer.clone(),
-        None => match std::env::current_exe() {
-            Ok(path) => path,
-            Err(_) => return String::new(),
-        },
+    let Some(path) = running_executable() else {
+        return String::new();
     };
     if resolve_links && let Ok(real) = std::fs::canonicalize(&path) {
         return strip_verbatim(path_text(real));

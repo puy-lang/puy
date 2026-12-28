@@ -546,15 +546,16 @@ impl Report {
 
 /// Writes `text` over the file `path`: to a file beside it, then put in its place with the
 /// permissions of the old one (`docs/spec/fmt.md` 6.1). A read-only file is not written; a
-/// link is written through.
+/// link is written through. On WASI the file is written in place, and the host refuses what it
+/// protects.
 fn write_file(path: &str, text: &[u8]) -> std::io::Result<()> {
-    // Through a link, the file it points to (the link stays). Where paths cannot be resolved
-    // (WASI), the path as it is
-    let real = match std::fs::canonicalize(path) {
-        Ok(real) => real,
-        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Path::new(path).to_path_buf(),
-        Err(e) => return Err(e),
-    };
+    // WASI cannot tell or set permissions, so a new file would lose those the host has (and take
+    // the place of a read-only one): written in place, where the host refuses what it protects
+    if cfg!(target_os = "wasi") {
+        return std::fs::write(path, text);
+    }
+    // Through a link, the file it points to (the link stays)
+    let real = std::fs::canonicalize(path)?;
     let p = real.as_path();
     let permissions = std::fs::metadata(p)?.permissions();
     if permissions.readonly() {

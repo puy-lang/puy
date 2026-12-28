@@ -17,7 +17,7 @@ use crate::sema::hir::VarKind;
 use crate::sema::types::Ty;
 
 /// `ClassType t, x`: `(t, x)`.
-fn class_type(inst: &Inst) -> Option<(Reg, Reg)> {
+pub(super) fn class_type(inst: &Inst) -> Option<(Reg, Reg)> {
     let (op::INTRINSIC, InstKind::Plain(ops)) = (inst.op, &inst.kind) else {
         return None;
     };
@@ -92,7 +92,7 @@ fn checked(inst: &Inst) -> Option<Reg> {
 
 /// Whether an instruction cannot destroy an instance (`Free`, a call, releasing a reference that
 /// may be the last): a pure one, and the reads and writes that count nothing.
-fn keeps_instances(inst: &Inst) -> bool {
+pub(super) fn keeps_instances(inst: &Inst) -> bool {
     if matches!(inst.kind, InstKind::Call { .. }) {
         return false;
     }
@@ -113,6 +113,10 @@ fn keeps_instances(inst: &Inst) -> bool {
                 | op::FIELD_SET
                 | op::REF_FIELD_GET
                 | op::REF_FIELD_SET
+                | op::CHK_INDEX
+                | op::ELEM_AT
+                | op::SLOT_GET
+                | op::SLOT_SET
                 | op::ARR_LEN
                 | op::STR_LEN
                 | op::HASH_FIND

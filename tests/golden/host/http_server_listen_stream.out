@@ -1,0 +1,13 @@
+EArgumentNilException: THttpServer.Listen: the listener is nil
+EInOutError: the listener is closed
+listeners: 0
+end points: 0.0.0.0:0 0.0.0.0:0 127.0.0.1
+200 /unix remote=0.0.0.0 local=0.0.0.0 tls=False
+200 /unix/again remote=0.0.0.0 local=0.0.0.0 tls=False
+200 /pipe remote=0.0.0.0 local=0.0.0.0 tls=False
+second answered: FALSE
+200 /pipe/second remote=0.0.0.0 local=0.0.0.0 tls=False
+200 /tcp remote=127.0.0.1 local=127.0.0.1 tls=False
+left: 0 0
+unix after Run: the listener is closed
+pipe after Run: the listener is closed

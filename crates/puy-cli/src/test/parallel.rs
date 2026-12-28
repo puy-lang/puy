@@ -55,8 +55,13 @@ impl ActiveTest {
             std::mem::replace(&mut *slot, AbortSlot::Abandoned)
         };
         let elapsed = self.start.elapsed();
-        let (outcome, details) = judge(None, None, run.timeout, run.skip_class);
-        let mut report = TestReport::new(run.module.module(), self.work.index, outcome, details);
+        let (outcome, details) = judge(None, None, run.timeout, None);
+        let mut report = TestReport::new(
+            self.work.name().to_owned(),
+            self.work.location(),
+            outcome,
+            details,
+        );
         report.elapsed = elapsed;
         report.lost = true;
         self.work.console.record(&mut report);
@@ -77,6 +82,7 @@ struct Worker {
 struct Pool {
     queue: Mutex<VecDeque<TestWork>>,
     run: TestRun,
+    jobs: usize,
     /// The signal that interrupted the run: a test that starts now is interrupted at once.
     interrupt: Mutex<Option<Signal>>,
 }
@@ -119,7 +125,9 @@ impl Pool {
             if events.send((id, Event::Started(active))).is_err() {
                 return;
             }
-            let result = match self.run.run_one(&test, start, |isolate| {
+            // Numbered from 1; the one in place of a worker given up has a number of its own
+            let worker = (self.jobs > 1).then_some(id + 1);
+            let result = match self.run.run_one(&test, worker, start, |isolate| {
                 let mut slot = abort.lock().unwrap_or_else(|e| e.into_inner());
                 if matches!(*slot, AbortSlot::Abandoned) {
                     return false;
@@ -159,6 +167,7 @@ pub(super) fn run_tests(
     let pool = Arc::new(Pool {
         queue: Mutex::new(queue.into()),
         run,
+        jobs,
         interrupt: Mutex::new(None),
     });
     // A signal the port passes on interrupts the run (`docs/design/process.md` 7.4)
@@ -269,8 +278,8 @@ pub(super) fn run_tests(
                     .expect("the deadline of an interruption");
                 for worker in workers.values_mut() {
                     if let Some(active) = worker.active.take() {
-                        let name = &pool.run.module.module().tests[active.work.index].name;
-                        info.running.push((active.work.position, name.clone()));
+                        let name = active.work.name().to_owned();
+                        info.running.push((active.work.position, name));
                         active.abandon(&pool.run);
                     }
                 }

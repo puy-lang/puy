@@ -1,0 +1,2 @@
+error: `--trace-out` writes the trace of one package; at the root of a workspace, run `puy test --trace --trace-out` in each member
+Try `puy test --help` for more information.

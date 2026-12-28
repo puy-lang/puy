@@ -1,0 +1,187 @@
+# TDateTime
+
+`TDateTime` is a type built into the compiler. Its members are declared in the helpers `System.SysUtils.TDateTimeHelper` (with `System.SysUtils` in `uses`) and `System.TDoubleHelper`: write them on a value `X` of the type (`X.Year`) or on the name of the type (`TDateTime.Create`).
+
+# System.SysUtils.TDateTimeHelper
+
+```pascal
+type TDateTimeHelper = record helper for TDateTime
+  class function Create(Year, Month, Day: Word; Hour: Word = 0; Minute: Word = 0; Second: Word = 0; Millisecond: Word = 0): TDateTime; static;
+  class function Now: TDateTime; static;
+  class function Today: TDateTime; static;
+  class function Parse(const S: string): TDateTime; static;
+  class function TryParse(const S: string; out Value: TDateTime): Boolean; static;
+  function Year: Word;
+  function Month: Word;
+  function Day: Word;
+  function Hour: Word;
+  function Minute: Word;
+  function Second: Word;
+  function Millisecond: Word;
+  function DayOfWeek: Word;
+  function DayOfYear: Word;
+  function DatePart: TDate;
+  function TimePart: TTime;
+  function AddYears(N: Integer): TDateTime;
+  function AddMonths(N: Integer): TDateTime;
+  function AddDays(N: Integer): TDateTime;
+  function AddHours(N: Int64): TDateTime;
+  function AddMinutes(N: Int64): TDateTime;
+  function AddSeconds(N: Int64): TDateTime;
+  function AddMilliseconds(N: Int64): TDateTime;
+  function Subtract(const Value: TDateTime): TTimeSpan;
+  function ToString: string; overload;
+  function ToString(const Format: string): string; overload;
+end;
+```
+
+The members of `TDateTime`, `TDate` and `TTime`: the routines of this unit as methods of the
+value. The value holds no time zone; `Puy.Time` has date-times that do.
+
+```pascal
+uses System.SysUtils;
+
+var D := TDateTime.Create(2026, 1, 31, 9, 30);
+WriteLn(D.AddMonths(1).ToString);                 // => 2026-02-28T09:30:00
+WriteLn(D.AddDays(1).Subtract(D).TotalHours:0:0); // => 24
+```
+
+## TDateTimeHelper.Create
+
+```pascal
+class function Create(Year, Month, Day: Word; Hour: Word = 0; Minute: Word = 0; Second: Word = 0; Millisecond: Word = 0): TDateTime; static;
+```
+
+Raises `EConvertError` for a date or a time that does not exist.
+
+## TDateTimeHelper.Now
+
+```pascal
+class function Now: TDateTime; static;
+```
+
+The local date and time, as the function `Now`.
+
+## TDateTimeHelper.Today
+
+```pascal
+class function Today: TDateTime; static;
+```
+
+The local date with the time 0:00.
+
+## TDateTimeHelper.Parse
+
+```pascal
+class function Parse(const S: string): TDateTime; static;
+```
+
+Reads `yyyy-mm-dd`, alone or with a time, as `StrToDateTime`: what `ToString` writes. Raises
+`EConvertError` for any other text.
+
+## TDateTimeHelper.TryParse
+
+```pascal
+class function TryParse(const S: string; out Value: TDateTime): Boolean; static;
+```
+
+`Parse` that returns `False`, with `Value` 0, instead of raising.
+
+## TDateTimeHelper.DayOfWeek
+
+```pascal
+function DayOfWeek: Word;
+```
+
+1 (Sunday) to 7 (Saturday).
+
+## TDateTimeHelper.DayOfYear
+
+```pascal
+function DayOfYear: Word;
+```
+
+1 to 366.
+
+## TDateTimeHelper.DatePart
+
+```pascal
+function DatePart: TDate;
+```
+
+The date with the time 0:00.
+
+## TDateTimeHelper.TimePart
+
+```pascal
+function TimePart: TTime;
+```
+
+The time of day without the date.
+
+## TDateTimeHelper.AddYears
+
+```pascal
+function AddYears(N: Integer): TDateTime;
+```
+
+The value moved by `N` years, back when it is negative. February 29 becomes February 28 in
+a year without it. Raises `ERangeError` outside the years 1 to 9999, as the other `Add`
+methods do.
+
+## TDateTimeHelper.AddMonths
+
+```pascal
+function AddMonths(N: Integer): TDateTime;
+```
+
+The value moved by `N` months, back when it is negative. A day the month does not have
+becomes its last day.
+
+## TDateTimeHelper.Subtract
+
+```pascal
+function Subtract(const Value: TDateTime): TTimeSpan;
+```
+
+The time from `Value` to this one, negative when `Value` is later. The operator `-` gives
+the days as a `Double` instead.
+
+## TDateTimeHelper.ToString
+
+```pascal
+function ToString: string; overload;
+```
+
+ISO 8601: `yyyy-mm-ddThh:nn:ss`, with `.zzz` when the milliseconds are not 0. `Parse` reads
+it back.
+
+## TDateTimeHelper.ToString
+
+```pascal
+function ToString(const Format: string): string; overload;
+```
+
+The value in a format of `FormatDateTime`.
+
+# System.TDoubleHelper
+
+```pascal
+type TDoubleHelper = record helper for Double
+  const Epsilon: Double = 4.9406564584124654e-324;
+  const MaxValue: Double = 1.7976931348623157e308;
+  const MinValue: Double = -1.7976931348623157e308;
+  const NaN: Double = 0.0 / 0.0;
+  const NegativeInfinity: Double = -1.0 / 0.0;
+  const PositiveInfinity: Double = 1.0 / 0.0;
+  class function FromBits(Bits: UInt64): Double; static;
+  class function Parse(const S: string): Double; static;
+  class function TryParse(const S: string; out Value: Double): Boolean; static;
+  function IsInfinity: Boolean;
+  function IsNan: Boolean;
+  function IsNegativeInfinity: Boolean;
+  function IsPositiveInfinity: Boolean;
+  function ToBits: UInt64;
+  function ToString: string;
+end;
+```

@@ -1,0 +1,40 @@
+running 4 tests (seed 1)
+FAIL  guide.md: Usage (example) (Nms)
+ERROR guide.md: Usage (example 2) (Nms)
+FAIL  guide.md: Usage (example 3) (Nms)
+ERROR guide.md: Usage (example 4) (Nms)
+
+---- guide.md: Usage (example) ----
+error: the output is not that of the `// =>` comments
+  guide.md:7: expected `3`, found `1`
+stdout:
+1
+2
+
+---- guide.md: Usage (example 2) ----
+error[E0700]: undeclared identifier `Missing`
+   --> guide.md:13:10
+    |
+ 13 |     WriteLn(Missing);
+    |             ^^^^^^^
+
+error: aborting due to 1 error
+
+---- guide.md: Usage (example 3) ----
+error: the exception is not that of `// raises: Exception`
+  guide.md:24
+error: uncaught exception Exception: failed
+  at Example.Fail (guide.md:21)
+  at Example.<main> (guide.md:24)
+
+---- guide.md: Usage (example 4) ----
+error: unknown mark `norun`: `no-run`, `compile-fail` or `ignore` can follow `pascal`
+  guide.md:30
+
+test result: FAILED. 0 ok; 2 failed; 2 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'guide.md: Usage (example)' --exact
+  puy test --seed 1 --filter 'guide.md: Usage (example 2)' --exact
+  puy test --seed 1 --filter 'guide.md: Usage (example 3)' --exact
+  puy test --seed 1 --filter 'guide.md: Usage (example 4)' --exact

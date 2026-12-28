@@ -1,0 +1,28 @@
+EArgumentException: TMounts.Mount: the kind is empty
+EArgumentException: TMounts.Mount: the source is empty
+EArgumentException: TMounts.Mount: the target contains #0
+EArgumentException: TMounts.Mount: the option is empty
+EArgumentException: TMounts.Mount: the option `a=b,c` contains a comma
+EArgumentException: TMounts.Mount: the option `a=b\,c` contains a comma
+EArgumentException: TMounts.Mount: the option `lowerdir=b\\,c` contains a comma
+EArgumentException: TMounts.Mount: the options are longer than 4095 bytes
+EArgumentException: TMounts.Bind: the source is empty
+EArgumentException: TMounts.Bind: the target is empty
+EArgumentException: TMounts.Unmount: the target is empty
+EArgumentException: TMounts.MakePrivate: the target is empty
+EArgumentException: TMounts.OverlayPath: the path is empty
+EArgumentException: TContainer.SwitchRoot: the root is empty
+EArgumentException: TContainer.SetHostName: the name is empty
+EArgumentException: TContainer.SetHostName: the name is longer than 64 bytes
+EArgumentException: TContainer.MakeCharDevice: the path is empty
+EArgumentException: TContainer.MakeCharDevice: the major number 4096 is greater than 4095
+EArgumentException: TContainer.MakeBlockDevice: the minor number 1048576 is greater than 1048575
+EArgumentException: TMounts.Mount: the source is empty
+EArgumentException: TMounts.Mount: the directory is nil
+EArgumentException: TMounts.Mount: the name is empty
+EArgumentException: TMounts.Bind: the name contains #0
+EArgumentException: the name '.' does not end in the name of an entry
+EArgumentException: the name 'x/..' does not end in the name of an entry
+EArgumentException: TMounts.Mount: the directory was opened with FollowOutside
+EArgumentException: TMounts.Unmount: the directory was opened with FollowOutside
+EInvalidOperation: the directory '/box' is closed

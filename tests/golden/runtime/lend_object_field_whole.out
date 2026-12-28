@@ -1,0 +1,10 @@
+whole, read: a value containing a location passed to a var parameter of a call in progress cannot be copied
+whole, copy: a value containing a location passed to a var parameter of a call in progress cannot be copied
+whole, write: an object field is passed to a var parameter of a call in progress
+first, read: a value containing a location passed to a var parameter of a call in progress cannot be copied
+first, copy: a value containing a location passed to a var parameter of a call in progress cannot be copied
+first, write: an object field is passed to a var parameter of a call in progress
+second, read: a value containing a location passed to a var parameter of a call in progress cannot be copied
+second, copy: a value containing a location passed to a var parameter of a call in progress cannot be copied
+second, write: an object field is passed to a var parameter of a call in progress
+element: 4

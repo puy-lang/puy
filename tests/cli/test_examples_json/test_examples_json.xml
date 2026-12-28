@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="1" errors="1" skipped="0" time="0.000">
+  <testsuite name="Acme.Shapes" tests="3" failures="1" errors="1" skipped="0" time="0.000">
+    <testcase classname="Acme.Shapes" name="Area (example)" file="src/Acme/Shapes.pas" line="6" time="0.000">
+      <system-out>4
+</system-out>
+    </testcase>
+    <testcase classname="Acme.Shapes" name="Area (example 2)" file="src/Acme/Shapes.pas" line="11" time="0.000">
+      <failure message="error: the output is not that of the `// =&gt;` comments">error: the output is not that of the `// =&gt;` comments
+  src/Acme/Shapes.pas:11: expected `6`, found `9`
+</failure>
+      <system-out>9
+</system-out>
+    </testcase>
+    <testcase classname="Acme.Shapes" name="Area (example 3)" file="src/Acme/Shapes.pas" line="15" time="0.000">
+      <error message="error[E0702]: type mismatch: expected `Integer`, found `Char` (argument 1, parameter `Side`)">error[E0702]: type mismatch: expected `Integer`, found `Char` (argument 1, parameter `Side`)
+   --&gt; src/Acme/Shapes.pas:15:10
+    |
+ 15 |     Area('x');
+    |          ^^^
+
+error: aborting due to 1 error
+</error>
+    </testcase>
+  </testsuite>
+</testsuites>

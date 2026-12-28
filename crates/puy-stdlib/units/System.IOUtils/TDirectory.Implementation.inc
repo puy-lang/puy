@@ -146,6 +146,27 @@ begin
   FsMakeDir(Path);
 end;
 
+class procedure TDirectory.CreateNew(const Path: string; const Permissions: TFilePermissions);
+begin
+  CheckPath(Path);
+  try
+    PermissionsFS('permissions', Path).CreateNewDirectory(Path, Permissions);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise DirectoryNotFound('create directory', Path, E)
+      else if E.ErrorKind = TIOErrorKind.ekAlreadyExists then
+      begin
+        // The same message whatever the file system, as TFile.CreateNew
+        var Failure := AlreadyExists('create directory', Path);
+        Failure.ErrorCode := E.ErrorCode;
+        raise Failure;
+      end
+      else
+        raise;
+  end;
+end;
+
 class procedure TDirectory.Delete(const Path: string);
 begin
   Delete(Path, False);

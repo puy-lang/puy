@@ -24,9 +24,9 @@ type
   // The hash table of a TFrozenDictionary<K, V>, frozen whole: the first four fields are read by
   // FrozenFind and FrozenLookup, in this order. For the implementation only.
   TFrozenDictionaryTable<K, V> = record
-    Buckets: TArray<Integer>;
+    Buckets: TArray<Int64>;
     Hashes: TArray<Int64>;
-    Next: TArray<Integer>;
+    Next: TArray<Int64>;
     Keys: TArray<K>;
     Values: TArray<V>;
   end;
@@ -34,9 +34,9 @@ type
   // The hash table of a TFrozenSet<T>, as TFrozenDictionaryTable<K, V> without the values. For
   // the implementation only.
   TFrozenSetTable<T> = record
-    Buckets: TArray<Integer>;
+    Buckets: TArray<Int64>;
     Hashes: TArray<Int64>;
-    Next: TArray<Integer>;
+    Next: TArray<Int64>;
     Keys: TArray<T>;
   end;
 

@@ -1,0 +1,2 @@
+ENotSupportedException: TBrowserCanvas.Open: the host has no canvases of a page
+ENotSupportedException: TBrowserCanvas.WaitFor: the host has no canvases of a page

@@ -1,0 +1,7 @@
+[package]
+name = "parallel-cancel"
+edition = "2027"
+
+[runtime]
+# The program may end after Stopped.Send but before the canceled chunk exits.
+runtime-warnings = "isolate-still-running=off"

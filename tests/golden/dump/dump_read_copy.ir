@@ -9,7 +9,7 @@
   g6 I: Integer
 .func f0 System.SysUtils.<fini> params=0
 bb0:
-  .line 82
+  .line 102
   RetVoid
 .finally
 .func f1 DumpReadCopy.<main> params=0
@@ -58,13 +58,13 @@ bb0:
   .reg t41: string temp
   .reg t42: array of string temp
   .reg t43: Int64 temp
-  .reg t44: string temp
+  .reg t44: Int64 temp
   .reg t45: Integer temp
   .reg t46: Integer temp
   .reg t47: TBox temp
   .reg t48: string temp
   .reg t49: TBox temp
-  .reg t50: string temp
+  .reg t50: Int64 temp
   .reg t51: Integer temp
   .reg t52: Integer temp
   .reg t53: TBox temp
@@ -109,12 +109,10 @@ bb2:
   .line 33
   StoreGlobal  v0, g6
   .line 35
-  LoadGlobalRef t3, g0
-  LoadConst    t4, "abc"
+  LoadGlobal   t3, g0
+  LoadGlobal   t4, g1
   JmpIfNeStr   t3, t4, bb4, bb3
 bb3:
-  .line 35
-  Release      t3
   .line 36
   LoadGlobal   t5, g5
   LoadInt      t6, 1
@@ -125,7 +123,6 @@ bb3:
   Jmp          bb5
 bb4:
   .line 35
-  Release      t3
   Jmp          bb5
 bb5:
   .line 37
@@ -225,12 +222,10 @@ bb18:
   Jmp          bb19
 bb19:
   .line 47
-  LoadGlobalRef t33, g0
+  LoadGlobal   t33, g0
   LoadConst    t34, "axxxxx"
   JmpIfEqStr   t33, t34, bb21, bb20
 bb20:
-  .line 47
-  Release      t33
   .line 48
   LoadConst    t35, "x"
   LoadGlobal   t36, g0
@@ -239,8 +234,6 @@ bb20:
   .line 47
   Jmp          bb19
 bb21:
-  .line 47
-  Release      t33
   .line 49
   LoadInt      t37, 1
   LoadGlobal   t38, g2
@@ -252,12 +245,10 @@ bb21:
   .line 50
   LoadGlobal   t42, g2
   LoadZero     t43
-  DynGetRef    t41, t42, t43
-  Release      t44
-  JmpIfNeStr   t41, t44, bb23, bb22
+  DynGet       t41, t42, t43
+  StrLen       t44, t41
+  JmpIfTrue    t44, bb23, bb22
 bb22:
-  .line 50
-  Release      t41
   .line 51
   LoadGlobal   t45, g5
   LoadInt      t46, 1
@@ -268,7 +259,6 @@ bb22:
   Jmp          bb24
 bb23:
   .line 50
-  Release      t41
   Jmp          bb24
 bb24:
   .line 52
@@ -277,12 +267,10 @@ bb24:
   StoreGlobal  t47, g4
   .line 53
   LoadGlobal   t49, g4
-  ObjGetRef    t48, t49, 0
-  Release      t50
-  JmpIfNeStr   t48, t50, bb26, bb25
+  ObjGet       t48, t49, 0
+  StrLen       t50, t48
+  JmpIfTrue    t50, bb26, bb25
 bb25:
-  .line 53
-  Release      t48
   .line 54
   LoadGlobal   t51, g5
   LoadInt      t52, 1
@@ -293,14 +281,13 @@ bb25:
   Jmp          bb27
 bb26:
   .line 53
-  Release      t48
   Jmp          bb27
 bb27:
   .line 55
   LoadGlobal   t53, g4
   Free         t53
   .line 56
-  LoadGlobalRef t54, g0
+  LoadGlobal   t54, g0
   .line 57
   LoadConst    t55, "axxxxx"
   JmpIfEqStr   t54, t55, bb29, bb28
@@ -317,8 +304,6 @@ bb29:
   .line 56
   Jmp          bb30
 bb30:
-  .line 56
-  Release      t54
   .line 59
   LoadGlobalRef t58, g0
   StoreGlobalRef t58, g1
@@ -369,7 +354,7 @@ bb33:
   Release      t73
   .line 64
   RetVoid
-.finally t1, t3, t4, t8, t9, t22, t28, t29, t30, t32, t33, t34, t35, t41, t44, t48, t50, t54, t55, t58, t63:obj, t67:obj, t70, t72, t73, t74, t75, t76
+.finally t1, t8, t9, t22, t28, t29, t30, t32, t34, t35, t55, t58, t63:obj, t67:obj, t70, t72, t73, t74, t75, t76
 .func f2 DumpReadCopy.One params=0
   .reg v0 Result: Integer result
 bb0:

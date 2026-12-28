@@ -1,0 +1,12 @@
+running 9 tests (seed 1)
+ok    Acme.Duration_test.OneMinute (Nms)
+ok    Acme.Duration (example) (Nms)
+ok    Acme.Duration.TCounter (example) (Nms)
+ok    Acme.Duration.TCounter.Step (example) (Nms)
+ok    Acme.Duration.Minutes (example) (Nms)
+ok    Acme.Duration.ParseDuration (example) (Nms)
+ok    Acme.Duration.ParseDuration (example 2) (Nms)
+ok    Acme.Duration.ParseDuration (example 3) (Nms)
+ok    Acme.Duration.ParseDuration (example 5) (Nms)
+
+test result: ok. 9 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

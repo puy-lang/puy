@@ -23,19 +23,91 @@ begin
   end;
 end;
 
+type
+  // Uses TFileStream's protected functions.
+  TStreamOpener = class(TFileStream)
+  public
+    class function KeepOrCreate(const Path: string; Way: Word): TFileStream; static;
+    class function CreateNew(
+      const Path: string;
+      const Permissions: TFilePermissions
+    ): TFileStream; static;
+  end;
+
+class function TStreamOpener.KeepOrCreate(const Path: string; Way: Word): TFileStream;
+begin
+  Result := OpenOrCreate(Path, Way);
+end;
+
+class function TStreamOpener.CreateNew(
+  const Path: string;
+  const Permissions: TFilePermissions
+): TFileStream;
+begin
+  Result := CreateWithPermissions(Path, Permissions);
+end;
+
+// Opens the existing file Path as Way asks, or creates it; a missing directory is
+// EDirectoryNotFoundException.
+function OpenOrCreateFile(const Path, Op: string; Way: Word): TFileStream;
+begin
+  CheckPath(Path);
+  try
+    Result := TStreamOpener.KeepOrCreate(Path, Way);
+  except
+    on E: EStreamError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise DirectoryNotFound(Op, Path, nil)
+      else
+        raise;
+  end;
+end;
+
+// The exception of TFile for the failure E of creating Path, which must not exist (EInOutError
+// with ekAlreadyExists); a missing directory is EDirectoryNotFoundException. nil if E itself is.
+function NotCreated(const Path, Op: string; const E: EFCreateError): EInOutError;
+begin
+  Result := nil;
+  case E.ErrorKind of
+    TIOErrorKind.ekAlreadyExists: Result := AlreadyExists(Op, Path);
+    // A directory at Path, or a name that ends in a separator with nothing there
+    TIOErrorKind.ekIsDirectory:
+      if PathExists(Path) then
+        Result := AlreadyExists(Op, Path);
+    TIOErrorKind.ekNotFound: Result := DirectoryNotFound(Op, Path, nil);
+  end;
+end;
+
+// Creates Path, which must not exist (NotCreated).
+function CreateNewFile(const Path, Op: string): TFileStream;
+begin
+  CheckPath(Path);
+  try
+    Result := TFileStream.Create(Path, fmCreate or fmExclusive);
+  except
+    on E: EFCreateError do
+    begin
+      var Failure := NotCreated(Path, Op, E);
+      if Failure <> nil then
+        raise Failure;
+      raise;
+    end;
+  end;
+end;
+
 // Creates Path (or cuts it to 0 bytes) to write, or with Append opens it at its end (creating
 // it if missing); a missing directory is EDirectoryNotFoundException.
 function OpenToWrite(const Path, Op: string; Append: Boolean): TFileStream;
 begin
+  if Append then
+  begin
+    Result := OpenOrCreateFile(Path, Op, fmOpenWrite);
+    Result.Seek(0, TSeekOrigin.soEnd);
+    Exit;
+  end;
   CheckPath(Path);
   try
-    if Append and FileExists(Path) then
-    begin
-      Result := TFileStream.Create(Path, fmOpenWrite);
-      Result.Seek(0, TSeekOrigin.soEnd);
-    end
-    else
-      Result := TFileStream.Create(Path, fmCreate);
+    Result := TFileStream.Create(Path, fmCreate);
   except
     on E: EStreamError do
       if E.ErrorKind = TIOErrorKind.ekNotFound then
@@ -112,6 +184,32 @@ begin
     Result := Result + Line + sLineBreak;
 end;
 
+// The attributes of Path, asked of the file system once; a missing file is the
+// EFileNotFoundException of the operation Op.
+function InfoOf(const Path: string; FollowLink: Boolean; const Op: string): TFileSystemInfo;
+begin
+  CheckPath(Path);
+  try
+    Result := CurrentFS.GetInfo(Path, FollowLink);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise FileNotFound(Op, Path, E)
+      else
+        raise;
+  end;
+end;
+
+// The ENotSupportedException for What (`creation time`, ...) of Path, which the file system does
+// not keep.
+function NotKept(const What, Path: string): ENotSupportedException;
+begin
+  Result := ENotSupportedException.Create(
+    'the file system does not keep the ' + What + ' of ''' + Path + ''''
+  );
+  Result.ErrorKind := TIOErrorKind.ekUnsupported;
+end;
+
 // One time of Path in nanoseconds since the UNIX epoch: Which 0 the creation, 1 the last access,
 // 2 the last write.
 function GetTimeNanos(const Path: string; Which: Integer): Int64;
@@ -146,14 +244,7 @@ begin
     Result := Info.Modified;
   end;
   if not Has then
-  begin
-    var E := ENotSupportedException.Create(
-      'the file system does not keep the ' + Names[Which] +
-          ' time of ''' + Path + ''''
-    );
-    E.ErrorKind := TIOErrorKind.ekUnsupported;
-    raise E;
-  end;
+    raise NotKept(Names[Which] + ' time', Path);
 end;
 
 // Sets one time of Path (Which as GetTimeNanos) to Nanos since the UNIX epoch.
@@ -574,11 +665,7 @@ begin
   CheckPath(Path);
   case Mode of
     TFileMode.fmCreateNew:
-    begin
-      if PathExists(Path) then
-        raise AlreadyExists('create file', Path);
-      Result := OpenToWrite(Path, 'create file', False);
-    end;
+      Result := CreateNewFile(Path, 'create file');
     TFileMode.fmCreate:
       Result := OpenToWrite(Path, 'create file', False);
     TFileMode.fmTruncate:
@@ -590,12 +677,30 @@ begin
     TFileMode.fmAppend:
       Result := OpenToWrite(Path, 'append to file', True);
     TFileMode.fmOpenOrCreate:
-      if FileExists(Path) then
-        Result := OpenToRead(Path, 'open file', Ways[Access])
-      else
-        Result := OpenToWrite(Path, 'create file', False);
+      Result := OpenOrCreateFile(Path, 'create file', Ways[Access]);
   else
     Result := OpenToRead(Path, 'open file', Ways[Access]);
+  end;
+end;
+
+class function TFile.CreateNew(
+  const Path: string;
+  const Permissions: TFilePermissions
+): TFileStream;
+begin
+  CheckPath(Path);
+  // For the ENotSupportedException of an installed file system without permissions
+  PermissionsFS('permissions', Path);
+  try
+    Result := TStreamOpener.CreateNew(Path, Permissions);
+  except
+    on E: EFCreateError do
+    begin
+      var Failure := NotCreated(Path, 'create file', E);
+      if Failure <> nil then
+        raise Failure;
+      raise;
+    end;
   end;
 end;
 
@@ -658,6 +763,99 @@ begin
         raise FileNotFound('set the attributes of', Path, E)
       else
         raise;
+  end;
+end;
+
+class function TFile.GetInfo(const Path: string; FollowLink: Boolean): TFileSystemInfo;
+begin
+  Result := InfoOf(Path, FollowLink, 'read the attributes of');
+end;
+
+class function TFile.GetPermissions(const Path: string; FollowLink: Boolean): TFilePermissions;
+begin
+  var Info := InfoOf(Path, FollowLink, 'read the permissions of');
+  if not Info.HasPermissions then
+    raise NotKept('permissions', Path);
+  Result := Info.Permissions;
+end;
+
+class procedure TFile.SetPermissions(const Path: string; const Permissions: TFilePermissions);
+begin
+  CheckPath(Path);
+  try
+    PermissionsFS('permissions', Path).SetPermissions(Path, Permissions);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise FileNotFound('set the permissions of', Path, E)
+      else
+        raise;
+  end;
+end;
+
+class procedure TFile.SetOwner(
+  const Path: string;
+  const UserId, GroupId: Int64;
+  FollowLink: Boolean
+);
+begin
+  CheckPath(Path);
+  TNativeFileKinds.CheckOwner(UserId, GroupId);
+  try
+    PermissionsFS('owner', Path).SetOwner(Path, UserId, GroupId, FollowLink);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise FileNotFound('set the owner of', Path, E)
+      else
+        raise;
+  end;
+end;
+
+class procedure TFile.CreateSymLink(const Link, Target: string);
+begin
+  CheckPath(Link);
+  if Target = '' then
+    raise EArgumentException.Create('the target of the link is empty');
+  try
+    LinksFS('create link', Link).CreateSymLink(Link, Target);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise DirectoryNotFound('create link', Link, E)
+      else
+        raise;
+  end;
+end;
+
+class function TFile.GetSymLinkTarget(const Path: string): string;
+begin
+  CheckPath(Path);
+  try
+    Result := LinksFS('read link', Path).ReadLink(Path);
+  except
+    on E: EInOutError do
+      if E.ErrorKind = TIOErrorKind.ekNotFound then
+        raise FileNotFound('read link', Path, E)
+      else
+        raise;
+  end;
+end;
+
+class procedure TFile.CreateHardLink(const Link, Target: string);
+begin
+  CheckPath(Link);
+  CheckPath(Target);
+  try
+    LinksFS('create hard link', Link).CreateHardLink(Link, Target);
+  except
+    on E: EInOutError do
+      if E.ErrorKind <> TIOErrorKind.ekNotFound then
+        raise
+      else if PathExists(Target) then
+        raise DirectoryNotFound('create hard link', Link, E)
+      else
+        raise FileNotFound('link to', Target, E);
   end;
 end;
 

@@ -154,6 +154,8 @@ pub(super) fn signaled(signal: Signal) {
 
 /// Ends the process at once, past the clean-up (`docs/design/process.md` 7.2).
 fn terminate(signal: Signal, why: &str) -> ! {
+    // Before the line is written, which may wait for a reader of the standard error
+    crate::terminal::restore_at_exit();
     let mut err = std::io::stderr().lock();
     let _ = writeln!(err, "puy: terminated by {} ({why})", signal.name());
     let _ = err.flush();
@@ -166,6 +168,7 @@ fn terminate(signal: Signal, why: &str) -> ! {
 /// signal (exit status 128 + its number in a shell); on Windows, exits with
 /// `STATUS_CONTROL_C_EXIT` (`0xC000013A`), the code of a console program stopped by Ctrl+C.
 pub fn exit_by_signal(signal: Signal) -> ! {
+    crate::terminal::restore_at_exit();
     let _ = std::io::stdout().flush();
     platform::exit_by_signal(signal)
 }

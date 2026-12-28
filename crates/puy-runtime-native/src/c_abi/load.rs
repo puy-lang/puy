@@ -148,6 +148,11 @@ pub fn describe_library(path: &Path) -> Result<String, LoadError> {
     Ok(w.finish())
 }
 
+/// The extensions of the library at `path`, as [`load_extensions`] gives them, or only why not.
+pub(super) fn load_file(path: &Path) -> Result<Vec<&'static Extension>, LoadFailure> {
+    load(path).map(|r| r.extensions)
+}
+
 fn load(path: &Path) -> Loaded {
     let unreadable = |e: std::io::Error| {
         LoadFailure::File(match e.kind() {
@@ -441,7 +446,10 @@ fn function(
 
 /// The loader of the system. A library is never closed: the registration table and the functions
 /// are pointed at until the process ends.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", not(target_feature = "crt-static")),
+    target_os = "macos"
+))]
 mod os {
     use std::ffi::{CStr, CString, c_void};
     use std::os::unix::ffi::OsStrExt;
@@ -465,7 +473,7 @@ mod os {
         Ok(Handle(handle))
     }
 
-    /// What `dlopen` said of its failure on this thread, without the path it starts with.
+    /// What `dlopen` said of its failure on this thread, without the path.
     fn last_error(path: &Path) -> String {
         // SAFETY: the text stays until the next call of these functions on this thread
         let text = unsafe {
@@ -475,7 +483,11 @@ mod os {
             }
             CStr::from_ptr(p).to_string_lossy()
         };
-        text.strip_prefix(&format!("{}: ", path.display()))
+        let path = path.display().to_string();
+        #[cfg(target_os = "macos")]
+        return super::reason_of_dyld(&text, &path);
+        #[cfg(not(target_os = "macos"))]
+        text.strip_prefix(&format!("{path}: "))
             .unwrap_or(&text)
             .to_string()
     }
@@ -497,8 +509,113 @@ mod os {
     }
 }
 
-/// The systems whose libraries are not loaded yet.
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+/// Why the loader of macOS did not take the library `path`, on one line. It says
+/// `dlopen(<path>, 0x0002): tried: '<path>' (<why>), '<another place>' (no such file), ...`: only
+/// what it says of the file itself is of use. Other texts (a library this one needs is missing) are
+/// kept but for the start.
+#[cfg(any(target_os = "macos", test))]
+fn reason_of_dyld(text: &str, path: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let path = path.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = text
+        .strip_prefix(&format!("dlopen({path}, "))
+        .and_then(|t| t.split_once("): "))
+        .map_or(text.as_str(), |(_, rest)| rest);
+    let own = rest
+        .strip_prefix(&format!("tried: '{path}' ("))
+        .and_then(|t| t.split("), '").next());
+    match own {
+        Some(why) => why.strip_suffix(')').unwrap_or(why).to_string(),
+        None => rest.to_string(),
+    }
+}
+
+/// The loader of Windows. The libraries this one needs are looked for next to it and in the folder
+/// of the system only, not in the working folder or `PATH`.
+#[cfg(windows)]
+mod os {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use puy_ext_abi::{PUY_ENTRY_NAME, PuyEntry};
+    use windows_sys::Win32::Foundation::{
+        ERROR_BAD_EXE_FORMAT, ERROR_DLL_INIT_FAILED, ERROR_MOD_NOT_FOUND, ERROR_PROC_NOT_FOUND,
+        HMODULE,
+    };
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SetThreadErrorMode,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LoadLibraryExW,
+    };
+
+    use super::LoadFailure;
+
+    pub(super) struct Handle(HMODULE);
+
+    pub(super) fn open(path: &Path) -> Result<Handle, LoadFailure> {
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut mode = 0;
+        // SAFETY: a full path that ends with NUL. The entry point of the DLL runs here: it is as
+        // trusted as the rest of it. Without the mode, Windows could show a file it does not take
+        // in a window and wait
+        let (handle, error) = unsafe {
+            SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut mode);
+            let handle = LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            );
+            let error = std::io::Error::last_os_error();
+            SetThreadErrorMode(mode, std::ptr::null_mut());
+            (handle, error)
+        };
+        if handle.is_null() {
+            return Err(LoadFailure::NotLibrary(reason(&error)));
+        }
+        Ok(Handle(handle))
+    }
+
+    /// Why Windows did not load a library. The common errors have texts of their own: those of
+    /// Windows are in the language of the system, and have a place for the name.
+    fn reason(error: &std::io::Error) -> String {
+        let code = error.raw_os_error().unwrap_or_default();
+        let known = match code as u32 {
+            ERROR_BAD_EXE_FORMAT => "it is not a DLL for this CPU",
+            ERROR_MOD_NOT_FOUND => "a DLL it needs was not found",
+            ERROR_PROC_NOT_FOUND => "a function it needs was not found in another DLL",
+            ERROR_DLL_INIT_FAILED => "its initialization failed",
+            _ => return puy_host::HostError::from_io(error).fixed_text().to_string(),
+        };
+        format!("{known} (os error {code})")
+    }
+
+    impl Handle {
+        /// The same for the same library.
+        pub(super) fn key(&self) -> usize {
+            self.0 as usize
+        }
+
+        /// The entry point, if the library exports it.
+        pub(super) fn entry(&self) -> Option<PuyEntry> {
+            let name = std::ffi::CString::new(PUY_ENTRY_NAME).expect("a name without NUL");
+            // SAFETY: the handle of a library that is loaded, and a name that ends with NUL
+            let p = unsafe { GetProcAddress(self.0, name.as_ptr().cast()) }?;
+            // SAFETY: the symbol of this name is the entry point, by the ABI
+            Some(unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, PuyEntry>(p)
+            })
+        }
+    }
+}
+
+/// An executable linked statically, which has no loader, and the systems without a target.
+#[cfg(not(any(
+    all(target_os = "linux", not(target_feature = "crt-static")),
+    target_os = "macos",
+    windows
+)))]
 mod os {
     use std::path::Path;
 
@@ -509,9 +626,7 @@ mod os {
     pub(super) enum Handle {}
 
     pub(super) fn open(_: &Path) -> Result<Handle, LoadFailure> {
-        Err(LoadFailure::Unsupported(
-            "prebuilt extensions cannot be loaded on this system yet".to_string(),
-        ))
+        Err(LoadFailure::Unsupported(super::UNSUPPORTED.to_string()))
     }
 
     impl Handle {
@@ -525,21 +640,60 @@ mod os {
     }
 }
 
-#[cfg(all(test, not(all(target_os = "linux", target_env = "gnu"))))]
+/// Why no library is loaded.
+#[cfg(not(any(
+    all(target_os = "linux", not(target_feature = "crt-static")),
+    target_os = "macos",
+    windows
+)))]
+const UNSUPPORTED: &str = if cfg!(target_os = "linux") {
+    "this runtime is linked statically, and loads no libraries"
+} else {
+    "prebuilt extensions cannot be loaded on this system"
+};
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    // Where libraries are not loaded yet, a file that is there is refused with the reason. The
-    // loader itself is tested in `puy-testsuite/tests/c_abi.rs`.
+    // Where no library is loaded, a file that is there is refused with the reason. The loader
+    // itself is tested in `puy-testsuite/tests/c_abi.rs`.
+    #[cfg(not(any(
+        all(target_os = "linux", not(target_feature = "crt-static")),
+        target_os = "macos",
+        windows
+    )))]
     #[test]
     fn other_systems_say_that_they_cannot_load() {
         let file = std::env::current_exe().expect("the path of the test");
         let e = load_extensions(&file).expect_err("not loaded");
-        assert_eq!(
-            e.failure,
-            LoadFailure::Unsupported(
-                "prebuilt extensions cannot be loaded on this system yet".into()
-            )
-        );
+        assert_eq!(e.failure, LoadFailure::Unsupported(UNSUPPORTED.into()));
+    }
+
+    // Of what dyld says, the reason for the file itself is kept, on one line; a text of another
+    // form loses its start only.
+    #[test]
+    fn reason_of_the_file_in_the_text_of_dyld() {
+        for (text, reason) in [
+            (
+                "dlopen(/a b/x.dylib, 0x0002): tried: '/a b/x.dylib' (not a mach-o file), \
+                 '/System/Cryptexes/OS/a b/x.dylib' (no such file)",
+                "not a mach-o file",
+            ),
+            (
+                "dlopen(/a b/x.dylib, 0x0002): tried: '/a b/x.dylib' (mach-o file, but is an \
+                 incompatible architecture (have 'x86_64', need 'arm64'))",
+                "mach-o file, but is an incompatible architecture (have 'x86_64', need 'arm64')",
+            ),
+            (
+                "dlopen(/a b/x.dylib, 0x0002): Library not loaded: @rpath/y.dylib\n  Referenced \
+                 from: <1> /a b/x.dylib\n  Reason: no LC_RPATH's found",
+                "Library not loaded: @rpath/y.dylib Referenced from: <1> /a b/x.dylib Reason: no \
+                 LC_RPATH's found",
+            ),
+            ("something else", "something else"),
+        ] {
+            assert_eq!(reason_of_dyld(text, "/a b/x.dylib"), reason);
+        }
     }
 }

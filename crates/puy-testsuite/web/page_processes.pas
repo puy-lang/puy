@@ -6,6 +6,7 @@ program PageProcesses;
 
 uses
   Puy.Crypto,
+  Puy.IO.Pipes,
   Puy.Net.HttpClient,
   Puy.Platform,
   Puy.Process,
@@ -57,6 +58,52 @@ begin
     Child.Wait;
   WriteLn('all killed');
   WriteLn(TCommand.CreateSelf.Arg('seven').Status.ToString);
+end;
+
+// The child writes a line, connects to a named pipe (standard error and ReadLn would write its
+// output out), and ends when the parent closes the connection.
+procedure Buffering;
+begin
+  var Listener := TNamedPipeListener.Listen('page-processes');
+  // With `line`, a line that goes to a pipe is there while the child runs
+  var Child := TCommand.CreateSelf.Arg('say').Env('PUY_STDOUT_BUFFERING', 'line')
+    .Stdout(TStdio.Pipe).Spawn;
+  var Connection := Listener.Accept;
+  try
+    TTask.WithTimeout(
+      10000,
+      procedure
+      begin
+        var Buffer: TBytes;
+        SetLength(Buffer, 100);
+        var Count := Child.Stdout.Read(Buffer, 0, Length(Buffer));
+        Write('line: ', TEncoding.UTF8.GetString(Buffer, 0, Count));
+      end
+    );
+  except
+    on ETimeoutError do
+      WriteLn('line: nothing came');
+  end;
+  Connection.Close;
+  Child.Wait;
+
+  // With `full`, what goes where the parent writes waits for the end of the child
+  Child := TCommand.CreateSelf.Arg('say').Env('PUY_STDOUT_BUFFERING', 'full').Spawn;
+  Connection := Listener.Accept;
+  Sleep(100);
+  WriteLn('full: the child wrote');
+  Connection.Close;
+  Child.Wait;
+  Listener.Close;
+end;
+
+procedure Say;
+begin
+  WriteLn('from the child');
+  var Connection := TNamedPipe.Connect('page-processes');
+  var Buffer: TBytes;
+  SetLength(Buffer, 1);
+  Connection.Read(Buffer, 0, 1);
 end;
 
 // Asks for /ping until it is stopped.
@@ -126,6 +173,10 @@ begin
     );
     WriteLn(StringOfChar('x', 300000));
   end
+  else if What = 'buffering' then
+    Buffering
+  else if What = 'say' then
+    Say
   else if What = 'leave' then
     Leave(ParamStr(2))
   else if What = 'child' then

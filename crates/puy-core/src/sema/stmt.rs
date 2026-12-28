@@ -8,6 +8,7 @@ use super::types::{Const, MethodKind, Ty};
 use super::{LSym, Resolved, Sema};
 use crate::diagnostics::{Code, Diagnostic, Fix, Stage, TextEdit};
 use crate::source::TextRange;
+use crate::syntax::SyntaxKind;
 use crate::syntax::ast::{self, AstNode, ParamMode};
 
 impl<'a, 's> Sema<'a, 's> {
@@ -272,10 +273,10 @@ impl<'a, 's> Sema<'a, 's> {
     }
 
     fn lower_inline_var(&mut self, v: &ast::InlineVarDecl, span: TextRange) -> Option<Stmt> {
-        let name_tok = v.name()?;
-        let name = self.text(&name_tok).to_string();
-        let lower = name.to_ascii_lowercase();
-        let range = name_tok.text_range();
+        let names = v.names();
+        if names.is_empty() {
+            return None;
+        }
         let declared = v.type_ref().map(|t| self.resolve_type(Some(t)));
         let checks = self.checks_at(span.start());
         let init = v.initializer().map(|e| match declared {
@@ -289,6 +290,35 @@ impl<'a, 's> Sema<'a, 's> {
         };
         let ty = self.decl_attributes(v.syntax(), super::attrs::AttrSite::Var, ty);
         self.flush_attribute_checks();
+        let ids: Vec<VarId> = names
+            .iter()
+            .filter_map(|name| self.declare_inline_var(v, name, ty))
+            .collect();
+        let &first = ids.first()?;
+        let kind = match init {
+            // An initial value with several names is an E0409 of the parser
+            Some(value) => StmtKind::Assign {
+                target: Place::Var(first, span),
+                value,
+                check: checks,
+                is_init: true,
+            },
+            // A captured variable gets a new cell where it is declared (`docs/spec/objects.md` 9.6)
+            None => StmtKind::Declare(ids),
+        };
+        Some(Stmt { kind, span })
+    }
+
+    /// Declares the variable `name_tok` of `v` in the innermost scope (`None` if the name is taken).
+    fn declare_inline_var(
+        &mut self,
+        v: &ast::InlineVarDecl,
+        name_tok: &crate::syntax::SyntaxToken,
+        ty: Ty,
+    ) -> Option<VarId> {
+        let name = self.text(name_tok).to_string();
+        let lower = name.to_ascii_lowercase();
+        let range = name_tok.text_range();
         if self.check_duplicate(&lower, range) {
             return None;
         }
@@ -308,22 +338,7 @@ impl<'a, 's> Sema<'a, 's> {
             .last_mut()
             .unwrap()
             .push((lower, LSym::Var(id)));
-        let Some(value) = init else {
-            // A captured variable gets a new cell where it is declared (`docs/spec/objects.md` 9.6)
-            return Some(Stmt {
-                kind: StmtKind::Declare(id),
-                span,
-            });
-        };
-        Some(Stmt {
-            kind: StmtKind::Assign {
-                target: Place::Var(id, span),
-                value,
-                check: checks,
-                is_init: true,
-            },
-            span,
-        })
+        Some(id)
     }
 
     fn lower_for(&mut self, f: &ast::ForStmt, span: TextRange) -> Option<StmtKind> {
@@ -391,14 +406,9 @@ impl<'a, 's> Sema<'a, 's> {
     fn lower_for_in(&mut self, f: &ast::ForStmt, span: TextRange) -> Option<StmtKind> {
         let fv = f.var()?;
         let checks = self.checks_at(span.start());
-        let coll = f.from().map(|e| match &e {
-            // An array constructor after a written loop variable type that is in error: the
-            // type's error is enough (no E0729 on top)
-            ast::Expr::ArrayCtor(ac) if self.loop_var_type_failed(&fv) => {
-                self.lower_ctor_elements_quietly(ac);
-                super::expr::err_expr(ast::trimmed_range(e.syntax()))
-            }
-            _ => self.lower_expr(&e),
+        let coll = f.from().map(|e| match super::expr::ctor_of(&e) {
+            Some(ac) => self.lower_for_in_ctor(&fv, &e, &ac),
+            None => self.lower_expr(&e),
         });
         if let Some(c) = coll.as_ref().filter(|c| !self.iterates_itself(c.ty)) {
             let c = c.clone();
@@ -468,15 +478,112 @@ impl<'a, 's> Sema<'a, 's> {
         })
     }
 
-    /// Whether an inline loop variable's written type is in error (the parser skipped it, or it
-    /// does not resolve); its diagnostics come when the variable is declared.
-    fn loop_var_type_failed(&mut self, fv: &ast::ForVar) -> bool {
-        if !fv.is_inline() || fv.colon_token().is_none() {
-            return false;
+    /// The array constructor `ac` (`e` without its parentheses) as the collection of a `for..in`
+    /// (`docs/spec/types.md` chapter 5): a dynamic array of the loop variable's type, or of the
+    /// type of the first element (as `var X := E1` gives) for `for var X` without a type.
+    fn lower_for_in_ctor(&mut self, fv: &ast::ForVar, e: &ast::Expr, ac: &ast::ArrayCtor) -> Expr {
+        let elem = match self.loop_var_written_type(fv) {
+            Some(t) => t,
+            None => {
+                let first = match ac.elements().into_iter().next() {
+                    Some(ast::CtorElem::Expr(x)) => Some(x),
+                    Some(ast::CtorElem::Range(r)) => r.bounds().0,
+                    None => None,
+                };
+                let Some(first) = first else {
+                    return self.lower_expr(e); // E0729
+                };
+                let t = self.dry_run(|s| s.lower_expr(&first).ty);
+                if t.is_error() {
+                    // The dry run dropped the first element's diagnostics; the other elements
+                    // have no type to take
+                    for (i, el) in ac.elements().into_iter().enumerate() {
+                        match el {
+                            ast::CtorElem::Expr(x) if i > 0 => match super::expr::ctor_of(&x) {
+                                Some(inner) => self.lower_ctor_elements_quietly(&inner),
+                                None => self.lower_expr_unchecked_ctor(&x),
+                            },
+                            ast::CtorElem::Expr(x) => {
+                                self.lower_expr(&x);
+                            }
+                            ast::CtorElem::Range(r) => {
+                                let (lo, hi) = r.bounds();
+                                for b in [lo, hi].into_iter().flatten() {
+                                    self.lower_expr(&b);
+                                }
+                            }
+                        }
+                    }
+                    return super::expr::err_expr(ast::trimmed_range(e.syntax()));
+                }
+                t
+            }
+        };
+        // `lower_expected` is quiet when the loop variable's type is in error: that error is
+        // enough. The array holds the elements of a `[weak]` loop variable.
+        let array = if elem.is_error() {
+            elem
+        } else {
+            let strong = self.types.strong(elem);
+            self.types.dyn_array_of(strong)
+        };
+        // Without the parentheses: `lower_expected` looks through one pair only
+        let mut coll = self.lower_expected(&ast::Expr::ArrayCtor(ac.clone()), array);
+        coll.span = ast::trimmed_range(e.syntax());
+        coll
+    }
+
+    /// The type the loop variable of a `for..in` has before the collection is known: the written
+    /// type of `for var X: T`, or the type of a declared variable. `None` for `for var X`. The
+    /// error type when there is no such type because of an error, which is diagnosed with the loop
+    /// variable: a written type in error, or a name that is not a variable.
+    fn loop_var_written_type(&mut self, fv: &ast::ForVar) -> Option<Ty> {
+        if fv.is_inline() {
+            return self.dry_run(|s| s.inline_loop_var_type(fv));
         }
-        match fv.type_ref() {
-            Some(t) => self.dry_run(|s| s.resolve_type(Some(t)).is_error()),
-            None => true,
+        let Some(name) = fv.name() else {
+            return Some(Ty::Error);
+        };
+        let lower = self.text(&name).to_ascii_lowercase();
+        Some(match self.lookup_scopes(&lower) {
+            Some((up, LSym::Var(id))) => self.ctx_at(up).vars[id.0 as usize].ty,
+            Some(_) => Ty::Error,
+            None => match self.loop_var_global(&lower) {
+                Some(super::GSym::Global(gid)) => self.globals[gid.0 as usize].ty,
+                _ => Ty::Error,
+            },
+        })
+    }
+
+    /// The written type of `for var X: T`, `None` for `for var X`. A type the parser reported and
+    /// skipped (`docs/spec/grammar.md` 1.3) is the error type, not the inferred one, so nothing
+    /// piles on.
+    fn inline_loop_var_type(&mut self, fv: &ast::ForVar) -> Option<Ty> {
+        fv.colon_token()?;
+        Some(match fv.type_ref() {
+            Some(t) => self.resolve_type(Some(t)),
+            None => Ty::Error,
+        })
+    }
+
+    /// The global symbol a loop variable's name refers to when no local one has the name.
+    fn loop_var_global(&mut self, lower: &str) -> Option<super::GSym> {
+        let global = self
+            .global_scope
+            .iter()
+            .rev()
+            .find(|(n, _)| n == lower)
+            .map(|(_, s)| s.clone());
+        // `ExitCode` is a global of `System` (`docs/spec/semantics.md` 5.3)
+        match global {
+            None if matches!(
+                super::builtins::lookup_system(lower),
+                Some(super::builtins::SystemName::ExitCode)
+            ) =>
+            {
+                Some(super::GSym::Global(self.exit_code_global()))
+            }
+            g => g,
         }
     }
 
@@ -652,13 +759,7 @@ impl<'a, 's> Sema<'a, 's> {
             ordinal && !ty.is_error() && !types.root(ty).is_ordinal()
         };
         if fv.is_inline() {
-            let ty = match fv.type_ref() {
-                Some(t) => self.resolve_type(Some(t)),
-                // A written type the parser reported and skipped (`docs/spec/grammar.md` 1.3):
-                // the variable has the error type, not the inferred one, so nothing piles on
-                None if fv.colon_token().is_some() => Ty::Error,
-                None => inferred,
-            };
+            let ty = self.inline_loop_var_type(fv).unwrap_or(inferred);
             if wrong_type(&self.types, ty) {
                 self.loop_var_type_error(ordinal, ty, range);
             }
@@ -720,9 +821,9 @@ impl<'a, 's> Sema<'a, 's> {
                     return LoopVar::Failed;
                 }
                 // A nested routine writing it could make the loop run on (`docs/spec/semantics.md` 4.9)
-                if let Some(at) = v.written_by_nested {
+                if let Some(NestedWrite { at, receiver }) = v.written_by_nested {
                     let text = self.src(at);
-                    let d = Diagnostic::error(
+                    let mut d = Diagnostic::error(
                         Code::E(707),
                         format!("cannot assign to `{text}`"),
                         Stage::Sema,
@@ -730,6 +831,9 @@ impl<'a, 's> Sema<'a, 's> {
                     .with_primary(self.span(at), "the loop variable of the enclosing routine")
                     .with_secondary(self.span(range), "used as the loop variable here")
                     .with_note(super::LOOP_VAR_WRITE_NOTE);
+                    if receiver {
+                        d = d.with_note(super::LOOP_VAR_RECEIVER_NOTE);
+                    }
                     self.push(d);
                     // No W0001 piles on
                     self.cur_mut().vars[id.0 as usize].is_loop_var = true;
@@ -749,23 +853,7 @@ impl<'a, 's> Sema<'a, 's> {
             }
             None => {
                 // A global variable, or undeclared
-                let global = self
-                    .global_scope
-                    .iter()
-                    .rev()
-                    .find(|(n, _)| *n == lower)
-                    .map(|(_, s)| s.clone());
-                // `ExitCode` is a global of `System` (5.3)
-                let global = match global {
-                    None if matches!(
-                        super::builtins::lookup_system(&lower),
-                        Some(super::builtins::SystemName::ExitCode)
-                    ) =>
-                    {
-                        Some(super::GSym::Global(self.exit_code_global()))
-                    }
-                    g => g,
-                };
+                let global = self.loop_var_global(&lower);
                 match global {
                     Some(super::GSym::Global(gid)) => {
                         let g = self.globals[gid.0 as usize].clone();
@@ -1273,9 +1361,8 @@ impl<'a, 's> Sema<'a, 's> {
         Some(())
     }
 
-    /// A statement `O.Name` / `O.Name(…)` on a class instance (`docs/spec/objects.md` 3.2):
-    /// `Free` / `Destroy` (when the class has no field of that name) destroy the instance;
-    /// anything else is not a statement. `None` if `callee` is not a member of an instance.
+    /// Reject non-procedural fields used as statements on classes and records.
+    /// Only class instances support implicit Free / Destroy (objects.md 3.2).
     fn class_member_stmt(
         &mut self,
         callee: &ast::Expr,
@@ -1289,17 +1376,23 @@ impl<'a, 's> Sema<'a, 's> {
             return None;
         }
         let base = f.base()?;
-        let Ty::Class(id) = self.trial_type(&base) else {
-            return None;
-        };
+        let ty = self.trial_type(&base);
         let field = f.field()?;
-        let lower = self.text(&field).to_ascii_lowercase();
-        let has_field = self
-            .types
-            .class_fields(id)
-            .iter()
-            .any(|(_, x)| x.name.eq_ignore_ascii_case(&lower));
-        if matches!(lower.as_str(), "free" | "destroy") && !has_field {
+        let name = self.text(&field);
+        let has_field = match ty {
+            Ty::Class(id) => self
+                .types
+                .class_fields(id)
+                .iter()
+                .any(|(_, x)| x.name.eq_ignore_ascii_case(name)),
+            Ty::Record(_) => self.record_field_type(ty, name).is_some(),
+            _ => return None,
+        };
+        let destroy = name.eq_ignore_ascii_case("destroy");
+        if matches!(ty, Ty::Class(_))
+            && !has_field
+            && (destroy || name.eq_ignore_ascii_case("free"))
+        {
             let target = self.lower_expr(&base);
             let values: Vec<Expr> = args
                 .iter()
@@ -1321,7 +1414,12 @@ impl<'a, 's> Sema<'a, 's> {
                 return Some(None);
             }
             let name_range = field.text_range();
-            return Some(self.free_stmt(target, lower == "destroy", name_range, Some(span)));
+            let stmt = callee
+                .syntax()
+                .ancestors()
+                .find(|n| n.kind() == SyntaxKind::EXPR_STMT);
+            let fix = stmt.map(|s| (base, s));
+            return Some(self.free_stmt(target, destroy, name_range, fix));
         }
         if has_field {
             let x = self.lower_expr(callee);
@@ -1393,7 +1491,13 @@ impl<'a, 's> Sema<'a, 's> {
             let call = self.lower_call(c, span, false);
             return matches!(call.kind, ExprKind::CallValue { .. }).then_some(StmtKind::Expr(call));
         }
-        let (r, name, range) = self.resolve_name_expr(&callee)?;
+        let Some((r, name, range)) = self.resolve_name_expr(&callee) else {
+            if let ast::Expr::Call(c) = &expr {
+                // Check non-name callees such as A[0] and their arguments as in expressions.
+                self.lower_call(c, span, false);
+            }
+            return None;
+        };
         if matches!(&expr, ast::Expr::Call(c) if c.has_error_arg()) {
             // The argument list has a skipped range. No E0705 for the argument count (same as for expressions)
             for a in &args {
@@ -1456,6 +1560,9 @@ impl<'a, 's> Sema<'a, 's> {
                         if let Some(v) = a.value() {
                             self.lower_expr(&v);
                         }
+                    }
+                    if self.error_typed_callee(&r, range) {
+                        return None;
                     }
                     let d = Diagnostic::error(
                         Code::E(704),
@@ -2011,6 +2118,8 @@ impl<'a, 's> Sema<'a, 's> {
             BuiltinProc::Exchange => self.lower_exchange(args, span),
             BuiltinProc::ArrayMoveRange => self.lower_array_move_range(args, span),
             BuiltinProc::ArraySortRange => self.lower_array_sort_range(args, span),
+            BuiltinProc::ArrayCopyRange => self.lower_array_copy_range(args, span),
+            BuiltinProc::ArrayFillRange => self.lower_array_fill_range(args, span),
             BuiltinProc::HashRelink => self.lower_hash_relink(args, span),
             BuiltinProc::FreeIfClass => self.lower_stdlib_value_proc(args, false, span),
             BuiltinProc::CheckDefaultOrder => self.lower_stdlib_value_proc(args, true, span),
@@ -2208,9 +2317,12 @@ impl Sema<'_, '_> {
         }
         if matches!(ty, Ty::Class(_)) && self.types.slot_kind(ty) == crate::bytecode::SLOT_REF {
             // A reference counted class (`docs/spec/objects.md` 3.2)
-            let callee = ast::trimmed_range(v.syntax());
-            let text = self.src(callee);
-            self.ref_counted_free("FreeAndNil", name_range, Some((span, text)));
+            let fix = v
+                .syntax()
+                .ancestors()
+                .find(|n| n.kind() == SyntaxKind::EXPR_STMT)
+                .and_then(|s| self.nil_fix(v, &s));
+            self.ref_counted_free("FreeAndNil", name_range, fix);
             return None;
         }
         if let Ty::Param(p) = ty {
@@ -2243,28 +2355,21 @@ impl Sema<'_, '_> {
 
     /// `O.Free` / `O.Destroy` (`docs/spec/objects.md` 3.2): the destruction of an instance, or
     /// E3019 when the static type of `target` is a reference counted class (`name` is the
-    /// member as written; `stmt`, the whole statement, which the fix replaces with `O := nil`
-    /// when `target` can be assigned).
+    /// member as written; `stmt`, `O` as written and the whole statement, for the fix).
     fn free_stmt(
         &mut self,
         target: Expr,
         destroy: bool,
         name: TextRange,
-        stmt: Option<TextRange>,
+        stmt: Option<(ast::Expr, crate::syntax::SyntaxNode)>,
     ) -> Option<StmtKind> {
         if self.types.slot_kind(target.ty) == crate::bytecode::SLOT_REF {
-            let assignable =
-                matches!(
-                    target.kind,
-                    // `Self` and `const` parameters cannot be assigned
-                    ExprKind::Var(v) if self.cur.as_ref().is_some_and(|c| !matches!(
-                        c.vars[v.0 as usize].kind,
-                        VarKind::SelfParam | VarKind::Param(ParamMode::Const)
-                    ))
-                ) || matches!(target.kind, ExprKind::Global(_) | ExprKind::ObjField { .. });
-            let fix = stmt
-                .filter(|_| assignable)
-                .map(|s| (s, self.src(target.span)));
+            let fix = stmt.as_ref().and_then(|(o, s)| self.nil_fix(o, s));
+            if fix.is_some()
+                && let Some((o, s)) = &stmt
+            {
+                self.note_counted_free(o, &target, s, name);
+            }
             let member = if destroy { "Destroy" } else { "Free" };
             self.ref_counted_free(member, name, fix);
             return None;
@@ -2273,14 +2378,8 @@ impl Sema<'_, '_> {
     }
 
     /// E3019 for `Free` / `Destroy` / `FreeAndNil` of a reference counted class
-    /// (`docs/spec/objects.md` 3.2): `fix` is the statement and the text of the variable to
-    /// assign `nil` to instead.
-    fn ref_counted_free(
-        &mut self,
-        member: &str,
-        range: TextRange,
-        fix: Option<(TextRange, String)>,
-    ) {
+    /// (`docs/spec/objects.md` 3.2), with `fix` (`frees.rs`).
+    fn ref_counted_free(&mut self, member: &str, range: TextRange, fix: Option<Fix>) {
         let mut d = Diagnostic::error(
             Code::E(3019),
             format!("`{member}` is not supported in Puy"),
@@ -2288,16 +2387,7 @@ impl Sema<'_, '_> {
         )
         .with_primary(self.span(range), "")
         .with_note(builtins::deleted_note(Code::E(3019)));
-        if let Some((stmt, var)) = fix {
-            d = d.with_fix(Fix::suggestion(
-                format!("replace with `{var} := nil`"),
-                vec![TextEdit::replace(
-                    self.input.file,
-                    stmt,
-                    format!("{var} := nil"),
-                )],
-            ));
-        }
+        d.fixes.extend(fix);
         self.push(d);
     }
 
@@ -2320,7 +2410,9 @@ impl Sema<'_, '_> {
                     args.len()
                 ),
                 span,
-            );
+            )
+            .notes
+            .push("`Exchange` swaps two elements of an array, as in `Exchange(A, I, J)`; to swap two variables, use a temporary variable".into());
             return None;
         }
         if values.len() != 3 {
@@ -2403,30 +2495,12 @@ impl Sema<'_, '_> {
         args: &[ast::Arg],
         span: TextRange,
     ) -> Option<(Place, [Expr; N])> {
-        self.check_no_width_pub(args);
-        let values: Vec<ast::Expr> = args.iter().filter_map(|a| a.value()).collect();
+        let values = self.arg_values(args, N + 1, span)?;
         let lower_rest = |this: &mut Self, from: usize| {
             for v in &values[from..] {
                 this.lower_expr_unchecked_ctor(v);
             }
         };
-        if args.len() != N + 1 {
-            lower_rest(self, 0);
-            self.error(
-                Code::E(705),
-                format!(
-                    "wrong number of arguments: expected {}, found {}",
-                    N + 1,
-                    args.len()
-                ),
-                span,
-            );
-            return None;
-        }
-        if values.len() != N + 1 {
-            lower_rest(self, 0);
-            return None;
-        }
         let a = &values[0];
         let Some((place, ty)) = self.lower_place(a, PlaceUse::IncDec) else {
             if let Some(super::expr::PlaceResult::NotVariable(r)) = self.last_place_result.take() {
@@ -2462,28 +2536,137 @@ impl Sema<'_, '_> {
         Some((place, ints.try_into().ok()?))
     }
 
-    /// `HashRelink(var Buckets, const Hashes, var Next, Count)` (`docs/spec/bytecode.md` 2.23; the
-    /// units of the standard library only): `Buckets` and `Next` are variables of dynamic arrays
-    /// of `Integer`, `Hashes` a dynamic array of `Int64`, `Count` an `Integer`.
-    fn lower_hash_relink(&mut self, args: &[ast::Arg], span: TextRange) -> Option<StmtKind> {
-        self.check_no_width_pub(args);
-        let values: Vec<ast::Expr> = args.iter().filter_map(|a| a.value()).collect();
-        if args.len() != 4 || values.len() != 4 {
-            for v in &values {
-                self.lower_expr_unchecked_ctor(v);
-            }
-            if args.len() != 4 {
-                self.error(
-                    Code::E(705),
-                    format!(
-                        "wrong number of arguments: expected 4, found {}",
-                        args.len()
-                    ),
-                    span,
-                );
-            }
+    /// `ArrayCopyRange(var Dst, DstIndex, const Src, SrcIndex, Count)` (`docs/spec/bytecode.md`
+    /// 2.22; the units of the standard library only): `Dst` is an open array parameter, `Src`
+    /// an open array of the same element type, the others `Integer`s.
+    fn lower_array_copy_range(&mut self, args: &[ast::Arg], span: TextRange) -> Option<StmtKind> {
+        let [dst, to, src, from, count] = self.exact_args(args, span)?;
+        let (target, elem) = self.open_array_target(&dst)?;
+        let to = self.dyn_index(&to)?;
+        let source = self.lower_expr(&src);
+        let open = matches!(source.ty, Ty::OpenArray(_));
+        if !open || self.types.elem_of(source.ty) != Some(elem) {
+            let expected = format!("an open array of `{}`", self.tn(elem));
+            self.range_arg_mismatch(&source, &expected, 3, "Src");
             return None;
         }
+        let from = self.dyn_index(&from)?;
+        let count = self.dyn_index(&count)?;
+        Some(StmtKind::ArrayCopyRange {
+            target,
+            to: Box::new(to),
+            source: Box::new(source),
+            from: Box::new(from),
+            count: Box::new(count),
+        })
+    }
+
+    /// `ArrayFillRange(var A, Index, Count, const Value)` (`docs/spec/bytecode.md` 2.22; the units
+    /// of the standard library only): `A` is an open array parameter, `Value` of the type of its
+    /// elements, the others `Integer`s.
+    fn lower_array_fill_range(&mut self, args: &[ast::Arg], span: TextRange) -> Option<StmtKind> {
+        let [a, index, count, value] = self.exact_args(args, span)?;
+        let (target, elem) = self.open_array_target(&a)?;
+        let index = self.dyn_index(&index)?;
+        let count = self.dyn_index(&count)?;
+        let value = self.lower_expr(&value);
+        if value.ty != elem {
+            let expected = format!("`{}`", self.tn(elem));
+            self.range_arg_mismatch(&value, &expected, 4, "Value");
+            return None;
+        }
+        Some(StmtKind::ArrayFillRange {
+            target,
+            index: Box::new(index),
+            count: Box::new(count),
+            value: Box::new(value),
+        })
+    }
+
+    /// The `N` arguments of a built-in of the standard library ([`Self::arg_values`]).
+    fn exact_args<const N: usize>(
+        &mut self,
+        args: &[ast::Arg],
+        span: TextRange,
+    ) -> Option<[ast::Expr; N]> {
+        self.arg_values(args, N, span)?.try_into().ok()
+    }
+
+    /// The `n` arguments of a built-in of the standard library; E0705 for another number.
+    fn arg_values(
+        &mut self,
+        args: &[ast::Arg],
+        n: usize,
+        span: TextRange,
+    ) -> Option<Vec<ast::Expr>> {
+        self.check_no_width_pub(args);
+        let values: Vec<ast::Expr> = args.iter().filter_map(|a| a.value()).collect();
+        if args.len() == n && values.len() == n {
+            return Some(values);
+        }
+        for v in &values {
+            self.lower_expr_unchecked_ctor(v);
+        }
+        if args.len() != n {
+            let found = args.len();
+            self.error(
+                Code::E(705),
+                format!("wrong number of arguments: expected {n}, found {found}"),
+                span,
+            );
+        }
+        None
+    }
+
+    /// The open array parameter `ArrayCopyRange` / `ArrayFillRange` write, and the type of its
+    /// elements.
+    fn open_array_target(&mut self, a: &ast::Expr) -> Option<(Place, Ty)> {
+        let Some((place, ty)) = self.lower_place(a, PlaceUse::IncDec) else {
+            if let Some(super::expr::PlaceResult::NotVariable(r)) = self.last_place_result.take() {
+                let message = "argument 1 must be a variable (a `var` open array parameter)";
+                self.error(Code::E(706), message, r);
+            }
+            return None;
+        };
+        if ty.is_error() {
+            return None;
+        }
+        match (ty, self.types.elem_of(ty)) {
+            (Ty::OpenArray(_), Some(elem)) => Some((place, elem)),
+            _ => {
+                let found = self.tn(ty);
+                self.error(
+                    Code::E(702),
+                    format!(
+                        "type mismatch: expected an open array parameter, found `{found}` (argument 1)"
+                    ),
+                    ast::trimmed_range(a.syntax()),
+                );
+                None
+            }
+        }
+    }
+
+    /// E0702 for argument `i` of `ArrayCopyRange` / `ArrayFillRange` (nothing for an argument
+    /// already in error).
+    fn range_arg_mismatch(&mut self, x: &Expr, expected: &str, i: usize, name: &str) {
+        if !x.ty.is_error() {
+            let found = self.tn(x.ty);
+            self.error(
+                Code::E(702),
+                format!(
+                    "type mismatch: expected {expected}, found `{found}` (argument {i}, parameter `{name}`)"
+                ),
+                x.span,
+            );
+        }
+    }
+
+    /// `HashRelink(var Buckets, const Hashes, var Next, Count)` (`docs/spec/bytecode.md` 2.23; the
+    /// units of the standard library only): `Buckets` and `Next` are variables of dynamic arrays
+    /// of `Int64`, `Hashes` a dynamic array of `Int64`, `Count` an `Integer`.
+    fn lower_hash_relink(&mut self, args: &[ast::Arg], span: TextRange) -> Option<StmtKind> {
+        let values: [ast::Expr; 4] = self.exact_args(args, span)?;
         let mismatch = |this: &mut Self, ty: Ty, elem: Ty, i: usize, name: &str, r: TextRange| {
             let (found, elem) = (this.tn(ty), this.tn(elem));
             this.error(
@@ -2515,11 +2698,11 @@ impl Sema<'_, '_> {
             if ty.is_error() {
                 return None;
             }
-            if !matches!(ty, Ty::DynArray(_)) || self.types.elem_of(ty) != Some(Ty::Integer) {
+            if !matches!(ty, Ty::DynArray(_)) || self.types.elem_of(ty) != Some(Ty::Int64) {
                 mismatch(
                     self,
                     ty,
-                    Ty::Integer,
+                    Ty::Int64,
                     i + 1,
                     name,
                     ast::trimmed_range(a.syntax()),
@@ -2755,8 +2938,8 @@ fn body_declares_name(body: &crate::syntax::SyntaxNode, lower: &str, bytes: &[u8
         }
         n.children_with_tokens()
             .filter_map(|e| e.into_token())
-            .find(|t| t.kind() == IDENT)
-            .is_some_and(|t| {
+            .filter(|t| t.kind() == IDENT)
+            .any(|t| {
                 let r = t.text_range();
                 bytes[usize::from(r.start())..usize::from(r.end())]
                     .eq_ignore_ascii_case(lower.as_bytes())

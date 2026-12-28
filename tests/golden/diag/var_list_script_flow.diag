@@ -1,0 +1,25 @@
+error[E2000]: variable `A` may be read before it is assigned
+  --> var_list_script_flow.pas:5:6
+   |
+ 3 | var A, B: Integer;
+   |     - declared here
+ 4 | var C, D: array[0..1] of Integer;
+ 5 | B := A;
+   |      ^ read here
+   |
+   = note: Puy requires every local variable to be assigned before it is read
+   = note: declare `A` on its own to give it an initial value
+
+error[E2000]: variable `C` may be read before it is assigned
+  --> var_list_script_flow.pas:6:6
+   |
+ 4 | var C, D: array[0..1] of Integer;
+   |     - declared here
+ 5 | B := A;
+ 6 | D := C;
+   |      ^ read here
+   |
+   = note: Puy requires every local variable to be assigned before it is read
+   = note: declare `C` on its own to give it an initial value
+
+error: aborting due to 2 errors

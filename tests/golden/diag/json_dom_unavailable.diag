@@ -37,6 +37,6 @@ error[E3019]: `Free` is not supported in Puy
     |       ^^^^
     |
     = note: assign `nil` instead; reference counted objects are freed automatically
-    = suggestion: replace with `Obj := nil`
+    = fix: remove `Obj.Free`
 
 error: aborting due to 5 errors

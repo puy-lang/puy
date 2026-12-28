@@ -1,0 +1,6 @@
+[package]
+name = "other"
+edition = "2027"
+
+[runtime]
+random-seed = "214"

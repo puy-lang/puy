@@ -1,0 +1,9 @@
+role first, parent TRUE
+arg x
+arg a b
+A=1 B=
+role ""
+role second, parent TRUE
+arg y
+A= B=2
+TCommand.CreateRole: the role contains an invalid character

@@ -1,0 +1,6 @@
+stream EAliasError: array element 1 is passed to a var parameter of a call in progress
+2 65 10
+stdout EAliasError: array element 1 is passed to a var parameter of a call in progress
+A
+stderr EAliasError: array element 1 is passed to a var parameter of a call in progress
+A

@@ -33,6 +33,7 @@ type
       const Initial: T;
       HasInitial: Boolean
     ); static;
+    class function RuntimeType<T>(const Value: T): TRttiType; static;
     class procedure Finish(const Res: TCommandLineResult); static;
   public
     // The arguments of the program: ParamStr(1) to ParamStr(ParamCount)
@@ -57,4 +58,19 @@ type
     ): Boolean; overload; static;
     // The text of --help
     class function Help<T>: string; static;
+    // A mistake the program finds in Value, the arguments it read: writes it to the standard
+    // error in the form of the errors of Parse (with the usage of the subcommand of Value) and
+    // ends the program with exit code 2. Message is the whole text of the error, or with Member
+    // (the declared name of a member) what is wrong with that argument.
+    class procedure Fail<T>(const Value: T; const Message: string); overload; static;
+    class procedure Fail<T>(const Value: T; const Member, Message: string); overload; static;
+    // What Fail writes and ends with, without writing or ending the program
+    class function Error<T>(
+      const Value: T;
+      const Message: string
+    ): TCommandLineResult; overload; static;
+    class function Error<T>(
+      const Value: T;
+      const Member, Message: string
+    ): TCommandLineResult; overload; static;
   end;

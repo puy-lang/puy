@@ -11,6 +11,7 @@
 use super::heap::{
     Callable, CallableKind, Caps, Contents, Heap, OutOfMemory, PStr, Taken, Trace, try_reserve,
 };
+use super::packed::Packed;
 use crate::bytecode::{
     CLASS_TRANSFERABLE, EXC_SLOT_INNER, EXC_SLOT_MESSAGE, SLOT_PLAIN, SLOT_REF, STDLIB_EXC_BASE,
     STDLIB_EXCEPTIONS, TYPE_DYNARRAY, exc,
@@ -54,10 +55,10 @@ pub enum Item {
         ty: u32,
         words: Vec<i64>,
     },
-    /// A dynamic array of bytes.
-    Bytes {
+    /// A packed dynamic array.
+    Packed {
         ty: u32,
-        bytes: Vec<u8>,
+        items: Packed,
     },
     Exception(Box<PackedException>),
     /// A frozen value inside the value (`TShared<T>`; `docs/spec/isolates.md` 3.4): its root,
@@ -193,7 +194,8 @@ impl From<OutOfMemory> for PackError {
 }
 
 /// Copies the value `v`, held in a slot of kind `kind`, into a packet of at most `room` bytes
-/// (`docs/spec/isolates.md` 3.3: what is left of the process's limit less its reserve).
+/// (`docs/spec/isolates.md` 3.3: what is left of the process's limit less its reserve), not
+/// counting the contents that move (below), which are allocated already.
 ///
 /// `owned` says the caller hands over the value's reference (a temporary value given to the
 /// place that sends; `docs/spec/isolates.md` 3.2): then the contents of a string or a dynamic
@@ -207,14 +209,37 @@ pub fn pack(
     owned: bool,
     room: usize,
 ) -> Result<Packet, PackError> {
+    pack_with_origin(heap, v, kind, owned, room).map(|(p, _)| p)
+}
+
+/// Where the contents of a packet came from ([`pack_with_origin`]).
+#[derive(Debug, Default)]
+pub(super) struct Origin {
+    /// The items whose contents moved, each with the block they were in, left empty.
+    moved: Vec<(u32, i64)>,
+    /// Whether the contents of a string or a dynamic array of unmanaged elements were copied.
+    pub copied: bool,
+}
+
+/// [`pack`], also saying where the contents came from, so that [`put_back`] can undo it while
+/// the caller still holds the value.
+pub(super) fn pack_with_origin(
+    heap: &mut Heap,
+    v: i64,
+    kind: u8,
+    owned: bool,
+    room: usize,
+) -> Result<(Packet, Origin), PackError> {
     let mut p = Packer {
         heap,
         items: Vec::new(),
         seen: HashMap::new(),
         work: Vec::new(),
         moving: Vec::new(),
+        copied: false,
         exports: Vec::new(),
         size: 0,
+        moved: 0,
         room,
     };
     let root = p.val(v, kind, owned)?;
@@ -226,21 +251,21 @@ pub fn pack(
         moving,
         exports,
         mut size,
+        moved,
+        copied,
         room,
         ..
     } = p;
-    export_channels(heap, &mut items, exports, &mut size, room)?;
+    let left = room.saturating_sub(size - moved);
+    size = size.saturating_add(export_channels(heap, &mut items, exports, left)?);
     // Nothing can fail from here on: the contents move
-    for n in moving {
-        let Item::Moving(r) = items[n as usize] else {
-            unreachable!("only moving items are listed");
-        };
+    for &(n, r) in &moving {
         items[n as usize] = match heap.take_contents(r)? {
             Taken::Str(s) => Item::Str(s),
             Taken::U8(b) => Item::U8(b),
-            Taken::Bytes(bytes) => Item::Bytes {
+            Taken::Packed(items) => Item::Packed {
                 ty: heap.agg_type(r)?,
-                bytes,
+                items,
             },
             Taken::Slots(words) => Item::Words {
                 ty: heap.agg_type(r)?,
@@ -248,12 +273,35 @@ pub fn pack(
             },
         };
     }
-    Ok(Packet {
+    let packet = Packet {
         items,
         root,
         size,
         id: 0,
-    })
+    };
+    let origin = Origin {
+        moved: moving,
+        copied,
+    };
+    Ok((packet, origin))
+}
+
+/// Undoes the packing of a value that was not sent: the contents that moved into `packet` go
+/// back to the blocks they were in, which the caller still holds (`docs/spec/isolates.md` 3.2).
+/// Nothing is allocated, so it does not run out of memory. What was copied is dropped.
+#[cold]
+pub(super) fn put_back(heap: &mut Heap, mut packet: Packet, origin: &Origin) -> Result<(), BadRef> {
+    for &(n, r) in &origin.moved {
+        let (_, taken) = packet
+            .items
+            .get_mut(n as usize)
+            .and_then(take_leaf)
+            .ok_or_else(|| BadRef {
+                message: format!("item {n} of a packet has no contents to put back"),
+            })?;
+        heap.put_back_contents(r, taken)?;
+    }
+    Ok(())
 }
 
 /// Copies the entry of a new isolate, the procedural value `v` (an anonymous method, a routine or
@@ -267,8 +315,10 @@ pub fn pack_entry(heap: &mut Heap, v: i64, room: usize) -> Result<Packet, PackEr
         seen: HashMap::new(),
         work: Vec::new(),
         moving: Vec::new(),
+        copied: false,
         exports: Vec::new(),
         size: 0,
+        moved: 0,
         room,
     };
     let c = p.heap.callable(v)?;
@@ -302,7 +352,9 @@ pub fn pack_entry(heap: &mut Heap, v: i64, room: usize) -> Result<Packet, PackEr
         room,
         ..
     } = p;
-    export_channels(heap, &mut items, exports, &mut size, room)?;
+    // Nothing moves: the value is only read
+    let left = room.saturating_sub(size);
+    size = size.saturating_add(export_channels(heap, &mut items, exports, left)?);
     Ok(Packet {
         items,
         root: Val::Item(n),
@@ -326,20 +378,25 @@ pub(super) fn pack_element(
         seen: HashMap::new(),
         work: Vec::new(),
         moving: Vec::new(),
+        copied: false,
         exports: Vec::new(),
         size: 0,
+        moved: 0,
         room,
     };
     let n = p.new_item(0)?;
     let h = p.heap;
     let item = match h.contents(arr)?.contents {
-        Contents::Bytes { ty, bytes } => {
-            let b = *bytes.get(at).ok_or_else(|| BadRef {
-                message: format!("element {at} out of a channel's buffer"),
-            })?;
-            Item::Bytes {
+        Contents::Packed { ty, items } => {
+            if at >= items.len() {
+                return Err(PackError::Bad(BadRef {
+                    message: format!("element {at} out of a channel's buffer"),
+                }));
+            }
+            p.count(items.width())?;
+            Item::Packed {
                 ty,
-                bytes: copy(&[b])?,
+                items: items.part(at, at + 1)?,
             }
         }
         Contents::Agg { ty, slots } => {
@@ -378,7 +435,9 @@ pub(super) fn pack_element(
         room,
         ..
     } = p;
-    export_channels(heap, &mut items, exports, &mut size, room)?;
+    // Nothing moves: the value is only read
+    let left = room.saturating_sub(size);
+    size = size.saturating_add(export_channels(heap, &mut items, exports, left)?);
     Ok(Packet {
         items,
         root: Val::Item(n),
@@ -388,18 +447,18 @@ pub(super) fn pack_element(
 }
 
 /// Moves out of the heap the channels a walk met (`exports`: the item and the object), making
-/// their items: the values in their buffers count toward `size`, against `room`.
+/// their items. Returns the bytes of the values in their buffers, at most `room`.
 fn export_channels(
     heap: &mut Heap,
     items: &mut [Item],
     exports: Vec<(u32, i64)>,
-    size: &mut usize,
     room: usize,
-) -> Result<(), PackError> {
+) -> Result<usize, PackError> {
+    let mut size = 0usize;
     for (n, obj) in exports {
-        let left = room.saturating_sub(*size);
+        let left = room.saturating_sub(size);
         let (chan, bytes) = super::channel::export(heap, obj, left)?;
-        *size = size.saturating_add(bytes);
+        size = size.saturating_add(bytes);
         let (class, capacity) = {
             let (ty, _) = heap.any_slots(obj)?;
             let (capacity, _) = super::channel::moved(heap, obj)?.ok_or_else(|| BadRef {
@@ -413,7 +472,7 @@ fn export_channels(
             chan,
         };
     }
-    Ok(())
+    Ok(size)
 }
 
 /// The state of one [`pack`].
@@ -425,12 +484,17 @@ struct Packer<'h> {
     seen: HashMap<i64, u32>,
     /// The items still to fill: (item, block, whether the packing owns the block).
     work: Vec<(u32, i64, bool)>,
-    /// The items whose block's contents move.
-    moving: Vec<u32>,
+    /// The items whose block's contents move, each with the block.
+    moving: Vec<(u32, i64)>,
+    /// Whether the contents of a string or a dynamic array of unmanaged elements are copied.
+    copied: bool,
     /// The items of channels to move out of the heap (the item, the object), once the walk is
     /// done (`docs/spec/isolates.md` 14.1).
     exports: Vec<(u32, i64)>,
+    /// The bytes of the packet, the contents that move included.
     size: usize,
+    /// The bytes of `size` that move: allocated already, so not counted against `room`.
+    moved: usize,
     room: usize,
 }
 
@@ -438,10 +502,19 @@ impl Packer<'_> {
     /// Counts `bytes` more of the packet against the room.
     fn count(&mut self, bytes: usize) -> Result<(), PackError> {
         self.size = self.size.saturating_add(bytes);
-        if self.size > self.room {
+        if self.size - self.moved > self.room {
             return Err(PackError::OutOfMemory);
         }
         Ok(())
+    }
+
+    /// Counts the `bytes` of the contents of item `n` (the block `r`), which move into the packet
+    /// once the packing succeeds: nothing is allocated for them, so the room does not limit them
+    /// (`docs/spec/isolates.md` 3.3).
+    fn move_later(&mut self, n: u32, r: i64, bytes: usize) {
+        self.size = self.size.saturating_add(bytes);
+        self.moved = self.moved.saturating_add(bytes);
+        self.moving.push((n, r));
     }
 
     /// A new item, filled later (or moved).
@@ -515,31 +588,35 @@ impl Packer<'_> {
         let heap = self.heap;
         let item = match heap.contents(r)?.contents {
             Contents::Str(s) => {
-                self.count(text_size(s))?;
                 // A borrowed string is copied into a buffer of its own (3.4)
                 if owned && !s.is_borrowed() {
-                    self.moving.push(n);
+                    self.move_later(n, r, text_size(s));
                     return Ok(());
                 }
+                self.count(text_size(s))?;
+                self.copied |= !s.is_empty();
                 Item::Str(copy_str(s)?)
             }
             Contents::U8(b) => {
-                self.count(b.len())?;
                 if owned {
-                    self.moving.push(n);
+                    self.move_later(n, r, b.len());
                     return Ok(());
                 }
+                self.count(b.len())?;
+                self.copied |= !b.is_empty();
                 Item::U8(copy(b)?)
             }
-            Contents::Bytes { ty, bytes } => {
-                self.count(bytes.len())?;
+            Contents::Packed { ty, items } => {
+                let size = items.len() * items.width();
                 if owned {
-                    self.moving.push(n);
+                    self.move_later(n, r, size);
                     return Ok(());
                 }
-                Item::Bytes {
+                self.count(size)?;
+                self.copied |= size > 0;
+                Item::Packed {
                     ty,
-                    bytes: copy(bytes)?,
+                    items: items.part(0, items.len())?,
                 }
             }
             Contents::Agg { ty, slots } => {
@@ -547,13 +624,14 @@ impl Packer<'_> {
                     message: format!("type {ty} out of range"),
                 })?;
                 if entry.refs.iter().all(|&k| k == SLOT_PLAIN) {
-                    self.count(std::mem::size_of_val(slots))?;
                     // The elements of a dynamic array move; a record's or a static array's few
                     // slots are copied (`docs/spec/isolates.md` 3.2)
                     if owned && entry.kind == TYPE_DYNARRAY {
-                        self.moving.push(n);
+                        self.move_later(n, r, std::mem::size_of_val(slots));
                         return Ok(());
                     }
+                    self.count(std::mem::size_of_val(slots))?;
+                    self.copied |= entry.kind == TYPE_DYNARRAY && !slots.is_empty();
                     Item::Words {
                         ty,
                         words: copy(slots)?,
@@ -878,18 +956,23 @@ pub fn unpack(
 /// The block of item `item`: a leaf takes the item's contents (the item is left empty); a
 /// record, an array with managed slots and an exception object are made with every slot 0.
 fn make_block(heap: &mut Heap, item: &mut Item) -> Result<Result<i64, OutOfMemory>, BadRef> {
-    let (ty, taken) = match item {
-        Item::Str(s) => (0, Taken::Str(std::mem::replace(s, PStr::Ascii(Vec::new())))),
-        Item::U8(b) => (0, Taken::U8(std::mem::take(b))),
-        Item::Words { ty, words } => (*ty, Taken::Slots(std::mem::take(words))),
-        Item::Bytes { ty, bytes } => (*ty, Taken::Bytes(std::mem::take(bytes))),
+    if let Some((ty, taken)) = take_leaf(item) {
+        return Ok(heap.place_contents(ty, taken).map_err(|(taken, oom)| {
+            give_back(item, taken);
+            oom
+        }));
+    }
+    match item {
+        Item::Str(_) | Item::U8(_) | Item::Words { .. } | Item::Packed { .. } => {
+            unreachable!("`take_leaf` takes the contents of a leaf")
+        }
         Item::Slots { ty, slots } => {
             let mut zero = Vec::new();
             if try_reserve(&mut zero, slots.len()).is_err() {
                 return Ok(Err(OutOfMemory));
             }
             zero.resize(slots.len(), 0);
-            return Ok(heap.alloc_agg(*ty, zero));
+            Ok(heap.alloc_agg(*ty, zero))
         }
         Item::Exception(x) => {
             let h = heap.alloc_obj(x.class)?;
@@ -901,14 +984,14 @@ fn make_block(heap: &mut Heap, item: &mut Item) -> Result<Result<i64, OutOfMemor
                     });
                 }
             }
-            return Ok(h);
+            Ok(h)
         }
-        Item::Frozen(f) => return Ok(heap.alloc_frozen(f.clone())),
+        Item::Frozen(f) => Ok(heap.alloc_frozen(f.clone())),
         Item::Channel {
             class,
             capacity,
             chan,
-        } => return super::channel::make_proxy(heap, *class, *capacity, chan),
+        } => super::channel::make_proxy(heap, *class, *capacity, chan),
         Item::Entry(e) => {
             if e.kind != CallableKind::Closure {
                 return Ok(heap.alloc_callable(Callable {
@@ -941,7 +1024,7 @@ fn make_block(heap: &mut Heap, item: &mut Item) -> Result<Result<i64, OutOfMemor
                     return Ok(Err(OutOfMemory));
                 }
             };
-            return match heap.alloc_closure(e.func, caps) {
+            match heap.alloc_closure(e.func, caps) {
                 Ok(r) => Ok(Ok(r)),
                 Err(OutOfMemory) => {
                     for c in cells {
@@ -949,27 +1032,36 @@ fn make_block(heap: &mut Heap, item: &mut Item) -> Result<Result<i64, OutOfMemor
                     }
                     Ok(Err(OutOfMemory))
                 }
-            };
+            }
         }
-        Item::Moving(_) => {
-            return Err(BadRef {
-                message: "a packet with contents that did not move".to_string(),
-            });
-        }
-    };
-    Ok(heap.place_contents(ty, taken).map_err(|(taken, oom)| {
-        give_back(item, taken);
-        oom
-    }))
+        Item::Moving(_) => Err(BadRef {
+            message: "a packet with contents that did not move".to_string(),
+        }),
+    }
 }
 
-/// Puts back into `item` the contents [`make_block`] took from it.
+/// The contents of a leaf (a string, or an array of unmanaged elements) and its type, taken out
+/// of the item, which is left empty. `None` for any other item.
+fn take_leaf(item: &mut Item) -> Option<(u32, Taken)> {
+    match item {
+        Item::Str(s) => {
+            let s = std::mem::replace(s, PStr::Ascii(Vec::new()));
+            Some((0, Taken::Str(s)))
+        }
+        Item::U8(b) => Some((0, Taken::U8(std::mem::take(b)))),
+        Item::Words { ty, words } => Some((*ty, Taken::Slots(std::mem::take(words)))),
+        Item::Packed { ty, items } => Some((*ty, Taken::Packed(items.take()))),
+        _ => None,
+    }
+}
+
+/// Puts back into `item` the contents [`take_leaf`] took from it.
 fn give_back(item: &mut Item, taken: Taken) {
     match (item, taken) {
         (Item::Str(s), Taken::Str(t)) => *s = t,
         (Item::U8(b), Taken::U8(t)) => *b = t,
         (Item::Words { words, .. }, Taken::Slots(t)) => *words = t,
-        (Item::Bytes { bytes, .. }, Taken::Bytes(t)) => *bytes = t,
+        (Item::Packed { items, .. }, Taken::Packed(t)) => *items = t,
         _ => {}
     }
 }
@@ -977,6 +1069,7 @@ fn give_back(item: &mut Item, taken: Taken) {
 #[cfg(test)]
 mod tests {
     use super::super::Isolate;
+    use super::super::heap::Elems;
     use super::super::tests::{global_of, report_of, run_between};
     use super::*;
 
@@ -1137,7 +1230,7 @@ interface
 type
   TRec = record
     Name: string;
-    Nums: TArray<Integer>;
+    Nums: TArray<Int64>;
   end;
 var
   S, S2, T: string;
@@ -1159,6 +1252,10 @@ begin
   for I := 0 to 999 do R.Nums[I] := I;
 end.
 ";
+
+    /// What a packet of `U.R` allocates besides the contents that can move: the items of the
+    /// record, its string and its array, and the record's two slots.
+    const MOVES_OWN: usize = 3 * std::mem::size_of::<Item>() + 2 * std::mem::size_of::<Val>();
 
     /// The address of the text of a string block.
     fn text_at(heap: &Heap, r: i64) -> usize {
@@ -1231,6 +1328,73 @@ end.
         assert_eq!(status.leaks, vec![]);
     }
 
+    // The elements of a packed array move or are copied as those of slots: the packet and the new
+    // block hold the same buffer when nothing else refers to it, and count it at the size of its
+    // elements (`docs/spec/isolates.md` 3.2, 3.3)
+    #[test]
+    fn packed_elements_move_without_copying() {
+        let unit = MOVES_UNIT.replace("TArray<Int64>", "TArray<Integer>");
+        let (out, status) = run_between(&unit, MOVES_PROGRAM, |iso| {
+            let at = |iso: &Isolate, rec: i64| {
+                let nums = iso.heap.any_slots(rec).unwrap().1[1];
+                match iso.heap.array_elems(nums).unwrap() {
+                    Elems::Packed(Packed::I32(v)) => v.as_ptr() as usize,
+                    _ => panic!("an array of `Integer`"),
+                }
+            };
+            let (r, kind) = global_of(iso, "U.R");
+            let (r2, _) = global_of(iso, "U.R2");
+            let v = iso.globals[r];
+            let nums_at = at(iso, v);
+            let copied = pack(&mut iso.heap, v, kind, false, usize::MAX).unwrap();
+            assert_eq!(copied.size(), MOVES_OWN + 40 + 4000);
+            assert_eq!(at(iso, v), nums_at);
+            iso.globals[r] = 0;
+            let packet = pack(&mut iso.heap, v, kind, true, usize::MAX).unwrap();
+            assert_eq!(packet.size(), MOVES_OWN + 40 + 4000);
+            iso.heap.release_kind(v, kind).unwrap();
+            let made = unpack(&mut iso.heap, packet).unwrap().unwrap();
+            assert_eq!(at(iso, made), nums_at);
+            iso.globals[r2] = made;
+        });
+        assert!(out.ends_with(" 1000 999\n"), "{out}");
+        assert_eq!(status.leaks, vec![]);
+    }
+
+    // A value that moved into a packet and was not sent goes back to its blocks: the same buffers,
+    // counted in the isolate's usage as before (`docs/spec/isolates.md` 3.2)
+    #[test]
+    fn put_back_undoes_a_move() {
+        let (out, status) = run_between(MOVES_UNIT, MOVES_PROGRAM, |iso| {
+            let (r, kind) = global_of(iso, "U.R");
+            let v = iso.globals[r];
+            let slots = iso.heap.any_slots(v).unwrap().1.to_vec();
+            let at = |heap: &Heap| {
+                (
+                    text_at(heap, slots[0]),
+                    heap.elems(slots[1]).unwrap().as_ptr() as usize,
+                )
+            };
+            let (before, used) = (at(&iso.heap), iso.heap.used());
+            let (packet, origin) =
+                pack_with_origin(&mut iso.heap, v, kind, true, usize::MAX).unwrap();
+            assert!(!origin.copied);
+            assert_eq!(iso.heap.elems(slots[1]).unwrap().len(), 0);
+            assert!(iso.heap.used() < used);
+            put_back(&mut iso.heap, packet, &origin).unwrap();
+            assert_eq!((at(&iso.heap), iso.heap.used()), (before, used));
+            let (r2, _) = global_of(iso, "U.R2");
+            iso.globals[r2] = std::mem::take(&mut iso.globals[r]);
+            // `S` has two references: copied
+            let (s, kind) = global_of(iso, "U.S");
+            let v = iso.globals[s];
+            let (_, origin) = pack_with_origin(&mut iso.heap, v, kind, true, usize::MAX).unwrap();
+            assert!(origin.copied);
+        });
+        assert!(out.ends_with(" 1000 999\n"), "{out}");
+        assert_eq!(status.leaks, vec![]);
+    }
+
     // Packing a value whose reference it is not given copies everything, even what has one
     // reference: the value stays as it was
     #[test]
@@ -1266,7 +1430,7 @@ end.
             let rec = iso.globals[r];
             let slots = iso.heap.any_slots(rec).unwrap().1.to_vec();
             assert_eq!(
-                pack(&mut iso.heap, rec, kind, true, 1000).unwrap_err(),
+                pack(&mut iso.heap, rec, kind, true, MOVES_OWN - 1).unwrap_err(),
                 PackError::OutOfMemory
             );
             assert_eq!(iso.heap.get(slots[0]).unwrap().len(), 40);
@@ -1278,6 +1442,40 @@ end.
             assert_eq!(small.used(), 0);
             let (r2, _) = global_of(iso, "U.R2");
             iso.globals[r2] = unpack(&mut iso.heap, packet).unwrap().unwrap();
+        });
+        assert!(out.ends_with(" 1000 999\n"), "{out}");
+        assert_eq!(status.leaks, vec![]);
+    }
+
+    // The contents that move are allocated already, so they are not counted against the room, only
+    // in the packet's size; what the packet allocates is (its items and the slots of a record
+    // here), and a packing refused for that moves nothing (`docs/spec/isolates.md` 3.3)
+    #[test]
+    fn moved_contents_need_no_room() {
+        let (out, status) = run_between(MOVES_UNIT, MOVES_PROGRAM, |iso| {
+            let (r, kind) = global_of(iso, "U.R");
+            let rec = iso.globals[r];
+            let slots = iso.heap.any_slots(rec).unwrap().1.to_vec();
+            let own = MOVES_OWN;
+            assert_eq!(
+                pack(&mut iso.heap, rec, kind, true, own - 1).unwrap_err(),
+                PackError::OutOfMemory
+            );
+            assert_eq!(iso.heap.get(slots[0]).unwrap().len(), 40);
+            assert_eq!(iso.heap.elems(slots[1]).unwrap().len(), 1000);
+            let packet = pack(&mut iso.heap, rec, kind, true, own).unwrap();
+            // 40 characters and 1000 elements of a slot each
+            assert_eq!(packet.size(), own + 40 + 8000);
+            assert_eq!(iso.heap.elems(slots[1]).unwrap().len(), 0);
+            let (r2, _) = global_of(iso, "U.R2");
+            iso.globals[r2] = unpack(&mut iso.heap, packet).unwrap().unwrap();
+            // Copied, the same value needs the room of its contents too
+            let made = iso.globals[r2];
+            assert_eq!(
+                pack(&mut iso.heap, made, kind, false, own + 8039).unwrap_err(),
+                PackError::OutOfMemory
+            );
+            pack(&mut iso.heap, made, kind, false, own + 8040).unwrap();
         });
         assert!(out.ends_with(" 1000 999\n"), "{out}");
         assert_eq!(status.leaks, vec![]);

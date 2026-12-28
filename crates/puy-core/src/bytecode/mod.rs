@@ -251,9 +251,17 @@ pub const CLASS_SEALED: u32 = 4;
 /// `TypeEntry::flags` of an exception class whose fields can all be passed between isolates
 /// (`docs/spec/isolates.md` 4.2, 7.4): another isolate gets an exception of the same class.
 pub const CLASS_TRANSFERABLE: u32 = 8;
-/// `TypeEntry::flags` of a dynamic array whose elements are `Byte`s held one byte each
-/// (`docs/spec/bytecode.md` 2.9, 3.2; requirements §5.5).
+/// `TypeEntry::flags` of a dynamic array: how it holds its elements (`docs/spec/bytecode.md`
+/// 2.9, 3.2; requirements §5.5), 0 for one slot (or the slots of a flat element) each. `Byte`s,
+/// one byte each.
 pub const DYN_BYTES: u32 = 1;
+/// [`DYN_BYTES`] of `Integer`s and their subranges: 4 bytes each, signed.
+pub const DYN_INT32: u32 = 2;
+/// [`DYN_BYTES`] of `Cardinal`s and their subranges, and of the bits of `Single`s: 4 bytes each,
+/// unsigned.
+pub const DYN_UINT32: u32 = 3;
+/// The word of the dump for each packed representation, from [`DYN_BYTES`] on.
+const DYN_NAMES: [&str; 3] = ["bytes", "int32", "uint32"];
 
 /// The first reserved virtual method table entry: `VMT_BUILTIN + k` is the built-in body `k`
 /// (`docs/spec/objects.md` 14.1).
@@ -327,7 +335,7 @@ pub struct TypeEntry {
     /// the other kinds.
     pub values: Vec<(i64, String)>,
     /// The flags of a class ([`CLASS_REF_COUNTED`], [`CLASS_ABSTRACT`], [`CLASS_SEALED`]) or of a
-    /// dynamic array ([`DYN_BYTES`]); 0 for the other kinds.
+    /// dynamic array (its representation: [`DYN_BYTES`] ...); 0 for the other kinds.
     pub flags: u32,
     /// The virtual method table of a class (`docs/spec/objects.md` 14.1): function indexes or the
     /// reserved values ([`VMT_BUILTIN`] + k, [`VMT_ABSTRACT`]), the parent's entries first. Empty
@@ -387,7 +395,17 @@ impl TypeEntry {
     /// Whether this is a dynamic array whose elements are `Byte`s held one byte each
     /// ([`DYN_BYTES`]).
     pub fn is_dyn_bytes(&self) -> bool {
-        self.kind == TYPE_DYNARRAY && self.flags & DYN_BYTES != 0
+        self.packing() == DYN_BYTES
+    }
+
+    /// The representation of the elements of a dynamic array ([`DYN_BYTES`] ...); 0 for slots,
+    /// and for the other kinds.
+    pub fn packing(&self) -> u32 {
+        if self.kind == TYPE_DYNARRAY {
+            self.flags
+        } else {
+            0
+        }
     }
 
     /// The number of slots of an element of an array (its width; 1 for the other kinds, whose
@@ -1389,6 +1407,23 @@ impl Writer {
 }
 
 impl Module {
+    /// The number of the package of the function `f` ([`Unit::package`]). A function of an
+    /// included file is the standard library's (3.2).
+    pub fn package_of(&self, f: &Function) -> u32 {
+        let unit = self.units.get(f.file as usize);
+        unit.map_or(NO_PACKAGE, |u| u.package)
+    }
+
+    /// The full name of the type with the index `ty` (`docs/spec/bytecode.md` 3.2), built in or
+    /// of the module.
+    pub fn type_name(&self, ty: u32) -> Option<&str> {
+        let entry = match ty.checked_sub(FIRST_TYPE_INDEX) {
+            Some(i) => self.types.get(i as usize),
+            None => builtin_types().get(ty as usize),
+        };
+        entry.map(|t| t.name.as_str())
+    }
+
     /// The path of a source file (a function's `file`; 3.2): a unit's, or past them, an
     /// included file's.
     pub fn file_path(&self, file: u32) -> Option<&str> {
@@ -1662,8 +1697,8 @@ impl Module {
         w.u32(self.types.len() as u32);
         for t in &self.types {
             w.u8(t.kind);
-            // The flags of a dynamic array (`DYN_BYTES`) in the first byte after the kind; the
-            // other kinds keep it 0 (a class's flags come later)
+            // The representation of a dynamic array (`DYN_BYTES` ...) in the first byte after
+            // the kind; the other kinds keep it 0 (a class's flags come later)
             w.u8(if t.kind == TYPE_DYNARRAY {
                 u8::try_from(t.flags).expect("the flags of a dynamic array fit in a byte (3.2)")
             } else {
@@ -1921,6 +1956,20 @@ fn check_ext_shape_depth(depth: usize) -> Result<(), LoadError> {
         return Err(LoadError::Invalid("extension shape nested too deep".into()));
     }
     Ok(())
+}
+
+/// Whether every value of the shape `item` fits an element of a dynamic array held as `packing`
+/// says ([`DYN_BYTES`] ...; the arrays of bytes have a kind of their own).
+fn packing_holds(packing: u32, item: &ExtShape) -> bool {
+    let within = |min: i64, max: i64| {
+        item.kind == ext_kind::INT && item.range.0 >= min && item.range.1 <= max
+    };
+    match packing {
+        0 => true,
+        DYN_INT32 => within(i32::MIN.into(), i32::MAX.into()),
+        DYN_UINT32 => item.kind == ext_kind::SINGLE || within(0, u32::MAX.into()),
+        _ => false,
+    }
 }
 
 fn verify_ext_shape_depth(shape: &ExtShape, depth: usize) -> Result<(), LoadError> {
@@ -2613,6 +2662,7 @@ impl Module {
                 };
                 s.range == FULL_RANGE
                     && s.items.len() == 1
+                    && packing_holds(t.packing(), &s.items[0])
                     && self.ext_items_ok(&s.items, &t.refs, t.elem_width())
             }
             _ => false,
@@ -2834,7 +2884,7 @@ impl Module {
                 "array element width {width} out of range"
             )));
         }
-        if kind != TYPE_CLASS && flags != 0 && (kind != TYPE_DYNARRAY || flags & !DYN_BYTES != 0) {
+        if kind != TYPE_CLASS && flags != 0 && (kind != TYPE_DYNARRAY || flags > DYN_UINT32) {
             return Err(LoadError::Invalid(format!(
                 "unknown type flags {flags} of a type of kind {kind}"
             )));
@@ -2855,10 +2905,8 @@ impl Module {
             }
             TYPE_SET if !(1..=65536).contains(&slots) => "set type with a wrong number of bits",
             TYPE_DYNARRAY if slots != 0 => "dynamic array type with slots",
-            TYPE_DYNARRAY
-                if flags & DYN_BYTES != 0 && (width != 1 || refs.as_slice() != [SLOT_PLAIN]) =>
-            {
-                "dynamic array of bytes whose element is not one plain slot"
+            TYPE_DYNARRAY if flags != 0 && (width != 1 || refs.as_slice() != [SLOT_PLAIN]) => {
+                "packed dynamic array whose element is not one plain slot"
             }
             _ => return Ok(()),
         };
@@ -3672,19 +3720,21 @@ pub fn disassemble(m: &Module) -> String {
                 _ => "array",
             };
             let mut flags = String::new();
-            let names: &[(u32, &str)] = if t.kind == TYPE_DYNARRAY {
-                &[(DYN_BYTES, " bytes")]
+            if t.kind == TYPE_DYNARRAY {
+                let name = t.flags.checked_sub(DYN_BYTES);
+                if let Some(name) = name.and_then(|k| DYN_NAMES.get(k as usize)) {
+                    flags = format!(" {name}");
+                }
             } else {
-                &[
+                for (bit, name) in [
                     (CLASS_REF_COUNTED, " ref"),
                     (CLASS_ABSTRACT, " abstract"),
                     (CLASS_SEALED, " sealed"),
                     (CLASS_TRANSFERABLE, " transferable"),
-                ]
-            };
-            for &(bit, name) in names {
-                if t.flags & bit != 0 {
-                    flags.push_str(name);
+                ] {
+                    if t.flags & bit != 0 {
+                        flags.push_str(name);
+                    }
                 }
             }
             let mut line = format!("  {index}: {kind} {}{flags} slots={}", t.name, t.slots);
@@ -4941,21 +4991,27 @@ mod tests {
     }
 
     #[test]
-    // A dynamic array of bytes carries its flag through writing and reading the module, and the
-    // dump shows it as `bytes` (2.9, 3.2, 5.2).
-    fn byte_array_types_round_trip() {
-        let m = with_byte_array_type();
-        let bytes = m.encode("0.0.0").expect("a small module");
-        assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m));
-        let d = disassemble(&m);
-        assert!(
-            d.contains("  67: dynarray array of Byte bytes slots=0 elem=val\n"),
-            "{d}"
-        );
+    // A packed array carries its representation through writing and reading the module, and the
+    // dump shows it after the name (2.9, 3.2, 5.2).
+    fn packed_array_types_round_trip() {
+        for (flags, elem, word) in [
+            (DYN_BYTES, "Byte", "bytes"),
+            (DYN_INT32, "Integer", "int32"),
+            (DYN_UINT32, "Cardinal", "uint32"),
+        ] {
+            let mut m = with_byte_array_type();
+            m.types[3].flags = flags;
+            m.types[3].name = format!("array of {elem}");
+            let bytes = m.encode("0.0.0").expect("a small module");
+            assert_eq!(Module::decode(&bytes, "0.0.0").as_ref(), Ok(&m), "{flags}");
+            let d = disassemble(&m);
+            let line = format!("  67: dynarray array of {elem} {word} slots=0 elem=val\n");
+            assert!(d.contains(&line), "{line}{d}");
+        }
     }
 
     #[test]
-    // The byte after a type's kind is refused when it holds the flag of a dynamic array of bytes
+    // The byte after a type's kind is refused when it holds a representation of a dynamic array
     // on an element that is not one plain slot, an unknown flag, or a flag on another kind (3.2,
     // 3.3). Each type is written alone, so the byte is at a fixed place: after the number of
     // entries and the kind.
@@ -4965,9 +5021,14 @@ mod tests {
             (
                 1,
                 DYN_BYTES,
-                "dynamic array of bytes whose element is not one plain slot",
+                "packed dynamic array whose element is not one plain slot",
             ),
-            (3, 2, "unknown type flags 2 of a type of kind 3"),
+            (
+                1,
+                DYN_UINT32,
+                "packed dynamic array whose element is not one plain slot",
+            ),
+            (3, 4, "unknown type flags 4 of a type of kind 3"),
             (0, DYN_BYTES, "unknown type flags 1 of a type of kind 1"),
         ];
         for (idx, (t, flags, message)) in cases.into_iter().enumerate() {
@@ -5973,9 +6034,10 @@ mod tests {
         assert!(m.verify().is_err());
     }
 
-    // The intrinsics for the standard library (`I73`-`I75`, `I96`-`I99`; 2.22) take
+    // The intrinsics for the standard library (`I73`-`I75`, `I96`-`I99`, `I220`; 2.22) take
     // registers of the function, `MathF64` also `B+1`, `ArrayMoveRange`, `IsOverridden`,
-    // `ArraySortRange` and `MathF64x2` also `B+1` and `B+2`, and show by their names (3.3, 5).
+    // `ArraySortRange`, `MathF64x2` and `ArrayFillRange` also `B+1` and `B+2`, and show by their
+    // names (3.3, 5).
     #[test]
     fn stdlib_intrinsics_check_their_registers() {
         let mut m = sample();
@@ -5994,6 +6056,10 @@ mod tests {
             (word(2, 1, op::intr::MATH_F64), "MathF64      r2, r1"),
             (word(2, 0, op::intr::MATH_F64X2), "MathF64x2    r2, r0"),
             (word(1, 2, op::intr::DISPLAY_FLOAT), "DisplayFloat r1, r2"),
+            (
+                word(2, 0, op::intr::ARRAY_FILL_RANGE),
+                "ArrayFillRange r2, r0",
+            ),
         ];
         for (w, text) in ok {
             m.funcs[0].code[0] = w;
@@ -6014,6 +6080,10 @@ mod tests {
             word(0, 1, op::intr::MATH_F64X2),
             word(3, 0, op::intr::DISPLAY_FLOAT),
             word(0, 3, op::intr::DISPLAY_FLOAT),
+            word(0, 1, op::intr::ARRAY_FILL_RANGE),
+            word(3, 0, op::intr::ARRAY_FILL_RANGE),
+            // `B+3` is past them
+            word(0, 0, op::intr::ARRAY_COPY_RANGE),
         ];
         for (i, w) in bad.into_iter().enumerate() {
             m.funcs[0].code[0] = w;
@@ -6142,12 +6212,12 @@ mod tests {
         assert_invalid_module(&m, "unknown type kind 4");
     }
 
-    // A dynamic array may only use the byte-array flag (3.2).
+    // The flags of a dynamic array name one of the representations of its elements (3.2).
     #[test]
     fn verify_rejects_unknown_array_flags() {
         let mut m = with_byte_array_type();
-        m.types[3].flags = 2;
-        assert_invalid_module(&m, "unknown type flags 2 of a type of kind 3");
+        m.types[3].flags = 4;
+        assert_invalid_module(&m, "unknown type flags 4 of a type of kind 3");
     }
 
     // Type entries other than classes and dynamic arrays have no flags (3.2).
@@ -6233,15 +6303,19 @@ mod tests {
         assert_invalid_module(&m, "dynamic array type with slots");
     }
 
-    // A byte array has exactly one plain slot per element (3.2).
+    // A packed array has exactly one plain slot per element (3.2).
     #[test]
-    fn verify_rejects_managed_byte_array_elements() {
-        let mut m = with_byte_array_type();
-        m.types[3].refs[0] = SLOT_REF;
-        assert_invalid_module(
-            &m,
-            "dynamic array of bytes whose element is not one plain slot",
-        );
+    fn verify_rejects_managed_packed_array_elements() {
+        for flags in [DYN_BYTES, DYN_INT32, DYN_UINT32] {
+            let mut m = with_byte_array_type();
+            m.types[3].flags = flags;
+            assert_eq!(m.verify(), Ok(()), "{flags}");
+            m.types[3].refs[0] = SLOT_REF;
+            assert_invalid_module(
+                &m,
+                "packed dynamic array whose element is not one plain slot",
+            );
+        }
     }
 
     // A global entry must use a kind from the global table format (3.2).
@@ -6334,6 +6408,40 @@ mod tests {
         assert_eq!(m.verify(), Ok(()));
         m.exts[0].shapes[0] = wrap(m.exts[0].shapes[0].clone());
         assert_invalid_module(&m, "extension shape nested too deep");
+    }
+
+    // The values an extension gives for the elements of a packed array fit how it holds them: a
+    // `Double` or a wider ordinal would lose its upper half (3.3).
+    #[test]
+    fn extension_array_shapes_fit_the_packing() {
+        let single = (ext_kind::SINGLE, FULL_RANGE);
+        let double = (ext_kind::DOUBLE, FULL_RANGE);
+        let int = |min, max| (ext_kind::INT, (min, max));
+        for (idx, (flags, (kind, range), ok)) in [
+            (0, double, true),
+            (0, int(i64::MIN, i64::MAX), true),
+            (DYN_INT32, int(-2147483648, 2147483647), true),
+            (DYN_INT32, int(0, 2147483648), false),
+            (DYN_INT32, single, false),
+            (DYN_UINT32, int(0, 4294967295), true),
+            (DYN_UINT32, int(-1, 5), false),
+            (DYN_UINT32, single, true),
+            (DYN_UINT32, double, false),
+            (DYN_BYTES, int(0, 255), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut m = with_byte_array_type();
+            m.types[3].flags = flags;
+            let shape = ExtShape {
+                kind: ext_kind::ARRAY,
+                ty: 67,
+                range: FULL_RANGE,
+                items: vec![ExtShape::leaf(kind, NONE_INDEX, range)],
+            };
+            assert_eq!(m.ext_shape_ok(&shape), ok, "{idx}");
+        }
     }
 
     // MakeClosure's capture count must be inside the frame even for a captureless closure.

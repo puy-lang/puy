@@ -1,0 +1,8 @@
+# The puy of `puy.lock` will do for the dependency: it is named, rather than lowered
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+
+[dependencies]
+"@acme/util" = { path = "util" }

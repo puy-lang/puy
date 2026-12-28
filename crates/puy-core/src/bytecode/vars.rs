@@ -10,8 +10,9 @@ pub const CATCH_ALL: u32 = u32::MAX;
 
 /// The register holds a reference slot to the variable (a `var` parameter, a variable in a cell).
 const FLAG_BY_REF: u32 = 1;
-/// The variable is left out, not shown as unassigned, where it has no value.
-const FLAG_SCOPED: u32 = 2;
+/// Of a variable by reference, an argument: the register holds the value itself where the
+/// function is entered, until its first instructions put the value in a cell.
+const FLAG_FROM_VALUE: u32 = 2;
 
 /// The variable information section: an entry for each function of the table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -36,13 +37,23 @@ pub struct VarInfo {
     /// Its debug type number (section 14).
     pub ty: u32,
     pub by_ref: bool,
-    pub scoped: bool,
-    /// The code (word positions, without the end) no assignment of the variable reaches, in
-    /// ascending order.
+    /// The variable is an argument passed by value that a closure captures: only after the first
+    /// instructions of the function is it `by_ref`; where it is entered, the register holds the
+    /// value.
+    pub from_value: bool,
+    /// The code (word positions, without the end) the variable can be seen in: all of it, or the
+    /// scope of an inline variable or of `E` of `on E`. Elsewhere the variable is left out.
+    pub scope: (u32, u32),
+    /// The code in `scope` no assignment of the variable reaches, in ascending order.
     pub unassigned: Vec<(u32, u32)>,
 }
 
 impl VarInfo {
+    /// Whether the variable can be seen at the word position `pc`.
+    pub fn seen_at(&self, pc: u32) -> bool {
+        (self.scope.0..self.scope.1).contains(&pc)
+    }
+
     /// Whether the variable has no value yet at the word position `pc`.
     pub fn unassigned_at(&self, pc: u32) -> bool {
         let i = self.unassigned.partition_point(|r| r.1 <= pc);
@@ -81,8 +92,9 @@ impl VarsSection {
                 w.u32(v.local);
                 w.u32(v.ty);
                 let by_ref = if v.by_ref { FLAG_BY_REF } else { 0 };
-                let scoped = if v.scoped { FLAG_SCOPED } else { 0 };
-                w.u32(by_ref | scoped);
+                w.u32(by_ref | if v.from_value { FLAG_FROM_VALUE } else { 0 });
+                w.u32(v.scope.0);
+                w.u32(v.scope.1);
                 w.u32(v.unassigned.len() as u32);
                 for (start, end) in &v.unassigned {
                     w.u32(*start);
@@ -114,9 +126,10 @@ impl VarsSection {
             let mut f = FuncVars::default();
             for _ in 0..r.count("variable")? {
                 let (local, ty, flags) = (r.u32()?, r.u32()?, r.u32()?);
-                if flags & !(FLAG_BY_REF | FLAG_SCOPED) != 0 {
+                if flags & !(FLAG_BY_REF | FLAG_FROM_VALUE) != 0 || flags == FLAG_FROM_VALUE {
                     return Err(bad(k));
                 }
+                let scope = (r.u32()?, r.u32()?);
                 let mut unassigned = Vec::new();
                 for _ in 0..r.count("unassigned range")? {
                     unassigned.push((r.u32()?, r.u32()?));
@@ -125,7 +138,8 @@ impl VarsSection {
                     local,
                     ty,
                     by_ref: flags & FLAG_BY_REF != 0,
-                    scoped: flags & FLAG_SCOPED != 0,
+                    from_value: flags & FLAG_FROM_VALUE != 0,
+                    scope,
                     unassigned,
                 });
             }
@@ -159,7 +173,8 @@ fn bad(func: usize) -> LoadError {
 impl Module {
     /// The checks of the variable information section (`docs/spec/bytecode.md` 3.3): an entry for
     /// each function, which has no inlined call; the local names and the debug types exist, the
-    /// ranges are in order within the code, and each `try..except` has its clauses.
+    /// scopes are within the code and the ranges in order within them, and each `try..except` has
+    /// its clauses.
     pub(super) fn verify_vars(&self) -> Result<(), LoadError> {
         let Some(s) = &self.vars else {
             return Ok(());
@@ -171,11 +186,13 @@ impl Module {
         }
         for (k, (v, f)) in s.funcs.iter().zip(&self.funcs).enumerate() {
             let vars_ok = v.vars.iter().all(|x| {
-                let mut from = 0;
-                (x.local as usize) < f.locals.len()
+                let (mut from, scope_end) = x.scope;
+                from < scope_end
+                    && scope_end as usize <= f.code.len()
+                    && (x.local as usize) < f.locals.len()
                     && self.debug.as_ref().is_some_and(|d| d.entry(x.ty).is_some())
                     && x.unassigned.iter().all(|&(start, end)| {
-                        let ok = from <= start && start < end && end as usize <= f.code.len();
+                        let ok = from <= start && start < end && end <= scope_end;
                         from = end;
                         ok
                     })
@@ -206,8 +223,12 @@ pub(super) fn disassemble(m: &Module, s: &VarsSection, out: &mut String) {
             if v.by_ref {
                 out.push_str(" ref");
             }
-            if v.scoped {
-                out.push_str(" scoped");
+            if v.from_value {
+                out.push_str(" from value");
+            }
+            if v.scope != (0, m.funcs[k].code.len() as u32) {
+                let (start, end) = v.scope;
+                out.push_str(&format!(" scope {start:04x}..{end:04x}"));
             }
             for (i, (start, end)) in v.unassigned.iter().enumerate() {
                 let head = if i == 0 { " unassigned " } else { "," };
@@ -293,7 +314,7 @@ mod tests {
     #[test]
     fn verify_rejects_malformed_entries() {
         type Break = fn(&mut VarsSection, usize);
-        let cases: [(&str, Break); 6] = [
+        let cases: [(&str, Break); 9] = [
             ("a missing function", |s, _| {
                 s.funcs.pop();
             }),
@@ -301,6 +322,17 @@ mod tests {
                 s.funcs[p].vars[0].local = 1000
             }),
             ("debug type 0", |s, p| s.funcs[p].vars[0].ty = 0),
+            ("an empty scope", |s, p| {
+                s.funcs[p].vars[1].scope = (2, 2);
+                s.funcs[p].vars[1].unassigned.clear();
+            }),
+            ("a scope past the code", |s, p| {
+                s.funcs[p].vars[0].scope = (0, 100_000)
+            }),
+            ("a range before the scope", |s, p| {
+                s.funcs[p].vars[0].scope.0 = 1;
+                s.funcs[p].vars[0].unassigned = vec![(0, 2)];
+            }),
             ("overlapping ranges", |s, p| {
                 s.funcs[p].vars[0].unassigned = vec![(0, 2), (1, 3)]
             }),
@@ -322,17 +354,47 @@ mod tests {
         }
     }
 
-    // The ranges do not hold their end.
+    // An argument a closure captures says that its register starts with the value; that flag alone,
+    // and an unknown one, are not read (bytecode.md 3.2).
     #[test]
-    fn unassigned_ranges_exclude_their_end() {
+    fn captured_arguments_start_as_values() {
+        let var = |by_ref, from_value| VarInfo {
+            local: 0,
+            ty: 1,
+            by_ref,
+            from_value,
+            scope: (0, 1),
+            unassigned: vec![],
+        };
+        let section = |v| VarsSection {
+            funcs: vec![FuncVars {
+                vars: vec![v],
+                catches: vec![],
+            }],
+        };
+        let captured = section(var(true, true));
+        let mut bytes = captured.encode();
+        assert_eq!(VarsSection::decode(&bytes).expect("valid"), captured);
+        assert!(VarsSection::decode(&section(var(false, true)).encode()).is_err());
+        // The flags are the fifth number
+        bytes[16] = 4;
+        assert!(VarsSection::decode(&bytes).is_err());
+    }
+
+    // The scope and the ranges do not hold their end.
+    #[test]
+    fn ranges_exclude_their_end() {
         let v = VarInfo {
             local: 0,
             ty: 1,
             by_ref: false,
-            scoped: false,
+            from_value: false,
+            scope: (1, 7),
             unassigned: vec![(2, 4), (6, 7)],
         };
         let at: Vec<u32> = (0..9).filter(|&pc| v.unassigned_at(pc)).collect();
         assert_eq!(at, [2, 3, 6]);
+        let at: Vec<u32> = (0..9).filter(|&pc| v.seen_at(pc)).collect();
+        assert_eq!(at, [1, 2, 3, 4, 5, 6]);
     }
 }

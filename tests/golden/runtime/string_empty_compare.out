@@ -1,0 +1,30 @@
+empty field: TRUE FALSE
+method: TRUE FALSE
+empty bytes: TRUE FALSE
+field: FALSE TRUE
+left: FALSE TRUE
+named constant: FALSE TRUE
+bytes: FALSE TRUE
+elements: TRUE FALSE
+record: TRUE FALSE
+property: FALSE TRUE
+call: TRUE TRUE
+calls: 4
+cut: TRUE FALSE
+cut bytes: TRUE FALSE
+both empty: TRUE FALSE
+before: TRUE FALSE
+bytes before: TRUE FALSE
+bytes both: TRUE FALSE
+char: FALSE TRUE
+step: TRUE FALSE FALSE
+xor: TRUE
+var: TRUE FALSE
+const: TRUE FALSE
+out: TRUE FALSE
+written
+captured: FALSE TRUE FALSE
+loop: 5 éé
+EAccessViolation
+EAccessViolation after 1
+ERangeError

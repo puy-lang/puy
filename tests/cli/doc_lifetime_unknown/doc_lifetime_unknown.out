@@ -1,0 +1,19 @@
+# App.Shapes
+
+```pascal
+type TFromBroken = class(TBase)
+end;
+type TFromMissing = class(App.Missing.TBase)
+end;
+type TGrandchild = class(TFromBroken)
+end;
+type TCircle = class(TCircle.TPart)
+end;
+type TPlain = class(TObject) // not reference counted: call Free
+end;
+type EShape = class(Exception); // reference counted: do not call Free
+type TNested = class(TFromBroken)
+  type TPart = class(TObject) // not reference counted: call Free
+  end;
+end;
+```

@@ -1,0 +1,46 @@
+moved TRUE, left 0: 100 bytes, sum 4950
+shared FALSE, left 0 and 10 45: 10 bytes, sum 45
+moved TRUE, left 0: 10 bytes, sum 45
+empty TRUE: 0 bytes, sum 0
+global TRUE, left 0: 20 bytes, sum 190
+sent: 30 bytes, sum 435
+sent: 3 bytes, sum 6
+sent: 10 bytes, sum 145
+sent: 40 bytes, sum 780
+left 40 780
+image moved TRUE, left "" 0 0
+image shared FALSE, left 0 and 6
+element moved TRUE, left 7 and 0
+line moved TRUE, left 0 ""
+  image 5 5 5 12
+  image 6 6 6 15
+  image 8 8 8 21
+  image 9 9 9 24
+  4 a1b2
+capacity 5
+integer TRUE, left 0: 5
+strings TRUE, left 0: y2
+constant FALSE, left "": constant
+wide TRUE, left "": 日本3
+exception FALSE, left TRUE 0: n4
+request moved TRUE, left TRUE 0: sum 10
+request moved TRUE, left TRUE 0: sum 45
+within TRUE, left 0 and 4
+one array: 9
+EChannelClosed: the channel is closed
+kept 4
+EChannelClosed: the channel is closed
+kept 50, still shared 7
+EChannelClosed: the channel is closed
+kept 50 1232
+EChannelClosed: the channel is closed
+kept image 4 4 4 9
+waited and moved TRUE
+image 11 11, image 12 12, 
+moved TRUE, left 0
+received 13
+EDeadlockError: all tasks in the isolate are waiting for each other
+kept 8 28
+memory filled: kept image 100000 100000 299997
+memory filled: kept image 100000 100000 299997
+capacity 0

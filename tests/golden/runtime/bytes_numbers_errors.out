@@ -1,0 +1,26 @@
+whole Word: EArgumentException: 7 bytes cannot be split into values of 2 bytes
+whole Cardinal: EArgumentException: 7 bytes cannot be split into values of 4 bytes
+whole Double: EArgumentException: 7 bytes cannot be split into values of 8 bytes
+range: ERangeError: bytes 0..7 are out of an array of 7 bytes
+range offset: ERangeError: bytes 4..7 are out of an array of 7 bytes
+range negative offset: ERangeError: bytes -1..2 are out of an array of 7 bytes
+range negative count: ERangeError: bytes 0..-9 are out of an array of 7 bytes
+range large: ERangeError: bytes 2147483647..19327352822 are out of an array of 7 bytes
+range past the end: ERangeError: bytes 8..7 are out of an array of 7 bytes
+0
+range empty: no error
+into bytes: ERangeError: bytes 0..7 are out of an array of 7 bytes
+into values: ERangeError: values 3..3 are out of an array of 3 values
+into large: ERangeError: values 2147483647..2147483646 are out of an array of 3 values
+from values: ERangeError: values 2..3 are out of an array of 3 values
+from negative: ERangeError: values -1..-1 are out of an array of 3 values
+from large: ERangeError: values 1..2147483647 are out of an array of 3 values
+from into bytes: ERangeError: bytes 0..7 are out of an array of 7 bytes
+from into values: ERangeError: values 0..3 are out of an array of 3 values
+read: ERangeError: bytes 4..7 are out of an array of 7 bytes
+read half: ERangeError: bytes 0..7 are out of an array of 7 bytes
+read negative: ERangeError: bytes -1..0 are out of an array of 7 bytes
+write: ERangeError: bytes 4..7 are out of an array of 7 bytes
+write half: ERangeError: bytes 0..7 are out of an array of 7 bytes
+0 0 0
+1 2 3 4 5 6 7 10 20 30 

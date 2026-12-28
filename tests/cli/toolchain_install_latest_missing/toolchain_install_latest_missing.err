@@ -1,0 +1,2 @@
+error[E2515]: cannot look up the latest puy in `no-toolchain-mirror`: cannot read `no-toolchain-mirror/latest/download/SHA256SUMS`: file not found
+  = note: `PUY_TOOLCHAIN_MIRROR` names where puy is fetched from (a URL or a directory)

@@ -18,7 +18,17 @@ static const char SOURCE[] =
     "uses System.SysUtils;\n"
     "type\n"
     "  EDemoError = class(Exception);\n"
+    "  TSmall = -5..5;\n"
+    "  TCount = 0..4000000000;\n"
+    "  TOwn = type Integer;\n"
+    "  TDigit = type Byte;\n"
     "  TPoint = record X: Double; Name: string; end;\n"
+    "  TSeries = record\n"
+    "    I: TArray<Integer>; C: TArray<Cardinal>; L: TArray<Int64>; U: TArray<UInt64>;\n"
+    "    W: TArray<Word>; F: TArray<Boolean>; S: TArray<Single>; D: TArray<Double>;\n"
+    "    B: TArray<Byte>; T: TArray<string>;\n"
+    "  end;\n"
+    "  TOuter = record Name: string; Series: TSeries; Rows: TArray<TArray<Single>>; end;\n"
     "function Add(A, B: Integer): Integer; native;\n"
     "function Nine(A, B, C, D, E, F, G, H, I: Integer): Integer; native;\n"
     "function Half(const S: Single; const D: Double): Double; native;\n"
@@ -28,6 +38,37 @@ static const char SOURCE[] =
     "function Repeated(B: Byte; Count: Int64): TArray<Byte>; native;\n"
     "function Greeting(Wide: Boolean): string; native;\n"
     "function Mirror(const Points: TArray<TPoint>): TArray<TPoint>; native;\n"
+    "function NumberKinds(const I: TArray<Integer>; const C: TArray<Cardinal>;\n"
+    "  const L: TArray<Int64>; const U: TArray<UInt64>; const W: TArray<Word>;\n"
+    "  const F: TArray<Boolean>; const S: TArray<Single>; const D: TArray<Double>): string; native;\n"
+    "function RangeKinds(const I: TArray<TSmall>; const C: TArray<TCount>;\n"
+    "  const O: TArray<TOwn>; const B: TArray<TDigit>): string; native;\n"
+    "function CopiedKinds(const I: TArray<Integer>; const C: TArray<Cardinal>;\n"
+    "  const U: TArray<UInt64>; const S: TArray<Single>; const D: TArray<Double>): string; native;\n"
+    "function CopiedCardinals(const A: TArray<Cardinal>): TArray<Cardinal>; native;\n"
+    "function CopiedUInt64s(const A: TArray<UInt64>): TArray<UInt64>; native;\n"
+    "function CopiedSingles(const A: TArray<Single>): TArray<Single>; native;\n"
+    "function CopiedDoubles(const A: TArray<Double>): TArray<Double>; native;\n"
+    "function EchoIntegers(const A: TArray<Integer>): TArray<Integer>; native;\n"
+    "function EchoCardinals(const A: TArray<Cardinal>): TArray<Cardinal>; native;\n"
+    "function EchoUInt64s(const A: TArray<UInt64>): TArray<UInt64>; native;\n"
+    "function EchoSingles(const A: TArray<Single>): TArray<Single>; native;\n"
+    "function EchoDoubles(const A: TArray<Double>): TArray<Double>; native;\n"
+    "function Widened(const A: TArray<Integer>): TArray<Double>; native;\n"
+    "function OneByOne: TArray<Integer>; native;\n"
+    "function InPlace(const A, B: TArray<Integer>): Boolean; native;\n"
+    "function InPlaceCallsBack(const A, B: TArray<Integer>): Boolean; native;\n"
+    "function Rows(const M: TArray<TArray<Integer>>): TArray<TArray<Integer>>; native;\n"
+    "function RowKinds(const I: TArray<TArray<Integer>>; const C: TArray<TArray<Cardinal>>;\n"
+    "  const W: TArray<TArray<Word>>; const S: TArray<TArray<Single>>;\n"
+    "  const D: TArray<TArray<TArray<Double>>>; const B: TArray<TArray<Byte>>;\n"
+    "  const T: TArray<TArray<string>>): string; native;\n"
+    "function SeriesKinds(const S: TSeries): string; native;\n"
+    "function OuterKinds(const A: TArray<TOuter>): string; native;\n"
+    "function OuterKindsCallsBack(const A: TArray<TOuter>): string; native;\n"
+    "function EchoOuter(const A: TArray<TOuter>): TArray<TOuter>; native;\n"
+    "function BadNumbers(Kind: Integer): TArray<Word>; native;\n"
+    "function RereadNumbers: TArray<Integer>; native;\n"
     "function Reread: string; native;\n"
     "function Truncated(const S: string; Capacity: Integer): string; native;\n"
     "procedure Touch; native;\n"
@@ -135,6 +176,33 @@ FUNCTION(kinds) {
   return give_text(result, text);
 }
 
+/* Writes "<kind>:<length>" of `v` at `text`, then in brackets those of the values in it. */
+static char *write_nested(char *text, const PuyValue *v) {
+  uint64_t i;
+  text += sprintf(text, "%u:%d", v->kind, (int)v->aux);
+  if ((v->kind == PUY_ARRAY || v->kind == PUY_RECORD) && v->aux != 0) {
+    for (i = 0; i < v->aux; i++) {
+      *text++ = i == 0 ? '[' : ' ';
+      text = write_nested(text, &v->u.items[i]);
+    }
+    *text++ = ']';
+  }
+  *text = 0;
+  return text;
+}
+
+FUNCTION(nested_kinds) {
+  char text[1024], *end = text;
+  UNUSED;
+  for (uint32_t i = 0; i < count; i++) {
+    if (i != 0) {
+      *end++ = ' ';
+    }
+    end = write_nested(end, &args[i]);
+  }
+  return give_text(result, text);
+}
+
 /* The argument itself: the runtime copies what it points at. */
 FUNCTION(echo) {
   UNUSED;
@@ -182,6 +250,83 @@ FUNCTION(mirror) {
   give(result, puy_items(PUY_ARRAY, values, n));
   free(values);
   return PUY_OK;
+}
+
+/* ---- Arrays of numbers ---- */
+
+/* Numbers one by one, as the runtime took them before it had kinds for whole arrays. */
+FUNCTION(one_by_one) {
+  PuyValue items[3];
+  UNUSED;
+  items[0] = puy_int(-1);
+  items[1] = puy_int(INT32_MAX);
+  items[2] = puy_int(3);
+  return give(result, puy_items(PUY_ARRAY, items, 3));
+}
+
+/* Whether the same array given twice is at the same place: not when each was copied. */
+FUNCTION(in_place) {
+  UNUSED;
+  return give(result, puy_int(args[0].u.int32s == args[1].u.int32s && args[0].aux == 3 &&
+                              args[0].u.int32s[2] == 30 && args[1].u.int32s[2] == 30));
+}
+
+/* Each row reversed. */
+FUNCTION(rows) {
+  uint64_t n = args[0].aux, i, k, used = 0;
+  PuyValue out[4];
+  int32_t numbers[16];
+  UNUSED;
+  if (args[0].kind != PUY_ARRAY || n > 4) {
+    return give(result, puy_nil());
+  }
+  for (i = 0; i < n; i++) {
+    const PuyValue *row = &args[0].u.items[i];
+    if (row->kind != PUY_INT32S || used + row->aux > 16) {
+      return give(result, puy_nil());
+    }
+    for (k = 0; k < row->aux; k++) {
+      numbers[used + k] = row->u.int32s[row->aux - 1 - k];
+    }
+    out[i] = puy_int32s(numbers + used, row->aux);
+    used += row->aux;
+  }
+  return give(result, puy_items(PUY_ARRAY, out, n));
+}
+
+/* The numbers 1 and 65535 in kinds that fit the declaration and in wrong ones. */
+FUNCTION(bad_numbers) {
+  static const int32_t OUTSIDE[] = {1, 70000};
+  static const uint32_t WORDS[] = {1, 65535};
+  static const int64_t LONGS[] = {1, 65535};
+  static const float REALS[] = {1.5f};
+  PuyValue v = puy_uint32s(WORDS, 2);
+  UNUSED;
+  switch (args[0].u.i) {
+    case 0: return give(result, v);
+    case 1: return give(result, puy_int64s(LONGS, 2));
+    case 2: return give(result, puy_int32s(0, 0));
+    case 3: return give(result, puy_int32s(OUTSIDE, 2));
+    case 4: return give(result, puy_int32s(0, 3));
+    case 5: v = puy_int64s(LONGS, 1); v.u.bytes += 4; return give(result, v);
+    case 6: v.flags = 1; return give(result, v);
+    case 7: return give(result, puy_singles(REALS, 1));
+    /* There are no buffers of numbers */
+    default: return core->result_buffer(result, PUY_UINT32S, 1) == 0 ? give(result, v) : PUY_FATAL;
+  }
+}
+
+/* What a result shows of an array of numbers, put in the same result again. */
+FUNCTION(reread_numbers) {
+  static const int32_t NUMBERS[] = {4, -5};
+  const PuyOutcome *read;
+  UNUSED;
+  give(result, puy_int32s(NUMBERS, 2));
+  read = core->result_read(result);
+  if (read->value.kind != PUY_INT32S || read->value.aux != 2 || read->value.u.int32s == NUMBERS) {
+    return PUY_FATAL;
+  }
+  return give(result, read->value);
 }
 
 /* Reads results back, and puts a part of what a result holds in the same result. */
@@ -288,7 +433,7 @@ FUNCTION(fail) {
 FUNCTION(bad) {
   PuyValue v = puy_int(1);
   PuyError e;
-  PuyValue self;
+  PuyValue self = puy_nil();
   UNUSED;
   memset(&e, 0, sizeof(e));
   e.size = sizeof(e);
@@ -408,7 +553,16 @@ FUNCTION(memory) {
   ok = ok && p != 0 && none != 0;
   p = core->mem_realloc(p, 0, 64, 10);
   p[9] = 1;
-  core->mem_free(p, 10, 64);
+  /* More than any system has, and more than an allocation can be: the block stays as it was */
+  ok = ok && core->mem_try_alloc((uint64_t)1 << 62, 8) == 0 && core->mem_try_alloc(~(uint64_t)0, 8) == 0;
+  ok = ok && core->mem_try_realloc(p, 10, 64, (uint64_t)1 << 62) == 0 && p[9] == 1;
+  p = core->mem_try_realloc(p, 10, 64, 100000);
+  ok = ok && p != 0 && (uintptr_t)p % 64 == 0 && p[9] == 1;
+  core->mem_free(p, 100000, 64);
+  p = core->mem_try_alloc(100, 64);
+  ok = ok && p != 0 && (uintptr_t)p % 64 == 0;
+  core->mem_free(p, 100, 64);
+  ok = ok && core->mem_try_alloc(0, 8) != 0;
   core->mem_free(none, 0, 8);
   core->mem_free(0, 10, 8);
   return give(result, puy_int(ok));
@@ -678,6 +832,7 @@ static void isolate_end(PuyIsolate *isolate) {
 
 #define COUNT(array) ((uint32_t)(sizeof(array) / sizeof((array)[0])))
 #define DEF(name, call) {PUY_STR(name), call, 0, PUY_CANCEL_DROP}
+#define CALLS_BACK(name, call) {PUY_STR(name), call, PUY_CALLS_BACK, PUY_CANCEL_DROP}
 #define WAITS(name, call, cancel) {PUY_STR(name), call, PUY_SUSPENDS, cancel}
 
 static const PuyTableUse TABLES[] = {{PUY_STR(PUY_CORE_NAME), PUY_CORE_REVISION, 0}};
@@ -692,6 +847,30 @@ static const PuyFunctionDef FUNCTIONS[] = {
     DEF("Repeated", repeated),
     DEF("Greeting", greeting),
     DEF("Mirror", mirror),
+    DEF("NumberKinds", kinds),
+    DEF("EchoIntegers", echo),
+    DEF("EchoCardinals", echo),
+    DEF("EchoUInt64s", echo),
+    DEF("EchoSingles", echo),
+    DEF("EchoDoubles", echo),
+    DEF("Widened", echo),
+    DEF("OneByOne", one_by_one),
+    DEF("InPlace", in_place),
+    CALLS_BACK("InPlaceCallsBack", in_place),
+    DEF("RangeKinds", kinds),
+    CALLS_BACK("CopiedKinds", kinds),
+    CALLS_BACK("CopiedCardinals", echo),
+    CALLS_BACK("CopiedUInt64s", echo),
+    CALLS_BACK("CopiedSingles", echo),
+    CALLS_BACK("CopiedDoubles", echo),
+    DEF("Rows", rows),
+    DEF("RowKinds", nested_kinds),
+    DEF("SeriesKinds", nested_kinds),
+    DEF("OuterKinds", nested_kinds),
+    CALLS_BACK("OuterKindsCallsBack", nested_kinds),
+    DEF("EchoOuter", echo),
+    DEF("BadNumbers", bad_numbers),
+    DEF("RereadNumbers", reread_numbers),
     DEF("Reread", reread),
     DEF("Truncated", truncated),
     DEF("Touch", touch),

@@ -426,6 +426,30 @@ impl Values<'_> {
                 self.expr(index, cur);
                 self.expr(count, cur);
             }
+            StmtKind::ArrayCopyRange {
+                target,
+                to,
+                source,
+                from,
+                count,
+            } => {
+                self.place_read(target, cur);
+                self.expr(to, cur);
+                self.expr(source, cur);
+                self.expr(from, cur);
+                self.expr(count, cur);
+            }
+            StmtKind::ArrayFillRange {
+                target,
+                index,
+                count,
+                value,
+            } => {
+                self.place_read(target, cur);
+                self.expr(index, cur);
+                self.expr(count, cur);
+                self.expr(value, cur);
+            }
             StmtKind::HashRelink {
                 buckets,
                 hashes,
@@ -832,7 +856,7 @@ impl Values<'_> {
     fn place_read(&mut self, p: &Place, cur: &mut Cursor) {
         match p {
             Place::Var(id, _) => self.read(*id, cur),
-            Place::Global(_) => {}
+            Place::Global(..) => {}
             Place::StrIndex { base, index, .. } | Place::Elem { base, index, .. } => {
                 self.expr(index, cur);
                 self.place_read(base, cur);
@@ -846,7 +870,7 @@ impl Values<'_> {
     /// it neither reads nor replaces the value of a whole variable; writing a part reads the whole.
     fn place_write(&mut self, p: &Place, cur: &mut Cursor) {
         match p {
-            Place::Var(..) | Place::Global(_) => {}
+            Place::Var(..) | Place::Global(..) => {}
             _ => self.place_read(p, cur),
         }
     }

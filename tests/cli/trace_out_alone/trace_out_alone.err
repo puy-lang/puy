@@ -1,0 +1,2 @@
+error: `--trace-out` needs `--trace` or `--trace-refs`
+Try `puy test --help` for more information.

@@ -1,0 +1,29 @@
+// Members of TCanvas in Delphi, and of the canvas of HTML, that Puy.Canvas does not provide;
+// using one is E3022 (docs/spec/stdlib/Puy.Canvas/README.md 9, which has the same table). One per
+// line: `<class>.<member>`, `:`, and what to use instead (the note of E3022 is `use … instead`).
+TCanvas.Brush: `FillColor` or `FillPaint`
+TCanvas.Pen: `StrokeColor` and `LineWidth`
+TCanvas.TextOut: `FillText` (its `Y` is the baseline of the text)
+TCanvas.TextRect: `ClipRect` and `FillText`
+TCanvas.TextWidth: `MeasureText(…).Width`
+TCanvas.TextHeight: `Ascent` and `Descent` of `MeasureText(…)`
+TCanvas.TextExtent: `MeasureText`
+TCanvas.MoveTo: `Line` or `MoveTo` of a `TPath2D`
+TCanvas.LineTo: `Line` or `LineTo` of a `TPath2D`
+TCanvas.Rectangle: `FillRect` and `StrokeRect`
+TCanvas.FrameRect: `StrokeRect`
+TCanvas.RoundRect: `RoundRect` of a `TPath2D`
+TCanvas.Ellipse: `Arc` of a `TPath2D`
+TCanvas.Arc: `Arc` of a `TPath2D`
+TCanvas.Polygon: `Fill` and `Stroke` with a `TPath2D`
+TCanvas.Polyline: `Stroke` with a `TPath2D`
+TCanvas.Draw: `DrawImage` or `DrawPicture`
+TCanvas.StretchDraw: `DrawImage` or `DrawPicture`
+TCanvas.CopyRect: `DrawImage` with the part of the image
+TCanvas.Pixels: `Colors` of a `TPixelImage` and `DrawImage`
+TCanvas.FillStyle: `FillColor` or `FillPaint`
+TCanvas.StrokeStyle: `StrokeColor` or `StrokePaint`
+TCanvas.BeginPath: `TPath2D.Create`
+TCanvas.ClosePath: `Close` of a `TPath2D`
+TCanvas.SetTransform: `Save`, `Transform` and `Restore`
+TCanvas.ResetTransform: `Save` and `Restore`

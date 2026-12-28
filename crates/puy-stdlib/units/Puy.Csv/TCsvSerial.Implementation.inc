@@ -52,15 +52,13 @@ end;
 
 procedure TCsvSerialReader.Invalid(const Call: string);
 begin
-  raise ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid reader call: ' + Call
-      )
-    ]
-  );
+  raise ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid reader call: ' + Call
+    )
+  ]);
 end;
 
 function TCsvSerialReader.Bad(Kind: TSerialErrorKind; const At, Message: string): Boolean;

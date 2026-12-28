@@ -99,6 +99,8 @@ error[E0703]: operator `=` cannot be applied to `TInts` and `TInts`
     |
  46 |   if A = B then;                        // E0703: arrays are not compared
     |        ^
+    |
+    = note: compare the contents with `KeyEquals(A, B)`
 
 warning[W0018]: empty statement after `then` (empty-statement)
    --> dyn_array_errors.pas:46:16

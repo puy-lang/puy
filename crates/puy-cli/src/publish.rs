@@ -998,10 +998,8 @@ fn selected(rel: &str, manifest: &Manifest) -> bool {
     let p = manifest.package.as_ref().expect("`[package]` is required");
     let top = !rel.contains('/');
     let by_default = rel.starts_with("src/")
-        || (top && (rel.starts_with("README") || rel.starts_with("LICENSE")))
-        || p.license_file
-            .as_deref()
-            .is_some_and(|f| normalize_path(f) == rel);
+        || (top && rel.starts_with("README"))
+        || crate::licenses::is_license_file(rel, p.license_file.as_deref());
     let included = by_default || p.include.iter().any(|g| crate::glob::names(g, rel));
     let first = rel.split('/').next().unwrap_or("");
     let file = rel.rsplit('/').next().unwrap_or(rel);

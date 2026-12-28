@@ -1,14 +1,14 @@
 type
-  // The OS the program runs on (docs/spec/stdlib/System.SysUtils/TOSVersion.md), read from the
-  // host the first time a member is used. The bytecode is the same on every target, so a
-  // program checks the platform at run time with these instead of conditional symbols.
+  // docs/spec/stdlib/System.SysUtils/TOSVersion.md
+  /// The OS and the CPU the program runs on. The compiled program is the same on every target, so
+  /// check the platform with these at run time: there are no conditional symbols for the OS.
   TOSVersion = record
   public
     type
-      // The CPU architecture (arWasm32 and arOther are Puy's).
+      /// The CPU architecture. `arWasm32` and `arOther` are Puy's.
       TArchitecture = (arIntelX86, arIntelX64, arARM32, arARM64, arWasm32, arOther);
-      // The kind of OS (pfWasi, pfBrowser and pfEmbedded are Puy's). pfEmbedded is an embedding
-      // that gives no OS information, or an OS Puy has no name for.
+      /// The kind of OS. `pfWasi`, `pfBrowser` and `pfEmbedded` are Puy's: `pfEmbedded` is a host
+      /// that gives no OS information, or an OS without a name here. `pfWinRT` is never returned.
       TPlatform = (
         pfWindows,
         pfMacOS,
@@ -49,17 +49,20 @@ type
   public
     class property Architecture: TArchitecture read GetArchitecture;
     class property Platform: TPlatform read GetPlatform;
+    /// The name for people to read, on Linux that of the distribution; empty when it is not known.
     class property Name: string read GetName;
+    /// The version, on Linux that of the kernel; 0 when it is not known, as `Minor` and `Build`.
     class property Major: Integer read GetMajor;
     class property Minor: Integer read GetMinor;
     class property Build: Integer read GetBuild;
-    // Always 0: no OS Puy runs on has service packs.
+    /// Always 0.
     class property ServicePackMajor: Integer read GetServicePackMajor;
+    /// Always 0.
     class property ServicePackMinor: Integer read GetServicePackMinor;
-    // Whether the version is at least the one given.
+    /// Whether the version is at least the one given.
     class function Check(AMajor: Integer): Boolean; overload; static;
     class function Check(AMajor, AMinor: Integer): Boolean; overload; static;
     class function Check(AMajor, AMinor, AServicePackMajor: Integer): Boolean; overload; static;
-    // `Name Major.Minor.Build (architecture)`.
+    /// Such as `Ubuntu 24.04 LTS 6.8.0 (x86_64)`.
     class function ToString: string; static;
   end;

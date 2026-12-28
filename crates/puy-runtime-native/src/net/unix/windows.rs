@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::mem::size_of;
 use std::net::{TcpListener, TcpStream};
-use std::os::windows::io::{AsRawHandle, OwnedSocket};
+use std::os::windows::io::OwnedSocket;
 use std::path::Path;
 
 use mio::net::{TcpListener as MioListener, TcpStream as MioStream};
@@ -14,13 +14,10 @@ use windows_sys::Win32::Networking::WinSock::{
     WSAEPROTONOSUPPORT, WSAESOCKTNOSUPPORT, WSAEWOULDBLOCK, bind, connect as winsock_connect,
     getpeername, listen,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-};
 
 use super::super::sys::{accept_socket, check, raw, socket_in_family};
 use super::{SocketFile, path_bytes};
-use crate::fs::open_unix_socket_file;
+use crate::fs::{open_unix_socket_file, volume_and_index};
 use crate::{Interest, Registration};
 
 fn address(path: &str) -> io::Result<SOCKADDR_UN> {
@@ -165,15 +162,8 @@ pub(super) fn file_identity(path: &Path) -> io::Result<Option<FileIdentity>> {
     let Some(file) = open_unix_socket_file(path)? else {
         return Ok(None);
     };
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: file is open and info has space for the result.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(Some(FileIdentity {
-        volume: info.dwVolumeSerialNumber,
-        index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-    }))
+    let (volume, index) = volume_and_index(&file)?;
+    Ok(Some(FileIdentity { volume, index }))
 }
 
 #[cfg(test)]

@@ -1,0 +1,2 @@
+error[E2515]: cannot look up the latest puy (required by `+latest`): `PUY_TOOLCHAIN_FETCH=0` turns off fetching
+  = note: `puy +local …` runs the command with this puy (`<version>`)

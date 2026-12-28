@@ -1,0 +1,2 @@
+error: `other.md` is not one of the files that `markdown` of `[test]` in `puy.toml` names
+Try `puy test --help` for more information.

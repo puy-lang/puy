@@ -59,7 +59,7 @@ pub fn get(requests: &[Request]) -> Result<Vec<Response>, String> {
     if requests.is_empty() {
         return Ok(Vec::new());
     }
-    let exe = std::env::current_exe().map_err(|e| {
+    let exe = crate::own_executable().map_err(|e| {
         format!(
             "cannot run puy to fetch: {}",
             puy_host::HostError::from_io(&e).fixed_text()
@@ -223,7 +223,10 @@ fn read_index(cache: &Path, url: &str, mode: IndexMode) -> Result<Index, String>
         )
     };
     std::fs::create_dir_all(&dir).map_err(|e| cannot_write(e, &dir))?;
-    let tmp = dir.join(format!("index.json.tmp{}", std::process::id()));
+    let tmp = dir.join(format!(
+        "index.json.tmp{}",
+        crate::temporary::process_number()
+    ));
     let result = get(&[Request {
         url: shown.clone(),
         dest: tmp.clone(),

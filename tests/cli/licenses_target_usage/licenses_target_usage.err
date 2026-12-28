@@ -1,0 +1,2 @@
+error: `--target` needs `--include-toolchain`
+Try `puy licenses --help` for more information.

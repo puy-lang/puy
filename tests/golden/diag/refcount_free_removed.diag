@@ -1,0 +1,91 @@
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:34:7
+    |
+ 34 |     F.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove the `try..finally`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:49:7
+    |
+ 49 |     G.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove the `try..finally`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:50:7
+    |
+ 50 |     F.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove the `try..finally`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:62:9
+    |
+ 62 |       R.Free;
+    |         ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove the `try..finally`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:65:7
+    |
+ 65 |     F.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove the `try..finally`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:76:7
+    |
+ 76 |     S.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove `S.Free`
+
+error[E3019]: `Destroy` is not supported in Puy
+   --> refcount_free_removed.pas:83:13
+    |
+ 83 |           S.Destroy
+    |             ^^^^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove `S.Destroy`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_removed.pas:98:7
+    |
+ 98 |     F.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: remove `F.Free`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_removed.pas:107:31
+     |
+ 107 |       try Print(F); finally F.Free; end;
+     |                               ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: remove the `try..finally`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_removed.pas:115:5
+     |
+ 115 |   S.Free;
+     |     ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: remove `S.Free`
+
+error: aborting due to 10 errors

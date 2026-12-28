@@ -16,5 +16,10 @@ crate-type = ["lib", "cdylib"]
 test = false
 doctest = false
 
+[features]
+# A unit that uses the host itself, which a shared library cannot: built only to see that it is
+# refused (`the_host_is_not_for_a_shared_library` of `tests/shared_ext.rs`)
+uses-host = []
+
 [dependencies]
 puy-ext.workspace = true

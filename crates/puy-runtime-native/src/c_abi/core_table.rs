@@ -2,12 +2,17 @@
 
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
 use std::ffi::c_void;
+use std::rc::Rc;
 
-use puy_core::ext::{CallCtx, LogField, LogFields, LogLevel, LogRecord, LogValue, PasError, Value};
+use puy_core::ext::{
+    CallCtx, LogField, LogFields, LogLevel, LogRecord, LogValue, PasError, PasRef, Value,
+};
 use puy_ext_abi::*;
 
-use super::call::{Held, ResultSlot, State};
+use super::call::{Held, ResultSlot, Running, State};
+use super::file_table::FILES;
 use super::refs::Refs;
+use super::task_table::TASK;
 use super::values::{self, Failure};
 
 /// What the entry point is given.
@@ -23,6 +28,8 @@ static CORE: PuyCore = PuyCore {
     mem_alloc,
     mem_realloc,
     mem_free,
+    mem_try_alloc,
+    mem_try_realloc,
     retain,
     release,
     ref_count,
@@ -47,7 +54,17 @@ static CORE: PuyCore = PuyCore {
 
 /// The revision of the function table `name` the runtime has.
 pub(super) fn revision_of(name: &str) -> Option<u32> {
-    (name == PUY_CORE_NAME).then_some(PUY_CORE_REVISION)
+    find(name).map(|(revision, _)| revision)
+}
+
+/// The function table `name`, and its revision.
+fn find(name: &str) -> Option<(u32, *const c_void)> {
+    match name {
+        PUY_CORE_NAME => Some((PUY_CORE_REVISION, (&raw const CORE).cast())),
+        PUY_TASK_NAME => Some((PUY_TASK_REVISION, (&raw const TASK).cast())),
+        PUY_FILE_NAME => Some((PUY_FILE_REVISION, (&raw const FILES).cast())),
+        _ => None,
+    }
 }
 
 unsafe extern "C" fn table(
@@ -57,16 +74,15 @@ unsafe extern "C" fn table(
 ) -> *const c_void {
     // SAFETY: a name of the extension, by the ABI
     let name = unsafe { values::text(*name) };
-    // Before 1.0 only the same revision is served (chapter 1)
-    if name.is_ok_and(|n| revision_of(n) == Some(revision)) {
-        (&raw const CORE).cast()
-    } else {
-        std::ptr::null()
+    match name.ok().and_then(find) {
+        // Before 1.0 only the same revision is served (chapter 1)
+        Some((ours, table)) if ours == revision => table,
+        _ => std::ptr::null(),
     }
 }
 
 /// Ends the process with F0001 and `message` (8.4).
-fn die(message: &str) -> ! {
+pub(super) fn die(message: &str) -> ! {
     crate::fatal_runtime_error(message)
 }
 
@@ -94,17 +110,43 @@ fn no_block(layout: Layout) -> *mut c_void {
     layout.dangling_ptr().as_ptr().cast()
 }
 
-unsafe extern "C" fn mem_alloc(size: u64, align: u64) -> *mut c_void {
-    let layout = layout(size, align);
-    if size == 0 {
+/// A new block, or NULL when the system has no memory for it (the allocator of the runtime returns
+/// that only under the mark of `puy_host::alloc::fallible`).
+fn new_block(layout: Layout) -> *mut c_void {
+    if layout.size() == 0 {
         return no_block(layout);
     }
     // SAFETY: the size is not 0
-    let p = unsafe { alloc(layout) };
+    unsafe { alloc(layout) }.cast()
+}
+
+/// The block `block` made as large as `new`, or NULL as [`new_block`], which leaves it as it was.
+///
+/// # Safety
+///
+/// `block` is NULL or a block of this module with the size `old_size` and the alignment of `new`.
+unsafe fn resized_block(block: *mut c_void, old_size: u64, new: Layout) -> *mut c_void {
+    if block.is_null() || old_size == 0 {
+        return new_block(new);
+    }
+    let align = new.align() as u64;
+    // SAFETY: the caller's promise; the block and the new size are not empty where it is resized
+    unsafe {
+        if new.size() == 0 {
+            mem_free(block, old_size, align);
+            return no_block(new);
+        }
+        realloc(block.cast(), layout(old_size, align), new.size()).cast()
+    }
+}
+
+unsafe extern "C" fn mem_alloc(size: u64, align: u64) -> *mut c_void {
+    let layout = layout(size, align);
+    let p = new_block(layout);
     if p.is_null() {
         handle_alloc_error(layout);
     }
-    p.cast()
+    p
 }
 
 unsafe extern "C" fn mem_realloc(
@@ -113,22 +155,13 @@ unsafe extern "C" fn mem_realloc(
     align: u64,
     new_size: u64,
 ) -> *mut c_void {
-    // SAFETY: the caller's promises of the ABI, for each function
-    unsafe {
-        if block.is_null() || old_size == 0 {
-            return mem_alloc(new_size, align);
-        }
-        let new = layout(new_size, align);
-        if new_size == 0 {
-            mem_free(block, old_size, align);
-            return no_block(new);
-        }
-        let p = realloc(block.cast(), layout(old_size, align), new.size());
-        if p.is_null() {
-            handle_alloc_error(new);
-        }
-        p.cast()
+    let new = layout(new_size, align);
+    // SAFETY: the caller's promise of the ABI
+    let p = unsafe { resized_block(block, old_size, new) };
+    if p.is_null() {
+        handle_alloc_error(new);
     }
+    p
 }
 
 unsafe extern "C" fn mem_free(block: *mut c_void, size: u64, align: u64) {
@@ -136,6 +169,32 @@ unsafe extern "C" fn mem_free(block: *mut c_void, size: u64, align: u64) {
         // SAFETY: a block of `mem_alloc` or `mem_realloc` with this size and alignment, by the ABI
         unsafe { dealloc(block.cast(), layout(size, align)) };
     }
+}
+
+/// [`layout`], or `None` for a size that no memory holds: refused as one there is no room for.
+fn layout_if_fits(size: u64, align: u64) -> Option<Layout> {
+    let align = layout(0, align).align();
+    Layout::from_size_align(usize::try_from(size).ok()?, align).ok()
+}
+
+unsafe extern "C" fn mem_try_alloc(size: u64, align: u64) -> *mut c_void {
+    let Some(layout) = layout_if_fits(size, align) else {
+        return std::ptr::null_mut();
+    };
+    puy_host::alloc::fallible(|| new_block(layout))
+}
+
+unsafe extern "C" fn mem_try_realloc(
+    block: *mut c_void,
+    old_size: u64,
+    align: u64,
+    new_size: u64,
+) -> *mut c_void {
+    let Some(new) = layout_if_fits(new_size, align) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the caller's promise of the ABI
+    puy_host::alloc::fallible(|| unsafe { resized_block(block, old_size, new) })
 }
 
 // ---- References (chapter 5) ----
@@ -178,6 +237,45 @@ unsafe extern "C" fn ref_count(isolate: *mut PuyIsolate, r: u64) -> u32 {
     unsafe { with_refs(isolate, "ref_count", |refs, ctx| refs.count(ctx, r)) }
 }
 
+/// Copies of the arguments an extension gives a callable value. When one is wrong, the isolate ends
+/// with the fatal error, whatever the extension returns.
+///
+/// # Safety
+///
+/// There are `count` values at `args`, as the ABI says.
+pub(super) unsafe fn arguments(
+    state: &State,
+    args: *const PuyValue,
+    count: u32,
+) -> Result<Vec<Value>, PasError> {
+    let refs = Refs::new(state);
+    // SAFETY: the caller's promise
+    let copied = match unsafe { values::slice(args, count.into()) } {
+        None => Err("a value with a pointer or a length that is not valid".to_string()),
+        // SAFETY: as above
+        Some(args) => args
+            .iter()
+            .map(|v| unsafe { values::value_of(v, &refs) })
+            .collect(),
+    };
+    copied.map_err(|what| {
+        let e = PasError::Fatal {
+            message: format!("the extension gave {what}"),
+        };
+        state.end_with(&e);
+        e
+    })
+}
+
+/// The value behind the reference `r` an extension gives `function`.
+pub(super) fn reference_of(state: &State, r: u64, function: &str) -> Rc<PasRef> {
+    Refs::new(state).get(r).unwrap_or_else(|| {
+        die(&format!(
+            "an extension called `{function}` with a reference it does not have"
+        ))
+    })
+}
+
 unsafe extern "C" fn call(
     isolate: *mut PuyIsolate,
     callable: u64,
@@ -187,35 +285,18 @@ unsafe extern "C" fn call(
 ) -> PuyStatus {
     // SAFETY: as in `retain`
     let state = unsafe { State::from_ptr(isolate) };
-    if !state.may_call() {
+    if state.running() != (Running::Function { calls_back: true }) {
         return PUY_REFUSED;
     }
     // The arguments may be a part of what the result holds: copied before that is replaced
     // SAFETY: values of the extension, by the ABI
-    let copied = match unsafe { values::slice(args, count.into()) } {
-        None => Err("a value with a pointer or a length that is not valid".to_string()),
-        Some(args) => args
-            .iter()
-            // SAFETY: as above
-            .map(|v| unsafe { values::value_of(v, &Refs::new(state)) })
-            .collect(),
-    };
-    let f = match Refs::new(state).get(callable) {
-        Some(f) => f,
-        None => die("an extension called `call` with a reference it does not have"),
-    };
+    let copied = unsafe { arguments(state, args, count) };
+    let f = reference_of(state, callable, "call");
     // SAFETY: as in `result_read`
     let slot = unsafe { slot(result) };
     let args = match copied {
         Ok(args) => args,
-        Err(what) => {
-            let e = PasError::Fatal {
-                message: format!("the extension gave {what}"),
-            };
-            // Whatever the function returns, the isolate ends with this
-            state.end_with(&e);
-            return slot.put_failure(e);
-        }
+        Err(e) => return slot.put_failure(e),
     };
     let ended = state.with_ctx(|ctx| {
         let r = ctx.call_reference(&f, args);
@@ -240,7 +321,7 @@ unsafe extern "C" fn call(
 /// # Safety
 ///
 /// It is one, and is not used otherwise for `'a`.
-unsafe fn slot<'a>(result: *mut PuyResult) -> &'a mut ResultSlot {
+pub(super) unsafe fn slot<'a>(result: *mut PuyResult) -> &'a mut ResultSlot {
     // SAFETY: the caller's promise
     unsafe { &mut *result.cast::<ResultSlot>() }
 }
@@ -498,7 +579,7 @@ fn level_of(level: u32) -> LogLevel {
 /// # Safety
 ///
 /// As [`values::text`].
-unsafe fn lossy(s: PuyStr) -> String {
+pub(super) unsafe fn lossy(s: PuyStr) -> String {
     // SAFETY: the caller's promise
     let bytes = unsafe { values::slice(s.data, s.len) }.unwrap_or_default();
     String::from_utf8_lossy(bytes).into_owned()

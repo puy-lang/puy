@@ -1,4 +1,7 @@
 FromFile: ENotSupportedException: cannot start `puy:self`: a file as a standard stream of a child is not supported in the browser
 User: ENotSupportedException: cannot start `puy:self`: running the child as another user is not supported in the browser
-TPipe: ENotSupportedException: cannot create pipe: not supported
-PassListener: ENotSupportedException: the TCP listener has no OS handle on this host
+NewNamespaces: ENotSupportedException: cannot start `puy:self`: namespaces, cgroups and capabilities are only supported on Linux
+Exec: ENotSupportedException: cannot start `puy:self`: replacing this program is not available on this host
+Open: ENotSupportedException: opening a process by its ID is not available on this host
+SignalGroup: ENotSupportedException: signaling a process group is not available on this host
+TPoll: ENotSupportedException: the pipe cannot be polled on this host

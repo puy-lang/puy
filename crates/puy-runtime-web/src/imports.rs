@@ -34,7 +34,7 @@ macro_rules! imports {
         $(
             $(#[$meta])*
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            #[allow(unused_variables, clippy::missing_safety_doc)]
+            #[allow(unused_variables, clippy::missing_safety_doc, clippy::too_many_arguments)]
             pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
                 unreachable!(concat!("the import `", stringify!($name), "` exists only in the browser"))
             }
@@ -46,6 +46,7 @@ macro_rules! imports {
 /// (`check-web` compares them). The runtime's `.wasm` imports only those it calls.
 pub const NAMES: &[&[&str]] = &[
     CORE, FETCH, WEBSOCKET, CALL, SQLITE, SERVE, SOCKETS, CLOCK, STDIN, PROCESS, LISTENERS, PIPES,
+    CANVAS,
 ];
 
 // ---- core ----
@@ -198,17 +199,21 @@ imports! {
     section SOCKETS;
     /// A listener of the network inside the page opened on `port` (`docs/spec/web.md` 3.8): the
     /// glue tells `network.onListeners`, and takes the connections of `run.network.connect` to
-    /// the port.
-    fn puy_sock_listen(port: u32);
-    /// The listener on `port` closed: the glue fails the connections to it not taken yet.
-    fn puy_sock_unlisten(port: u32);
-    /// Completes the operation `op` (status 0, no bytes) once a connection of
-    /// `run.network.connect` to `port` waits: at once if one does. Dropping it leaves the
-    /// connections as they are.
-    fn puy_sock_wait(op: u32, port: u32);
-    /// Takes the first connection of `run.network.connect` to `port` that waits: the number of
-    /// its streams in the table of values (0: none waits).
-    fn puy_sock_take(port: u32) -> u32;
+    /// the port. Returns the number of the listener. Only without the network of a tree of
+    /// processes (`puy_net_listen`).
+    fn puy_sock_listen(port: u32) -> u32;
+    /// A hold of the listener `listener` ended (the one it was made with, or one of
+    /// `puy_net_hold`). With the last one it closes: the glue fails the connections not taken.
+    fn puy_sock_unlisten(listener: u32);
+    /// Takes the next connection to `listener` that comes from outside the runtime
+    /// (`run.network.connect`, another process) as the operation `op`: status 0, the number of
+    /// its streams (4 bytes, little-endian) and the addresses of its ends
+    /// (`crate::sockets::stream::accepted`), or 1 once the listener is closed. Dropping it leaves
+    /// the connections as they are.
+    fn puy_sock_accept(op: u32, listener: u32);
+    /// Gives back the connection `stream` of `puy_sock_accept`, not used yet: the next accept
+    /// takes it.
+    fn puy_sock_return(listener: u32, stream: u32);
     /// Connects outside the page with `network.connect` to the address of `len` bytes of UTF-8
     /// at `ptr` and `port`, as the operation `op`: status 0 and the number of its streams (4
     /// bytes, little-endian), 1 when it was refused, 2 and the text when it gave no streams.
@@ -271,14 +276,153 @@ imports! {
 // ---- listeners (M7-80) ----
 imports! {
     section LISTENERS;
+    /// Listens on the key of `len` bytes at `ptr` (`crate::sockets::Key`; `tcp:0` chooses a
+    /// port) in the network of the tree of processes, as the operation `op`. The text of `at_len`
+    /// bytes at `at` is the address listened on, for a child it is passed to. Status 0, the number
+    /// of the listener and the port (4 bytes each, little-endian), or 1 when the key is in use.
+    fn puy_net_listen(op: u32, ptr: *const u8, len: usize, at: *const u8, at_len: usize);
+    /// Connects to the listener of the key of `len` bytes at `ptr`, in whichever process of the
+    /// tree, as the operation `op`: status 0 and the number of the streams (4 bytes,
+    /// little-endian), or 1 when none listens. `ends`: the addresses of the connecting and the
+    /// accepted end, one per line, in `ends_len` bytes.
+    fn puy_net_connect(op: u32, ptr: *const u8, len: usize, ends: *const u8, ends_len: usize);
+    /// Puts a connection in the queue of `listener`, which this process made or was passed, and
+    /// returns the number of the streams of the connecting end, with the `len` bytes at `ptr`
+    /// written to it. `ends` as in [`puy_net_connect`].
+    fn puy_net_dial(
+        listener: u32,
+        ends: *const u8,
+        ends_len: usize,
+        ptr: *const u8,
+        len: usize,
+    ) -> u32;
+    /// Holds `listener` once more: `puy_sock_unlisten` ends the hold.
+    fn puy_net_hold(listener: u32);
+    /// Writes the listeners the parent passed, like [`puy_time_zone`]: a line for each, its number
+    /// and the address it listens on with a space between. The runtime holds each.
+    fn puy_net_passed(ptr: *mut u8, cap: usize) -> usize;
 }
 // ---- end listeners ----
 
 // ---- pipes (M7-81) ----
 imports! {
     section PIPES;
+    /// Opens a pipe inside the page (`TPipe.Create`), and writes the numbers of its reading and its
+    /// writing end (4 bytes each, little-endian) at `ends`: streams for `puy_sock_read`,
+    /// `puy_sock_write` and `puy_sock_close`.
+    fn puy_pipe_open(ends: *mut u32);
 }
 // ---- end pipes ----
+
+// ---- canvas (M7-94) ----
+imports! {
+    section CANVAS;
+    /// Opens the canvas the page gave under the name of `len` bytes at `ptr`: its number in the
+    /// table of values, 0 when the page gave none, or -1 when it cannot be drawn on
+    /// (`puy_canvas_failure` of 0 says why).
+    fn puy_canvas_open(ptr: *const u8, len: usize) -> i32;
+    /// Completes the operation `op` (status 0, no bytes) once the page has given a canvas under the
+    /// name: at once if it has.
+    fn puy_canvas_wait(op: u32, ptr: *const u8, len: usize);
+    /// The length of the text of the first failure of the canvas `canvas` since the last one taken
+    /// (0: none); with `canvas` 0, of the last `puy_canvas_open` or `puy_canvas_image`. If it fits
+    /// in the `cap` bytes at `ptr`, the glue writes it there and forgets it; else it writes
+    /// nothing. No import of this section throws: the others keep what went wrong for this one.
+    fn puy_canvas_failure(canvas: u32, ptr: *mut u8, cap: usize) -> usize;
+    /// Gives the page the state of the canvas back (before the runtime releases the value).
+    fn puy_canvas_close(canvas: u32);
+    /// Writes 3 numbers at `out`: the width and the height in pixels, and how many pixels 1 of the
+    /// coordinates is before any transform of the program.
+    fn puy_canvas_size(canvas: u32, out: *mut f64);
+    fn puy_canvas_save(canvas: u32);
+    /// Does nothing without a `puy_canvas_save`.
+    fn puy_canvas_restore(canvas: u32);
+    fn puy_canvas_transform(canvas: u32, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64);
+    /// A path is `n` commands (the numbers of `TPathOp`) at `ops`, and their `count` coordinates at
+    /// `points`.
+    fn puy_canvas_clip(
+        canvas: u32,
+        ops: *const u8,
+        n: usize,
+        points: *const f64,
+        count: usize,
+        even_odd: u32,
+    );
+    /// The color `0xRRGGBBAA` and the opacity of the fills, strokes and texts that follow.
+    fn puy_canvas_color(canvas: u32, rgba: u32, alpha: f64);
+    /// The same with a gradient: `at_len` numbers at `at`, 4 for a linear one and 6 for a radial
+    /// one, and `stops` offsets and colors.
+    fn puy_canvas_gradient(
+        canvas: u32,
+        at: *const f64,
+        at_len: usize,
+        offsets: *const f64,
+        colors: *const u32,
+        stops: usize,
+        alpha: f64,
+    );
+    fn puy_canvas_fill(
+        canvas: u32,
+        ops: *const u8,
+        n: usize,
+        points: *const f64,
+        count: usize,
+        even_odd: u32,
+    );
+    /// `cap` and `join` are the numbers of a `TLineCap` and a `TLineJoin`; `dash_len` lengths at
+    /// `dash`.
+    fn puy_canvas_stroke(
+        canvas: u32,
+        ops: *const u8,
+        n: usize,
+        points: *const f64,
+        count: usize,
+        width: f64,
+        cap: u32,
+        join: u32,
+        miter_limit: f64,
+        dash: *const f64,
+        dash_len: usize,
+        dash_offset: f64,
+    );
+    /// `align` is the number of a `TTextAlign`. A font is its names, separated by commas, its size,
+    /// its weight and whether it is italic.
+    fn puy_canvas_text(
+        canvas: u32,
+        ptr: *const u8,
+        len: usize,
+        x: f64,
+        y: f64,
+        align: u32,
+        families: *const u8,
+        families_len: usize,
+        size: f64,
+        weight: u32,
+        italic: u32,
+    );
+    /// Writes 3 numbers at `out`: the width of the text, and the ascent and the descent of the
+    /// font.
+    fn puy_canvas_measure(
+        canvas: u32,
+        ptr: *const u8,
+        len: usize,
+        families: *const u8,
+        families_len: usize,
+        size: f64,
+        weight: u32,
+        italic: u32,
+        out: *mut f64,
+    );
+    /// Makes of the pixels at `ptr` (4 bytes each: R, G, B and A) what `puy_canvas_draw` draws: its
+    /// number in the table of values, or 0 when it cannot (`puy_canvas_failure` of 0 says why).
+    fn puy_canvas_image(width: u32, height: u32, ptr: *const u8) -> u32;
+    /// Draws `image` from the rectangle of the first 4 of the 8 numbers at `at` to that of the
+    /// others.
+    fn puy_canvas_draw(canvas: u32, image: u32, at: *const f64, smooth: u32, alpha: f64);
+    /// Writes the pixels of the canvas, `width` by `height`, to the `len` bytes at `out`.
+    fn puy_canvas_read(canvas: u32, width: u32, height: u32, out: *mut u8, len: usize);
+}
+// ---- end canvas ----
 
 /// Text the glue writes into a buffer of the runtime ([`puy_time_zone`], [`puy_languages`]):
 /// asked again with room for the whole when the first buffer is too small.

@@ -1,0 +1,2 @@
+error: unknown `toolchain` command `update`: expected `install`, `list`, `remove` or `prune`
+Try `puy toolchain --help` for more information.

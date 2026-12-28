@@ -1,0 +1,27 @@
+no backend: EArgumentNilException: TCanvas.Create: the backend is nil
+empty image: EArgumentException: TBitmapPicture.Create: the image is empty
+gradient NaN: EArgumentException: TPaint: a coordinate of the gradient is not finite
+gradient infinite: EArgumentException: TPaint: a coordinate of the gradient is not finite
+gradient radius: EArgumentException: TPaint: a radius is negative
+gradient count: EArgumentException: TPaint: 2 offsets for 1 colors
+gradient offset: EArgumentException: TPaint: an offset is not from 0 to 1
+gradient offset NaN: EArgumentException: TPaint: an offset is not from 0 to 1
+arc radius: EArgumentException: TPath2D.Arc: the radius is negative
+round radius: EArgumentException: TPath2D.RoundRect: the radius is negative
+width -1: EArgumentException: TCanvas: the width of the line is negative or not finite
+width NaN: EArgumentException: TCanvas: the width of the line is negative or not finite
+miter 0: EArgumentException: TCanvas: the miter limit is not positive and finite
+dash -1: EArgumentException: TCanvas: a dash of the line is negative or not finite
+dash infinite: EArgumentException: TCanvas: a dash of the line is negative or not finite
+dash offset: EArgumentException: TCanvas: the offset of the dashes is not finite
+font size 0: EArgumentException: TCanvas: the size of the font is not positive and finite
+font weight 0: EArgumentException: TCanvas: the weight of the font is not from 1 to 1000
+font weight 1001: EArgumentException: TCanvas: the weight of the font is not from 1 to 1000
+opacity 1.1: EArgumentException: TCanvas: the opacity is not from 0 to 1
+opacity NaN: EArgumentException: TCanvas: the opacity is not from 0 to 1
+style: EArgumentException: TCanvas: the offset of the dashes is not finite
+1 TRUE 10 1
+replay 1.1: EArgumentException: TRecordingBackend.Replay: the opacity is not from 0 to 1
+replay NaN: EArgumentException: TRecordingBackend.Replay: the opacity is not from 0 to 1
+picture size: EArgumentException: TRecordedPicture.Create: the size is not positive and finite
+picture NaN: EArgumentException: TRecordedPicture.Create: the size is not positive and finite

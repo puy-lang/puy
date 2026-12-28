@@ -2,6 +2,7 @@
 
 use super::builtins::{self, builtin_name, builtin_signature};
 use super::hir::*;
+use super::methods::Receiver;
 use super::overload::{Pick, strip_parens};
 use super::reals::{TRUNC_ROUND_NOTE, is_fractional, real_calc_type};
 use super::types::{Const, MAX_STRING_LEN, SelfKind, Ty, bound_text};
@@ -650,7 +651,7 @@ impl<'a, 's> Sema<'a, 's> {
             self.push(d);
             return err_expr(span);
         }
-        if set.is_empty() && self.is_extension_class(id) {
+        if set.is_empty() && self.types.is_extension_class(id) {
             // An instance without a Rust value (`docs/spec/extensions.md` 2.2)
             for a in args {
                 if let Some(v) = a.value() {
@@ -1273,12 +1274,8 @@ impl<'a, 's> Sema<'a, 's> {
             }
         }
         let name = self.text(&field).to_string();
-        let has_field = matches!(b.ty, Ty::Record(_))
-            && self
-                .types
-                .fields(b.ty)
-                .iter()
-                .any(|f| f.name.eq_ignore_ascii_case(&name));
+        let has_field =
+            matches!(b.ty, Ty::Record(_)) && self.record_field_type(b.ty, &name).is_some();
         if !has_field {
             // The helpers of the value's type (`docs/spec/objects.md` 10.4)
             let range = field.text_range();
@@ -2919,6 +2916,20 @@ impl<'a, 's> Sema<'a, 's> {
         if let Some(f) = self.paren_chain_fix(node) {
             d = d.with_fix(f);
         }
+        if matches!(op, BinOp::Eq | BinOp::Ne)
+            && lhs.ty == rhs.ty
+            && matches!(
+                lhs.ty,
+                Ty::DynArray(_) | Ty::Array(_) | Ty::OpenArray(_) | Ty::Record(_)
+            )
+            // KeyEquals rejects TValue and types holding it (E0778).
+            && !self.types.contains_tvalue(lhs.ty)
+        {
+            let prefix = if op == BinOp::Ne { "not " } else { "" };
+            d = d.with_note(format!(
+                "compare the contents with `{prefix}KeyEquals(A, B)`"
+            ));
+        }
         // Concatenating / comparing a string and an integer: suggest IntToStr
         let strlike = |t: Ty| matches!(t, Ty::String | Ty::Char);
         let str_and_int = (op == BinOp::Add || op.is_comparison())
@@ -3546,6 +3557,20 @@ impl<'a, 's> Sema<'a, 's> {
         self.push(d);
     }
 
+    /// An unresolved declaration already explains the failed call. Record the use for W0001.
+    /// Flow checks assignment only if the error expression survives in the HIR.
+    pub(super) fn error_typed_callee(&mut self, r: &Resolved, range: TextRange) -> bool {
+        match r {
+            Resolved::Var(id) if self.var(*id).ty.is_error() => {
+                self.mark_used(*id, range);
+                true
+            }
+            Resolved::Global(id) => self.globals[id.0 as usize].ty.is_error(),
+            Resolved::Const { ty, .. } => ty.is_error(),
+            _ => false,
+        }
+    }
+
     /// A call written in an expression, whose value is used: a call of a procedure is E0725
     /// (`docs/spec/semantics.md` 4.3, `docs/spec/objects.md` 9.4).
     fn lower_call_expr(&mut self, c: &ast::CallExpr, span: TextRange) -> Expr {
@@ -3645,6 +3670,9 @@ impl<'a, 's> Sema<'a, 's> {
                     for x in a.exprs() {
                         self.lower_expr(&x);
                     }
+                }
+                if self.error_typed_callee(&r, range) {
+                    return err_expr(span);
                 }
                 let d = Diagnostic::error(
                     Code::E(704),
@@ -4930,29 +4958,29 @@ impl<'a, 's> Sema<'a, 's> {
             }
             lowered.push(e);
         }
-        // The arrays: the buckets and the next entries of `Integer`, the hashes of `Int64`, the
-        // keys of the type of the key
+        // The arrays: the buckets, the hashes and the next entries of `Int64`, the keys of the
+        // type of the key
         let log_arrays;
         let emit_arrays;
         let append_arrays;
         let arrays: &[(usize, Option<Ty>)] = match f {
             Builtin::HashFind => &[
-                (1, Some(Ty::Integer)),
+                (1, Some(Ty::Int64)),
                 (2, Some(Ty::Int64)),
-                (3, Some(Ty::Integer)),
+                (3, Some(Ty::Int64)),
             ],
             Builtin::HashLookup => &[
-                (1, Some(Ty::Integer)),
+                (1, Some(Ty::Int64)),
                 (2, Some(Ty::Int64)),
-                (3, Some(Ty::Integer)),
+                (3, Some(Ty::Int64)),
                 (4, Some(lowered[0].ty)),
             ],
             // The keys of the type of the key, the values of the type of the value
             Builtin::HashAppend => {
                 append_arrays = [
-                    (3, Some(Ty::Integer)),
+                    (3, Some(Ty::Int64)),
                     (4, Some(Ty::Int64)),
-                    (5, Some(Ty::Integer)),
+                    (5, Some(Ty::Int64)),
                     (6, Some(lowered[0].ty)),
                     (7, Some(lowered[1].ty)),
                 ];
@@ -4960,9 +4988,9 @@ impl<'a, 's> Sema<'a, 's> {
             }
             // The keys and the values of any type
             Builtin::HashRemove => &[
-                (1, Some(Ty::Integer)),
+                (1, Some(Ty::Int64)),
                 (2, Some(Ty::Int64)),
-                (3, Some(Ty::Integer)),
+                (3, Some(Ty::Int64)),
                 (4, None),
                 (5, None),
             ],
@@ -5250,6 +5278,19 @@ impl<'a, 's> Sema<'a, 's> {
         }
         if f == Builtin::Assigned {
             return self.assigned(lowered, span);
+        }
+        if f == Builtin::ChannelHeld {
+            // `docs/spec/bytecode.md` 2.26: an element read, of its type
+            let ty = lowered.first().map_or(Ty::Error, |a| a.ty);
+            return Expr {
+                kind: ExprKind::Builtin {
+                    func: f,
+                    args: lowered,
+                },
+                ty,
+                value: None,
+                span,
+            };
         }
         if matches!(
             f,
@@ -6278,7 +6319,9 @@ impl<'a, 's> Sema<'a, 's> {
                     let frange = field.text_range();
                     return match self.find_member(class, &fname, frange) {
                         Ok(super::methods::Member::Static(_, st)) => match st.kind {
-                            super::types::StaticKind::Var(g, ty) => Some((Place::Global(g), ty)),
+                            super::types::StaticKind::Var(g, ty) => {
+                                Some((Place::Global(g, b.span), ty))
+                            }
                             _ => {
                                 if usage.wants_variable() {
                                     self.last_place_result = Some(PlaceResult::NotVariable(diag));
@@ -6402,7 +6445,7 @@ impl<'a, 's> Sema<'a, 's> {
                         if usage.reads() {
                             self.mark_used(id, span);
                         }
-                        self.mark_written(id, span);
+                        self.mark_written(id, span, false);
                         // A container is marked by its field or element once its type is known
                         if !matches!(usage, PlaceUse::Container { .. }) {
                             self.mark_value_written(id);
@@ -6420,7 +6463,7 @@ impl<'a, 's> Sema<'a, 's> {
                             self.cannot_assign_decl(diag, "the loop variable", s);
                             return None;
                         }
-                        Some((Place::Global(id), self.globals[id.0 as usize].ty))
+                        Some((Place::Global(id, span), self.globals[id.0 as usize].ty))
                     }
                     Resolved::Const { span: decl, .. } => {
                         if usage.wants_variable() {
@@ -6451,7 +6494,7 @@ impl<'a, 's> Sema<'a, 's> {
                         ..
                     } => {
                         // A field of `Self` in a record method (`docs/spec/objects.md` chapter 6)
-                        let Some(base) = self.receiver_place(&recv) else {
+                        let Some(base) = self.receiver_place(&recv, Receiver::Written) else {
                             self.cannot_assign(diag, "not a variable", None);
                             return None;
                         };
@@ -6847,7 +6890,7 @@ fn is_hex_literal(e: &ast::Expr, bytes: &[u8]) -> bool {
 fn same_location(a: &Place, b: &Place) -> bool {
     match (a, b) {
         (Place::Var(x, _), Place::Var(y, _)) => x == y,
-        (Place::Global(x), Place::Global(y)) => x == y,
+        (Place::Global(x, _), Place::Global(y, _)) => x == y,
         (
             Place::Field {
                 base: x, index: i, ..

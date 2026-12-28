@@ -1,0 +1,4 @@
+# A type of the same name that the class may not see is not taken for its ancestor: nothing is said
+[package]
+name = "app"
+edition = "2027"

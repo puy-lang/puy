@@ -89,15 +89,17 @@ const
 // The JSON text of the typed conversion of V (README 5), or why it cannot be written; nothing
 // for the values the writer of the log writes itself, and without Puy.Json in the program (it
 // sets SerialJsonText: the typed conversion through RTTI weighs nothing on the programs without
-// it).
+// it, nor on those that give no such value to a log; docs/spec/units.md 6.1). A TLogField where
+// a value is expected is written as without Puy.Json, so that LogField and LogGroup do not count
+// as such values.
 function TypedText(const V: TValue; out Text: string): TSerialTextKind;
 begin
   Text := '';
   case V.Kind of
     TTypeKind.tkClass, TTypeKind.tkRecord, TTypeKind.tkDynArray, TTypeKind.tkArray:
     begin
-      SerialRttiUseJson<Integer>;
-      if Assigned(SerialJsonText) then
+      SerialLogUseJson<Integer>;
+      if Assigned(SerialJsonText) and not V.IsType<TLogField> then
         Exit(SerialJsonText(V, Text));
     end;
   end;

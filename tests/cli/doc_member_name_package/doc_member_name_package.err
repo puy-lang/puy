@@ -1,0 +1,2 @@
+error: no unit or declaration named `frobnicate` was found
+  = note: a member is looked up with its type: `TOuter.TInner.Frobnicate`, `TAcmeHelper.Frobnicate`

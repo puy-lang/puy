@@ -1,0 +1,10 @@
+warning[W0002]: value assigned to `O` is never read (unused-value)
+    --> array_append_order.pas:238:3
+     |
+ 238 |   O := O + [V];
+     |   ^
+     |
+     = note: remove the assignment if the value is not needed
+     = note: disable with `{$WARN unused-value OFF}`
+
+warning: 1 warning emitted

@@ -94,6 +94,8 @@ begin
     on E: Exception do
       WriteLn('after giving up: ', E.ClassName, ': ', E.Message);
   end;
+  // The server cuts the connection some time after the head: that must not race with the timeout
+  Client.ResponseTimeout := -1;
   R := Client.OpenStream('GET', Base + '/broken');
   WriteLn(R.ContentStream.Read(Buffer, 0, 8));
   try

@@ -15,6 +15,19 @@ type
     function GetPreamble: TBytes; override;
   end;
 
+  // ISO-8859-1 (code page 28591): TEncoding.Latin1.
+  TLatin1Encoding = class(TEncoding)
+  private
+    function Encode(const S: string): TBytes; override;
+    function Decode(const Bytes: TBytes; Index, Count: Integer): string; override;
+    function GetCodePage: Cardinal; override;
+    function GetEncodingName: string; override;
+    function GetIsSingleByte: Boolean; override;
+  public
+    function Clone: TEncoding; override;
+    function GetPreamble: TBytes; override;
+  end;
+
 // Whether Buffer starts with the non-empty Preamble.
 function StartsWithPreamble(const Buffer, Preamble: TBytes): Boolean;
 begin
@@ -78,6 +91,13 @@ begin
   Result := FASCII;
 end;
 
+class function TEncoding.GetLatin1: TEncoding;
+begin
+  if FLatin1 = nil then
+    FLatin1 := TLatin1Encoding.Create;
+  Result := FLatin1;
+end;
+
 class procedure TEncoding.FreeStandard;
 begin
   FreeAndNil(FUTF8);
@@ -86,6 +106,7 @@ begin
   FreeAndNil(FUnicode);
   FreeAndNil(FBigEndianUnicode);
   FreeAndNil(FASCII);
+  FreeAndNil(FLatin1);
 end;
 
 function TEncoding.GetIsSingleByte: Boolean;
@@ -178,6 +199,7 @@ begin
     1200: Result := TUnicodeEncoding.Create;
     1201: Result := TBigEndianUnicodeEncoding.Create;
     20127: Result := TASCIIEncoding.Create;
+    28591: Result := TLatin1Encoding.Create;
   else
     raise ENotSupportedException.Create(
       'code page ' + IntToStr(CodePage) +
@@ -191,7 +213,8 @@ begin
   Result := (AEncoding <> nil) and
       ((AEncoding = FUTF8) or (AEncoding = FUTF8Strict) or
       (AEncoding = FDefault) or (AEncoding = FUnicode) or (AEncoding = FBigEndianUnicode) or
-      (AEncoding = FASCII));
+      (AEncoding = FASCII) or
+      (AEncoding = FLatin1));
 end;
 
 { TUTF8Encoding }
@@ -335,6 +358,43 @@ begin
 end;
 
 function TASCIIEncoding.GetPreamble: TBytes;
+begin
+  Result := nil;
+end;
+
+{ TLatin1Encoding }
+
+function TLatin1Encoding.Encode(const S: string): TBytes;
+begin
+  Result := System.SysUtils.Native.EncodeLatin1(S);
+end;
+
+function TLatin1Encoding.Decode(const Bytes: TBytes; Index, Count: Integer): string;
+begin
+  Result := System.SysUtils.Native.DecodeLatin1(Bytes, Index, Count);
+end;
+
+function TLatin1Encoding.GetCodePage: Cardinal;
+begin
+  Result := 28591;
+end;
+
+function TLatin1Encoding.GetEncodingName: string;
+begin
+  Result := 'ISO-8859-1';
+end;
+
+function TLatin1Encoding.GetIsSingleByte: Boolean;
+begin
+  Result := True;
+end;
+
+function TLatin1Encoding.Clone: TEncoding;
+begin
+  Result := TLatin1Encoding.Create;
+end;
+
+function TLatin1Encoding.GetPreamble: TBytes;
 begin
   Result := nil;
 end;

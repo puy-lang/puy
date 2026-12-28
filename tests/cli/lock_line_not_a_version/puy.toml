@@ -1,0 +1,6 @@
+# The `toolchain` of `puy.lock` is not a version: this puy is written
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+toolchain = "0.0.1"

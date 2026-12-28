@@ -14,8 +14,9 @@ const
   // made from it, a class without a constructor Create to read it with
   SerialFlagDateTime = 32;
   SerialFlagNoCtor = 64;
-  // The table of RttiBridge whose functions tell whether a value is the default value
-  SerialBridgeDefaults = 3;
+  // The table of RttiBridge whose functions, by type information number, tell whether a value is
+  // the default value (a record or static array) or give the elements of a container
+  SerialBridgeValues = 3;
   // The member tables and fields RttiMemberField reads: a property's write accessor's kind (a
   // method from SerialTargetFunc on)
   SerialTableProps = 1;
@@ -28,9 +29,10 @@ const
 
 type
   // The function telling whether a TValue of a record or static array holds its default value
-  // (the key equality of the generated code; docs/spec/rtti.md 7.6), and a bridge calling a
-  // property's method (7.3)
+  // (the key equality of the generated code; docs/spec/rtti.md 7.6), the one giving the elements
+  // of a container as an array (7.6), and a bridge calling a property's method (7.3)
   TSerialIsDefault = function(const V: TValue): Boolean;
+  TSerialItems = function(const V: TValue): TValue;
   TSerialBridge = function(
     const Target: TProc;
     const Instance: TValue;
@@ -75,7 +77,7 @@ type
     // The property's index in the property table
     PropIndex: Integer;
     MemberType: TRttiType;
-    // The names of the format attributes ([JsonName] … [XmlName], by the format's ordinal)
+    // The names of the format attributes ([JsonName] … [YamlName], by the format's ordinal)
     FormatNames: TArray<string>;
     HasFormat: TArray<Boolean>;
     // [SerialName], or the name in the naming of the declaring type's [SerialNaming]
@@ -358,8 +360,8 @@ begin
   Member := Default(TSerialRttiMember);
   Member.Name := SerialBareName(Name);
   Member.MemberType := MemberType;
-  SetLength(Member.FormatNames, 5);
-  SetLength(Member.HasFormat, 5);
+  SetLength(Member.FormatNames, Ord(TSerialFormat.sfYaml) + 1);
+  SetLength(Member.HasFormat, Ord(TSerialFormat.sfYaml) + 1);
   for var A in Attrs do
   begin
     if A is SerialIgnoreAttribute then
@@ -371,28 +373,33 @@ begin
     end
     else if A is JsonNameAttribute then
     begin
-      Member.FormatNames[0] := JsonNameAttribute(A).Name;
-      Member.HasFormat[0] := True;
+      Member.FormatNames[Ord(TSerialFormat.sfJson)] := JsonNameAttribute(A).Name;
+      Member.HasFormat[Ord(TSerialFormat.sfJson)] := True;
     end
     else if A is TomlNameAttribute then
     begin
-      Member.FormatNames[1] := TomlNameAttribute(A).Name;
-      Member.HasFormat[1] := True;
+      Member.FormatNames[Ord(TSerialFormat.sfToml)] := TomlNameAttribute(A).Name;
+      Member.HasFormat[Ord(TSerialFormat.sfToml)] := True;
     end
     else if A is CsvNameAttribute then
     begin
-      Member.FormatNames[2] := CsvNameAttribute(A).Name;
-      Member.HasFormat[2] := True;
+      Member.FormatNames[Ord(TSerialFormat.sfCsv)] := CsvNameAttribute(A).Name;
+      Member.HasFormat[Ord(TSerialFormat.sfCsv)] := True;
     end
     else if A is EnvNameAttribute then
     begin
-      Member.FormatNames[3] := EnvNameAttribute(A).Name;
-      Member.HasFormat[3] := True;
+      Member.FormatNames[Ord(TSerialFormat.sfEnv)] := EnvNameAttribute(A).Name;
+      Member.HasFormat[Ord(TSerialFormat.sfEnv)] := True;
     end
     else if A is XmlNameAttribute then
     begin
-      Member.FormatNames[4] := XmlNameAttribute(A).Name;
-      Member.HasFormat[4] := True;
+      Member.FormatNames[Ord(TSerialFormat.sfXml)] := XmlNameAttribute(A).Name;
+      Member.HasFormat[Ord(TSerialFormat.sfXml)] := True;
+    end
+    else if A is YamlNameAttribute then
+    begin
+      Member.FormatNames[Ord(TSerialFormat.sfYaml)] := YamlNameAttribute(A).Name;
+      Member.HasFormat[Ord(TSerialFormat.sfYaml)] := True;
     end
     else if A is RequiredAttribute then
       Member.Required := True
@@ -478,7 +485,7 @@ function SerialMemberKey(
 ): string;
 begin
   var F := Ord(Format);
-  if (F <= 4) and Member.HasFormat[F] then
+  if (F < Length(Member.HasFormat)) and Member.HasFormat[F] then
     Exit(Member.FormatNames[F]);
   if Member.HasFixed then
     Exit(Member.Fixed);
@@ -575,7 +582,7 @@ function SerialIsDefault(const V: TValue): Boolean;
 begin
   if V.Kind in [TTypeKind.tkRecord, TTypeKind.tkArray] then
   begin
-    var F := RttiBridge(TSerialIsDefault, SerialBridgeDefaults, TypeInfoNumber(V.TypeInfo), 0);
+    var F := RttiBridge(TSerialIsDefault, SerialBridgeValues, TypeInfoNumber(V.TypeInfo), 0);
     if Assigned(F) then
       Exit(F(V));
   end;
@@ -623,6 +630,17 @@ function SerialInvoke(
 begin
   var T := SerialRttiType(Instance.TypeInfo);
   Result := SerialMethod(T, Name, Length(Args)).Invoke(Instance, Args);
+end;
+
+// The elements of the container V holds, of the static type T, as an array (its ToArray, called
+// without TRttiMethod.Invoke: a program that only writes keeps no other method through it).
+function SerialItems(const V: TValue; T: TRttiType): TValue;
+begin
+  var F := RttiBridge(TSerialItems, SerialBridgeValues, TypeInfoNumber(T.Handle), 0);
+  // The compiler makes the function of every type SerialClassify takes for a container
+  if not Assigned(F) then
+    raise EInvalidOperation.Create('no function gives the elements of `' + T.QualifiedName + '`');
+  Result := F(V);
 end;
 
 { Writing }
@@ -807,7 +825,7 @@ begin
       if V.AsObject = nil then
         W.WriteNull
       else
-        SerialRttiWriteArray(W, SerialInvoke(V, 'ToArray', []), M.Elem);
+        SerialRttiWriteArray(W, SerialItems(V, T), M.Elem);
     TSerialRttiKind.rkDict:
     begin
       var KM := SerialMeta(M.KeyType);
@@ -823,7 +841,7 @@ begin
         W.WriteNull;
         Exit;
       end;
-      var Pairs := SerialInvoke(V, 'ToArray', []);
+      var Pairs := SerialItems(V, T);
       var PairType := (SerialRttiType(Pairs.TypeInfo) as TRttiDynamicArrayType).ElementType;
       var KeyField := PairType.GetField('Key');
       var ValueField := PairType.GetField('Value');
@@ -1407,7 +1425,7 @@ end;
 
 class function TSerialRtti.Read(const R: TSerialReader; AType: TRttiType): TValue;
 begin
-  SerialRttiUseJson<Integer>;
+  SerialRttiReadJson<Integer>;
   if AType = nil then
     raise EArgumentException.Create('the type read by TSerialRtti.Read is nil');
   var V := SerialDefault(AType);
@@ -1427,7 +1445,7 @@ end;
 
 class procedure TSerialRtti.ReadInto(const R: TSerialReader; const Target: TObject);
 begin
-  SerialRttiUseJson<Integer>;
+  SerialRttiReadJson<Integer>;
   if Target = nil then
     raise EArgumentException.Create('the target of TSerialRtti.ReadInto is nil');
   var V := TValue.From<TObject>(Target);

@@ -45,7 +45,10 @@ mod native {
         ("stream_reader_writer", "no TStreamReader / TStreamWriter"),
         ("binary_reader_writer", "no TBinaryReader / TBinaryWriter"),
         // FPC 3.2.2 has no `System.IOUtils`
+        ("copy_same_file", "no System.IOUtils"),
         ("ioutils_errors", "no System.IOUtils"),
+        // FPC 3.2.2 has no `fmExclusive`
+        ("file_stream_exclusive", "no fmExclusive"),
         // FPC 3.2.2's `TTypeKind` has other values (no `tkProcedure`)
         ("rtti_type_kinds", "TTypeKind has other values"),
         // FPC 3.2.2 declares `TValue` in `Rtti` and its `TTypeKind` has other values

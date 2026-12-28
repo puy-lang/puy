@@ -11,7 +11,7 @@
 .host
   0: Console.Write params=1 ret=0
 .unit DumpEqualsHash file="dump_equals_hash.pas" init=- fini=- entry=0
-.func 0 DumpEqualsHash.<main> params=0 regs=9
+.func 0 DumpEqualsHash.<main> params=0 regs=11
   .line 32
   0000  LoadZero     r5
   0001  New          r5, ty64
@@ -25,30 +25,45 @@
   0007  LoadGlobal   r8, g1
   0008  AssignObj    r1, r8
   0009  Move         r7, r1
-  000a  CallVirtual  r6, 4
-  000b  Move         r5, r6
+  000a  ClassType    r9, r6
+  .inline f1 DumpEqualsHash.TKey.Equals line=34
+  .line 20
+  000b  EqInt        r5, r6, r7
+  .endinline
+  .line 34
   000c  BoolToStr    r0, r5
   000d  LoadConst    r2, k0
   000e  ConcatStr    r0, r0, r2
   000f  LoadGlobal   r7, g0
-  0010  CallVirtual  r7, 5
-  0011  Move         r6, r7
-  0012  LoadGlobal   r8, g0
-  0013  CallVirtual  r8, 5
-  0014  EqInt        r6, r6, r8
-  0015  BoolToStr    r3, r6
-  0016  ConcatStr    r0, r0, r3
-  0017  LoadConst    r4, k1
-  0018  ConcatStr    r0, r0, r4
-  0019  CallHost     r0, h0
+  0010  ClassType    r9, r7
+  .inline f2 DumpEqualsHash.TKey.GetHashCode line=34
+  .line 25
+  0011  HashInt      r8, r7
+  .line 26
+  0012  Move         r6, r8
+  .endinline
+  .line 34
+  0013  LoadGlobal   r8, g0
+  0014  ClassType    r10, r8
+  .inline f2 DumpEqualsHash.TKey.GetHashCode line=34
+  .line 25
+  0015  HashInt      r9, r8
+  .endinline
+  .line 34
+  0016  EqInt        r6, r6, r9
+  0017  BoolToStr    r3, r6
+  0018  ConcatStr    r0, r0, r3
+  0019  LoadConst    r4, k1
+  001a  ConcatStr    r0, r0, r4
+  001b  CallHost     r0, h0
   .line 35
-  001a  LoadGlobal   r5, g0
-  001b  Free         r5
-  .line 36
-  001c  LoadGlobal   r5, g1
+  001c  LoadGlobal   r5, g0
   001d  Free         r5
+  .line 36
+  001e  LoadGlobal   r5, g1
+  001f  Free         r5
   .line 37
-  001e  RetVoid
+  0020  RetVoid
 .finally r0, r1:obj, r2, r3, r4
 .func 1 DumpEqualsHash.TKey.Equals params=2 regs=3
   .local r0 Self

@@ -33,6 +33,12 @@ type
     // for numbers that cannot be represented with four decimal places. False sets V to zero.
     class function TryFloatToCurrency(D: Double; out V: Currency; out InRange: Boolean): Boolean;
         static;
+    // The Double whose shortest decimal text is that of V; V itself when it is not finite.
+    class function SingleToDouble(V: Single): Double; static;
+    // The Double of V; False when converting it back does not give V.
+    class function TryCurrencyToFloat(V: Currency; out D: Double): Boolean; static;
+    // Whether the message of a parse error reports the nesting depth limit.
+    class function IsDepthMessage(const Message: string): Boolean; static;
     // Whether V equals Default(T) as KeyEquals compares them.
     class function IsDefault<T>(const V: T): Boolean; static;
     // The type an ordinal type is made from, followed to its end: a subrange's base type, a

@@ -1,16 +1,16 @@
 //! The connections over a pair of byte streams of the glue (`docs/design/wasm.md` 4.13.5,
 //! `docs/spec/web.md` 3.8): those `network.connect({ address, port })` makes outside the page,
-//! and those `run.network.connect(port)` makes from JavaScript to a listener of the page. The
+//! those `run.network.connect(port)` makes from JavaScript to a listener of the page, and those
+//! between the processes of a tree (`crate::listeners`). The
 //! glue keeps the pair `{ readable, writable }` in its table of values; the runtime reads a piece
 //! at a time, writes and waits for the write, ends the writing and closes by the number.
 //!
 //! The functions of the imports do nothing outside the browser (the unit tests), where no glue
-//! answers: a connection of the glue never waits there.
+//! answers: no connection of the glue comes there.
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use puy_host::{
     ByteStream, HostError, HostErrorKind, HostFuture, SocketOption, SocketOptionValue, TcpStream,
@@ -27,55 +27,59 @@ const NOT_STREAMS: i32 = 2;
 /// `puy_sock_resolve`: `network.resolve` gave no array of addresses (the text says why).
 const NOT_ADDRESSES: i32 = 2;
 
-/// Tells the glue that a listener of the page opened on `port`.
-pub(super) fn listening(port: u16) {
+/// Tells the glue that a listener of the page opened on `port`: its number there.
+pub(super) fn listening(port: u16) -> u32 {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    // SAFETY: an import without pointers
+    return unsafe { crate::imports::puy_sock_listen(u32::from(port)) };
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    u32::from(port)
+}
+
+/// Tells the glue that a hold of the listener `number` ended.
+pub(crate) fn unlistening(number: u32) {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     // SAFETY: an import without pointers
     unsafe {
-        crate::imports::puy_sock_listen(u32::from(port))
+        crate::imports::puy_sock_unlisten(number)
     };
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let _ = port;
+    let _ = number;
 }
 
-/// Tells the glue that the listener on `port` closed.
-pub(super) fn unlistening(port: u16) {
+/// The next connection to the listener `number` that comes from outside the runtime. One that came
+/// as the accept was given up goes back to the glue, for the next accept.
+pub(super) fn accept(number: u32) -> Settled<impl FnOnce(Completion) + Unpin> {
+    let op = wait::begin();
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     // SAFETY: an import without pointers
     unsafe {
-        crate::imports::puy_sock_unlisten(u32::from(port))
+        crate::imports::puy_sock_accept(op.id(), number)
     };
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let _ = port;
+    let _ = number;
+    Settled::new(op, move |done| {
+        if let Some((value, _)) = accepted(&done) {
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            // SAFETY: an import without pointers
+            unsafe {
+                crate::imports::puy_sock_return(number, value.handle())
+            };
+            drop(value);
+        }
+    })
 }
 
-/// The first connection of `run.network.connect` to `port` that waits in the glue.
-pub(super) fn take(port: u16) -> Option<JsValue> {
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    // SAFETY: an import without pointers
-    let handle = unsafe { crate::imports::puy_sock_take(u32::from(port)) };
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let handle = {
-        let _ = port;
-        0
-    };
-    (handle != 0).then(|| JsValue::from_handle(handle))
-}
-
-/// The wait for a connection of `run.network.connect` to `port` (`None` outside the browser).
-pub(super) fn wait_for(port: u16) -> Option<Operation> {
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    {
-        let op = wait::begin();
-        // SAFETY: an import without pointers
-        unsafe { crate::imports::puy_sock_wait(op.id(), u32::from(port)) };
-        Some(op)
-    }
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    {
-        let _ = port;
-        None
-    }
+/// The connection of a completion of [`accept`] and the addresses of the accepted and the
+/// connecting end (none for one of `run.network.connect`); `None` when the listener closed.
+pub(super) fn accepted(done: &Completion) -> Option<(JsValue, Option<(SocketAddr, SocketAddr)>)> {
+    let (handle, ends) = done.bytes.split_first_chunk::<4>()?;
+    let value = JsValue::from_handle(u32::from_le_bytes(*handle));
+    let ends = std::str::from_utf8(ends).ok().and_then(|text| {
+        let (from, to) = text.split_once('\n')?;
+        Some((to.parse().ok()?, from.parse().ok()?))
+    });
+    Some((value, ends))
 }
 
 /// Connects to `to` outside the page with `network.connect`.
@@ -201,6 +205,10 @@ impl Kept {
     }
 }
 
+fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A connection over a pair of streams in the glue's table (also a standard stream of a child
 /// process, whose other direction is not used; `crate::process`).
 pub(crate) struct GlueStream {
@@ -213,7 +221,8 @@ pub(crate) struct GlueStream {
     local: SocketAddr,
     peer: SocketAddr,
     options: TcpOptions,
-    kept: Rc<RefCell<Kept>>,
+    // Behind a `Mutex` as the connections of the page are, one of which may become this
+    kept: Arc<Mutex<Kept>>,
 }
 
 impl GlueStream {
@@ -223,18 +232,42 @@ impl GlueStream {
             local,
             peer,
             options: TcpOptions::default(),
-            kept: Rc::default(),
+            kept: Arc::default(),
         }
+    }
+
+    /// The number of the pair in the glue's table.
+    #[cfg_attr(any(unix, windows), allow(dead_code))]
+    pub(crate) fn number(&self) -> u32 {
+        self.value.handle()
+    }
+
+    /// At most `max` of the bytes the glue gave and nobody has read, or the end after them; `None`
+    /// when the glue has to be asked.
+    pub(crate) fn unread(&self, max: usize) -> Option<Vec<u8>> {
+        lock(&self.kept).take(max)
+    }
+
+    /// Whether [`unread`](Self::unread) gives something.
+    pub(crate) fn has_unread(&self) -> bool {
+        let kept = lock(&self.kept);
+        kept.ended || !kept.bytes.is_empty()
+    }
+
+    /// Takes the bytes the glue gave and nobody has read, for the next holder of the pair.
+    #[cfg_attr(any(unix, windows), allow(dead_code))]
+    pub(crate) fn take_unread(&self) -> Vec<u8> {
+        std::mem::take(&mut lock(&self.kept).bytes).into()
     }
 
     /// Waits for the completion of `puy_sock_read` started as `op`, for at most `max` bytes. The
     /// rest of the piece, and a piece that came as the read was given up, stay for the next read.
     fn reading(&self, op: Operation, max: usize) -> HostFuture<Vec<u8>> {
-        let kept = Rc::clone(&self.kept);
-        let late = Rc::clone(&self.kept);
+        let kept = Arc::clone(&self.kept);
+        let late = Arc::clone(&self.kept);
         let op = Settled::new(op, move |done| {
             if done.status == 0 {
-                late.borrow_mut().keep(done.bytes);
+                lock(&late).keep(done.bytes);
             }
         });
         Box::pin(async move {
@@ -245,7 +278,7 @@ impl GlueStream {
                     String::from_utf8_lossy(&done.bytes),
                 ));
             }
-            let mut kept = kept.borrow_mut();
+            let mut kept = lock(&kept);
             kept.keep(done.bytes);
             Ok(kept.take(max).unwrap_or_default())
         })
@@ -254,7 +287,7 @@ impl GlueStream {
 
 impl ByteStream for GlueStream {
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
-        if let Some(bytes) = self.kept.borrow_mut().take(max) {
+        if let Some(bytes) = self.unread(max) {
             return puy_host::ready(Ok(bytes));
         }
         let op = wait::begin();
@@ -420,6 +453,19 @@ mod tests {
             (wrong.kind, wrong.message.as_str()),
             (HostErrorKind::Other, "no streams")
         );
+    }
+
+    // An accepted connection comes with the addresses of its ends, the connecting one first; one of
+    // JavaScript has none, and a closed listener gives no connection.
+    #[test]
+    fn completions_of_an_accept() {
+        let bytes = [&3u32.to_le_bytes()[..], b"127.0.0.1:32768\n[::1]:80"].concat();
+        let (value, ends) = accepted(&done(0, &bytes)).expect("a connection");
+        assert_eq!(value.handle(), 3);
+        assert_eq!(ends, Some((addr("[::1]:80"), addr("127.0.0.1:32768"))));
+        let (_, ends) = accepted(&done(0, &4u32.to_le_bytes())).expect("a connection");
+        assert_eq!(ends, None);
+        assert!(accepted(&done(FAILED, b"")).is_none());
     }
 
     // A connect given up after the glue completed it closes and releases the streams, instead of

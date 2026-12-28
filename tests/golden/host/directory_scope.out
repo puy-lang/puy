@@ -1,0 +1,550 @@
+=== InsideOnly
+read a.txt -> a
+  info -> fkFile True fkFile
+read sub/b.txt -> b
+  info -> fkFile True fkFile
+read .//sub/b.txt/ -> b
+  info -> fkFile True fkFile
+read sub/../a.txt -> a
+  info -> fkFile True fkFile
+read sub/deep/../../a.txt -> a
+  info -> fkFile True fkFile
+read sub/./b.txt -> b
+  info -> fkFile True fkFile
+read a.txt/. -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read a.txt/x -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read none -> EFileNotFoundException ekNotFound: cannot read file 'none': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none': file not found
+read none/x -> EFileNotFoundException ekNotFound: cannot read file 'none/x': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none/x': file not found
+read none/../a.txt -> EFileNotFoundException ekNotFound: cannot read file 'none/../a.txt': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none/../a.txt': file not found
+read . -> EFOpenError ekIsDirectory: cannot open file '.': is a directory
+  info -> fkDirectory True fkDirectory
+read sub -> EFOpenError ekIsDirectory: cannot open file 'sub': is a directory
+  info -> fkDirectory True fkDirectory
+read .. -> EInOutError ekPathEscapes: cannot open file '..': '..' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '..': '..' leads out of the directory
+read ../in/a.txt -> EInOutError ekPathEscapes: cannot open file '../in/a.txt': '..' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '../in/a.txt': '..' leads out of the directory
+read sub/../../out/secret -> EInOutError ekPathEscapes: cannot open file 'sub/../../out/secret': 'sub/../..' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../../out/secret': 'sub/../..' leads out of the directory
+read /a.txt -> EInOutError ekPathEscapes: cannot open file '/a.txt': '/a.txt' is an absolute path
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '/a.txt': '/a.txt' is an absolute path
+read  -> EArgumentException: the name is empty
+  info -> EArgumentException: the name is empty
+read latest -> a
+  info -> fkSymLink True fkFile
+read latest/ -> a
+  info -> fkSymLink True fkFile
+read sub/deep/up -> a
+  info -> fkSymLink True fkFile
+read to-dir/b.txt -> b
+  info -> fkFile True fkFile
+read to-dir/../a.txt -> a
+  info -> fkFile True fkFile
+read evil -> EInOutError ekPathEscapes: cannot open file 'evil': 'evil' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil': 'evil' leads out of the directory
+read evil-dir/secret -> EInOutError ekPathEscapes: cannot open file 'evil-dir/secret': 'evil-dir' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil-dir/secret': 'evil-dir' leads out of the directory
+read sub/../evil-dir/secret -> EInOutError ekPathEscapes: cannot open file 'sub/../evil-dir/secret': 'sub/../evil-dir' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../evil-dir/secret': 'sub/../evil-dir' leads out of the directory
+read evil-dir/../a.txt -> EInOutError ekPathEscapes: cannot open file 'evil-dir/../a.txt': 'evil-dir' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil-dir/../a.txt': 'evil-dir' leads out of the directory
+read chain -> EInOutError ekPathEscapes: cannot open file 'chain': 'chain' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'chain': 'chain' leads out of the directory
+read abs -> EInOutError ekPathEscapes: cannot open file 'abs': 'abs' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'abs': 'abs' leads out of the directory
+read around -> EInOutError ekPathEscapes: cannot open file 'around': 'around' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'around': 'around' leads out of the directory
+read loop -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read dangling -> EFileNotFoundException ekNotFound: cannot read file 'dangling': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'dangling': file not found
+read dangling-out -> EInOutError ekPathEscapes: cannot open file 'dangling-out': 'dangling-out' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'dangling-out': 'dangling-out' leads out of the directory
+read slash -> a
+  info -> fkSymLink True fkFile
+write new.txt -> done
+write latest -> done
+write to-dir/new.txt -> done
+write evil -> EInOutError ekPathEscapes: cannot create file 'evil': 'evil' leads out of the directory
+write evil-dir/new -> EInOutError ekPathEscapes: cannot create file 'evil-dir/new': 'evil-dir' leads out of the directory
+write dangling -> done
+write dangling-out -> EInOutError ekPathEscapes: cannot create file 'dangling-out': 'dangling-out' leads out of the directory
+write ../new -> EInOutError ekPathEscapes: cannot create file '../new': '..' leads out of the directory
+write none/new -> EDirectoryNotFoundException ekNotFound: cannot write file 'none/new': directory not found
+write . -> EFCreateError ekIsDirectory: cannot create file '.': is a directory
+write sub -> EFCreateError ekIsDirectory: cannot create file 'sub': is a directory
+write slash-new -> done
+create new fresh -> done
+create new a.txt -> EInOutError ekAlreadyExists: cannot create file 'a.txt': already exists
+create new evil -> EInOutError ekAlreadyExists: cannot create file 'evil': already exists
+create new dangling-out -> EInOutError ekAlreadyExists: cannot create file 'dangling-out': already exists
+create new evil-dir/fresh -> EInOutError ekPathEscapes: cannot create file 'evil-dir/fresh': 'evil-dir' leads out of the directory
+create new sub -> EInOutError ekAlreadyExists: cannot create file 'sub': already exists
+create new .. -> EInOutError ekPathEscapes: cannot create file '..': '..' leads out of the directory
+create directory x/y/z -> done
+create directory sub -> done
+create directory . -> done
+create directory to-dir/x -> done
+create directory made/../../x -> EInOutError ekPathEscapes: cannot create directory 'made/../../x': 'made/../..' leads out of the directory
+create directory sub/../w -> done
+create directory evil-dir -> EInOutError ekPathEscapes: cannot create directory 'evil-dir': 'evil-dir' leads out of the directory
+create directory evil-dir/x -> EInOutError ekPathEscapes: cannot create directory 'evil-dir/x': 'evil-dir' leads out of the directory
+create directory ../x -> EInOutError ekPathEscapes: cannot create directory '../x': '..' leads out of the directory
+create directory a.txt -> EInOutError ekAlreadyExists: cannot create directory 'a.txt': already exists
+create directory a.txt/x -> EInOutError ekOther
+create directory in a link to nothing -> EInOutError ekAlreadyExists: cannot create directory 'empty/x': already exists
+create link link -> sub/b.txt
+create link evil-dir/link -> EInOutError ekPathEscapes: cannot create link 'evil-dir/link': 'evil-dir' leads out of the directory
+create link a.txt -> EInOutError ekAlreadyExists: cannot create link 'a.txt': already exists
+create link ../link -> EInOutError ekPathEscapes: cannot create link '../link': '..' leads out of the directory
+create link none/link -> EDirectoryNotFoundException ekNotFound: cannot create link 'none/link': directory not found
+create link . -> EInOutError ekAlreadyExists: cannot create link '.': already exists
+delete evil-dir/secret -> EInOutError ekPathEscapes: cannot delete file 'evil-dir/secret': 'evil-dir' leads out of the directory
+delete latest -> done
+delete evil -> done
+delete evil-dir -> done
+delete none -> EInOutError ekNotFound: cannot delete file 'none': file not found
+delete . -> EArgumentException: the name '.' does not end in the name of an entry
+delete sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+delete to-dir/new.txt -> done
+delete ../out/secret -> EInOutError ekPathEscapes: cannot delete file '../out/secret': '..' leads out of the directory
+delete directory x/y/z -> done
+delete directory none -> EDirectoryNotFoundException ekNotFound: cannot delete directory 'none': directory not found
+delete directory .. -> EArgumentException: the name '..' does not end in the name of an entry
+delete directory a.txt/.. -> EArgumentException: the name 'a.txt/..' does not end in the name of an entry
+delete directory sub -> EInOutError ekOther
+delete directory a.txt -> EInOutError ekOther
+move chain sub/chain -> done
+move x sub/x -> EInOutError ekAlreadyExists: cannot move 'x' to 'sub/x': already exists
+move none n -> EFileNotFoundException ekNotFound: cannot move 'none': file not found
+move a.txt sub/b.txt -> EInOutError ekAlreadyExists: cannot move 'a.txt' to 'sub/b.txt': already exists
+move a.txt ../out/a.txt -> EInOutError ekPathEscapes: cannot move 'a.txt' to '../out/a.txt': '..' leads out of the directory
+move ../out/secret got -> EInOutError ekPathEscapes: cannot move '../out/secret' to 'got': '..' leads out of the directory
+move ../out/secret a.txt -> EInOutError ekPathEscapes: cannot move '../out/secret' to 'a.txt': '..' leads out of the directory
+move a.txt none/a -> EDirectoryNotFoundException ekNotFound: cannot move 'a.txt' to 'none/a': directory not found
+move a.txt . -> EArgumentException: the name '.' does not end in the name of an entry
+move a.txt sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+move . new -> EArgumentException: the name '.' does not end in the name of an entry
+not moved into itself
+time latest -> 7000000000
+time abs -> EInOutError ekPathEscapes: cannot set the time of 'abs': 'abs' leads out of the directory
+in: a.txt abs@ around@ dangling@ dangling-out@ empty@ fresh link@ loop@ made() made-inside made-slash new.txt slash@ slash-new@ sub(b.txt chain@ deep(up@) x()) to-dir@ w() x(y())
+out: secret
+SECRET
+hard link h a.txt -> fkFile
+hard link sub/h sub/deep/../b.txt -> fkFile
+hard link l latest -> fkSymLink
+hard link e evil -> fkSymLink
+hard link a.txt sub/b.txt -> EInOutError ekAlreadyExists: cannot create hard link 'a.txt' to 'sub/b.txt': already exists
+hard link evil a.txt -> EInOutError ekAlreadyExists: cannot create hard link 'evil' to 'a.txt': already exists
+hard link d sub -> EInOutError ekIsDirectory: cannot create hard link 'd' to 'sub': is a directory
+hard link n none -> EFileNotFoundException ekNotFound: cannot link to 'none': file not found
+hard link none/n a.txt -> EDirectoryNotFoundException ekNotFound: cannot create hard link 'none/n': directory not found
+hard link n none/a.txt -> EFileNotFoundException ekNotFound: cannot link to 'none/a.txt': file not found
+hard link to-dir/t to-dir/b.txt -> fkFile
+hard link got ../out/secret -> EInOutError ekPathEscapes: cannot create hard link 'got' to '../out/secret': '..' leads out of the directory
+hard link ../out/put a.txt -> EInOutError ekPathEscapes: cannot create hard link '../out/put' to 'a.txt': '..' leads out of the directory
+hard link got evil-dir/secret -> EInOutError ekPathEscapes: cannot create hard link 'got' to 'evil-dir/secret': 'evil-dir' leads out of the directory
+hard link evil-dir/put a.txt -> EInOutError ekPathEscapes: cannot create hard link 'evil-dir/put' to 'a.txt': 'evil-dir' leads out of the directory
+hard link . a.txt -> EArgumentException: the name '.' does not end in the name of an entry
+hard link n . -> EArgumentException: the name '.' does not end in the name of an entry
+hard link n sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+through h
+in: a.txt abs@ around@ chain@ dangling@ dangling-out@ e@ evil@ evil-dir@ l@ latest@ loop@ slash@ slash-new@ sub(b.txt deep(up@) h t) to-dir@
+out: secret
+nested ../b.txt -> EInOutError ekPathEscapes: cannot open file '../b.txt': '..' leads out of the directory
+nested up -> EInOutError ekPathEscapes: cannot open file 'up': 'up' leads out of the directory
+open to-dir -> 2
+open . -> 14
+open evil-dir -> EInOutError ekPathEscapes: cannot open directory 'evil-dir': 'evil-dir' leads out of the directory
+open .. -> EInOutError ekPathEscapes: cannot open directory '..': '..' leads out of the directory
+open a.txt -> EInOutError ekOther
+open none -> EDirectoryNotFoundException ekNotFound: cannot open directory 'none': directory not found
+list a.txt -> EInOutError ekOther
+list none -> EDirectoryNotFoundException ekNotFound: cannot list directory 'none': directory not found
+fmCreateNew a.txt -> EInOutError ekAlreadyExists: cannot create file 'a.txt': already exists
+fmCreateNew made-fmCreateNew -> X made-fmCreateNew
+fmCreate a.txt -> X a.txt
+fmCreate made-fmCreate -> X made-fmCreate
+fmOpen a.txt -> Xld a.txt
+fmOpen made-fmOpen -> EFileNotFoundException ekNotFound: cannot open file 'made-fmOpen': file not found
+fmOpenOrCreate a.txt -> Xld a.txt
+fmOpenOrCreate made-fmOpenOrCreate -> X made-fmOpenOrCreate
+fmTruncate a.txt -> X a.txt
+fmTruncate made-fmTruncate -> EFileNotFoundException ekNotFound: cannot open file 'made-fmTruncate': file not found
+fmAppend a.txt -> oldX a.txt
+fmAppend made-fmAppend -> X made-fmAppend
+4 up
+=== NoLinks
+read a.txt -> a
+  info -> fkFile True fkFile
+read sub/b.txt -> b
+  info -> fkFile True fkFile
+read .//sub/b.txt/ -> b
+  info -> fkFile True fkFile
+read sub/../a.txt -> a
+  info -> fkFile True fkFile
+read sub/deep/../../a.txt -> a
+  info -> fkFile True fkFile
+read sub/./b.txt -> b
+  info -> fkFile True fkFile
+read a.txt/. -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read a.txt/x -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read none -> EFileNotFoundException ekNotFound: cannot read file 'none': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none': file not found
+read none/x -> EFileNotFoundException ekNotFound: cannot read file 'none/x': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none/x': file not found
+read none/../a.txt -> EFileNotFoundException ekNotFound: cannot read file 'none/../a.txt': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none/../a.txt': file not found
+read . -> EFOpenError ekIsDirectory: cannot open file '.': is a directory
+  info -> fkDirectory True fkDirectory
+read sub -> EFOpenError ekIsDirectory: cannot open file 'sub': is a directory
+  info -> fkDirectory True fkDirectory
+read .. -> EInOutError ekPathEscapes: cannot open file '..': '..' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '..': '..' leads out of the directory
+read ../in/a.txt -> EInOutError ekPathEscapes: cannot open file '../in/a.txt': '..' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '../in/a.txt': '..' leads out of the directory
+read sub/../../out/secret -> EInOutError ekPathEscapes: cannot open file 'sub/../../out/secret': 'sub/../..' leads out of the directory
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../../out/secret': 'sub/../..' leads out of the directory
+read /a.txt -> EInOutError ekPathEscapes: cannot open file '/a.txt': '/a.txt' is an absolute path
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '/a.txt': '/a.txt' is an absolute path
+read  -> EArgumentException: the name is empty
+  info -> EArgumentException: the name is empty
+read latest -> EInOutError ekPathEscapes: cannot open file 'latest': 'latest' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'latest': 'latest' is a symbolic link
+read latest/ -> EInOutError ekPathEscapes: cannot open file 'latest/': 'latest' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'latest/': 'latest' is a symbolic link
+read sub/deep/up -> EInOutError ekPathEscapes: cannot open file 'sub/deep/up': 'sub/deep/up' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/deep/up': 'sub/deep/up' is a symbolic link
+read to-dir/b.txt -> EInOutError ekPathEscapes: cannot open file 'to-dir/b.txt': 'to-dir' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'to-dir/b.txt': 'to-dir' is a symbolic link
+read to-dir/../a.txt -> EInOutError ekPathEscapes: cannot open file 'to-dir/../a.txt': 'to-dir' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'to-dir/../a.txt': 'to-dir' is a symbolic link
+read evil -> EInOutError ekPathEscapes: cannot open file 'evil': 'evil' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil': 'evil' is a symbolic link
+read evil-dir/secret -> EInOutError ekPathEscapes: cannot open file 'evil-dir/secret': 'evil-dir' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil-dir/secret': 'evil-dir' is a symbolic link
+read sub/../evil-dir/secret -> EInOutError ekPathEscapes: cannot open file 'sub/../evil-dir/secret': 'sub/../evil-dir' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../evil-dir/secret': 'sub/../evil-dir' is a symbolic link
+read evil-dir/../a.txt -> EInOutError ekPathEscapes: cannot open file 'evil-dir/../a.txt': 'evil-dir' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil-dir/../a.txt': 'evil-dir' is a symbolic link
+read chain -> EInOutError ekPathEscapes: cannot open file 'chain': 'chain' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'chain': 'chain' is a symbolic link
+read abs -> EInOutError ekPathEscapes: cannot open file 'abs': 'abs' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'abs': 'abs' is a symbolic link
+read around -> EInOutError ekPathEscapes: cannot open file 'around': 'around' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'around': 'around' is a symbolic link
+read loop -> EInOutError ekPathEscapes: cannot open file 'loop': 'loop' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'loop': 'loop' is a symbolic link
+read dangling -> EInOutError ekPathEscapes: cannot open file 'dangling': 'dangling' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'dangling': 'dangling' is a symbolic link
+read dangling-out -> EInOutError ekPathEscapes: cannot open file 'dangling-out': 'dangling-out' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'dangling-out': 'dangling-out' is a symbolic link
+read slash -> EInOutError ekPathEscapes: cannot open file 'slash': 'slash' is a symbolic link
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'slash': 'slash' is a symbolic link
+write new.txt -> done
+write latest -> EInOutError ekPathEscapes: cannot create file 'latest': 'latest' is a symbolic link
+write to-dir/new.txt -> EInOutError ekPathEscapes: cannot create file 'to-dir/new.txt': 'to-dir' is a symbolic link
+write evil -> EInOutError ekPathEscapes: cannot create file 'evil': 'evil' is a symbolic link
+write evil-dir/new -> EInOutError ekPathEscapes: cannot create file 'evil-dir/new': 'evil-dir' is a symbolic link
+write dangling -> EInOutError ekPathEscapes: cannot create file 'dangling': 'dangling' is a symbolic link
+write dangling-out -> EInOutError ekPathEscapes: cannot create file 'dangling-out': 'dangling-out' is a symbolic link
+write ../new -> EInOutError ekPathEscapes: cannot create file '../new': '..' leads out of the directory
+write none/new -> EDirectoryNotFoundException ekNotFound: cannot write file 'none/new': directory not found
+write . -> EFCreateError ekIsDirectory: cannot create file '.': is a directory
+write sub -> EFCreateError ekIsDirectory: cannot create file 'sub': is a directory
+write slash-new -> EInOutError ekPathEscapes: cannot create file 'slash-new': 'slash-new' is a symbolic link
+create new fresh -> done
+create new a.txt -> EInOutError ekAlreadyExists: cannot create file 'a.txt': already exists
+create new evil -> EInOutError ekAlreadyExists: cannot create file 'evil': already exists
+create new dangling-out -> EInOutError ekAlreadyExists: cannot create file 'dangling-out': already exists
+create new evil-dir/fresh -> EInOutError ekPathEscapes: cannot create file 'evil-dir/fresh': 'evil-dir' is a symbolic link
+create new sub -> EInOutError ekAlreadyExists: cannot create file 'sub': already exists
+create new .. -> EInOutError ekPathEscapes: cannot create file '..': '..' leads out of the directory
+create directory x/y/z -> done
+create directory sub -> done
+create directory . -> done
+create directory to-dir/x -> EInOutError ekPathEscapes: cannot create directory 'to-dir/x': 'to-dir' is a symbolic link
+create directory made/../../x -> EInOutError ekPathEscapes: cannot create directory 'made/../../x': 'made/../..' leads out of the directory
+create directory sub/../w -> done
+create directory evil-dir -> EInOutError ekPathEscapes: cannot create directory 'evil-dir': 'evil-dir' is a symbolic link
+create directory evil-dir/x -> EInOutError ekPathEscapes: cannot create directory 'evil-dir/x': 'evil-dir' is a symbolic link
+create directory ../x -> EInOutError ekPathEscapes: cannot create directory '../x': '..' leads out of the directory
+create directory a.txt -> EInOutError ekAlreadyExists: cannot create directory 'a.txt': already exists
+create directory a.txt/x -> EInOutError ekOther
+create directory in a link to nothing -> EInOutError ekPathEscapes: cannot create directory 'empty/x': 'empty' is a symbolic link
+create link link -> sub/b.txt
+create link evil-dir/link -> EInOutError ekPathEscapes: cannot create link 'evil-dir/link': 'evil-dir' is a symbolic link
+create link a.txt -> EInOutError ekAlreadyExists: cannot create link 'a.txt': already exists
+create link ../link -> EInOutError ekPathEscapes: cannot create link '../link': '..' leads out of the directory
+create link none/link -> EDirectoryNotFoundException ekNotFound: cannot create link 'none/link': directory not found
+create link . -> EInOutError ekAlreadyExists: cannot create link '.': already exists
+delete evil-dir/secret -> EInOutError ekPathEscapes: cannot delete file 'evil-dir/secret': 'evil-dir' is a symbolic link
+delete latest -> done
+delete evil -> done
+delete evil-dir -> done
+delete none -> EInOutError ekNotFound: cannot delete file 'none': file not found
+delete . -> EArgumentException: the name '.' does not end in the name of an entry
+delete sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+delete to-dir/new.txt -> EInOutError ekPathEscapes: cannot delete file 'to-dir/new.txt': 'to-dir' is a symbolic link
+delete ../out/secret -> EInOutError ekPathEscapes: cannot delete file '../out/secret': '..' leads out of the directory
+delete directory x/y/z -> done
+delete directory none -> EDirectoryNotFoundException ekNotFound: cannot delete directory 'none': directory not found
+delete directory .. -> EArgumentException: the name '..' does not end in the name of an entry
+delete directory a.txt/.. -> EArgumentException: the name 'a.txt/..' does not end in the name of an entry
+delete directory sub -> EInOutError ekOther
+delete directory a.txt -> EInOutError ekOther
+move chain sub/chain -> done
+move x sub/x -> done
+move none n -> EFileNotFoundException ekNotFound: cannot move 'none': file not found
+move a.txt sub/b.txt -> EInOutError ekAlreadyExists: cannot move 'a.txt' to 'sub/b.txt': already exists
+move a.txt ../out/a.txt -> EInOutError ekPathEscapes: cannot move 'a.txt' to '../out/a.txt': '..' leads out of the directory
+move ../out/secret got -> EInOutError ekPathEscapes: cannot move '../out/secret' to 'got': '..' leads out of the directory
+move ../out/secret a.txt -> EInOutError ekPathEscapes: cannot move '../out/secret' to 'a.txt': '..' leads out of the directory
+move a.txt none/a -> EDirectoryNotFoundException ekNotFound: cannot move 'a.txt' to 'none/a': directory not found
+move a.txt . -> EArgumentException: the name '.' does not end in the name of an entry
+move a.txt sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+move . new -> EArgumentException: the name '.' does not end in the name of an entry
+not moved into itself
+time latest -> EInOutError ekPathEscapes: cannot set the time of 'sub/deep/up': 'sub/deep/up' is a symbolic link
+time abs -> EInOutError ekPathEscapes: cannot set the time of 'abs': 'abs' is a symbolic link
+in: a.txt abs@ around@ dangling@ dangling-out@ empty@ fresh link@ loop@ made() new.txt slash@ slash-new@ sub(b.txt chain@ deep(up@) x(y())) to-dir@ w()
+out: secret
+SECRET
+hard link h a.txt -> fkFile
+hard link sub/h sub/deep/../b.txt -> fkFile
+hard link l latest -> fkSymLink
+hard link e evil -> fkSymLink
+hard link a.txt sub/b.txt -> EInOutError ekAlreadyExists: cannot create hard link 'a.txt' to 'sub/b.txt': already exists
+hard link evil a.txt -> EInOutError ekAlreadyExists: cannot create hard link 'evil' to 'a.txt': already exists
+hard link d sub -> EInOutError ekIsDirectory: cannot create hard link 'd' to 'sub': is a directory
+hard link n none -> EFileNotFoundException ekNotFound: cannot link to 'none': file not found
+hard link none/n a.txt -> EDirectoryNotFoundException ekNotFound: cannot create hard link 'none/n': directory not found
+hard link n none/a.txt -> EFileNotFoundException ekNotFound: cannot link to 'none/a.txt': file not found
+hard link to-dir/t to-dir/b.txt -> EInOutError ekPathEscapes: cannot create hard link 'to-dir/t' to 'to-dir/b.txt': 'to-dir' is a symbolic link
+hard link got ../out/secret -> EInOutError ekPathEscapes: cannot create hard link 'got' to '../out/secret': '..' leads out of the directory
+hard link ../out/put a.txt -> EInOutError ekPathEscapes: cannot create hard link '../out/put' to 'a.txt': '..' leads out of the directory
+hard link got evil-dir/secret -> EInOutError ekPathEscapes: cannot create hard link 'got' to 'evil-dir/secret': 'evil-dir' is a symbolic link
+hard link evil-dir/put a.txt -> EInOutError ekPathEscapes: cannot create hard link 'evil-dir/put' to 'a.txt': 'evil-dir' is a symbolic link
+hard link . a.txt -> EArgumentException: the name '.' does not end in the name of an entry
+hard link n . -> EArgumentException: the name '.' does not end in the name of an entry
+hard link n sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+through h
+in: a.txt abs@ around@ chain@ dangling@ dangling-out@ e@ evil@ evil-dir@ l@ latest@ loop@ slash@ slash-new@ sub(b.txt deep(up@) h) to-dir@
+out: secret
+nested ../b.txt -> EInOutError ekPathEscapes: cannot open file '../b.txt': '..' leads out of the directory
+nested up -> EInOutError ekPathEscapes: cannot open file 'up': 'up' is a symbolic link
+open to-dir -> EInOutError ekPathEscapes: cannot open directory 'to-dir': 'to-dir' is a symbolic link
+open . -> 14
+open evil-dir -> EInOutError ekPathEscapes: cannot open directory 'evil-dir': 'evil-dir' is a symbolic link
+open .. -> EInOutError ekPathEscapes: cannot open directory '..': '..' leads out of the directory
+open a.txt -> EInOutError ekOther
+open none -> EDirectoryNotFoundException ekNotFound: cannot open directory 'none': directory not found
+list a.txt -> EInOutError ekOther
+list none -> EDirectoryNotFoundException ekNotFound: cannot list directory 'none': directory not found
+fmCreateNew a.txt -> EInOutError ekAlreadyExists: cannot create file 'a.txt': already exists
+fmCreateNew made-fmCreateNew -> X made-fmCreateNew
+fmCreate a.txt -> X a.txt
+fmCreate made-fmCreate -> X made-fmCreate
+fmOpen a.txt -> Xld a.txt
+fmOpen made-fmOpen -> EFileNotFoundException ekNotFound: cannot open file 'made-fmOpen': file not found
+fmOpenOrCreate a.txt -> Xld a.txt
+fmOpenOrCreate made-fmOpenOrCreate -> X made-fmOpenOrCreate
+fmTruncate a.txt -> X a.txt
+fmTruncate made-fmTruncate -> EFileNotFoundException ekNotFound: cannot open file 'made-fmTruncate': file not found
+fmAppend a.txt -> oldX a.txt
+fmAppend made-fmAppend -> X made-fmAppend
+4 up
+=== FollowOutside
+read a.txt -> a
+  info -> fkFile True fkFile
+read sub/b.txt -> b
+  info -> fkFile True fkFile
+read .//sub/b.txt/ -> b
+  info -> fkFile True fkFile
+read sub/../a.txt -> EInOutError ekPathEscapes: cannot open file 'sub/../a.txt': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../a.txt': the name contains '..'
+read sub/deep/../../a.txt -> EInOutError ekPathEscapes: cannot open file 'sub/deep/../../a.txt': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/deep/../../a.txt': the name contains '..'
+read sub/./b.txt -> b
+  info -> fkFile True fkFile
+read a.txt/. -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read a.txt/x -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read none -> EFileNotFoundException ekNotFound: cannot read file 'none': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none': file not found
+read none/x -> EFileNotFoundException ekNotFound: cannot read file 'none/x': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'none/x': file not found
+read none/../a.txt -> EInOutError ekPathEscapes: cannot open file 'none/../a.txt': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'none/../a.txt': the name contains '..'
+read . -> EFOpenError ekIsDirectory: cannot open file '.': is a directory
+  info -> fkDirectory True fkDirectory
+read sub -> EFOpenError ekIsDirectory: cannot open file 'sub': is a directory
+  info -> fkDirectory True fkDirectory
+read .. -> EInOutError ekPathEscapes: cannot open file '..': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '..': the name contains '..'
+read ../in/a.txt -> EInOutError ekPathEscapes: cannot open file '../in/a.txt': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '../in/a.txt': the name contains '..'
+read sub/../../out/secret -> EInOutError ekPathEscapes: cannot open file 'sub/../../out/secret': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../../out/secret': the name contains '..'
+read /a.txt -> EInOutError ekPathEscapes: cannot open file '/a.txt': '/a.txt' is an absolute path
+  info -> EInOutError ekPathEscapes: cannot read the attributes of '/a.txt': '/a.txt' is an absolute path
+read  -> EArgumentException: the name is empty
+  info -> EArgumentException: the name is empty
+read latest -> a
+  info -> fkSymLink True fkFile
+read latest/ -> a
+  info -> fkSymLink True fkFile
+read sub/deep/up -> a
+  info -> fkSymLink True fkFile
+read to-dir/b.txt -> b
+  info -> fkFile True fkFile
+read to-dir/../a.txt -> EInOutError ekPathEscapes: cannot open file 'to-dir/../a.txt': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'to-dir/../a.txt': the name contains '..'
+read evil -> SECRET
+  info -> fkSymLink True fkFile
+read evil-dir/secret -> SECRET
+  info -> fkFile True fkFile
+read sub/../evil-dir/secret -> EInOutError ekPathEscapes: cannot open file 'sub/../evil-dir/secret': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'sub/../evil-dir/secret': the name contains '..'
+read evil-dir/../a.txt -> EInOutError ekPathEscapes: cannot open file 'evil-dir/../a.txt': the name contains '..'
+  info -> EInOutError ekPathEscapes: cannot read the attributes of 'evil-dir/../a.txt': the name contains '..'
+read chain -> SECRET
+  info -> fkSymLink True fkFile
+read abs -> a
+  info -> fkSymLink True fkFile
+read around -> a
+  info -> fkSymLink True fkFile
+read loop -> EFOpenError ekOther
+  info -> EInOutError ekOther
+read dangling -> EFileNotFoundException ekNotFound: cannot read file 'dangling': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'dangling': file not found
+read dangling-out -> EFileNotFoundException ekNotFound: cannot read file 'dangling-out': file not found
+  info -> EFileNotFoundException ekNotFound: cannot read the attributes of 'dangling-out': file not found
+write new.txt -> done
+write latest -> done
+write to-dir/new.txt -> done
+write evil -> done
+write evil-dir/new -> done
+write dangling -> done
+write dangling-out -> done
+write ../new -> EInOutError ekPathEscapes: cannot create file '../new': the name contains '..'
+write none/new -> EDirectoryNotFoundException ekNotFound: cannot write file 'none/new': directory not found
+write . -> EFCreateError ekIsDirectory: cannot create file '.': is a directory
+write sub -> EFCreateError ekIsDirectory: cannot create file 'sub': is a directory
+create new fresh -> done
+create new a.txt -> EInOutError ekAlreadyExists: cannot create file 'a.txt': already exists
+create new evil -> EInOutError ekAlreadyExists: cannot create file 'evil': already exists
+create new dangling-out -> EInOutError ekAlreadyExists: cannot create file 'dangling-out': already exists
+create new evil-dir/fresh -> done
+create new sub -> EInOutError ekAlreadyExists: cannot create file 'sub': already exists
+create new .. -> EInOutError ekPathEscapes: cannot create file '..': the name contains '..'
+create directory x/y/z -> done
+create directory sub -> done
+create directory . -> done
+create directory to-dir/x -> done
+create directory made/../../x -> EInOutError ekPathEscapes: cannot create directory 'made/../../x': the name contains '..'
+create directory sub/../w -> EInOutError ekPathEscapes: cannot create directory 'sub/../w': the name contains '..'
+create directory evil-dir -> done
+create directory evil-dir/x -> done
+create directory ../x -> EInOutError ekPathEscapes: cannot create directory '../x': the name contains '..'
+create directory in a link to nothing -> EInOutError ekAlreadyExists: cannot create directory 'empty/x': already exists
+create link link -> sub/b.txt
+create link evil-dir/link -> sub/b.txt
+create link a.txt -> EInOutError ekAlreadyExists: cannot create link 'a.txt': already exists
+create link ../link -> EInOutError ekPathEscapes: cannot create link '../link': the name contains '..'
+create link none/link -> EDirectoryNotFoundException ekNotFound: cannot create link 'none/link': directory not found
+create link . -> EInOutError ekAlreadyExists: cannot create link '.': already exists
+delete evil-dir/secret -> done
+delete latest -> done
+delete evil -> done
+delete evil-dir -> done
+delete none -> EInOutError ekNotFound: cannot delete file 'none': file not found
+delete . -> EArgumentException: the name '.' does not end in the name of an entry
+delete sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+delete to-dir/new.txt -> done
+delete ../out/secret -> EInOutError ekPathEscapes: cannot delete file '../out/secret': the name contains '..'
+delete directory x/y/z -> done
+delete directory none -> EDirectoryNotFoundException ekNotFound: cannot delete directory 'none': directory not found
+delete directory .. -> EArgumentException: the name '..' does not end in the name of an entry
+delete directory a.txt/.. -> EArgumentException: the name 'a.txt/..' does not end in the name of an entry
+delete directory sub -> EInOutError ekOther
+delete directory a.txt -> EInOutError ekOther
+move chain sub/chain -> done
+move x sub/x -> EInOutError ekAlreadyExists: cannot move 'x' to 'sub/x': already exists
+move none n -> EFileNotFoundException ekNotFound: cannot move 'none': file not found
+move a.txt sub/b.txt -> EInOutError ekAlreadyExists: cannot move 'a.txt' to 'sub/b.txt': already exists
+move a.txt ../out/a.txt -> EInOutError ekPathEscapes: cannot move 'a.txt' to '../out/a.txt': the name contains '..'
+move ../out/secret got -> EInOutError ekPathEscapes: cannot move '../out/secret' to 'got': the name contains '..'
+move ../out/secret a.txt -> EInOutError ekPathEscapes: cannot move '../out/secret' to 'a.txt': the name contains '..'
+move a.txt none/a -> EDirectoryNotFoundException ekNotFound: cannot move 'a.txt' to 'none/a': directory not found
+move a.txt . -> EArgumentException: the name '.' does not end in the name of an entry
+move a.txt sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+move . new -> EArgumentException: the name '.' does not end in the name of an entry
+not moved into itself
+time latest -> 7000000000
+time abs -> 8000000000
+in: a.txt abs@ around@ dangling@ dangling-out@ empty@ fresh link@ loop@ made-inside new.txt slash@ slash-new@ sub(b.txt chain@ deep(up@) x()) to-dir@ x(y())
+out: fresh link@ made-outside new x()
+hard link h a.txt -> fkFile
+hard link sub/h sub/deep/../b.txt -> EInOutError ekPathEscapes: cannot create hard link 'sub/h' to 'sub/deep/../b.txt': the name contains '..'
+hard link l latest -> fkSymLink
+hard link e evil -> fkSymLink
+hard link a.txt sub/b.txt -> EInOutError ekAlreadyExists: cannot create hard link 'a.txt' to 'sub/b.txt': already exists
+hard link evil a.txt -> EInOutError ekAlreadyExists: cannot create hard link 'evil' to 'a.txt': already exists
+hard link d sub -> EInOutError ekIsDirectory: cannot create hard link 'd' to 'sub': is a directory
+hard link n none -> EFileNotFoundException ekNotFound: cannot link to 'none': file not found
+hard link none/n a.txt -> EDirectoryNotFoundException ekNotFound: cannot create hard link 'none/n': directory not found
+hard link n none/a.txt -> EFileNotFoundException ekNotFound: cannot link to 'none/a.txt': file not found
+hard link to-dir/t to-dir/b.txt -> fkFile
+hard link got ../out/secret -> EInOutError ekPathEscapes: cannot create hard link 'got' to '../out/secret': the name contains '..'
+hard link ../out/put a.txt -> EInOutError ekPathEscapes: cannot create hard link '../out/put' to 'a.txt': the name contains '..'
+hard link got evil-dir/secret -> fkFile
+hard link evil-dir/put a.txt -> fkFile
+hard link . a.txt -> EArgumentException: the name '.' does not end in the name of an entry
+hard link n . -> EArgumentException: the name '.' does not end in the name of an entry
+hard link n sub/.. -> EArgumentException: the name 'sub/..' does not end in the name of an entry
+through h
+in: a.txt abs@ around@ chain@ dangling@ dangling-out@ e@ evil@ evil-dir@ got l@ latest@ loop@ slash@ slash-new@ sub(b.txt deep(up@) t) to-dir@
+out: put secret
+nested ../b.txt -> EInOutError ekPathEscapes: cannot open file '../b.txt': the name contains '..'
+nested up -> a
+open to-dir -> 2
+open . -> 14
+open evil-dir -> 1
+open .. -> EInOutError ekPathEscapes: cannot open directory '..': the name contains '..'
+open a.txt -> EInOutError ekOther
+open none -> EDirectoryNotFoundException ekNotFound: cannot open directory 'none': directory not found
+list a.txt -> EInOutError ekOther
+list none -> EDirectoryNotFoundException ekNotFound: cannot list directory 'none': directory not found
+fmCreateNew a.txt -> EInOutError ekAlreadyExists: cannot create file 'a.txt': already exists
+fmCreateNew made-fmCreateNew -> X made-fmCreateNew
+fmCreate a.txt -> X a.txt
+fmCreate made-fmCreate -> X made-fmCreate
+fmOpen a.txt -> Xld a.txt
+fmOpen made-fmOpen -> EFileNotFoundException ekNotFound: cannot open file 'made-fmOpen': file not found
+fmOpenOrCreate a.txt -> Xld a.txt
+fmOpenOrCreate made-fmOpenOrCreate -> X made-fmOpenOrCreate
+fmTruncate a.txt -> X a.txt
+fmTruncate made-fmTruncate -> EFileNotFoundException ekNotFound: cannot open file 'made-fmTruncate': file not found
+fmAppend a.txt -> oldX a.txt
+fmAppend made-fmAppend -> X made-fmAppend
+4 up
+=== the words of the errors
+a
+cannot read the attributes of 'loop': too many symbolic links
+cannot read the attributes of 'a.txt/x': not a directory
+cannot read the attributes of 'latest/x': not a directory
+cannot read the attributes of 'd29/f29': too many symbolic links
+cannot read link 'a.txt': not a symbolic link
+the directory '/in' is closed
+=== the same without IFileSystemScopes
+TRUE

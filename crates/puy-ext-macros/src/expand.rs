@@ -53,27 +53,36 @@ fn expand(attr: TokenStream, m: &mut ItemMod) -> syn::Result<(TokenStream, Sourc
     for item in items.iter_mut() {
         unit.read_routines(item)?;
     }
-    let source = unit.source(&args.unit)?;
+    let source = unit.source(&args)?;
     let generated = unit.generate(&args, &source);
     items.extend(generated);
     Ok((quote!(#m), source))
 }
 
-/// The arguments of `#[pascal_module]`: `unit = "Puy.Zip"`, `capabilities(fs, net)`.
+/// The internal unit that does the operations of `CallCtx::files` (`FILES_UNIT` of `puy-ext`).
+const FILES_UNIT: &str = "System.FileSystem.Internal";
+
+/// The arguments of `#[pascal_module]`: `unit = "Puy.Zip"`, `files`, `capabilities(fs, net)`.
 struct ModuleArgs {
     unit: String,
+    /// The module uses `CallCtx::files`.
+    files: bool,
     capabilities: Vec<String>,
 }
 
 impl ModuleArgs {
     fn parse(attr: TokenStream) -> syn::Result<ModuleArgs> {
         let mut unit = None;
+        let mut files = false;
         let mut capabilities = Vec::new();
         let parser = syn::meta::parser(|meta| {
             if meta.path.is_ident("unit") {
                 let s: LitStr = meta.value()?.parse()?;
                 check_unit_name(&s.value(), s.span())?;
                 unit = Some(s.value());
+                Ok(())
+            } else if meta.path.is_ident("files") {
+                files = true;
                 Ok(())
             } else if meta.path.is_ident("capabilities") {
                 meta.parse_nested_meta(|cap| {
@@ -85,7 +94,7 @@ impl ModuleArgs {
                     Ok(())
                 })
             } else {
-                Err(meta.error("expected `unit = \"…\"` or `capabilities(…)`"))
+                Err(meta.error("expected `unit = \"…\"`, `files` or `capabilities(…)`"))
             }
         });
         syn::parse::Parser::parse2(parser, attr)?;
@@ -95,7 +104,11 @@ impl ModuleArgs {
                 "`#[pascal_module]` needs the unit's name: `#[pascal_module(unit = \"…\")]`",
             )
         })?;
-        Ok(ModuleArgs { unit, capabilities })
+        Ok(ModuleArgs {
+            unit,
+            files,
+            capabilities,
+        })
     }
 }
 
@@ -993,6 +1006,13 @@ impl Unit {
             ));
         }
         let takes_ctx = params.iter().any(|p| p.ty == Ty::Ctx);
+        if !takes_ctx && params.iter().any(|p| p.ty == Ty::BytesArg) {
+            return Err(syn::Error::new(
+                sig.span(),
+                "`BytesArg` is read through the `CallCtx`: take `&mut CallCtx<'_>` too, or the \
+                 bytes as `&[u8]`",
+            ));
+        }
         if is_async {
             if matches!(this, This::Ref | This::RefMut) {
                 return Err(syn::Error::new(
@@ -1146,7 +1166,12 @@ impl Unit {
                     passed.push(quote!(#a));
                 }
                 (Ty::PasStr, true) => {
-                    owned.push(quote!(let #a = __ctx.str(#i)?.to_pas_string();));
+                    owned.push(quote!(
+                        let #a =
+                            <::puy_ext::PasString as ::puy_ext::__private::FromArg>::from_arg(
+                                __ctx, #i,
+                            )?;
+                    ));
                     passed.push(quote!(#a.as_pas_str()));
                 }
                 (Ty::BytesRef, false) => {
@@ -1154,17 +1179,22 @@ impl Unit {
                     passed.push(quote!(&*#a));
                 }
                 (Ty::BytesRef, true) => {
-                    owned.push(quote!(let #a = __ctx.bytes(#i)?.into_owned();));
-                    passed.push(quote!(&*#a));
+                    owned.push(quote!(
+                        let #a = ::puy_ext::__private::slice_copy::<u8>(__ctx, #i)?;
+                    ));
+                    passed.push(quote!(#a.as_slice()));
                 }
                 // A `Nullable<T>` record, read through its value
                 (Ty::Nullable(_), _) => {
                     owned.push(quote!(let #a = ::puy_ext::__private::value_arg(__ctx, #i)?;));
                     passed.push(quote!(#a));
                 }
-                // Copied element by element, whether the routine calls back or not
-                (Ty::SliceRef(_), _) => {
-                    owned.push(quote!(let #a = ::puy_ext::__private::slice_arg(__ctx, #i)?;));
+                (Ty::SliceRef(_), false) => {
+                    borrowed.push(quote!(let #a = ::puy_ext::__private::slice_arg(__ctx, #i)?;));
+                    passed.push(quote!(&*#a));
+                }
+                (Ty::SliceRef(_), true) => {
+                    owned.push(quote!(let #a = ::puy_ext::__private::slice_copy(__ctx, #i)?;));
                     passed.push(quote!(#a.as_slice()));
                 }
                 _ => {
@@ -1186,8 +1216,8 @@ impl Unit {
             }
             _ => quote!(),
         };
-        // A `Vec` other than `Vec<u8>` is made a value element by element, and an `Option` of a
-        // value type a `Nullable<T>` record
+        // A `Vec` other than `Vec<u8>` is made a value by the type of its elements (numbers as a
+        // whole), and an `Option` of a value type a `Nullable<T>` record
         let convert = match (is_result, matches!(ret, Ty::Array(_) | Ty::Nullable(_))) {
             (true, false) => quote!(::puy_ext::__private::result(__r)),
             (false, false) => quote!(::puy_ext::__private::ok(__r)),
@@ -1334,17 +1364,20 @@ impl Unit {
     }
 
     /// The unit's source: its `interface` part and an empty `implementation` part.
-    fn source(&self, unit: &str) -> syn::Result<Source> {
+    fn source(&self, args: &ModuleArgs) -> syn::Result<Source> {
+        let unit = args.unit.as_str();
         let mut source = Source::default();
         let always = Cfg::default();
         source
             .part(&always)
             .push_str(&format!("unit {unit};\n\ninterface\n"));
-        let uses: Vec<_> = self
+        // First: a shared library looks for it there
+        let files = args.files.then(|| (FILES_UNIT, Cfg::default()));
+        let aliases = self
             .uses
             .iter()
-            .map(|alias| (alias.unit.as_str(), alias.visible()))
-            .collect();
+            .map(|alias| (alias.unit.as_str(), alias.visible()));
+        let uses: Vec<_> = files.into_iter().chain(aliases).collect();
         if let Some((own, _)) = uses.iter().find(|(u, _)| u.eq_ignore_ascii_case(unit)) {
             return Err(syn::Error::new(
                 Span::call_site(),
@@ -1815,6 +1848,43 @@ mod tests {
             ),
             "{tokens}"
         );
+    }
+
+    // A `&[T]` is borrowed from the array, but copied for a routine that may call back or that
+    // goes on after the call.
+    #[test]
+    fn slices_are_borrowed_unless_the_array_can_change() {
+        for (routine, reads) in [
+            (
+                quote!(
+                    pub fn f(a: &[i32]) {}
+                ),
+                "slice_arg(__ctx,0usize)",
+            ),
+            (
+                quote!(
+                    pub fn f(a: &[i32], ctx: &mut CallCtx<'_>) {}
+                ),
+                "slice_copy(__ctx,0usize)",
+            ),
+            (
+                quote!(
+                    pub async fn f(a: &[i32]) {}
+                ),
+                "slice_copy(__ctx,0usize)",
+            ),
+        ] {
+            let mut m: ItemMod = syn::parse2(quote! {
+                mod m {
+                    #[pascal_function]
+                    #routine
+                }
+            })
+            .expect("a module");
+            let (tokens, _) = expand(quote!(unit = "Demo.Fs"), &mut m).expect("expands");
+            let tokens = tokens.to_string().replace(' ', "");
+            assert!(tokens.contains(reads), "{routine}: {tokens}");
+        }
     }
 
     // `watch = false` registers a suspendable routine left out of the warning of a long
@@ -2334,6 +2404,35 @@ end.
                     }
                 ),
                 "cannot take the `CallCtx`",
+            ),
+            (
+                quote!(
+                    mod m {
+                        #[pascal_function]
+                        pub fn f(data: BytesArg) {}
+                    }
+                ),
+                "`BytesArg` is read through the `CallCtx`",
+            ),
+            (
+                quote!(
+                    mod m {
+                        #[pascal_function]
+                        pub fn f(ctx: &mut CallCtx<'_>, data: BytesArg) -> BytesArg {
+                            data
+                        }
+                    }
+                ),
+                "returns owned values",
+            ),
+            (
+                quote!(
+                    mod m {
+                        #[pascal_callback(name = "TDataFunc")]
+                        pub type DataFunc = fn(data: BytesArg);
+                    }
+                ),
+                "a callable value's parameters are",
             ),
             (
                 quote!(

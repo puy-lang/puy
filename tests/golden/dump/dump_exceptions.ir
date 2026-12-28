@@ -8,23 +8,24 @@
   .reg t3: Boolean temp
   .reg t4: string temp
   .reg t5: EConvertError temp
-  .reg t6: string temp
-  .reg t7: string temp
+  .reg t6: Int64 temp
+  .reg t7: Integer temp
   .reg t8: string temp
-  .reg t9: Integer temp
-  .reg t10: string temp
-  .reg t11: EConvertError temp
-  .reg t12: string temp
-  .reg t13: EConvertError temp
+  .reg t9: string temp
+  .reg t10: Integer temp
+  .reg t11: string temp
+  .reg t12: EConvertError temp
+  .reg t13: string temp
   .reg t14: EConvertError temp
-  .reg t15: string temp
-  .reg t16: EAssertionFailed temp
-  .reg t17: string temp
+  .reg t15: EConvertError temp
+  .reg t16: string temp
+  .reg t17: EAssertionFailed temp
   .reg t18: string temp
-  .reg t19: EConvertError temp
-  .reg t20: Integer temp
-  .reg t21: string temp
+  .reg t19: string temp
+  .reg t20: EConvertError temp
+  .reg t21: Integer temp
   .reg t22: string temp
+  .reg t23: string temp
 bb0:
   .line 24
   LoadConst    t1, "x"
@@ -34,44 +35,44 @@ bb0:
   Release      t0
   .line 25
   LoadGlobal   t5, g0
-  ObjGetRef    t4, t5, 2
-  Release      t6
-  EqStr        t3, t4, t6
+  ObjGet       t4, t5, 2
+  StrLen       t6, t4
+  LoadZero     t7
+  EqInt        t3, t6, t7
   BoolToStr    t2, t3
-  LoadConst    t7, " "
-  ConcatStr    t2, t2, t7
-  LoadGlobal   t11, g0
-  ExcInfo      t10, t11, 0
-  StrLen       t9, t10
-  IntToStr     t8, t9
+  LoadConst    t8, " "
   ConcatStr    t2, t2, t8
-  LoadConst    t12, "\n"
-  ConcatStr    t2, t2, t12
+  LoadGlobal   t12, g0
+  ExcInfo      t11, t12, 0
+  StrLen       t10, t11
+  IntToStr     t9, t10
+  ConcatStr    t2, t2, t9
+  LoadConst    t13, "\n"
+  ConcatStr    t2, t2, t13
   CallHost     -, h0(t2)
-  Release      t4
   .line 26
-  LoadGlobalRef t13, g0
-  Release      t14
-  JmpIfNeInt   t13, t14, bb2, bb1
+  LoadGlobalRef t14, g0
+  Release      t15
+  JmpIfNeInt   t14, t15, bb2, bb1
 bb1:
   .line 26
-  LoadConst    t15, "assertion failed: C <> nil"
-  New          t16, EAssertionFailed
-  ObjSetRef    t16, 0, t15
-  LoadConst    t17, "C"
-  Move         t18, t17
-  Move         t19, t13
-  LoadInt      t20, debugtype EConvertError
-  AssertValue  t16, t18, t19, t20
-  Raise        t16
+  LoadConst    t16, "assertion failed: C <> nil"
+  New          t17, EAssertionFailed
+  ObjSetRef    t17, 0, t16
+  LoadConst    t18, "C"
+  Move         t19, t18
+  Move         t20, t14
+  LoadInt      t21, debugtype EConvertError
+  AssertValue  t17, t19, t20, t21
+  Raise        t17
 bb2:
   .line 27
-  LoadConst    t22, "stop"
-  Move         t21, t22
-  Call         -, f1(t21)
+  LoadConst    t23, "stop"
+  Move         t22, t23
+  Call         -, f1(t22)
   .line 28
   RetVoid
-.finally t0, t1, t2, t4, t6, t7, t8, t10, t12, t13, t14, t15, t16, t17, t22
+.finally t0, t1, t2, t8, t9, t11, t13, t14, t15, t16, t17, t18, t23
 .func f1 DumpExceptions.Fail params=1
   .reg v0 Why: string const param
   .reg v1 E: EAppError local

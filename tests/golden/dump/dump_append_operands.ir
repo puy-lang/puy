@@ -1,0 +1,283 @@
+; puy ir 1
+.global
+  g0 S: string
+  g1 T: string
+  g2 N: Integer
+  g3 C: Char
+  g4 O: TCounted
+  g5 L: TArray<TCounted>
+  g6 Q: TQueue
+.func f0 DumpAppendOperands.<main> params=0
+  .reg t0: TCounted temp
+  .reg t1: TArray<TCounted> temp
+  .reg t2: TCounted temp
+  .reg t3: TArray<TCounted> temp
+  .reg t4: Int64 temp
+  .reg t5: string temp
+  .reg t6: string temp
+  .reg t7: string temp
+  .reg t8: string temp
+  .reg t9: string temp
+  .reg t10: Char temp
+  .reg t11: Integer temp
+  .reg t12: string temp
+  .reg t13: string temp
+  .reg t14: string temp
+  .reg t15: string temp
+  .reg t16: string temp
+  .reg t17: TCounted temp
+  .reg t18: string temp
+  .reg t19: string temp
+  .reg t20: TCounted temp
+  .reg t21: TArray<TCounted> temp
+  .reg t22: Int64 temp
+  .reg t23: string temp
+  .reg t24: Char temp
+  .reg t25: string temp
+  .reg t26: Integer temp
+  .reg t27: TCounted temp
+  .reg t28: Integer temp
+  .reg t29: string temp
+  .reg t30: string temp
+  .reg t31: Char temp
+  .reg t32: Integer temp
+  .reg t33: INamed temp
+  .reg t34: INamed temp
+  .reg t35: string temp
+  .reg t36: Char temp
+  .reg t37: string temp
+  .reg t38: Integer temp
+  .reg t39: Integer temp
+  .reg t40: INamed temp
+  .reg t41: INamed temp
+  .reg t42: TArray<TCounted> temp
+  .reg t43: TQueue temp
+  .reg t44: string temp
+  .reg t45: string temp
+  .reg t46: Char temp
+  .reg t47: string temp
+  .reg t48: Boolean temp
+  .reg t49: TCounted temp
+  .reg t50: - ref
+  .reg t51: TCounted temp
+  .reg t52: - ref
+  .reg t53: string temp
+bb0:
+  .line 58
+  New          t0, DumpAppendOperands.TCounted
+  StoreGlobalRef t0, g4
+  Release      t0
+  .line 59
+  LoadGlobalRef t2, g4
+  LoadInt      t3, 1
+  NewArr       t3, TArray<DumpAppendOperands.TCounted>
+  LoadZero     t4
+  DynSetRef    t3, t4, t2
+  MoveRef      t1, t3
+  StoreGlobalRef t1, g5
+  Release      t1
+  .line 60
+  LoadGlobalRef t5, g1
+  LoadGlobal   t6, g0
+  AppendStr    t6, t6, t5
+  StoreGlobal  t6, g0
+  Release      t5
+  .line 61
+  LoadConst    t7, "x"
+  LoadGlobal   t8, g0
+  AppendStr    t8, t8, t7
+  StoreGlobal  t8, g0
+  .line 62
+  LoadInt      t10, 65
+  LoadGlobal   t11, g2
+  AddInt       t10, t10, t11
+  NarrowOvf    t10, t10, 4
+  NarrowRng    t10, t10, 8
+  StrFromChar  t9, t10
+  LoadConst    t12, ","
+  ConcatStr    t9, t9, t12
+  LoadGlobal   t13, g0
+  AppendStr    t13, t13, t9
+  StoreGlobal  t13, g0
+  .line 63
+  LoadConst    t15, "y"
+  Move         t14, t15
+  Call         -, f4(t14)
+  .line 64
+  LoadGlobal   t17, g4
+  ObjGetRef    t16, t17, 0
+  LoadGlobal   t18, g0
+  AppendStr    t18, t18, t16
+  StoreGlobal  t18, g0
+  Release      t16
+  .line 65
+  LoadGlobal   t21, g5
+  LoadGlobal   t22, g2
+  DynGet       t20, t21, t22
+  ObjGetRef    t19, t20, 0
+  LoadGlobal   t23, g0
+  AppendStr    t23, t23, t19
+  StoreGlobal  t23, g0
+  Release      t19
+  .line 66
+  LoadGlobal   t25, g0
+  LoadGlobal   t27, g4
+  ObjGet       t26, t27, 1
+  LoadInt      t28, 1
+  AddInt       t26, t26, t28
+  NarrowOvf    t26, t26, 4
+  StrIndex     t24, t25, t26
+  StoreGlobal  t24, g3
+  .line 67
+  LoadGlobalRef t29, g0
+  LoadInt      t31, 65
+  New          t33, DumpAppendOperands.TCounted
+  ReleaseObj   t34
+  EqInt        t32, t33, t34
+  AddInt       t31, t31, t32
+  NarrowOvf    t31, t31, 4
+  NarrowRng    t31, t31, 8
+  StrFromChar  t30, t31
+  LoadGlobal   t35, g0
+  AppendStr    t35, t29, t30
+  StoreGlobal  t35, g0
+  Release      t29
+  .line 68
+  LoadGlobalRef t37, g0
+  LoadInt      t38, 1
+  New          t40, DumpAppendOperands.TCounted
+  ReleaseObj   t41
+  EqInt        t39, t40, t41
+  AddInt       t38, t38, t39
+  NarrowOvf    t38, t38, 4
+  StrIndex     t36, t37, t38
+  StoreGlobal  t36, g3
+  Release      t37
+  .line 69
+  LoadGlobalRef t42, g5
+  LoadGlobal   t43, g6
+  Unique       t43, DumpAppendOperands.TQueue
+  StoreGlobal  t43, g6
+  FieldSetRef  t43, 0, t42
+  .line 70
+  LoadGlobalRef t44, g0
+  LoadGlobal   t46, g3
+  StrFromChar  t45, t46
+  ConcatStr    t44, t44, t45
+  MakeGlobalRef t50, g6
+  Call         t50, f1(t50)
+  MoveRef      t49, t50
+  MakeGlobalRef t52, g6
+  Call         t52, f2(t52)
+  MoveRef      t51, t52
+  EqInt        t48, t49, t51
+  BoolToStr    t47, t48
+  ConcatStr    t44, t44, t47
+  LoadConst    t53, "\n"
+  ConcatStr    t44, t44, t53
+  CallHost     -, h0(t44)
+  Release      t44
+  .line 71
+  RetVoid
+.finally t0, t1, t2, t5, t7, t9, t12, t15, t16, t19, t29, t30, t33:obj, t34:obj, t37, t40:obj, t41:obj, t42, t44, t45, t47, t49, t51, t53
+.func f1 DumpAppendOperands.TQueue.First params=1
+  .reg v0 Self: TQueue var self
+  .reg v1 Result: TCounted result
+  .reg t0: TArray<TCounted> temp
+  .reg t1: Int64 temp
+bb0:
+  .line 29
+  RefFieldGet  t0, v0, 0
+  RefFieldGet  t1, v0, 1
+  DynGetRef    v1, t0, t1
+  .line 30
+  Ret          v1
+.finally v1
+.func f2 DumpAppendOperands.TQueue.Last params=1
+  .reg v0 Self: TQueue var self
+  .reg v1 Result: TCounted result
+  .reg t0: TArray<TCounted> temp
+  .reg t1: Int64 temp
+  .reg t2: TArray<TCounted> temp
+  .reg t3: Integer temp
+bb0:
+  .line 34
+  RefFieldGet  t0, v0, 0
+  RefFieldGet  t2, v0, 0
+  ArrLen       t1, t2
+  LoadInt      t3, 1
+  SubInt       t1, t1, t3
+  NarrowOvf    t1, t1, 4
+  DynGetRef    v1, t0, t1
+  .line 35
+  Ret          v1
+.finally v1
+.func f3 DumpAppendOperands.Count params=1
+  .reg v0 Values: array of TValue const param
+  .reg t0: Integer temp
+  .reg t1: Integer temp
+bb0:
+  .line 47
+  LoadGlobal   t0, g2
+  ArrLen       t1, v0
+  AddInt       t0, t0, t1
+  NarrowOvf    t0, t0, 4
+  StoreGlobal  t0, g2
+  .line 48
+  RetVoid
+.finally
+.func f4 DumpAppendOperands.Show params=1
+  .reg v0 Prefix: string const param
+  .reg v1 Text: string local
+  .reg t0: string temp
+  .reg t1: array of TValue temp
+  .reg t2: array of TValue temp
+  .reg t3: Integer temp
+  .reg t4: string temp
+  .reg t5: array of TValue temp
+  .reg t6: Int64 temp
+  .reg t7: Int64 temp
+  .reg t8: array of TValue temp
+  .reg t9: Integer temp
+  .reg t10: Int64 temp
+  .reg t11: array of TValue temp
+  .reg t12: Integer temp
+  .reg t13: Int64 temp
+  .reg t14: array of TValue temp
+  .reg t15: Integer temp
+  .reg t16: Integer temp
+bb0:
+  .line 52
+  AssignRef    v1, v0
+  LoadConst    t0, "z"
+  ConcatStr    v1, v1, t0
+  .line 53
+  LoadGlobal   t3, g2
+  LoadGlobalRef t4, g1
+  LoadInt      t5, 3
+  NewArr       t5, array of System.TValue
+  LoadZero     t6
+  ElemAt       t7, t8, t5, t6
+  LoadInt      t9, typeinfo string
+  SlotSet      t7, t8, 0, t9
+  SlotSetRef   t7, t8, 2, v1
+  LoadInt      t6, 1
+  ElemAt       t10, t11, t5, t6
+  LoadInt      t12, typeinfo Integer
+  SlotSet      t10, t11, 0, t12
+  SlotSet      t10, t11, 1, t3
+  LoadInt      t6, 2
+  ElemAt       t13, t14, t5, t6
+  LoadInt      t15, typeinfo string
+  SlotSet      t13, t14, 0, t15
+  SlotSetRef   t13, t14, 2, t4
+  MoveRef      t2, t5
+  Move         t1, t2
+  Call         -, f3(t1)
+  Release      t4
+  .line 54
+  LoadZero     t16
+  StoreGlobal  t16, g2
+  .line 55
+  RetVoid
+.finally v1, t0, t2, t4

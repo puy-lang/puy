@@ -1,0 +1,9 @@
+Shutdown returned, closed=FALSE
+another task: Run returned, closed=TRUE
+answer: []
+handler: Run returned, closed=TRUE
+canceled: ECanceledError: the task was canceled, closed=TRUE
+nil at the close: Run returned, closed=TRUE
+first: []
+second: [HTTP/1.1 200]
+closed stream: Run returned, closed=TRUE

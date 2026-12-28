@@ -1,0 +1,46 @@
+error[E2000]: variable `B` may be read before it is assigned
+   --> inline_var_list_flow.pas:10:15
+    |
+  7 |   var A, B: Integer;
+    |          - declared here
+...
+ 10 |   WriteLn(A + B);
+    |               ^ read here
+    |
+    = note: Puy requires every local variable to be assigned before it is read
+    = note: declare `B` on its own to give it an initial value
+
+error[E2000]: variable `C` may be read before it is assigned
+   --> inline_var_list_flow.pas:13:8
+    |
+ 12 |   var C, D: array[0..1] of Integer;
+    |       - declared here
+ 13 |   D := C;
+    |        ^ read here
+    |
+    = note: Puy requires every local variable to be assigned before it is read
+    = note: declare `C` on its own to give it an initial value
+
+error[E0701]: `A` is already declared
+   --> inline_var_list_flow.pas:22:10
+    |
+ 19 |   var A, B: Integer;
+    |       - declared here
+...
+ 22 |   var C, A: Integer;
+    |          ^ declared again here
+
+error[E0701]: `D` is already declared
+   --> inline_var_list_flow.pas:25:10
+    |
+ 25 |   var D, D: Integer;
+    |          ^ declared again here
+    |       - declared here
+
+error[E0700]: undeclared identifier `K`
+   --> inline_var_list_flow.pas:33:7
+    |
+ 33 |   for K := 1 to 2 do
+    |       ^
+
+error: aborting due to 5 errors

@@ -1,0 +1,36 @@
+/source tmpfs top rw TRUE
+/source/below tmpfs below rw TRUE
+/a b tmpfs top ro TRUE
+/a b/below tmpfs below ro TRUE
+TRUE
+EFCreateError: cannot create file '<work>/a b/below/x': Read-only file system (os error 30)
+TRUE FALSE
+on the directory: TRUE
+text /file
+EInOutError: cannot bind `<work>/source` on `/none`: file not found
+EInOutError: cannot bind `/none` on `/tmp`: file not found
+EInOutError: cannot mount `none` on `/none`: file not found
+EInOutError: cannot unmount `/none`: file not found
+EInOutError: cannot make the mounts under `/none` private: file not found
+EInOutError: cannot unmount `<work>/a b`: not a mount point
+EInOutError: cannot make the mounts under `<work>/a b` private: not a mount point
+host: box
+option as given: TRUE
+upper: TRUE
+EInOutError: cannot switch the root to `<work>/sha256:1,a`: not a mount point
+EInOutError: cannot switch the root to `/none`: file not found
+same directory: TRUE
+directory: /
+root: /lower1 /lower2 /written 
+old root: FALSE
+mounts on /: 1
+no own program: ekNotFound
+no /proc: ekNotFound
+process 1 on box
+switched
+kept: TRUE
+EInvalidOperation: cannot switch the root to `<work>`: this process is in the mount namespace of the program that started it
+EInvalidOperation: cannot switch the root to `<work>`: this process is in the mount namespace of the program that started it
+exit code 5
+host name kept: TRUE
+left mounts: 

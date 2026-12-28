@@ -116,29 +116,108 @@ pub fn nodes_of_kind(node: &SyntaxNode, kind: SyntaxKind) -> Vec<SyntaxNode> {
     out
 }
 
-/// The range from the start of the node's first non-trivia token to the end of its last, or
-/// `None` when it has only trivia (or no tokens).
-pub(crate) fn non_trivia_range(node: &SyntaxNode) -> Option<rowan::TextRange> {
-    fn first_start(
-        green: &rowan::GreenNodeData,
-        mut at: rowan::TextSize,
-    ) -> Option<rowan::TextSize> {
+/// The parenthesized expressions whose first token inside the parentheses (all of them, for
+/// `((X))`) is on a later line than their `(`: the position of the `(` and of that token, in
+/// source order. `bytes` is the source of `root`. An exception inside such an expression is
+/// reported on the line of the token (`docs/spec/bytecode.md` 3.2).
+pub(crate) fn wrapped_parens(
+    root: &SyntaxNode,
+    bytes: &[u8],
+) -> Vec<(rowan::TextSize, rowan::TextSize)> {
+    use rowan::TextSize;
+    /// The start of the first token inside the parentheses of the `PAREN_EXPR` `green` at `at`.
+    fn inside(green: &rowan::GreenNodeData, mut at: TextSize) -> Option<TextSize> {
+        let mut opened = false;
         for c in green.children() {
             match c {
-                rowan::NodeOrToken::Token(t) if !green_kind(t.kind()).is_trivia() => {
-                    return Some(at);
+                rowan::NodeOrToken::Token(t) if green_kind(t.kind()).is_trivia() => {}
+                rowan::NodeOrToken::Token(_) if !opened => opened = true,
+                // `()`: the expression is missing
+                rowan::NodeOrToken::Token(_) => return None,
+                rowan::NodeOrToken::Node(n) if green_kind(n.kind()) == SyntaxKind::PAREN_EXPR => {
+                    return inside(n, at);
                 }
-                rowan::NodeOrToken::Token(_) => {}
-                rowan::NodeOrToken::Node(n) => {
-                    if let Some(s) = first_start(n, at) {
-                        return Some(s);
-                    }
-                }
+                rowan::NodeOrToken::Node(n) => return first_start(n, at),
             }
             at += c.text_len();
         }
         None
     }
+    /// Looks for the expressions among the positions `at_line_end`, all inside `green`.
+    fn walk(
+        green: &rowan::GreenNodeData,
+        mut at: TextSize,
+        mut at_line_end: &[TextSize],
+        bytes: &[u8],
+        out: &mut Vec<(TextSize, TextSize)>,
+    ) {
+        if green_kind(green.kind()) == SyntaxKind::PAREN_EXPR
+            && at_line_end.first() == Some(&at)
+            && let Some(first) = inside(green, at)
+            && bytes[usize::from(at)..usize::from(first)]
+                .iter()
+                .any(|b| matches!(b, b'\r' | b'\n'))
+        {
+            out.push((at, first));
+        }
+        for c in green.children() {
+            let end = at + c.text_len();
+            let (here, rest) = at_line_end.split_at(at_line_end.partition_point(|p| *p < end));
+            if let rowan::NodeOrToken::Node(n) = c
+                && !here.is_empty()
+            {
+                walk(n, at, here, bytes, out);
+            }
+            if rest.is_empty() {
+                break;
+            }
+            at_line_end = rest;
+            at = end;
+        }
+    }
+    // The tree is only searched for a `(` that a line break or a comment follows. Going backwards,
+    // `next` is the first byte after the position that is neither a blank nor a `(`
+    let mut at_line_end: Vec<TextSize> = Vec::new();
+    let mut next = None;
+    for (i, &b) in bytes.iter().enumerate().rev() {
+        if b == b'(' {
+            if matches!(next, Some(b'\r' | b'\n' | b'{' | b'/' | b'*')) {
+                at_line_end.push(TextSize::from(i as u32));
+            }
+        } else if !crate::lexer::is_blank(b) {
+            next = Some(b);
+        }
+    }
+    at_line_end.reverse();
+    let mut out = Vec::new();
+    if !at_line_end.is_empty() {
+        walk(&root.green(), 0.into(), &at_line_end, bytes, &mut out);
+    }
+    out
+}
+
+/// The start of the first non-trivia token of `green`, which starts at `at`.
+fn first_start(green: &rowan::GreenNodeData, mut at: rowan::TextSize) -> Option<rowan::TextSize> {
+    for c in green.children() {
+        match c {
+            rowan::NodeOrToken::Token(t) if !green_kind(t.kind()).is_trivia() => {
+                return Some(at);
+            }
+            rowan::NodeOrToken::Token(_) => {}
+            rowan::NodeOrToken::Node(n) => {
+                if let Some(s) = first_start(n, at) {
+                    return Some(s);
+                }
+            }
+        }
+        at += c.text_len();
+    }
+    None
+}
+
+/// The range from the start of the node's first non-trivia token to the end of its last, or
+/// `None` when it has only trivia (or no tokens).
+pub(crate) fn non_trivia_range(node: &SyntaxNode) -> Option<rowan::TextRange> {
     fn last_end(green: &rowan::GreenNodeData, mut end: rowan::TextSize) -> Option<rowan::TextSize> {
         for c in green.children().rev() {
             match c {

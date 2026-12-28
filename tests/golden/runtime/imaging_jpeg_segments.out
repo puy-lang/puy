@@ -1,0 +1,13 @@
+no Exif: 16 x 8, orientation 1; 16 x 8 from 128 to 143 16 x 8 from 128 to 143
+6: 16 x 8, orientation 6; 8 x 16 from 128 to 143 16 x 8 from 128 to 143
+3: 16 x 8, orientation 3; 16 x 8 from 143 to 128 16 x 8 from 128 to 143
+after XMP: 16 x 8, orientation 6; 8 x 16 from 128 to 143 16 x 8 from 128 to 143
+the first counts: 16 x 8, orientation 3; 16 x 8 from 143 to 128 16 x 8 from 128 to 143
+broken: 16 x 8, orientation 1; 16 x 8 from 128 to 143 16 x 8 from 128 to 143
+after the scan: 16 x 8, orientation 1; 16 x 8 from 128 to 143 16 x 8 from 128 to 143
+numbers: 132 149 143 255
+letters: 143 128 120 255
+letters in JFIF: 132 149 143 255
+numbers, Adobe 0: 143 128 120 255
+JFIF, Adobe 0: 132 149 143 255
+letters, Adobe 1: 132 149 143 255

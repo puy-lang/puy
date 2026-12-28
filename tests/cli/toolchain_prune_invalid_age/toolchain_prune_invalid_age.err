@@ -1,0 +1,2 @@
+error: invalid value `0` for `--max-age`: expected a whole number of days, 1 or more
+Try `puy toolchain prune --help` for more information.

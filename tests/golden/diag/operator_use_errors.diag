@@ -78,5 +78,7 @@ error[E0703]: operator `=` cannot be applied to `TB` and `TB`
      |
  118 |   Flag := B = B;
      |             ^
+     |
+     = note: compare the contents with `KeyEquals(A, B)`
 
 error: aborting due to 10 errors

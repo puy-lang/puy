@@ -4,7 +4,8 @@ program GenericSharedLeakName;
 // (design generics.md 3.3 B; generics.md 7): `TList<TFoo>` and `TList<TBar>` share `Add`, so the
 // array of a leaked `TList<TBar>` is reported as `TArray<GenericSharedLeakName.TFoo>`. The
 // instance itself is made by `New` with its own class (an identity operand), so it is reported
-// by its own name.
+// by its own name. `Add` has a handler so that its body is not expanded into the callers, each
+// with its own type.
 
 type
   TList<T> = class
@@ -19,7 +20,11 @@ type
 
 procedure TList<T>.Add(const X: T);
 begin
-  FItems := FItems + [X];
+  try
+    FItems := FItems + [X];
+  except
+    WriteLn('failed');
+  end;
 end;
 
 var

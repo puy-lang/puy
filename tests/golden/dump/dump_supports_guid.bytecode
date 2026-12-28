@@ -18,10 +18,13 @@
   65: class DumpSupportsGuid.TSquare ref slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4 intf=ty24:;ty64:f2
   66: record System.TGUID slots=11
   67: class System.Classes.Native.TFileHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
-  68: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  69: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  70: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
-  71: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  68: class System.IOUtils.Native.TScopeHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  69: class System.IOUtils.Native.TTreeHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  70: class System.IOUtils.Native.TLockHandle ref sealed slots=0 parent=ty20 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  71: class System.SysUtils.ECanceledError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  72: class System.SysUtils.ETimeoutError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  73: class System.SysUtils.EInterrupted ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
+  74: class System.SysUtils.EDeadlockError ref transferable slots=2 refs=0,1 parent=ty0 vmt=builtin0,builtin0,builtin0,builtin2,builtin3,builtin4
 .intfcall
   0: ty64 #0
 .global
@@ -32,10 +35,10 @@
   0: Console.Write params=1 ret=0
 .extunit
   0: System.Native fingerprint=c664726f233ed0ac classes=[]
-  1: System.Classes.Native fingerprint=b5d4964d57102b1c classes=[TFileHandle=ty67]
+  1: System.Classes.Native fingerprint=96aef723323148a1 classes=[TFileHandle=ty67]
   2: System.FileSystem.Native fingerprint=a4c02b03a3d800c1 classes=[]
-  3: System.IOUtils.Native fingerprint=555b5d5f60182a69 classes=[]
-  4: System.SysUtils.Native fingerprint=2eb6fa2d8c7b19e8 classes=[]
+  3: System.IOUtils.Native fingerprint=67311abc207dc51e classes=[TScopeHandle=ty68,TTreeHandle=ty69,TLockHandle=ty70]
+  4: System.SysUtils.Native fingerprint=c3fb2011e94fcab6 classes=[]
 .unit System.Native file="<ext>/System.Native.pas" init=- fini=- entry=-
 .unit System file="<stdlib>/System.pas" init=- fini=- entry=-
 .unit System.Classes.Native file="<ext>/System.Classes.Native.pas" init=- fini=- entry=-
@@ -47,7 +50,7 @@
 .file 8 "<stdlib>/System/TGUID.Interface.inc"
 .file 9 "<stdlib>/System/TGUID.Implementation.inc"
 .func 0 System.SysUtils.<fini> params=0 regs=1
-  .line 82
+  .line 102
   0000  RetVoid
 .func 1 DumpSupportsGuid.<main> params=0 regs=21
   .line 32

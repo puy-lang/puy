@@ -48,7 +48,8 @@ const PuyExtension *puy_extension_v0(const PuyRuntime *runtime) {
     return 0;
   }
   tables[0].name = str(IN(3, "other", PUY_CORE_NAME));
-  tables[0].revision = IN(4, PUY_CORE_REVISION + 1, PUY_CORE_REVISION);
+  tables[0].revision = IN(4, PUY_CORE_REVISION + 1, IN(26, PUY_CORE_REVISION - 1,
+                                                     PUY_CORE_REVISION));
   tables[0].reserved = IN(5, 1, 0);
 
   functions[0].def.name = str(IN(6, "", IN(7, "\xFF", "One")));

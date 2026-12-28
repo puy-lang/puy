@@ -1,0 +1,24 @@
+EInOutError ekOther: cannot copy file 'a' to 'a': the source and the destination are the same file
+  contents
+EInOutError ekOther: cannot copy file 'a' to 'd/../a': the source and the destination are the same file
+  contents
+copied
+  contents
+copied
+  contents
+EInOutError ekOther: memory file system: the source and the destination are the same file ('a')
+  contents
+EInOutError ekOther: memory file system: the source and the destination are the same file ('d/../a')
+  contents
+copied
+  contents
+copied
+  contents
+EInOutError ekOther: memory file system: the source and the destination are the same file ('hard')
+  contents
+EInOutError ekOther: memory file system: the source and the destination are the same file ('soft')
+  contents
+EInOutError ekOther: memory file system: the source and the destination are the same file ('hard')
+  contents
+memory file system: the source and the destination are the same file ('to/x')
+kept

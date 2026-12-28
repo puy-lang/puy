@@ -32,15 +32,23 @@ uses
 // the host's failures do.
 
 type
-  // Uses TFileSystem's protected conversion to keep the native kind mapping in one place.
+  // Uses TFileSystem's protected methods to keep the native kind mapping and the range of the
+  // owners in one place.
   TNativeFileKinds = class(TFileSystem)
   public
     class function ToNative(Kind: TFileKind): Integer; static;
+    class procedure CheckOwner(const UserId, GroupId: Int64); static;
   end;
 
 class function TNativeFileKinds.ToNative(Kind: TFileKind): Integer;
 begin
   Result := NativeOfFileKind(Kind);
+end;
+
+class procedure TNativeFileKinds.CheckOwner(const UserId, GroupId: Int64);
+begin
+  CheckOwnerId(UserId);
+  CheckOwnerId(GroupId);
 end;
 
 // The key of a UTF-16 code unit that orders strings by their code points: the surrogates come
@@ -118,6 +126,8 @@ begin
   end;
 end;
 
+// The attributes GetSize, GetAttributes and the times need: straight from the host, as they are
+// called in loops over many files.
 function FsFileInfo(const Path: string; FollowLink: Boolean): TNativeFileInfo;
 begin
   var FS := TFileSystem.Installed;
@@ -134,6 +144,14 @@ begin
   Result.Accessed := Info.Accessed;
   Result.HasCreated := Info.HasCreated;
   Result.Created := Info.Created;
+end;
+
+// The file system in use: the installed one, or the host's.
+function CurrentFS: IFileSystem;
+begin
+  Result := TFileSystem.Installed;
+  if Result = nil then
+    Result := TFileSystem.Host;
 end;
 
 // Which: 0 the creation, 1 the last access, 2 the last write.
@@ -153,6 +171,32 @@ begin
     SetReadOnly(Path, ReadOnly)
   else
     FS.SetReadOnly(Path, ReadOnly);
+end;
+
+// The ENotSupportedException of an installed file system without the interface that the operation
+// Op on Path needs.
+function InstalledCannot(const Op, Path: string): ENotSupportedException;
+begin
+  Result := ENotSupportedException.Create(
+    'the installed file system cannot ' + Op + ' ''' + Path + ''''
+  );
+  Result.ErrorKind := TIOErrorKind.ekUnsupported;
+end;
+
+// What sets the permissions and the owners in the file system in use; What names the operation
+// on Path for the ENotSupportedException of an installed file system that cannot.
+function PermissionsFS(const What, Path: string): IFileSystemPermissions;
+begin
+  if not Supports(CurrentFS, IFileSystemPermissions, Result) then
+    raise InstalledCannot('set the ' + What + ' of', Path);
+end;
+
+// What creates and reads the symbolic links in the file system in use, for the operation Op, as
+// PermissionsFS.
+function LinksFS(const Op, Path: string): IFileSystemLinks;
+begin
+  if not Supports(CurrentFS, IFileSystemLinks, Result) then
+    raise InstalledCannot(Op, Path);
 end;
 
 procedure FsCopyFile(const Source, Dest: string);

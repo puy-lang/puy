@@ -1,0 +1,40 @@
+nothing: 8192 bytes, sum 1044480, first 0 7
+an element: 8192 bytes, sum 1044673, first 0 200
+through another variable: 8192 bytes, sum 1044680, first 200 7
+cut: 10 bytes, sum 315, first 0 7
+  the other: 8192 bytes, sum 1044480, first 0 7
+cut, shared: 10 bytes, sum 316, first 1 7
+  the other: 8192 bytes, sum 1044480, first 0 7
+grown: 8194 bytes, sum 1044483, first 0 7
+emptied: 0 bytes, sum 0
+let go of: 0 bytes, sum 0
+appended to: 8194 bytes, sum 1044491, first 0 7
+inserted into: 8193 bytes, sum 1044485, first 5 0
+deleted from: 8190 bytes, sum 1044473, first 14 21
+an element lent: 8192 bytes, sum 1044673, first 0 200
+lent as an open array: 8192 bytes, sum 1044680, first 200 7
+  201
+passed by value: 8192 bytes, sum 1044480, first 0 7
+  201
+sorted: 8192 bytes, sum 1044480, first 0 0
+copied into: 8192 bytes, sum 1044417, first 0 0
+filled: 8192 bytes, sum 1044859, first 0 200
+a stream on it: 8192 bytes, sum 1044673, first 0 200
+read into: 8192 bytes, sum 1044496, first 11 12
+read into from the console: 8192 bytes, sum 1044604, first 65 66
+  the other: 8192 bytes, sum 1044673, first 0 200
+given back to: 8192 bytes, sum 1044673, first 0 200
+  the other: 8192 bytes, sum 1044673, first 0 200
+through a TValue: 8192 bytes, sum 1044680, first 200 7
+  the copy: 3 bytes, sum 35, first 0 14
+copied: 8192 bytes, sum 1044480, first 0 7
+  the copy: 3 bytes, sum 35, first 0 14
+  8392
+copied to an isolate: 8192 bytes, sum 1044480, first 0 7
+  8392
+moved to a channel: 8192 bytes, sum 1044680, first 200 7
+  8192 bytes, sum 1044480, first 0 7
+written again: 8192 bytes, sum 1044680, first 200 7
+  8192 bytes, sum 1044480, first 0 7
+a stream: 8192 bytes, sum 1042305, first 0 7; 8192 bytes, sum 1044480, first 0 7
+a part: 3 bytes, sum 42, first 7 14

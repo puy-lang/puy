@@ -1,0 +1,149 @@
+host
+create new: opened, size 0 at 0
+  contents: me
+create new again: EInOutError ekAlreadyExists: cannot create file 'a': already exists
+  contents: me
+create new over a directory: EInOutError ekAlreadyExists: cannot create file 'dir': already exists
+create new without the directory: EDirectoryNotFoundException ekNotFound: cannot create file 'none/a': directory not found
+exclusive stream: opened, size 0 at 0
+  contents: me
+exclusive stream again: EFCreateError ekAlreadyExists: cannot create file 'b': already exists
+  contents: me
+open or create: opened, size 0 at 0
+  contents: me
+open or create to read: opened, size 2 at 0
+  contents: me
+open or create without the directory: EDirectoryNotFoundException ekNotFound: cannot create file 'none/c': directory not found
+open or create over a directory: EFOpenError ekIsDirectory: cannot open file 'dir': is a directory
+append to a directory: EFOpenError ekIsDirectory: cannot open file 'dir': is a directory
+open write: opened, size 0 at 0
+  contents: me
+append: opened, size 0 at 0
+  contents: me
+append again: opened, size 2 at 2
+  contents: meme
+read-only to read: opened, size 2 at 0
+  contents: me
+read-only to write: EFOpenError ekPermissionDenied: cannot open file 'c': permission denied
+  contents: me
+stream writer: written
+  contents: me
+stream writer again: written
+  contents: meme
+stream writer without the directory: EFCreateError ekNotFound: cannot create file 'none/s.txt': file not found
+stream writer on a directory: EFOpenError ekIsDirectory: cannot open file 'dir': is a directory
+stream writer on a read-only file: EFOpenError ekPermissionDenied: cannot open file 'c': permission denied
+  contents: me
+binary writer: written
+  contents: me
+binary writer again: written
+  contents: meme
+binary writer without the directory: EFCreateError ekNotFound: cannot create file 'none/b.txt': file not found
+binary writer on a directory: EFOpenError ekIsDirectory: cannot open file 'dir': is a directory
+binary writer on a read-only file: EFOpenError ekPermissionDenied: cannot open file 'c': permission denied
+  contents: me
+memory
+create new: opened, size 0 at 0
+  contents: me
+create new again: EInOutError ekAlreadyExists: cannot create file 'a': already exists
+  contents: me
+create new over a directory: EInOutError ekAlreadyExists: cannot create file 'dir': already exists
+create new without the directory: EDirectoryNotFoundException ekNotFound: cannot create file 'none/a': directory not found
+exclusive stream: opened, size 0 at 0
+  contents: me
+exclusive stream again: EFCreateError ekAlreadyExists: memory file system: file already exists ('b')
+  contents: me
+open or create: opened, size 0 at 0
+  contents: me
+open or create to read: opened, size 2 at 0
+  contents: me
+open or create without the directory: EDirectoryNotFoundException ekNotFound: cannot create file 'none/c': directory not found
+open or create over a directory: EFOpenError ekIsDirectory: memory file system: cannot open a directory ('dir')
+append to a directory: EFOpenError ekIsDirectory: memory file system: cannot open a directory ('dir')
+open write: opened, size 0 at 0
+  contents: me
+append: opened, size 0 at 0
+  contents: me
+append again: opened, size 2 at 2
+  contents: meme
+read-only to read: opened, size 2 at 0
+  contents: me
+read-only to write: EFOpenError ekPermissionDenied: memory file system: file is read-only ('c')
+  contents: me
+stream writer: written
+  contents: me
+stream writer again: written
+  contents: meme
+stream writer without the directory: EFCreateError ekNotFound: memory file system: directory not found ('none/s.txt')
+stream writer on a directory: EFOpenError ekIsDirectory: memory file system: cannot open a directory ('dir')
+stream writer on a read-only file: EFOpenError ekPermissionDenied: memory file system: file is read-only ('c')
+  contents: me
+binary writer: written
+  contents: me
+binary writer again: written
+  contents: meme
+binary writer without the directory: EFCreateError ekNotFound: memory file system: directory not found ('none/b.txt')
+binary writer on a directory: EFOpenError ekIsDirectory: memory file system: cannot open a directory ('dir')
+binary writer on a read-only file: EFOpenError ekPermissionDenied: memory file system: file is read-only ('c')
+  contents: me
+another program creates the file in the meantime
+  (open x omCreateNew)
+create new: EInOutError ekAlreadyExists: cannot create file 'x': already exists
+  (open x omRead)
+  contents: rival
+  (open x omReadWrite)
+  (open x omOpenOrCreate)
+open or create: opened, size 5 at 0
+  (open x omRead)
+  contents: meval
+  (open x omWrite)
+  (open x omOpenOrCreate)
+open write: opened, size 5 at 0
+  (open x omRead)
+  contents: meval
+  (open x omWrite)
+  (open x omOpenOrCreate)
+append: opened, size 5 at 5
+  (open x omRead)
+  contents: rivalme
+  (open x omWrite)
+  (open x omOpenOrCreate)
+stream writer: written
+  (open x omRead)
+  contents: rivalme
+  (open x omWrite)
+  (open x omOpenOrCreate)
+binary writer: written
+  (open x omRead)
+  contents: rivalme
+a file system that does not know the modes
+  (open x omCreateNew)
+create new: ENotSupportedException: this file system cannot create a file that way
+  (open x omReadWrite)
+  (open x omOpenOrCreate)
+open or create: ENotSupportedException: this file system cannot create a file that way
+  (open x omWrite)
+  (open x omOpenOrCreate)
+open write: ENotSupportedException: this file system cannot create a file that way
+  (open x omWrite)
+  (open x omOpenOrCreate)
+append: ENotSupportedException: this file system cannot create a file that way
+  (open x omWrite)
+  (open x omOpenOrCreate)
+stream writer: ENotSupportedException: this file system cannot create a file that way
+  (open x omWrite)
+  (open x omOpenOrCreate)
+binary writer: ENotSupportedException: this file system cannot create a file that way
+  (open x omCreate)
+  (open x omWrite)
+open write of an existing file: opened, size 0 at 0
+  (open x omRead)
+  contents: me
+  (open x omWrite)
+stream writer of an existing file: written
+  (open x omRead)
+  contents: meme
+  (open x omWrite)
+binary writer of an existing file: written
+  (open x omRead)
+  contents: mememe

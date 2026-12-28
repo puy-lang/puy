@@ -1,0 +1,69 @@
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:28:7
+    |
+ 28 |     S.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:33:5
+    |
+ 33 |   S.Free;
+    |     ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:34:11
+    |
+ 34 |   O.Inner.Free;
+    |           ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:35:12
+    |
+ 35 |   O.Stream.Free;
+    |            ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = suggestion: replace with `O.Stream := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:36:13
+    |
+ 36 |   O.Checked.Free;
+    |             ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = suggestion: replace with `O.Checked := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:38:7
+    |
+ 38 |     X.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:39:28
+    |
+ 39 |   List[0]. { all of them } Free;
+    |                            ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = suggestion: replace with `List[0] := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_no_fix.pas:41:23
+    |
+ 41 |   L. { the last one } Free;
+    |                       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = suggestion: replace with `L := nil`
+
+error: aborting due to 8 errors

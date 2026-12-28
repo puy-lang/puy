@@ -51,6 +51,14 @@ type
     property Name: string read FName;
   end;
 
+  YamlNameAttribute = class sealed(TCustomAttribute)
+  private
+    FName: string;
+  public
+    constructor Create(const AName: string);
+    property Name: string read FName;
+  end;
+
   SerialIgnoreAttribute = class sealed(TCustomAttribute);
 
   RequiredAttribute = class sealed(TCustomAttribute);

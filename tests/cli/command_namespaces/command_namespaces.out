@@ -1,0 +1,32 @@
+exit code 7
+signal SIGKILL
+inside: arg TRUE, variable ""
+same path: TRUE
+cannot start `/bin/sh`: a new user namespace needs the /proc of the own PID namespace, which is not mounted
+process: 1
+loopback: up
+name: TRUE
+own program: guarded
+again: once
+mounted out here: FALSE
+entered: box
+mounted
+1
+root: /
+network: 1
+entered and new: 1
+script: guarded
+cannot start `/none/program`: file not found
+cannot start `/bin/sh`: cannot enter the working directory `/none`: file not found
+signal SIGKILL
+cannot enter the namespaces of process <pid>: the process has ended
+exit code 0
+users: 0
+0
+0 1000 10 10 2000 5
+0 1000 10
+user 3: 3
+4
+4 5
+cannot start `/bin/sh`: cannot write the user and group maps: Invalid argument (os error 22)
+left behind: FALSE

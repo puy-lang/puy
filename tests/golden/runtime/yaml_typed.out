@@ -1,0 +1,75 @@
+Title: demo
+port: 8080
+Enabled: true
+Ratio: 0.25
+Small: 0.1
+Price: 12.3456
+Big: 42
+Color: Blue
+Colors:
+  - Red
+  - Blue
+Tags:
+  - a
+  - b
+Matrix:
+  - - 1
+    - 2
+  - - 3
+Address:
+  City: Tokyo
+  zip-code: "100-0001"
+Items:
+  - Name: bolt
+    Qty: 10
+  - Name: nut
+    Qty: 0
+Limits:
+  max: 5
+Created: "2026-11-01T12:04:05.123"
+Day: "2026-11-02T00:00:00"
+At: "1899-12-30T08:30:00"
+Stamp: "2026-11-01T02:26:40Z"
+Data: AQID
+Count: 7
+Missing: null
+Owner:
+  Name: Ann
+Nobody: null
+Shape:
+  $type: TCircle
+  Id: 1
+  Radius: 2.5
+-- read back
+demo 8080 TRUE 0.25 0.1 12.3456 42 2 TRUE
+2 2 3 Tokyo 100-0001 bolt 0 5
+2026-11-01T12:04:05.123 2026-11-02 08:30:00 2026-11-01T02:26:40Z 3
+TRUE 7 FALSE Ann TRUE TCircle 2.5
+-- the DOM and back
+x 9
+FALSE
+-- top-level values
+1
+- a
+- "true"
+- "2026-12-25"
+null
+hello 2 TRUE
+-- names and values that look like others
+"on": "On"
+"<<": "No"
+"a: b": "Null"
+"1.10": "yes"
+0 1 2 yes
+-- the bounds of Int64
+Low: -9223372036854775808
+High: 9223372036854775807
+TRUE TRUE
+-- floats
+- 1.0 - 1.0e+300 - .nan - -.inf 
+1 0.5 TRUE TRUE
+-- big integers
+/Value: 18446744073709551615 is out of range for a YAML integer
+Value: "18446744073709551615"
+18446744073709551615
+/Value: 922337203685477.5807 cannot be represented exactly as a YAML float

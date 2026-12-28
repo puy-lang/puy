@@ -11,7 +11,7 @@
 .host
   0: Console.Write params=1 ret=0
 .unit DumpUtf8 file="dump_utf8.pas" init=- fini=- entry=0
-.func 0 DumpUtf8.<main> params=0 regs=27
+.func 0 DumpUtf8.<main> params=0 regs=24
   .line 12
   0000  LoadConst    r0, k0
   0001  StoreGlobalRef r0, g0
@@ -41,63 +41,56 @@
   0015  Release      r8
   0016  Release      r7
   .line 17
-  0017  LoadGlobal   r23, g1
-  0018  U8Len        r22, r23
-  0019  LoadGlobal   r24, g1
-  001a  LoadInt      r25, 1
-  001b  U8Index      r23, r24, r25
-  001c  AddInt       r22, r22, r23
-  001d  NarrowOvf    r22, r22, 4
+  0017  LoadGlobal   r20, g1
+  0018  U8Len        r19, r20
+  0019  LoadGlobal   r21, g1
+  001a  LoadInt      r22, 1
+  001b  U8Index      r20, r21, r22
+  001c  AddInt       r19, r19, r20
+  001d  NarrowOvf    r19, r19, 4
   001e  LoadGlobalRef r9, g0
-  001f  Move         r25, r9
+  001f  Move         r22, r9
   0020  LoadGlobalRef r10, g1
-  0021  Move         r26, r10
-  0022  U8Pos        r24, r25
+  0021  Move         r23, r10
+  0022  U8Pos        r21, r22
   0023  Release      r10
   0024  Release      r9
-  0025  AddInt       r22, r22, r24
-  0026  NarrowOvf    r22, r22, 4
-  0027  StoreGlobal  r22, g3
+  0025  AddInt       r19, r19, r21
+  0026  NarrowOvf    r19, r19, 4
+  0027  StoreGlobal  r19, g3
   .line 18
-  0028  LoadGlobalRef r11, g0
-  0029  LoadGlobalRef r12, g1
-  002a  CmpU8        r22, r11, r12
-  002b  JmpIfGeIntI  r22, 0, -> 0037
-  002c  Release      r12
-  002d  Release      r11
+  0028  LoadGlobal   r19, g0
+  0029  LoadGlobal   r20, g1
+  002a  CmpU8        r21, r19, r20
+  002b  JmpIfGeIntI  r21, 0, -> 0034
   .line 19
-  002e  LoadGlobalRef r14, g1
-  002f  Move         r22, r14
-  0030  LoadInt      r23, 1
-  0031  LoadInt      r24, 2
-  0032  U8Copy       r13, r22
-  0033  Release      r14
-  0034  StoreGlobalRef r13, g1
-  0035  Release      r13
-  .line 18
-  0036  Jmp          -> 0039
-  0037  Release      r12
-  0038  Release      r11
+  002c  LoadGlobalRef r12, g1
+  002d  Move         r19, r12
+  002e  LoadInt      r20, 1
+  002f  LoadInt      r21, 2
+  0030  U8Copy       r11, r19
+  0031  Release      r12
+  0032  StoreGlobalRef r11, g1
+  0033  Release      r11
   .line 20
-  0039  LoadGlobal   r22, g3
-  003a  LoadGlobal   r23, g1
-  003b  U8SetLen     r23, r22
-  003c  StoreGlobal  r23, g1
+  0034  LoadGlobal   r19, g3
+  0035  LoadGlobal   r20, g1
+  0036  U8SetLen     r20, r19
+  0037  StoreGlobal  r20, g1
   .line 21
-  003d  LoadGlobalRef r16, g1
-  003e  U8ToStr      r15, r16
-  003f  LoadGlobalRef r18, g2
-  0040  LoadGlobalRef r20, g0
-  0041  U8ToStr      r19, r20
-  0042  EqStr        r22, r18, r19
-  0043  BoolToStr    r17, r22
-  0044  ConcatStr    r15, r15, r17
-  0045  LoadConst    r21, k2
-  0046  ConcatStr    r15, r15, r21
-  0047  CallHost     r15, h0
-  0048  Release      r20
-  0049  Release      r18
-  004a  Release      r16
+  0038  LoadGlobalRef r14, g1
+  0039  U8ToStr      r13, r14
+  003a  LoadGlobal   r20, g2
+  003b  LoadGlobalRef r17, g0
+  003c  U8ToStr      r16, r17
+  003d  EqStr        r19, r20, r16
+  003e  BoolToStr    r15, r19
+  003f  ConcatStr    r13, r13, r15
+  0040  LoadConst    r18, k2
+  0041  ConcatStr    r13, r13, r18
+  0042  CallHost     r13, h0
+  0043  Release      r17
+  0044  Release      r14
   .line 22
-  004b  RetVoid
-.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21
+  0045  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18

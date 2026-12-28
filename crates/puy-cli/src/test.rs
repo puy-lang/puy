@@ -3,6 +3,9 @@
 
 mod bench;
 mod coverage;
+mod doc_examples;
+mod examples;
+mod markdown;
 #[cfg(not(target_os = "wasi"))]
 mod parallel;
 mod report;
@@ -14,7 +17,10 @@ use std::time::{Duration, Instant};
 
 use puy_core::bytecode::{FIRST_TYPE_INDEX, Module, TYPE_CLASS, exc};
 use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage};
-use puy_core::driver::{PackageRoot, TestSource, compile_tests, root_prefix, test_unit_name_of};
+use puy_core::driver::{
+    PackageRoot, TestSource, compile_tests, is_unit_source, root_prefix, test_unit_name_of,
+    unit_name_of,
+};
 use puy_core::source::SourceProvider;
 use puy_core::vm::{
     ExceptionReport, ExitKind, ExitStatus, HashSeed, Isolate, IsolateConfig, IsolateError,
@@ -25,6 +31,7 @@ use puy_host::{HostError, HostFuture, HostSet, LogSink, OutStream, Random};
 use crate::args::{Format, Options, TestArgs};
 use crate::{manifest, output, runtime};
 use coverage::{Coverage, Measured};
+use examples::{Compiled, Example, ExamplesError, RunnableExample};
 use snapshot::{SharedSnapshots, SnapshotCounts, Snapshots, TestSnapshots};
 
 /// The result of a test (`docs/spec/test.md` 4).
@@ -72,16 +79,15 @@ struct TestReport {
 }
 
 impl TestReport {
-    fn new(module: &Module, index: usize, outcome: Outcome, details: String) -> Self {
-        let entry = &module.tests[index];
+    fn new(name: String, location: TestLocation, outcome: Outcome, details: String) -> Self {
         Self {
-            name: entry.name.clone(),
+            name,
             outcome,
             elapsed: Duration::ZERO,
             details,
             stdout: Vec::new(),
             stderr: CapturedStderr::default(),
-            location: TestLocation::new(module, entry),
+            location,
             program: None,
             last: None,
             counts: None,
@@ -248,7 +254,7 @@ pub struct ScriptMetadata {
 /// `None` when none has. Programs with different metadata are a usage error (exit code 2): the
 /// tests are compiled into one module, with one set of dependencies.
 pub fn script_metadata(args: &TestArgs, opts: &Options) -> Result<Option<ScriptMetadata>, u8> {
-    let files = collect(args, None, None, opts)?;
+    let files = collect(args, None, None, None, opts)?;
     let mut found: Option<ScriptMetadata> = None;
     for (test, _) in files {
         let Some((_, program)) = puy_core::driver::adjacent_program(&test) else {
@@ -286,6 +292,28 @@ pub fn script_metadata(args: &TestArgs, opts: &Options) -> Result<Option<ScriptM
         }
     }
     Ok(found)
+}
+
+/// The first script with inline metadata next to the tests that `paths` name, outside a package:
+/// the one whose version `puy test` takes (`docs/spec/build.md` 8.8). It says nothing about the
+/// paths: [`script_metadata`] does.
+#[cfg(not(target_os = "wasi"))]
+pub fn script_beside(paths: &[String]) -> Option<String> {
+    let mut tests = Vec::new();
+    for p in paths {
+        if std::path::Path::new(p).is_dir() {
+            tests.extend(tests_in(p).unwrap_or_default());
+        } else {
+            tests.push(test_beside(p).unwrap_or_else(|| p.clone()));
+        }
+    }
+    tests
+        .iter()
+        .filter_map(|test| puy_core::driver::adjacent_program(test))
+        .map(|(_, program)| program)
+        .find(|program| {
+            std::fs::read(program).is_ok_and(|b| manifest::inline_metadata(&b).is_some())
+        })
 }
 
 /// `puy test` with the `puy.toml` of the package (`None` without a package), or else the inline
@@ -335,23 +363,36 @@ pub fn test(
                 .as_ref()
                 .map(|_| "--profile-waits-out")
         };
-        if let Some(option) = file {
+        let file =
+            file.map(|option| (option, "--profile", "profile"))
+                .or(opts.trace.out.as_ref().map(|_| {
+                    let with = if opts.trace.on {
+                        "--trace"
+                    } else {
+                        "--trace-refs"
+                    };
+                    ("--trace-out", with, "trace")
+                }));
+        if let Some((option, with, what)) = file {
             let command = args.command();
             eprintln!(
                 "{}",
                 crate::args::usage_text(
                     Some(command),
                     &format!(
-                        "`{option}` writes the profile of one package; at the root of a workspace, run `puy {command} --profile {option}` in each member"
+                        "`{option}` writes the {what} of one package; at the root of a workspace, run `puy {command} {with} {option}` in each member"
                     )
                 )
             );
             return 2;
         }
-        let mut worst = 0;
-        for (i, member) in ws.members.iter().enumerate() {
+        // The members before `first` were tested by the `puy` that handed this one the rest, which
+        // also wrote the name of `first` (`docs/spec/build.md` 6.11)
+        let left = crate::tests_left();
+        let (first, mut worst) = left.unwrap_or((0, 0));
+        for (i, member) in ws.members.iter().enumerate().skip(first) {
             let prefix = ws.member_root(i);
-            if opts.format == Format::Text {
+            if opts.format == Format::Text && left.is_none_or(|(first, _)| i > first) {
                 if i > 0 {
                     println!();
                 }
@@ -362,7 +403,12 @@ pub fn test(
                 unit_prefix: loaded.as_ref().and_then(manifest::Loaded::unit_prefix),
                 ..PackageRoot::default()
             };
-            let code = test_package(args, loaded, None, opts, &settings, Some((root, prefix)));
+            let progress = crate::Progress {
+                stdin: None,
+                member: Some((i, worst)),
+            };
+            let here = Some((root, prefix));
+            let code = test_package(args, loaded, None, opts, &settings, here, progress);
             worst = worst.max(code);
         }
         return worst;
@@ -372,11 +418,12 @@ pub fn test(
         let prefix = root_prefix("", root.levels);
         (root, prefix)
     });
-    test_package(args, package, script, opts, &settings, here)
+    let progress = crate::Progress::default();
+    test_package(args, package, script, opts, &settings, here, progress)
 }
 
 /// [`test`] of one package: `here` is its root and the prefix of its paths from the working
-/// directory.
+/// directory, and `progress` what was done before it.
 fn test_package(
     args: &TestArgs,
     package: Option<manifest::Loaded>,
@@ -384,6 +431,7 @@ fn test_package(
     opts: &Options,
     settings: &runtime::StartupSettings,
     here: Option<(PackageRoot, String)>,
+    progress: crate::Progress,
 ) -> u8 {
     // The file of `--compare` is read before anything else (`docs/spec/test.md` 15.5)
     let base = match args.bench.as_ref().and_then(|b| b.compare.as_deref()) {
@@ -397,7 +445,22 @@ fn test_package(
         Some((r, p)) => (Some(r), Some(p)),
         None => (None, None),
     };
-    let files = match collect(args, root.as_ref(), prefix.as_deref(), opts) {
+    let mut package = package;
+    // The Markdown files whose examples are checked (`docs/spec/doc-comments.md` 9.1)
+    let mut documents = std::collections::BTreeSet::new();
+    if let (None, Some(loaded), Some(prefix)) = (&args.bench, &mut package, prefix.as_deref())
+        && let Some(manifest) = &loaded.manifest
+    {
+        let (files, errors) = markdown::files(&manifest.test_markdown, prefix);
+        documents = files;
+        loaded.diagnostics.extend(errors);
+    }
+    // The errors of `puy.toml` are reported below, rather than a file it would name
+    let known = package
+        .as_ref()
+        .is_none_or(|p| !p.diagnostics.iter().any(Diagnostic::is_error))
+        .then_some(&documents);
+    let files = match collect(args, root.as_ref(), prefix.as_deref(), known, opts) {
         Ok(f) => f,
         Err(code) => return code,
     };
@@ -412,7 +475,6 @@ fn test_package(
     }
     // The dependencies of the package (`docs/spec/packages.md` 9.1): what cannot be prepared
     // stops before compiling, with the errors of `puy.toml`
-    let mut package = package;
     let mut root = root;
     let mut deps_provider = crate::deps::PackageProvider::default();
     let mut all_packages = Vec::new();
@@ -495,13 +557,18 @@ fn test_package(
         .as_ref()
         .map(|p| p.warnings.clone())
         .unwrap_or_default();
+    // The prebuilt extensions the tests use (`docs/spec/build.md` 6.11). Tests are no program of
+    // `bin/`: `[executable.<name>]` is not theirs
+    let fixed = package
+        .as_ref()
+        .and_then(|p| crate::fixed_libc("<eval>", p));
     let mut co = crate::compile_options_for_package(root.clone(), warnings, &prebuilt, opts);
     // `puy bench` compiles a release build unless `--debug` (`docs/spec/test.md` 15.1)
     if let Some(b) = &args.bench {
         co.build.release = !b.debug;
         co.build.test = false;
     }
-    co.variable_dump = settings.variable_dump;
+    co.variable_dump = settings.needs_variables();
     co.coverage = args.coverage;
     let seed = settings
         .random_seed
@@ -547,11 +614,35 @@ fn test_package(
             key.entry()
         })
     };
+    // The examples in the documentation of the package (`docs/spec/doc-comments.md` 8), which
+    // are found and compiled once the tests are
+    let documented = root
+        .as_ref()
+        .filter(|r| !r.script && args.bench.is_none())
+        .zip(prefix.as_deref());
+    let prepare = |provider: &crate::deps::PackageProvider| {
+        documented.map_or_else(
+            || Ok(Examples::default()),
+            |(root, prefix)| Examples::prepare(args, &documents, root, prefix, provider, &co),
+        )
+    };
+    let linked_all = |module: Option<&Module>, examples: &Examples| {
+        let units: Vec<&str> = module
+            .into_iter()
+            .chain(examples.modules())
+            .flat_map(|m| &m.ext_units)
+            .map(|u| u.name.as_str())
+            .collect();
+        let target = crate::prebuilt::host_target();
+        crate::prebuilt::link::linked_units(&prebuilt, &units, target, fixed.as_ref())
+    };
+    let mut examples = None;
     let mut diagnostics = None;
     let mut measured = None;
+    let mut handed_over = None;
     let decoded = match entry.as_ref().and_then(|e| e.lookup(&mut deps_provider)) {
-        Some(module) => Ok(module),
-        None => {
+        Some(module) => Some(Ok(module)),
+        None => 'compile: {
             let mut recorder = crate::compiled::Recorder::new(&mut deps_provider);
             let out = compile_tests(sources, prefix.clone(), &mut recorder, &co);
             let compiled = out.as_ref().is_none_or(|o| o.module.is_some());
@@ -597,17 +688,30 @@ fn test_package(
                     );
                 }
                 // No test unit: the same report as when no test is chosen (`docs/spec/test.md`
-                // 1, 5)
+                // 1, 5), unless there are examples
                 if let Some(b) = &args.bench {
                     return bench::report_none(b, None, opts);
                 }
-                if opts.format == Format::Text {
-                    print_running(0, seed);
-                }
-                let coverage = measured.map(|m| m.report(&ProbeCounts::default(), 0));
-                return emit_results(&[], 0, &summary, None, None, coverage.as_ref(), args, opts);
+                break 'compile None;
             };
             let has_errors = out.diagnostics.iter().any(|d| d.is_error());
+            // Only a compilation without diagnostics is kept (the same as `puy run`)
+            if out.diagnostics.is_empty()
+                && let Some(bytes) = &out.module
+                && let Some(e) = &entry
+                && e.store(recorder, bytes)
+            {
+                crate::cache::clean_automatically();
+            }
+            // Before the diagnostics, which the `puy` that is handed the tests reports too
+            if !has_errors && let Some(module) = &out.stages.module {
+                let found = prepare(&deps_provider);
+                if let Ok(found) = &found {
+                    let linked = linked_all(Some(module), found);
+                    handed_over = crate::hand_over(&linked, progress, opts);
+                }
+                examples = Some(found);
+            }
             diagnostics = (opts.format == Format::Json && !out.diagnostics.is_empty()).then(|| {
                 puy_core::diagnostics::json::diagnostics_json(&out.diagnostics, &out.sources)
             });
@@ -630,38 +734,56 @@ fn test_package(
                     opts,
                 );
             };
-            // Only a compilation without diagnostics is kept (the same as `puy run`)
-            if out.diagnostics.is_empty()
-                && let Some(e) = &entry
-                && e.store(recorder, &bytes)
-            {
-                crate::cache::clean_automatically();
-            }
-            Module::decode(&bytes, puy_core::VERSION)
+            Some(Module::decode(&bytes, puy_core::VERSION))
         }
     };
-    let module = match decoded
-        .map_err(|e| e.to_string())
-        .and_then(|m| VerifiedModule::new(Arc::new(m)).map_err(|e| e.to_string()))
-    {
+    let verified = decoded
+        .map(|m| {
+            let m = m.map_err(|e| e.to_string())?;
+            VerifiedModule::new(Arc::new(m)).map_err(|e| e.to_string())
+        })
+        .transpose();
+    // `None` without a test unit
+    let module = match verified {
         Ok(m) => m,
         Err(e) => {
             output::emit_fatal("F0004", &e, opts);
             return 101;
         }
     };
-    // Tests that use a prebuilt extension do not run (`docs/spec/build.md` 6.9)
-    let target = crate::prebuilt::host_target();
-    if let Some(d) = crate::prebuilt::cannot_run(&prebuilt, module.module(), target) {
+    let examples = match examples.unwrap_or_else(|| prepare(&deps_provider)) {
+        Ok(found) => found,
+        // The errors of the units stop the run as those of the test units do
+        Err(ExamplesError::Unit(errors, sources)) => {
+            let json = (opts.format == Format::Json)
+                .then(|| puy_core::diagnostics::json::diagnostics_json(&errors, &sources));
+            if opts.format == Format::Text {
+                output::emit_diagnostics(&errors, &sources, opts, false, None);
+            }
+            return compile_failed(&errors, &sources, json, &summary, args, opts);
+        }
+        Err(ExamplesError::Module(e)) => {
+            output::emit_fatal("F0004", &e, opts);
+            return 101;
+        }
+    };
+    // A module from the cache was not handed over yet
+    let linked = linked_all(module.as_ref().map(VerifiedModule::module), &examples);
+    let failed = handed_over.or_else(|| crate::hand_over(&linked, progress, opts));
+    if let Err((d, code)) = crate::prebuilt_loaded(linked, failed) {
+        if code == 101 {
+            output::emit_standalone(&d, opts, false);
+            return code;
+        }
         if opts.format == Format::Text {
             output::emit_standalone_with_notes(&d, opts);
         }
-        let (diagnostics, sources) = ([d], puy_core::source::SourceMap::new());
+        let (diagnostics, sources) = ([*d], puy_core::source::SourceMap::new());
         let json = puy_core::diagnostics::json::diagnostics_json(&diagnostics, &sources);
         return compile_failed(&diagnostics, &sources, Some(json), &summary, args, opts);
     }
     runtime::set_running();
-    let tests = &module.module().tests;
+    let tests = module.as_ref().map_or(&[][..], |m| &m.module().tests);
     // The tests of `puy test`, or the benchmarks of `puy bench` (`docs/spec/test.md` 15)
     let of_kind: Vec<usize> = (0..tests.len())
         .filter(|&i| tests[i].bench == args.bench.is_some())
@@ -671,18 +793,29 @@ fn test_package(
         .copied()
         .filter(|&i| selected(&tests[i].name, args))
         .collect();
-    let filtered_out = of_kind.len() - chosen.len();
-    let profile = match &settings.profile {
+    let filtered_out = of_kind.len() - chosen.len() + examples.filtered_out;
+    // The examples, in modules of their own, are neither traced nor profiled
+    let tracer = settings
+        .trace
+        .as_ref()
+        .zip(module.as_ref())
+        .map(|(output, module)| runtime::Tracer::start(module, output, &output::reporter(opts)));
+    let profile = match settings.profile.as_ref().zip(module.as_ref()) {
         None => None,
-        Some(output) => match runtime::launch::start_profiler(&module, &output::reporter(opts)) {
-            Ok(profiler) => Some((profiler, output)),
-            Err(code) => return code,
-        },
+        Some((output, module)) => {
+            match runtime::launch::start_profiler(module, &output::reporter(opts)) {
+                Ok(profiler) => Some((profiler, output)),
+                Err(code) => return code,
+            }
+        }
     };
-    let probe = profile.as_ref().map(|(p, _)| p.probe());
-    if let Some(b) = &args.bench {
+    let probe = profile
+        .as_ref()
+        .map(|(p, _)| p.probe())
+        .or_else(|| tracer.as_ref().map(|t| t.probe()));
+    if let (Some(b), Some(module)) = (&args.bench, &module) {
         return bench::run(
-            &module,
+            module,
             &chosen,
             filtered_out,
             b,
@@ -693,27 +826,50 @@ fn test_package(
                 make_host: Arc::new(test_host),
                 base,
                 profile,
+                tracer,
             },
             opts,
         );
     }
+    let count = chosen.len() + examples.compiled.len();
     if opts.format == Format::Text {
-        print_running(chosen.len(), seed);
+        print_running(count, seed);
     }
-    let mut reports = OrderedReports::new(chosen.len(), opts.format == Format::Text);
+    let mut reports = OrderedReports::new(count, opts.format == Format::Text);
     let mut queue = Vec::new();
-    for (position, index) in chosen.into_iter().enumerate() {
-        if let Some(reason) = &tests[index].skip {
-            reports.record(
+    let first_example = chosen.len();
+    if let Some(module) = &module {
+        let skip_class = skip_test_class(module.module());
+        for (position, index) in chosen.into_iter().enumerate() {
+            let entry = &tests[index];
+            if let Some(reason) = &entry.skip {
+                let location = TestLocation::new(module.module(), entry);
+                reports.record(
+                    position,
+                    TestReport::new(entry.name.clone(), location, Outcome::Skip, reason.clone()),
+                );
+            } else {
+                queue.push(TestWork {
+                    position,
+                    what: Work::Test {
+                        module: module.clone(),
+                        index,
+                        skip_class,
+                    },
+                    console: CaptureConsole::new(opts.format),
+                });
+            }
+        }
+    }
+    for (i, example) in examples.compiled.into_iter().enumerate() {
+        let position = first_example + i;
+        match example {
+            Compiled::Done(report) => reports.record(position, *report),
+            Compiled::Run(example) => queue.push(TestWork {
                 position,
-                TestReport::new(module.module(), index, Outcome::Skip, reason.clone()),
-            );
-        } else {
-            queue.push(TestWork {
-                position,
-                index,
+                what: Work::Example(example),
                 console: CaptureConsole::new(opts.format),
-            });
+            }),
         }
     }
     if args.shuffle {
@@ -721,11 +877,9 @@ fn test_package(
     }
     summary.jobs = job_count(args, queue.len());
     let run = TestRun {
-        skip_class: skip_test_class(module.module()),
-        counted: measured
-            .as_ref()
-            .map(|m| ProbeTotals::counting(&module, m.functions(module.module().funcs.len()))),
-        module,
+        counted: measured.as_ref().zip(module.as_ref()).map(|(m, module)| {
+            ProbeTotals::counting(module, m.functions(module.module().funcs.len()))
+        }),
         seed,
         timeout: args.timeout,
         snapshots: Arc::clone(&snapshots),
@@ -747,9 +901,12 @@ fn test_package(
         Ok(result) => result,
         Err(fatal) => fatal.exit(opts),
     };
+    if end.interrupted.is_some() {
+        reports.flush_interrupted();
+    }
     summary.duration = end.duration;
     summary.interrupted = end.interrupted;
-    let counts = snapshots.lock().unwrap_or_else(|e| e.into_inner()).counts();
+    let counts = module.and_then(|_| snapshots.lock().unwrap_or_else(|e| e.into_inner()).counts());
     let coverage = measured.map(|m| m.report(&reports.counts, reports.lost));
     let code = emit_results(
         &reports.finished,
@@ -764,6 +921,9 @@ fn test_package(
     if let Some((profiler, output)) = profile {
         profiler.finish(output, &output::reporter(opts));
     }
+    if let Some(tracer) = tracer {
+        tracer.finish(&output::reporter(opts));
+    }
     // Interrupted by a signal: the process ends by it (`docs/design/process.md` 7.4)
     #[cfg(not(target_os = "wasi"))]
     if let Some(info) = &summary.interrupted {
@@ -773,6 +933,52 @@ fn test_package(
         std::process::exit(i32::from(code));
     }
     code
+}
+
+/// The examples a run checks, compiled.
+#[derive(Default)]
+struct Examples {
+    compiled: Vec<Compiled>,
+    /// How many `--filter` left out.
+    filtered_out: usize,
+}
+
+impl Examples {
+    fn prepare(
+        args: &TestArgs,
+        documents: &std::collections::BTreeSet<String>,
+        root: &PackageRoot,
+        prefix: &str,
+        mut provider: &crate::deps::PackageProvider,
+        co: &puy_core::driver::CompileOptions,
+    ) -> Result<Self, ExamplesError> {
+        let (mut found, mut reader) =
+            doc_examples::find(args, root, prefix, &co.build.defines, &mut provider);
+        let more = markdown::find(documents, args, root, prefix, &mut reader, &mut provider);
+        found.extend(more);
+        if !reader.errors.is_empty() {
+            return Err(ExamplesError::Unit(reader.errors, reader.sources));
+        }
+        let count = found.len();
+        let chosen: Vec<Example> = found
+            .into_iter()
+            .filter(|e| selected(&e.name, args))
+            .collect();
+        let jobs = job_count(args, chosen.len());
+        let compiled = examples::compile_all(&chosen, provider, co, jobs);
+        Ok(Self {
+            filtered_out: count - chosen.len(),
+            compiled: compiled?,
+        })
+    }
+
+    /// The modules of the examples that run.
+    fn modules(&self) -> impl Iterator<Item = &Module> {
+        self.compiled.iter().filter_map(|c| match c {
+            Compiled::Done(_) => None,
+            Compiled::Run(e) => Some(e.module.module()),
+        })
+    }
 }
 
 /// How the tests ran.
@@ -874,11 +1080,22 @@ impl OrderedReports {
         self.lost += usize::from(report.lost);
         self.waiting[position] = Some(report);
         while let Some(Some(report)) = self.waiting.get_mut(self.finished.len()).map(Option::take) {
-            if self.text {
-                print_line(&report);
-            }
-            self.finished.push(report);
+            self.publish(report);
         }
+    }
+
+    // Once interrupted, no more reports will arrive to fill gaps in table order.
+    fn flush_interrupted(&mut self) {
+        for report in std::mem::take(&mut self.waiting).into_iter().flatten() {
+            self.publish(report);
+        }
+    }
+
+    fn publish(&mut self, report: TestReport) {
+        if self.text {
+            print_line(&report);
+        }
+        self.finished.push(report);
     }
 }
 
@@ -918,7 +1135,7 @@ fn run_tests(
     let mut duration = Duration::ZERO;
     for test in queue {
         let mut result = run
-            .run_one(&test, Instant::now(), |_| true)?
+            .run_one(&test, None, Instant::now(), |_| true)?
             .expect("WASI does not abandon workers");
         test.console.record(&mut result);
         duration = start.elapsed();
@@ -975,10 +1192,12 @@ fn emit_results(
 
 /// The test files to compile, as (path from the working directory, path from the package root)
 /// (`docs/spec/test.md` 1). A usage error or a path that cannot be read ends the command.
+/// `documents`: the Markdown files with examples, from the root (`None` when they are not known).
 fn collect(
     args: &TestArgs,
     root: Option<&PackageRoot>,
     prefix: Option<&str>,
+    documents: Option<&std::collections::BTreeSet<String>>,
     opts: &Options,
 ) -> Result<Vec<(String, Option<String>)>, u8> {
     let mut provider = runtime::FileSourceProvider;
@@ -1007,7 +1226,18 @@ fn collect(
         }
         // The tests of the programs and scripts elsewhere in the package (`docs/spec/test.md` 1)
         let mut adjacent = Vec::new();
-        adjacent_tests(prefix, "", &mut adjacent);
+        // The files of these are found another way, or are not sources
+        let skip = |dir: &str| {
+            matches!(dir, "src" | "tests" | "dist")
+                || dir.rsplit('/').next().is_some_and(|n| n.starts_with('.'))
+        };
+        walk_package(prefix, "", &skip, &mut |path| {
+            if let Some((_, program)) = puy_core::driver::adjacent_program(&path)
+                && std::path::Path::new(&format!("{prefix}{program}")).is_file()
+            {
+                adjacent.push(path);
+            }
+        });
         adjacent.sort();
         for rel in adjacent {
             out.push((format!("{prefix}{rel}"), Some(rel)));
@@ -1016,39 +1246,50 @@ fn collect(
     }
     for p in &args.paths {
         if std::path::Path::new(p).is_dir() {
-            let mut listed = match provider.list(p) {
-                Ok(l) => l,
-                Err(e) => return Err(cannot_read(p, &e, opts)),
-            };
-            listed.sort();
-            let dir = p.trim_end_matches(['/', '\\']);
-            for f in listed {
-                let f = f.replace('\\', "/");
-                // Every part of the path under the directory is an identifier, as for the files
-                // found without paths
-                if test_unit_name_of(&f).is_some() {
-                    let path = format!("{dir}/{f}");
-                    let rel = root.and_then(|r| rel_from_root(&path, r.levels));
-                    out.push((path, rel));
-                }
-            }
+            let tests = tests_in(p).map_err(|e| cannot_read(p, &e, opts))?;
+            out.extend(tests.into_iter().map(|path| {
+                let rel = root.and_then(|r| rel_from_root(&path, r.levels));
+                (path, rel)
+            }));
             continue;
         }
         let file = p.rsplit(['/', '\\']).next().unwrap_or(p);
-        // A program or a script stands for the test next to it (`docs/spec/test.md` 1)
-        if test_unit_name_of(file).is_none()
-            && let Some(stem) = file.strip_suffix(".pas")
-        {
-            let test = format!("{}{stem}_test.pas", &p[..p.len() - file.len()]);
-            if std::path::Path::new(&test).is_file() {
-                let rel = root.and_then(|r| rel_from_root(&test, r.levels));
-                out.push((test, rel));
-                continue;
-            }
+        if let Some(test) = test_beside(p) {
+            let rel = root.and_then(|r| rel_from_root(&test, r.levels));
+            out.push((test, rel));
+            continue;
         }
         if test_unit_name_of(file).is_none() {
-            if let Err(e) = provider.read(p) {
-                return Err(cannot_read(p, &e, opts));
+            let bytes = match provider.read(p) {
+                Ok(bytes) => bytes,
+                Err(e) => return Err(cannot_read(p, &e, opts)),
+            };
+            // A unit of the package: the examples in its documentation
+            // (`docs/spec/doc-comments.md` 8.3)
+            let rel = root.and_then(|r| rel_from_root(p, r.levels));
+            if args.bench.is_none()
+                && rel
+                    .as_deref()
+                    .and_then(|r| r.strip_prefix("src/"))
+                    .is_some_and(|f| unit_name_of(f).is_some())
+                && is_unit_source(&bytes)
+            {
+                continue;
+            }
+            if args.bench.is_none() && root.is_some() && markdown::is_markdown(p) {
+                if documents.is_none_or(|d| rel.as_ref().is_some_and(|r| d.contains(r))) {
+                    continue;
+                }
+                eprintln!(
+                    "{}",
+                    crate::args::usage_text(
+                        Some(args.command()),
+                        &format!(
+                            "`{p}` is not one of the files that `markdown` of `[test]` in `puy.toml` names"
+                        )
+                    )
+                );
+                return Err(2);
             }
             eprintln!(
                 "{}",
@@ -1073,12 +1314,37 @@ fn collect(
     Ok(out)
 }
 
-/// Adds the tests next to a program or a script under the package root (`root`, the path to it
-/// from the working directory) to `out`, as paths from the root (`docs/spec/test.md` 1): the
-/// files `foo_test.pas` with a `foo.pas` beside them, outside `src/`, `tests/` and `dist/` and the
-/// directories whose name starts with `.` or that hold a `puy.toml` of their own. Symbolic links
-/// are not followed.
-fn adjacent_tests(root: &str, rel: &str, out: &mut Vec<String>) {
+/// The tests in the folder `path`, in the order of their paths. Every part of a path under the
+/// folder is an identifier, as for the files found without paths.
+fn tests_in(path: &str) -> Result<Vec<String>, puy_host::HostError> {
+    let mut listed = runtime::FileSourceProvider.list(path)?;
+    listed.sort();
+    let dir = path.trim_end_matches(['/', '\\']);
+    Ok(listed
+        .iter()
+        .map(|f| f.replace('\\', "/"))
+        .filter(|f| test_unit_name_of(f).is_some())
+        .map(|f| format!("{dir}/{f}"))
+        .collect())
+}
+
+/// The test next to the program or the script at `path`, which stands for it
+/// (`docs/spec/test.md` 1). `None` when there is none, or when `path` is a test itself.
+fn test_beside(path: &str) -> Option<String> {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    if test_unit_name_of(file).is_some() {
+        return None;
+    }
+    let stem = file.strip_suffix(".pas")?;
+    let test = format!("{}{stem}_test.pas", &path[..path.len() - file.len()]);
+    std::path::Path::new(&test).is_file().then_some(test)
+}
+
+/// Calls `f` with each file under the folder `rel` (empty, or ending with `/`) of the package at
+/// `root` (the path to it from the working directory), as a path from the root, but for those in
+/// the folders `skip` names and in those that hold a `puy.toml` of their own. Symbolic links are
+/// not followed.
+fn walk_package(root: &str, rel: &str, skip: &dyn Fn(&str) -> bool, f: &mut dyn FnMut(String)) {
     let dir = if root.is_empty() && rel.is_empty() {
         ".".to_string()
     } else {
@@ -1094,18 +1360,11 @@ fn adjacent_tests(root: &str, rel: &str, out: &mut Vec<String>) {
         let Ok(kind) = e.file_type() else { continue };
         let path = format!("{rel}{name}");
         if kind.is_dir() {
-            if name.starts_with('.')
-                || (rel.is_empty() && matches!(name.as_str(), "src" | "tests" | "dist"))
-                || e.path().join("puy.toml").is_file()
-            {
-                continue;
+            if !skip(&path) && !e.path().join("puy.toml").is_file() {
+                walk_package(root, &format!("{path}/"), skip, f);
             }
-            adjacent_tests(root, &format!("{path}/"), out);
-        } else if kind.is_file()
-            && let Some((_, program)) = puy_core::driver::adjacent_program(&path)
-            && std::path::Path::new(&format!("{root}{program}")).is_file()
-        {
-            out.push(path);
+        } else if kind.is_file() {
+            f(path);
         }
     }
 }
@@ -1140,14 +1399,17 @@ fn rel_from_root(path: &str, levels: u32) -> Option<String> {
 
 /// F0002 for a path that cannot be read (`docs/spec/diagnostics.md` 10.5).
 fn cannot_read(path: &str, e: &puy_host::HostError, opts: &Options) -> u8 {
-    let d = Diagnostic::new(
+    output::emit_standalone(&cannot_read_diagnostic(path, e), opts, false);
+    2
+}
+
+fn cannot_read_diagnostic(path: &str, e: &puy_host::HostError) -> Diagnostic {
+    Diagnostic::new(
         Code::F(2),
         Severity::Error,
         format!("cannot read `{path}`: {}", e.fixed_text()),
         Stage::Driver,
-    );
-    output::emit_standalone(&d, opts, false);
-    2
+    )
 }
 
 /// The seed of the run when `--seed` is not given: from the random source (§8.9).
@@ -1205,18 +1467,56 @@ impl Fatal {
 #[derive(Clone)]
 struct TestWork {
     position: usize,
-    index: usize,
+    what: Work,
     console: CaptureConsole,
+}
+
+/// What a [`TestWork`] runs.
+#[derive(Clone)]
+enum Work {
+    /// The test `index` of the test table of the module of the tests.
+    Test {
+        module: VerifiedModule,
+        index: usize,
+        /// See [`skip_test_class`].
+        skip_class: Option<u32>,
+    },
+    /// An example in the documentation.
+    Example(Arc<RunnableExample>),
+}
+
+impl TestWork {
+    fn module(&self) -> &VerifiedModule {
+        match &self.what {
+            Work::Test { module, .. } => module,
+            Work::Example(e) => &e.module,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match &self.what {
+            Work::Test { module, index, .. } => &module.module().tests[*index].name,
+            Work::Example(e) => &e.name,
+        }
+    }
+
+    fn location(&self) -> TestLocation {
+        match &self.what {
+            Work::Test { module, index, .. } => {
+                let module = module.module();
+                TestLocation::new(module, &module.tests[*index])
+            }
+            Work::Example(e) => e.location(),
+        }
+    }
 }
 
 type MakeTestHost = dyn Fn(&Rc<runtime::Reactor>, CaptureConsole) -> HostSet + Send + Sync;
 
 struct TestRun {
-    module: VerifiedModule,
     seed: i64,
     timeout: u64,
     snapshots: SharedSnapshots,
-    skip_class: Option<u32>,
     config: IsolateConfig,
     make_host: Arc<MakeTestHost>,
     /// With `--coverage`, what is counted; each test has totals of its own like these.
@@ -1228,56 +1528,74 @@ impl TestRun {
         (self.timeout != 0).then(|| Duration::from_secs(self.timeout))
     }
 
-    /// Runs a test on the current thread. The watcher can refuse to start a VM that took
+    /// Runs a test on the current thread, that of the worker numbered `worker` if there is more
+    /// than one (shown by the trace). The watcher can refuse to start a VM that took
     /// too long to create.
     fn run_one(
         &self,
         test: &TestWork,
+        worker: Option<usize>,
         start: Instant,
         begin: impl FnOnce(&Isolate) -> bool,
     ) -> Result<Option<TestReport>, Fatal> {
-        let module = self.module.module();
-        let entry = &module.tests[test.index];
-        let location = TestLocation::new(module, entry);
+        let module = test.module().module();
+        let name = test.name();
+        let location = test.location();
         let reactor = runtime::Reactor::new()
             .map_err(|e| Fatal::Vm(VmError::internal(format!("cannot create I/O reactor: {e}"))))?;
         let mut host = (self.make_host)(&reactor, test.console.clone());
-        let unit_path = module
-            .units
-            .iter()
-            .find(|u| u.name == location.unit)
-            .map_or(location.file.as_str(), |u| u.path.as_str());
-        host.test = Some(Box::new(TestSnapshots::new(
-            &self.snapshots,
-            &location.unit,
-            unit_path,
-            &entry.name,
-            entry.case,
-        )));
+        // An example has no snapshots, and is not measured: its module is not that of the tests
+        let entry = match &test.what {
+            Work::Test { index, .. } => Some(&module.tests[*index]),
+            Work::Example(_) => None,
+        };
+        if let Some(entry) = entry {
+            let unit_path = module
+                .units
+                .iter()
+                .find(|u| u.name == location.unit)
+                .map_or(location.file.as_str(), |u| u.path.as_str());
+            host.test = Some(Box::new(TestSnapshots::new(
+                &self.snapshots,
+                &location.unit,
+                unit_path,
+                name,
+                entry.case,
+            )));
+        }
         // The test's seed is its random seed too (docs/spec/isolates.md 15.3).
-        let seed = test_seed(self.seed, &entry.name);
+        let seed = test_seed(self.seed, name);
         // A probe of its own: only the tests with a result are counted
-        let probe = self.counted.as_ref().map(|t| t.for_another_run());
+        let counted = self.counted.as_ref().filter(|_| entry.is_some());
+        let probe = counted.map(|t| t.for_another_run());
+        // The records of the trace (`--trace`) name the test
+        let measuring = self.config.probe.as_ref().filter(|_| entry.is_some());
+        let traced = measuring.and_then(|t| t.for_traced_test(name, worker));
         let config = IsolateConfig {
             hash_seed: HashSeed::Fixed(hash::seed_from_fixed_random_seed(seed)),
             random_seed: Some(seed),
             // The profile (`--profile`) is of all the tests together
-            probe: probe.clone().or_else(|| self.config.probe.clone()),
+            probe: probe.clone().or(traced).or_else(|| measuring.cloned()),
             ..self.config.clone()
         };
         let budget = config.budget_default;
         let deadline = self.limit().and_then(|limit| start.checked_add(limit));
-        let mut iso = Isolate::from_verified(&self.module, host, config).map_err(Fatal::Isolate)?;
+        let mut iso =
+            Isolate::from_verified(test.module(), host, config).map_err(Fatal::Isolate)?;
         if !begin(&iso) {
             return Ok(None);
         }
-        iso.start_test(test.index, vec![String::new()])
-            .map_err(Fatal::Isolate)?;
+        let arguments = vec![String::new()];
+        match &test.what {
+            Work::Test { index, .. } => iso.start_test(*index, arguments),
+            Work::Example(_) => iso.start_main(arguments),
+        }
+        .map_err(Fatal::Isolate)?;
         // The time limit cuts a wait on the real clock short too (docs/spec/test.md 8).
         let waiter = runtime::Waiter::new(&iso, reactor);
         let timed_out = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
         let mut program: Option<ExitStatus> = None;
-        let last = loop {
+        let mut last = loop {
             if timed_out() {
                 break None;
             }
@@ -1297,14 +1615,18 @@ impl TestRun {
             iso.handle().abort();
         }
         drop(iso);
-        let (outcome, details) = judge(
-            program.as_ref(),
-            last.as_ref(),
-            self.timeout,
-            self.skip_class,
-        );
+        let (outcome, details) = match &test.what {
+            Work::Test { skip_class, .. } => {
+                judge(program.as_ref(), last.as_ref(), self.timeout, *skip_class)
+            }
+            Work::Example(e) => {
+                let stdout = test.console.stdout.lock();
+                let stdout = stdout.unwrap_or_else(|e| e.into_inner());
+                e.judge(&mut program, &mut last, self.timeout, &stdout)
+            }
+        };
         Ok(Some(TestReport {
-            name: entry.name.clone(),
+            name: name.to_owned(),
             outcome,
             elapsed,
             details,
@@ -1593,6 +1915,29 @@ fn shell_quote(s: &str) -> String {
 mod tests {
     use super::*;
 
+    // An interruption leaves gaps before and after the only completed test.
+    #[test]
+    fn interruption_keeps_finished_reports_after_a_gap() {
+        let mut reports = OrderedReports::new(3, false);
+        let location = TestLocation {
+            unit: "Interrupt_test".into(),
+            file: "Interrupt_test.pas".into(),
+            line: 1,
+        };
+        let report = TestReport::new(
+            "Interrupt_test.Second".into(),
+            location,
+            Outcome::Ok,
+            String::new(),
+        );
+        reports.record(1, report);
+        assert!(reports.finished.is_empty());
+
+        reports.flush_interrupted();
+        assert_eq!(reports.finished.len(), 1);
+        assert_eq!(reports.finished[0].name, "Interrupt_test.Second");
+    }
+
     /// Runs two tests with a replaceable console so host calls can block inside a VM turn.
     #[cfg(not(target_os = "wasi"))]
     fn run_console_tests(
@@ -1635,12 +1980,11 @@ end.
         let compiled = compile_tests(vec![source], None, &mut provider, &options).unwrap();
         let bytes = compiled.module.expect("the test unit compiles");
         let module = Module::decode(&bytes, puy_core::VERSION).unwrap();
+        let module = VerifiedModule::new(Arc::new(module)).unwrap();
         let run = TestRun {
-            module: VerifiedModule::new(Arc::new(module)).unwrap(),
             seed: 1,
             timeout,
             snapshots: Arc::new(Mutex::new(Snapshots::new(false, &[]))),
-            skip_class: None,
             config,
             counted: None,
             make_host: Arc::new(move |reactor, capture| {
@@ -1651,7 +1995,11 @@ end.
         };
         let queue = (0..2)
             .map(|index| TestWork {
-                index,
+                what: Work::Test {
+                    module: module.clone(),
+                    index,
+                    skip_class: None,
+                },
                 position: index,
                 console: CaptureConsole::default(),
             })

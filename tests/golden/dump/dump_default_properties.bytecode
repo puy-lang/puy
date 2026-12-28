@@ -22,7 +22,7 @@
   0008  LoadInt      r14, 2
   0009  ClassType    r16, r13
   .inline f1 DumpDefaultProperties.TSeq.Get line=39
-  .line 21
+  .line 20
   000a  Move         r12, r14
   .endinline
   .line 39

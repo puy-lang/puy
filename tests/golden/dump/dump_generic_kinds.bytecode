@@ -17,61 +17,62 @@
 .host
   0: Console.Write params=1 ret=0
 .unit DumpGenericKinds file="dump_generic_kinds.pas" init=- fini=- entry=0
-.func 0 DumpGenericKinds.<main> params=0 regs=17
+.func 0 DumpGenericKinds.<main> params=0 regs=16
   .line 45
   0000  New          r0, ty65
-  0001  LoadGlobal   r12, g0
+  0001  LoadGlobal   r11, g0
   0002  AddRefObj    r0
   0003  StoreGlobal  r0, g0
-  0004  ReleaseObj   r12
+  0004  ReleaseObj   r11
   0005  ReleaseObj   r0
   .line 46
   0006  Release      r1
   0007  StoreGlobalRef r1, g1
   .line 47
-  0008  LoadInt      r12, 1
-  0009  LoadGlobal   r13, g2
-  000a  Move         r14, r13
-  000b  Move         r15, r12
-  000c  SetLen       r14, ty66
-  000d  Move         r13, r14
-  000e  StoreGlobal  r13, g2
+  0008  LoadInt      r11, 1
+  0009  LoadGlobal   r12, g2
+  000a  Move         r13, r12
+  000b  Move         r14, r11
+  000c  SetLen       r13, ty66
+  000d  Move         r12, r13
+  000e  StoreGlobal  r12, g2
   .line 48
-  000f  LoadInt      r12, 1
-  0010  LoadGlobal   r13, g3
-  0011  Unique       r13, ty67
-  0012  StoreGlobal  r13, g3
-  0013  FieldSet     r13, 0, r12
+  000f  LoadInt      r11, 1
+  0010  LoadGlobal   r12, g3
+  0011  Unique       r12, ty67
+  0012  StoreGlobal  r12, g3
+  0013  FieldSet     r12, 0, r11
   .line 49
-  0014  LoadGlobal   r14, g0
-  0015  AssignObj    r4, r14
-  0016  Move         r13, r4
-  0017  CallIntf     r13, ic0
-  0018  MoveRef      r3, r13
-  0019  Release      r5
-  001a  EqStr        r12, r3, r5
-  001b  BoolToStr    r2, r12
-  001c  LoadGlobalRef r7, g1
-  001d  CallableAssigned r13, r7
-  001e  BoolToStr    r6, r13
-  001f  ConcatStr    r2, r2, r6
-  0020  LoadGlobal   r15, g2
-  0021  ArrLen       r14, r15
-  0022  IntToStr     r8, r14
-  0023  ConcatStr    r2, r2, r8
-  0024  LoadGlobal   r16, g3
-  0025  FieldGet     r15, r16, 0
-  0026  IntToStr     r9, r15
-  0027  ConcatStr    r2, r2, r9
-  0028  LoadGlobal   r16, g4
-  0029  IntToStr     r10, r16
-  002a  ConcatStr    r2, r2, r10
-  002b  LoadConst    r11, k0
-  002c  ConcatStr    r2, r2, r11
-  002d  CallHost     r2, h0
+  0014  LoadGlobal   r13, g0
+  0015  AssignObj    r4, r13
+  0016  Move         r12, r4
+  0017  CallIntf     r12, ic0
+  0018  MoveRef      r3, r12
+  0019  StrLen       r12, r3
+  001a  LoadZero     r13
+  001b  EqInt        r11, r12, r13
+  001c  BoolToStr    r2, r11
+  001d  LoadGlobalRef r6, g1
+  001e  CallableAssigned r12, r6
+  001f  BoolToStr    r5, r12
+  0020  ConcatStr    r2, r2, r5
+  0021  LoadGlobal   r14, g2
+  0022  ArrLen       r13, r14
+  0023  IntToStr     r7, r13
+  0024  ConcatStr    r2, r2, r7
+  0025  LoadGlobal   r15, g3
+  0026  FieldGet     r14, r15, 0
+  0027  IntToStr     r8, r14
+  0028  ConcatStr    r2, r2, r8
+  0029  LoadGlobal   r15, g4
+  002a  IntToStr     r9, r15
+  002b  ConcatStr    r2, r2, r9
+  002c  LoadConst    r10, k0
+  002d  ConcatStr    r2, r2, r10
+  002e  CallHost     r2, h0
   .line 50
-  002e  RetVoid
-.finally r0:obj, r1, r2, r3, r4:obj, r5, r6, r7, r8, r9, r10, r11
+  002f  RetVoid
+.finally r0:obj, r1, r2, r3, r4:obj, r5, r6, r7, r8, r9, r10
 .func 1 DumpGenericKinds.TStore<string>.Get params=1 regs=3
   .local r0 Self
   .local r1 Result

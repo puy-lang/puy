@@ -71,7 +71,7 @@ impl<const N: usize> Code<N> {
 
 /// Writes to `lengths`, all zeros, the lengths of a Huffman code in which no code is longer than
 /// `limit`.
-fn code_lengths(counts: &[u32], limit: usize, lengths: &mut [u8]) {
+pub(crate) fn code_lengths(counts: &[u32], limit: usize, lengths: &mut [u8]) {
     // The count above the symbol in one number: the sort of plain numbers is already in the
     // runtime, and one of pairs would add 6 KB to it.
     const SYMBOL_BITS: u32 = 16;

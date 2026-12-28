@@ -1,0 +1,4 @@
+# Nothing is said about a class whose ancestors cannot all be read
+[package]
+name = "app"
+edition = "2027"

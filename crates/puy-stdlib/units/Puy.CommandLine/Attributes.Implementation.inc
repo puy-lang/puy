@@ -27,3 +27,33 @@ begin
   inherited Create;
   FName := AName;
 end;
+
+constructor RangeAttribute.Create(AMin: Int64);
+begin
+  inherited Create;
+  FIntMin := AMin;
+  FIntMax := High(Int64);
+end;
+
+constructor RangeAttribute.Create(AMin, AMax: Int64);
+begin
+  inherited Create;
+  FIntMin := AMin;
+  FIntMax := AMax;
+end;
+
+constructor RangeAttribute.Create(AMin: Double);
+begin
+  inherited Create;
+  FIsReal := True;
+  FRealMin := AMin;
+  FRealMax := Infinity;
+end;
+
+constructor RangeAttribute.Create(AMin, AMax: Double);
+begin
+  inherited Create;
+  FIsReal := True;
+  FRealMin := AMin;
+  FRealMax := AMax;
+end;

@@ -271,3 +271,41 @@ class function TArray.BinarySearch<T>(
 begin
   Result := SearchItems<T>(Values, Length(Values), Item, FoundIndex, Comparer);
 end;
+
+class function TArray.Contains<T>(const Values: array of T; const Item: T): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Values) do
+    if KeyEquals<T>(Values[I], Item) then
+      Exit(True);
+  Result := False;
+end;
+
+class procedure TArray.Copy<T>(
+  const Source: array of T;
+  var Destination: array of T;
+  Count: Integer
+);
+begin
+  ArrayCopyRange(Destination, 0, Source, 0, Count);
+end;
+
+class procedure TArray.Copy<T>(
+  const Source: array of T;
+  var Destination: array of T;
+  SourceIndex, DestinationIndex, Count: Integer
+);
+begin
+  ArrayCopyRange(Destination, DestinationIndex, Source, SourceIndex, Count);
+end;
+
+class procedure TArray.Fill<T>(var Values: array of T; const Value: T);
+begin
+  ArrayFillRange(Values, 0, Length(Values), Value);
+end;
+
+class procedure TArray.Fill<T>(var Values: array of T; const Value: T; Index, Count: Integer);
+begin
+  ArrayFillRange(Values, Index, Count, Value);
+end;

@@ -105,7 +105,7 @@
   0048  LoadRef      r13, r10
   0049  UniqueVal    r13
   004a  StoreRef     r10, r13
-  004b  DynSet       r13, r11, r12
+  004b  BytesSet     r13, r11, r12
   .endinline
   .line 49
   004c  Unlend
@@ -153,6 +153,6 @@
   0002  LoadRef      r3, r0
   0003  UniqueVal    r3
   0004  StoreRef     r0, r3
-  0005  DynSet       r3, r1, r2
+  0005  BytesSet     r3, r1, r2
   .line 37
   0006  RetVoid

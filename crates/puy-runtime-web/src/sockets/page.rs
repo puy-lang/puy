@@ -3,6 +3,11 @@
 //! The connections are Rust only; the glue is told when a listener opens or closes, and hands a
 //! listener the connections `run.network.connect(port)` made to it from JavaScript.
 //!
+//! In a tree of processes (`crate::listeners`) the glue also has the one table of the ports and of
+//! the names of pipes, and hands a listener the connections of the other processes. A listener
+//! that is passed to a child is **shared**: from then on every connection to it waits in the glue,
+//! where the processes that hold it take them, also those that waited here before ([`PageNet::share`]).
+//!
 //! One [`PageNet`] is the table of the listeners of a run, shared by every isolate (each gets a
 //! handle on it in its `Net`). The isolates of the page take turns on one thread, but the
 //! capabilities of an isolate are made by a function that must be `Send` and `Sync`, so the
@@ -13,15 +18,15 @@ use std::future::{Future, poll_fn};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Poll, Waker};
+use std::task::{Context, Poll, Waker};
 
 use puy_host::{
-    ByteStream, DEFAULT_TCP_OPTIONS, HostError, HostErrorKind, HostFuture, SocketOption,
-    SocketOptionValue, TcpListener, TcpStream,
+    ByteStream, DEFAULT_TCP_OPTIONS, HostError, HostErrorKind, HostFuture, NamedPipeListener,
+    SharedBytes, SocketOption, SocketOptionValue, TcpListener, TcpStream, ready,
 };
 
 use super::stream::{self, GlueStream};
-use crate::wait::Operation;
+use crate::listeners;
 
 /// The ports chosen for port 0: the first free one from here (the dynamic ports of IANA).
 const FIRST_DYNAMIC_PORT: u16 = 49152;
@@ -30,15 +35,69 @@ const CLIENT_PORTS: std::ops::RangeInclusive<u16> = 32768..=60999;
 /// The bytes one direction of a connection holds before a write waits for the reader.
 const PIPE_CAPACITY: usize = 64 * 1024;
 
+/// What a listener listens on: the port of a loopback address, or the path of a named pipe.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+    Port(u16),
+    Pipe(String),
+}
+
+/// The text the glue has the listener under.
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Key::Port(port) => write!(f, "tcp:{port}"),
+            Key::Pipe(path) => write!(f, "pipe:{path}"),
+        }
+    }
+}
+
+impl Key {
+    pub(crate) fn in_use(&self) -> HostError {
+        let message = match self {
+            Key::Port(0) => "no port of the page is free".to_string(),
+            Key::Port(port) => format!("the port {port} of the page is in use"),
+            Key::Pipe(path) => format!("the pipe {path} is in use"),
+        };
+        HostError::new(HostErrorKind::AddrInUse, message)
+    }
+
+    /// Nobody listens: a port refuses the connection, and the path of a pipe is not there.
+    pub(crate) fn no_listener(&self) -> HostError {
+        match self {
+            Key::Port(port) => HostError::new(
+                HostErrorKind::ConnectionRefused,
+                format!("no listener of the page is on port {port}"),
+            ),
+            Key::Pipe(path) => HostError::new(
+                HostErrorKind::NotFound,
+                format!("no listener is on the pipe {path}"),
+            ),
+        }
+    }
+}
+
 /// The listeners of one run of the page.
 #[derive(Clone, Default)]
-pub(crate) struct PageNet(Arc<Mutex<Ports>>);
+pub(crate) struct PageNet {
+    ports: Arc<Mutex<Ports>>,
+    /// The run is a process of a tree: the glue has the table of the keys.
+    tree: bool,
+}
 
 #[derive(Default)]
 struct Ports {
-    listeners: HashMap<u16, Arc<Mutex<Backlog>>>,
+    listeners: HashMap<Key, Entry>,
     /// The local port of the next connecting end
     next_client_port: Option<u16>,
+}
+
+/// A listener of this process.
+#[derive(Clone)]
+struct Entry {
+    /// Its number in the glue
+    number: u32,
+    backlog: Arc<Mutex<Backlog>>,
 }
 
 /// The connections made to a listener that it has not accepted yet.
@@ -49,11 +108,22 @@ struct Backlog {
     wakers: Vec<Waker>,
     /// The listener was closed: the waiting accepts end
     closed: bool,
+    /// The connections wait in the glue instead (`pending` stays empty).
+    shared: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic ends the whole runtime (F0001): nothing goes on with a poisoned table
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The port of the first connecting end of the process `pid` of a tree: the processes start apart,
+/// so that their ends do not have the same addresses.
+fn first_client_port(pid: u32) -> u16 {
+    let count = u32::from(*CLIENT_PORTS.end() - *CLIENT_PORTS.start()) + 1;
+    // The first process has the PID 2
+    let apart = pid.saturating_sub(2).wrapping_mul(1024) % count;
+    CLIENT_PORTS.start() + apart as u16
 }
 
 impl PageNet {
@@ -62,52 +132,111 @@ impl PageNet {
         not(any(test, all(target_arch = "wasm32", target_os = "unknown"))),
         allow(dead_code)
     )]
-    pub(crate) fn new() -> PageNet {
-        PageNet::default()
+    pub(crate) fn new(tree: bool) -> PageNet {
+        PageNet {
+            tree,
+            ..PageNet::default()
+        }
     }
 
     /// Whether a listener of the page is on `port`.
     #[cfg(test)]
     fn listens_on(&self, port: u16) -> bool {
-        lock(&self.0).listeners.contains_key(&port)
+        lock(&self.ports).listeners.contains_key(&Key::Port(port))
     }
 
-    /// Listens on the port of `at` (any address; port 0: the first free port from 49152). The
-    /// backlog is not limited. The glue is told.
-    pub(crate) fn listen(&self, at: SocketAddr) -> Result<Box<dyn TcpListener>, HostError> {
-        let (port, backlog) = {
-            let mut ports = lock(&self.0);
-            let port = match at.port() {
-                0 => (FIRST_DYNAMIC_PORT..=u16::MAX)
-                    .find(|p| !ports.listeners.contains_key(p))
-                    .ok_or_else(|| {
-                        HostError::new(HostErrorKind::AddrInUse, "no port of the page is free")
-                    })?,
-                p if ports.listeners.contains_key(&p) => {
-                    return Err(HostError::new(
-                        HostErrorKind::AddrInUse,
-                        format!("the port {p} of the page is in use"),
-                    ));
-                }
-                p => p,
-            };
-            let backlog = Arc::new(Mutex::new(Backlog::default()));
-            ports.listeners.insert(port, Arc::clone(&backlog));
-            (port, backlog)
+    /// Listens on `key` (port 0: the first free port from 49152); `at` is the address to show
+    /// for it, whose port becomes that of `key`. The backlog is not limited. In a tree the glue is
+    /// asked, which has the keys of the other processes too; else it is told.
+    pub(crate) fn listen(&self, key: Key, at: SocketAddr) -> HostFuture<MemoryListener> {
+        if self.tree {
+            return listeners::listen(self, key, at);
+        }
+        let port = {
+            let ports = lock(&self.ports);
+            match key {
+                Key::Port(0) => (FIRST_DYNAMIC_PORT..=u16::MAX)
+                    .find(|p| !ports.listeners.contains_key(&Key::Port(*p))),
+                Key::Port(p) if !ports.listeners.contains_key(&key) => Some(p),
+                // The named pipes are only of the runs that may have child processes
+                _ => None,
+            }
         };
-        stream::listening(port);
-        Ok(Box::new(MemoryListener {
+        ready(match port {
+            Some(port) => {
+                let number = stream::listening(port);
+                Ok(self.open(Key::Port(port), SocketAddr::new(at.ip(), port), number))
+            }
+            None => Err(key.in_use()),
+        })
+    }
+
+    /// The listener that has the number `number` in the glue, on the key `key`.
+    pub(crate) fn open(&self, key: Key, local: SocketAddr, number: u32) -> MemoryListener {
+        let entry = Entry {
+            number,
+            backlog: Arc::default(),
+        };
+        lock(&self.ports)
+            .listeners
+            .insert(key.clone(), entry.clone());
+        MemoryListener {
             net: self.clone(),
-            local: SocketAddr::new(at.ip(), port),
-            backlog,
-        }))
+            key,
+            local,
+            entry,
+        }
+    }
+
+    /// The listener `number` of the glue that the parent passed: shared from the start.
+    pub(crate) fn passed(&self, local: SocketAddr, number: u32) -> MemoryListener {
+        let backlog = Backlog {
+            shared: true,
+            ..Backlog::default()
+        };
+        // Not in the table: a connection to its port goes to the process that made it, whose
+        // queue every process that holds it takes from
+        MemoryListener {
+            net: self.clone(),
+            key: Key::Port(local.port()),
+            local,
+            entry: Entry {
+                number,
+                backlog: Arc::new(Mutex::new(backlog)),
+            },
+        }
+    }
+
+    /// Shares the listener `number` with the children it is passed to: the connections that wait
+    /// for it move to the glue, and the later ones go there. Nothing to do for one passed to this
+    /// process.
+    #[cfg_attr(any(unix, windows), allow(dead_code))]
+    pub(crate) fn share(&self, number: u32) {
+        let backlog = lock(&self.ports)
+            .listeners
+            .values()
+            .find(|entry| entry.number == number)
+            .map(|entry| Arc::clone(&entry.backlog));
+        let Some(backlog) = backlog else {
+            return;
+        };
+        let pending = {
+            let mut b = lock(&backlog);
+            b.shared = true;
+            std::mem::take(&mut b.pending)
+        };
+        for stream in pending {
+            stream.move_to_glue(number);
+        }
     }
 
     /// The address of a new connecting end, of the family of `to`: the loopback address and the
     /// next local port in turn.
     fn client_addr(&self, to: IpAddr) -> SocketAddr {
-        let mut ports = lock(&self.0);
-        let port = ports.next_client_port.unwrap_or(*CLIENT_PORTS.start());
+        let mut ports = lock(&self.ports);
+        let port = ports
+            .next_client_port
+            .unwrap_or_else(|| first_client_port(crate::process::own_pid()));
         ports.next_client_port = Some(if port == *CLIENT_PORTS.end() {
             *CLIENT_PORTS.start()
         } else {
@@ -120,105 +249,133 @@ impl PageNet {
         SocketAddr::new(ip, port)
     }
 
-    /// The connecting end of a new connection to the listener on the port of the loopback address
-    /// `to`; the other end waits in the listener's backlog.
-    pub(crate) fn connect(&self, to: SocketAddr) -> Result<MemoryStream, HostError> {
-        let Some(backlog) = lock(&self.0).listeners.get(&to.port()).cloned() else {
-            return Err(HostError::new(
-                HostErrorKind::ConnectionRefused,
-                format!("no listener of the page is on port {}", to.port()),
-            ));
+    /// The connecting end of a new connection to the listener on `key`, at the loopback address
+    /// `to`; the other end waits in the listener's backlog, or in the glue for a listener that is
+    /// shared or of another process.
+    pub(crate) fn connect(&self, key: &Key, to: SocketAddr) -> HostFuture<Box<dyn TcpStream>> {
+        let entry = lock(&self.ports).listeners.get(key).cloned();
+        let Some(Entry { number, backlog }) = entry else {
+            if self.tree {
+                return listeners::connect(key, self.client_addr(to.ip()), to);
+            }
+            return ready(Err(key.no_listener()));
         };
         let local = self.client_addr(to.ip());
-        let (client, server) = MemoryStream::pair(local, to);
-        let wakers = {
+        let (wakers, client) = {
             let mut b = lock(&backlog);
+            if b.shared {
+                drop(b);
+                return ready(Ok(Box::new(listeners::dial(number, local, to, &[]))));
+            }
+            let (client, server) = MemoryStream::pair(local, to);
             b.pending.push_back(server);
-            std::mem::take(&mut b.wakers)
+            (std::mem::take(&mut b.wakers), client)
         };
         for w in wakers {
             w.wake();
         }
-        Ok(client)
+        ready(Ok(Box::new(client)))
     }
 }
 
 /// A listener of the page.
-struct MemoryListener {
+pub(crate) struct MemoryListener {
     net: PageNet,
+    key: Key,
     local: SocketAddr,
-    backlog: Arc<Mutex<Backlog>>,
+    entry: Entry,
+}
+
+fn listener_closed() -> HostError {
+    HostError::new(
+        HostErrorKind::NotConnected,
+        "the listener of the page was closed",
+    )
+}
+
+impl MemoryListener {
+    /// The next connection of the backlog, or of the glue.
+    fn next(&self) -> HostFuture<Box<dyn TcpStream>> {
+        let Entry { number, backlog } = self.entry.clone();
+        let net = self.net.clone();
+        let port = self.local.port();
+        // The accept of a connection of the glue, while there is none here
+        let mut glue = None;
+        Box::pin(poll_fn(move |cx| {
+            {
+                let mut b = lock(&backlog);
+                if b.closed {
+                    return Poll::Ready(Err(listener_closed()));
+                }
+                if let Some(stream) = b.pending.pop_front() {
+                    return Poll::Ready(Ok(Box::new(stream) as Box<dyn TcpStream>));
+                }
+                if !b.wakers.iter().any(|w| w.will_wake(cx.waker())) {
+                    b.wakers.push(cx.waker().clone());
+                }
+            }
+            let accept = glue.get_or_insert_with(|| stream::accept(number));
+            let done = std::task::ready!(Pin::new(accept).poll(cx));
+            glue = None;
+            Poll::Ready(match stream::accepted(&done) {
+                Some((value, ends)) => {
+                    let (local, peer) = ends.unwrap_or_else(|| {
+                        // From JavaScript: connected from 127.0.0.1, at the port it listens on
+                        let at = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+                        (at, net.client_addr(at.ip()))
+                    });
+                    Ok(Box::new(GlueStream::new(value, local, peer)) as Box<dyn TcpStream>)
+                }
+                None => Err(listener_closed()),
+            })
+        }))
+    }
 }
 
 impl TcpListener for MemoryListener {
-    /// The next connection of the backlog, or of `run.network.connect` to the port.
     fn accept(&mut self) -> HostFuture<Box<dyn TcpStream>> {
-        let backlog = Arc::clone(&self.backlog);
-        let net = self.net.clone();
-        let local = self.local;
-        // The wait for a connection of the glue (`puy_sock_wait`) while there is none
-        let mut wait: Option<Operation> = None;
-        Box::pin(poll_fn(move |cx| {
-            loop {
-                {
-                    let mut b = lock(&backlog);
-                    if b.closed {
-                        return Poll::Ready(Err(HostError::new(
-                            HostErrorKind::NotConnected,
-                            "the listener of the page was closed",
-                        )));
-                    }
-                    if let Some(stream) = b.pending.pop_front() {
-                        return Poll::Ready(Ok(Box::new(stream) as Box<dyn TcpStream>));
-                    }
-                    if !b.wakers.iter().any(|w| w.will_wake(cx.waker())) {
-                        b.wakers.push(cx.waker().clone());
-                    }
-                }
-                // Connected from 127.0.0.1, at the port it listens on
-                let at = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local.port());
-                if let Some(value) = stream::take(local.port()) {
-                    let peer = net.client_addr(at.ip());
-                    return Poll::Ready(Ok(
-                        Box::new(GlueStream::new(value, at, peer)) as Box<dyn TcpStream>
-                    ));
-                }
-                if wait.is_none() {
-                    wait = stream::wait_for(local.port());
-                }
-                match wait.as_mut().map(|op| Pin::new(op).poll(cx)) {
-                    // A connection waits in the glue: take it on the next turn of the loop
-                    Some(Poll::Ready(_)) => wait = None,
-                    _ => return Poll::Pending,
-                }
-            }
-        }))
+        self.next()
     }
 
     fn local_addr(&self) -> Result<SocketAddr, HostError> {
         Ok(self.local)
     }
+
+    /// In a tree of processes, the handle a parent passes to a child.
+    #[cfg(not(any(unix, windows)))]
+    fn os_handle(&self) -> Option<std::rc::Rc<dyn puy_host::OsHandleSource>> {
+        let backlog = Arc::clone(&self.entry.backlog);
+        self.net
+            .tree
+            .then(|| listeners::handle_of(self.entry.number, move || lock(&backlog).closed))
+    }
 }
 
-/// The port is free again; the connections not accepted end (their peers read the end), and the
-/// accepts that wait end with an error. The glue fails the connections of `run.network.connect`
-/// not taken.
+impl NamedPipeListener for MemoryListener {
+    fn accept(&mut self) -> HostFuture<Box<dyn ByteStream>> {
+        let next = self.next();
+        Box::pin(async move { Ok(next.await? as Box<dyn ByteStream>) })
+    }
+}
+
+/// The key is free again (with the last process that holds it); the connections not accepted end
+/// (their peers read the end), and the accepts that wait end with an error.
 impl Drop for MemoryListener {
     fn drop(&mut self) {
-        let port = self.local.port();
+        let Entry { number, backlog } = &self.entry;
         {
-            let mut ports = lock(&self.net.0);
+            let mut ports = lock(&self.net.ports);
             if ports
                 .listeners
-                .get(&port)
-                .is_some_and(|b| Arc::ptr_eq(b, &self.backlog))
+                .get(&self.key)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.backlog, backlog))
             {
-                ports.listeners.remove(&port);
+                ports.listeners.remove(&self.key);
             }
         }
-        stream::unlistening(port);
+        stream::unlistening(*number);
         let (pending, wakers) = {
-            let mut b = lock(&self.backlog);
+            let mut b = lock(backlog);
             b.closed = true;
             (
                 std::mem::take(&mut b.pending),
@@ -247,6 +404,9 @@ struct Pipe {
 #[derive(Default)]
 struct Connection {
     pipes: [Pipe; 2],
+    /// The connection went to the glue before it was accepted ([`MemoryStream::move_to_glue`]): the
+    /// connecting end uses this instead of the pipes.
+    moved: Option<GlueStream>,
 }
 
 /// One end of a connection in memory.
@@ -272,13 +432,54 @@ impl MemoryStream {
         };
         (end(0, client, server), end(1, server, client))
     }
+
+    /// Moves the connection, of which this is the end not accepted yet, to the queue of the
+    /// listener `number` of the glue, with what the connecting end has written.
+    fn move_to_glue(self, number: u32) {
+        let mut c = lock(&self.connection);
+        let [to_client, to_server] = &mut c.pipes;
+        let sent: Vec<u8> = to_server.bytes.drain(..).collect();
+        let mut glue = listeners::dial(number, self.peer, self.local, &sent);
+        if to_server.ended {
+            // It cannot fail: the glue closes the writing
+            let _ = glue.shutdown_write();
+        }
+        let wakers = [to_client.reader.take(), to_server.writer.take()];
+        // Nothing uses it any more once the connecting end is dropped, which closes it
+        c.moved = (!to_client.reader_gone).then_some(glue);
+        drop(c);
+        wakers.into_iter().flatten().for_each(Waker::wake);
+    }
+}
+
+/// An operation on the connecting end that goes on in the glue, once the connection moved there
+/// ([`MemoryStream::move_to_glue`]).
+struct Moved<T>(Option<HostFuture<T>>);
+
+impl<T> Moved<T> {
+    /// Polls the operation, which `start` starts, if the connection has moved.
+    fn poll(
+        &mut self,
+        connection: &Mutex<Connection>,
+        cx: &mut Context<'_>,
+        start: impl FnOnce(&mut GlueStream) -> HostFuture<T>,
+    ) -> Option<Poll<Result<T, HostError>>> {
+        if self.0.is_none() {
+            self.0 = lock(connection).moved.as_mut().map(start);
+        }
+        Some(self.0.as_mut()?.as_mut().poll(cx))
+    }
 }
 
 impl ByteStream for MemoryStream {
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>> {
         let connection = Arc::clone(&self.connection);
         let side = self.side;
+        let mut moved = Moved(None);
         Box::pin(poll_fn(move |cx| {
+            if let Some(read) = moved.poll(&connection, cx, |glue| glue.read(max)) {
+                return read;
+            }
             let mut c = lock(&connection);
             let pipe = &mut c.pipes[side];
             if !pipe.bytes.is_empty() {
@@ -300,10 +501,30 @@ impl ByteStream for MemoryStream {
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
+        match puy_host::copied(bytes) {
+            Ok(bytes) => self.write_all(bytes),
+            Err(e) => ready(Err(e)),
+        }
+    }
+
+    fn write_shared(&mut self, bytes: SharedBytes) -> HostFuture<()> {
+        self.write_all(bytes)
+    }
+}
+
+impl MemoryStream {
+    /// Writes `bytes`, which are let go of before the result is there.
+    fn write_all(&self, bytes: impl std::ops::Deref<Target = [u8]> + 'static) -> HostFuture<()> {
         let connection = Arc::clone(&self.connection);
         let side = 1 - self.side;
-        let mut rest = bytes.to_vec();
-        Box::pin(poll_fn(move |cx| {
+        let mut bytes = Some(bytes);
+        let mut written = 0;
+        let mut moved = Moved(None);
+        let mut poll = move |cx: &mut Context<'_>, bytes: &[u8]| {
+            let rest = &bytes[written..];
+            if let Some(write) = moved.poll(&connection, cx, |glue| glue.write(rest)) {
+                return write;
+            }
             let mut c = lock(&connection);
             let pipe = &mut c.pipes[side];
             if pipe.ended {
@@ -321,9 +542,10 @@ impl ByteStream for MemoryStream {
             let n = rest
                 .len()
                 .min(PIPE_CAPACITY.saturating_sub(pipe.bytes.len()));
-            pipe.bytes.extend(rest.drain(..n));
+            pipe.bytes.extend(&rest[..n]);
+            written += n;
             let reader = if n > 0 { pipe.reader.take() } else { None };
-            let done = rest.is_empty();
+            let done = written == bytes.len();
             if !done {
                 pipe.writer = Some(cx.waker().clone());
             }
@@ -336,6 +558,13 @@ impl ByteStream for MemoryStream {
             } else {
                 Poll::Pending
             }
+        };
+        Box::pin(poll_fn(move |cx| {
+            let result = poll(cx, bytes.as_deref().expect("not polled after it ended"));
+            if result.is_ready() {
+                bytes = None;
+            }
+            result
         }))
     }
 }
@@ -352,6 +581,9 @@ impl TcpStream for MemoryStream {
     fn shutdown_write(&mut self) -> Result<(), HostError> {
         let reader = {
             let mut c = lock(&self.connection);
+            if let Some(glue) = &mut c.moved {
+                return glue.shutdown_write();
+            }
             let pipe = &mut c.pipes[1 - self.side];
             pipe.ended = true;
             pipe.reader.take()
@@ -418,8 +650,10 @@ fn not_tcp_option() -> HostError {
 /// The end of this side: the peer reads the end of the stream, and its writes fail.
 impl Drop for MemoryStream {
     fn drop(&mut self) {
-        let wakers = {
+        let (wakers, moved) = {
             let mut c = lock(&self.connection);
+            // The connecting end closes a connection of the glue
+            let moved = if self.side == 0 { c.moved.take() } else { None };
             let [mine, theirs] = c
                 .pipes
                 .get_disjoint_mut([self.side, 1 - self.side])
@@ -427,8 +661,9 @@ impl Drop for MemoryStream {
             theirs.ended = true;
             mine.reader_gone = true;
             mine.bytes.clear();
-            [theirs.reader.take(), mine.writer.take()]
+            ([theirs.reader.take(), mine.writer.take()], moved)
         };
+        drop(moved);
         for w in wakers.into_iter().flatten() {
             w.wake();
         }
@@ -478,8 +713,8 @@ mod tests {
     // address it listens on; the ends see each other's addresses, and bytes go both ways.
     #[test]
     fn loopback_connection_reaches_the_listener() {
-        let net = PageNet::new();
-        let mut listener = net.net().tcp_listen(addr("[::]:8080"), 16).unwrap();
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("[::]:8080"), 16)).unwrap();
         assert_eq!(listener.local_addr().unwrap(), addr("[::]:8080"));
         for (idx, to) in ["127.0.0.1:8080", "127.9.9.9:8080", "[::1]:8080"]
             .into_iter()
@@ -505,8 +740,8 @@ mod tests {
     // The connecting ends get the next local port in turn, of the family they connected with.
     #[test]
     fn connecting_ends_get_ports_in_turn() {
-        let net = PageNet::new();
-        let _listener = net.net().tcp_listen(addr("127.0.0.1:80"), 1).unwrap();
+        let net = PageNet::new(false);
+        let _listener = now(net.net().tcp_listen(addr("127.0.0.1:80"), 1)).unwrap();
         let a = now(net.net().tcp_connect(addr("127.0.0.1:80"))).unwrap();
         let b = now(net.net().tcp_connect(addr("[::1]:80"))).unwrap();
         assert_eq!(a.local_addr().unwrap(), addr("127.0.0.1:32768"));
@@ -517,17 +752,19 @@ mod tests {
     // (EADDRINUSE) until its listener is dropped.
     #[test]
     fn ports_of_the_listeners() {
-        let net = PageNet::new();
-        let a = net.net().tcp_listen(addr("0.0.0.0:0"), 1).unwrap();
-        let b = net.net().tcp_listen(addr("127.0.0.1:0"), 1).unwrap();
+        let net = PageNet::new(false);
+        let a = now(net.net().tcp_listen(addr("0.0.0.0:0"), 1)).unwrap();
+        let b = now(net.net().tcp_listen(addr("127.0.0.1:0"), 1)).unwrap();
         assert_eq!(a.local_addr().unwrap(), addr("0.0.0.0:49152"));
         assert_eq!(b.local_addr().unwrap(), addr("127.0.0.1:49153"));
-        let again = net.net().tcp_listen(addr("[::1]:49152"), 1).err().unwrap();
+        let again = now(net.net().tcp_listen(addr("[::1]:49152"), 1))
+            .err()
+            .unwrap();
         assert_eq!(again.kind, HostErrorKind::AddrInUse);
         assert!(net.listens_on(49152));
         drop(a);
         assert!(!net.listens_on(49152));
-        let c = net.net().tcp_listen(addr("0.0.0.0:0"), 1).unwrap();
+        let c = now(net.net().tcp_listen(addr("0.0.0.0:0"), 1)).unwrap();
         assert_eq!(c.local_addr().unwrap(), addr("0.0.0.0:49152"));
     }
 
@@ -535,7 +772,7 @@ mod tests {
     // listener refuses the connection, and TLS, UDP and Unix domain sockets are not supported.
     #[test]
     fn what_the_page_refuses() {
-        let mut net = PageNet::new().net();
+        let mut net = PageNet::new(false).net();
         let outside = now(net.tcp_connect(addr("93.184.216.34:80")))
             .err()
             .unwrap();
@@ -561,7 +798,7 @@ mod tests {
     // are not found.
     #[test]
     fn names_of_the_page() {
-        let mut net = PageNet::new().net();
+        let mut net = PageNet::new(false).net();
         for (idx, (name, ip)) in [
             ("localhost", "127.0.0.1"),
             ("LocalHost", "127.0.0.1"),
@@ -585,8 +822,8 @@ mod tests {
     // the capacity waits for the reader; after the end, writes fail.
     #[test]
     fn reads_writes_and_the_end() {
-        let net = PageNet::new();
-        let mut listener = net.net().tcp_listen(addr("127.0.0.1:1"), 1).unwrap();
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:1"), 1)).unwrap();
         let mut client = now(net.net().tcp_connect(addr("127.0.0.1:1"))).unwrap();
         let mut server = now(listener.accept()).unwrap();
         let mut read = server.read(10);
@@ -613,11 +850,127 @@ mod tests {
         assert_eq!(now(client.read(10)).unwrap(), Vec::<u8>::new());
     }
 
+    // Sharing a listener moves the connection that waits for it to the glue, with what the client
+    // wrote and the end of its writing; its reads go on there, a client that is gone keeps
+    // nothing, and the later connections go to the glue at once.
+    #[test]
+    fn sharing_moves_the_waiting_connections() {
+        use crate::listeners::DIALED;
+        use crate::value::RELEASED;
+
+        let net = PageNet::new(false);
+        let _listener = now(net.net().tcp_listen(addr("127.0.0.1:7"), 1)).unwrap();
+        let mut client = now(net.net().tcp_connect(addr("127.0.0.1:7"))).unwrap();
+        now(client.write(b"early")).unwrap();
+        client.shutdown_write().unwrap();
+        let mut read = client.read(10);
+        assert!(waits(&mut read));
+        let mut gone = now(net.net().tcp_connect(addr("127.0.0.1:7"))).unwrap();
+        now(gone.write(b"bye")).unwrap();
+        drop(gone);
+        net.share(7);
+        let ends = |port: u16| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+        assert_eq!(
+            DIALED.take(),
+            [
+                (7, ends(32768), addr("127.0.0.1:7"), b"early".to_vec()),
+                (7, ends(32769), addr("127.0.0.1:7"), b"bye".to_vec()),
+            ]
+        );
+        // The streams of the client that is gone are closed, not those of the other
+        assert_eq!(RELEASED.with_borrow(Vec::len), 1);
+        assert!(waits(&mut read));
+        let _later = now(net.net().tcp_connect(addr("127.0.0.1:7"))).unwrap();
+        assert_eq!(DIALED.take().len(), 1);
+        drop(client);
+        assert_eq!(RELEASED.with_borrow(Vec::len), 2);
+    }
+
+    /// The allocator of the tests of this crate: one that refuses large blocks under the mark while
+    /// [`REFUSES`] says so.
+    struct Refusing;
+
+    thread_local! {
+        static REFUSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[global_allocator]
+    static ALLOC: Refusing = Refusing;
+
+    // SAFETY: delegates to the system's allocator, or returns null for a refusal
+    unsafe impl std::alloc::GlobalAlloc for Refusing {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            if layout.size() >= 1 << 20 && puy_host::alloc::in_fallible() && REFUSES.get() {
+                return std::ptr::null_mut();
+            }
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(ptr, layout) }
+        }
+    }
+
+    // A write keeps a copy of the bytes, which is `EOutOfMemory` when the system refuses it: nothing
+    // was sent, and the stream goes on. Bytes that are shared are not copied, and they are let go of
+    // before the write ends, so that the program can change its array again.
+    #[test]
+    fn a_write_copies_or_shares_the_bytes() {
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:8"), 1)).unwrap();
+        let mut client = now(net.net().tcp_connect(addr("127.0.0.1:8"))).unwrap();
+        let mut server = now(listener.accept()).unwrap();
+        let mut data = vec![7; 1 << 20];
+        data[1] = 8;
+        data[(1 << 20) - 2] = 9;
+        REFUSES.set(true);
+        let refused = now(client.write(&data)).err().unwrap();
+        assert_eq!(refused.kind, HostErrorKind::OutOfMemory);
+        let data = Arc::new(data);
+        let bytes = SharedBytes::new(data.clone(), 1..(1 << 20) - 1).unwrap();
+        let mut write = client.write_shared(bytes);
+        assert!(waits(&mut write));
+        assert_eq!(Arc::strong_count(&data), 2);
+        let mut received = Vec::new();
+        while received.len() < (1 << 20) - 2 - PIPE_CAPACITY {
+            received.extend(now(server.read(usize::MAX)).unwrap());
+            let done = !waits(&mut write);
+            assert_eq!(done, Arc::strong_count(&data) == 1);
+        }
+        REFUSES.set(false);
+        received.extend(now(server.read(usize::MAX)).unwrap());
+        assert!(received == data[1..(1 << 20) - 1]);
+    }
+
+    // A write that is dropped while it waits (a deadline or a cancellation) lets go of the bytes.
+    #[test]
+    fn a_dropped_write_lets_go_of_the_bytes() {
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:9"), 1)).unwrap();
+        let mut client = now(net.net().tcp_connect(addr("127.0.0.1:9"))).unwrap();
+        let _server = now(listener.accept()).unwrap();
+        let data = Arc::new(vec![7; 2 * PIPE_CAPACITY]);
+        let bytes = SharedBytes::new(data.clone(), 0..2 * PIPE_CAPACITY).unwrap();
+        let mut write = client.write_shared(bytes);
+        assert!(waits(&mut write));
+        assert_eq!(Arc::strong_count(&data), 2);
+        drop(write);
+        assert_eq!(Arc::strong_count(&data), 1);
+    }
+
+    // The connecting ends of the processes of a tree start at ports of their own.
+    #[test]
+    fn processes_connect_from_ports_apart() {
+        for (pid, port) in [(0, 32768), (2, 32768), (3, 33792), (30, 33208)] {
+            assert_eq!(first_client_port(pid), port, "{pid}");
+        }
+    }
+
     // Closing an end ends the peer's reads and fails its writes.
     #[test]
     fn closing_an_end() {
-        let net = PageNet::new();
-        let mut listener = net.net().tcp_listen(addr("127.0.0.1:2"), 1).unwrap();
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:2"), 1)).unwrap();
         let mut client = now(net.net().tcp_connect(addr("127.0.0.1:2"))).unwrap();
         let server = now(listener.accept()).unwrap();
         let mut read = client.read(1);
@@ -634,8 +987,8 @@ mod tests {
     // accept.
     #[test]
     fn accept_and_the_backlog() {
-        let net = PageNet::new();
-        let mut listener = net.net().tcp_listen(addr("127.0.0.1:3"), 1).unwrap();
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:3"), 1)).unwrap();
         let mut accept = listener.accept();
         assert!(waits(&mut accept));
         let _first = now(net.net().tcp_connect(addr("127.0.0.1:3"))).unwrap();
@@ -663,8 +1016,8 @@ mod tests {
             }
         }
 
-        let net = PageNet::new();
-        let mut listener = net.net().tcp_listen(addr("127.0.0.1:5"), 1).unwrap();
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:5"), 1)).unwrap();
         let counts = [
             Arc::new(Count(AtomicUsize::new(0))),
             Arc::new(Count(AtomicUsize::new(0))),
@@ -689,8 +1042,8 @@ mod tests {
     // the other hosts, instead of waiting forever.
     #[test]
     fn closing_the_listener_ends_a_waiting_accept() {
-        let net = PageNet::new();
-        let mut listener = net.net().tcp_listen(addr("127.0.0.1:6"), 1).unwrap();
+        let net = PageNet::new(false);
+        let mut listener = now(net.net().tcp_listen(addr("127.0.0.1:6"), 1)).unwrap();
         let mut accept = listener.accept();
         assert!(waits(&mut accept));
         drop(listener);
@@ -701,8 +1054,8 @@ mod tests {
     // the options of UDP are not those of a stream.
     #[test]
     fn options_of_a_stream() {
-        let net = PageNet::new();
-        let _listener = net.net().tcp_listen(addr("127.0.0.1:4"), 1).unwrap();
+        let net = PageNet::new(false);
+        let _listener = now(net.net().tcp_listen(addr("127.0.0.1:4"), 1)).unwrap();
         let mut s = now(net.net().tcp_connect(addr("127.0.0.1:4"))).unwrap();
         assert_eq!(
             s.option(SocketOption::NoDelay).unwrap(),

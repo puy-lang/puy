@@ -86,14 +86,14 @@ bb0:
   LoadGlobal   t21, g1
   AssignObj    t20, t21
   Move         t19, t20
-  CallVirtual  t17, ValueEqualityRecordBorrow.THolder.Equals[4](t18, t19)
+  CallMethod   t17, f2(t18, t19)
   BoolToStr    t16, t17
   LoadConst    t22, " "
   ConcatStr    t16, t16, t22
   LoadGlobal   t25, g0
-  CallVirtual  t24, ValueEqualityRecordBorrow.THolder.GetHashCode[5](t25)
+  CallMethod   t24, f3(t25)
   LoadGlobal   t27, g1
-  CallVirtual  t26, ValueEqualityRecordBorrow.THolder.GetHashCode[5](t27)
+  CallMethod   t26, f3(t27)
   EqInt        t24, t24, t26
   BoolToStr    t23, t24
   ConcatStr    t16, t16, t23
@@ -156,8 +156,9 @@ bb0:
   .reg t7: Int64 temp
   .reg t8: THolder temp
   .reg t9: TEntry temp
-  .reg t10: Int64 temp
-  .reg t11: THolder temp
+  .reg t10: Integer temp
+  .reg t11: Int64 temp
+  .reg t12: THolder temp
 bb0:
   .line 20
   Move         t0, v1
@@ -182,9 +183,10 @@ bb3:
   Move         t8, v0
   AggLoad      t6, t7, t8, ValueEqualityRecordBorrow.TEntry
   Move         t4, t6
-  LoadZero     t10
-  Move         t11, v3
-  AggLoad      t9, t10, t11, ValueEqualityRecordBorrow.TEntry
+  ClassType    t10, v3
+  LoadZero     t11
+  Move         t12, v3
+  AggLoad      t9, t11, t12, ValueEqualityRecordBorrow.TEntry
   Move         t5, t9
   Call         v2, f4(t4, t5)
   Jmp          bb5

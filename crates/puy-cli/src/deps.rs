@@ -42,9 +42,10 @@ pub struct Options {
     pub dependency_warnings: bool,
     /// Say what is fetched on the standard error (not with `--format json`)
     pub report: bool,
-    /// Record the SHA-256 of a package of a prebuilt extension that is another than the lock file
-    /// says (`puy lock`; `docs/spec/packages.md` 7.4)
-    pub record_extensions: bool,
+    /// Record anew what the other commands leave as the lock file says (`puy lock`): the version
+    /// of puy (`docs/spec/packages.md` 7.2), and the SHA-256 of the packages of the prebuilt
+    /// extensions (7.4)
+    pub record: bool,
     /// Leave the lock file to the caller: `Prepared::lock` has the text to write when it
     /// changes (`puy add` / `remove` write `puy.toml` first; `docs/spec/packages.md` 9.5)
     pub defer_lock: bool,
@@ -245,6 +246,14 @@ struct Provider<'a> {
     /// The root of the project from the working directory (`""` or ending with `/`)
     root: &'a str,
     manifest: &'a Manifest,
+    /// What is resolved, for the notes of the diagnostics
+    root_info: &'a Root<'a>,
+    /// The version of puy in the lock file of the project (not in the cache, where it is only a
+    /// record)
+    locked_toolchain: Option<Version>,
+    /// The version of this puy is written into the lock file ([`Options::record`] without
+    /// `--locked`)
+    record: bool,
     /// The workspace resolved: its members' `puy.toml` take values from it
     workspace: Option<&'a manifest::Workspace>,
     /// See [`Options::member_text`]
@@ -275,6 +284,88 @@ struct Provider<'a> {
 }
 
 impl Provider<'_> {
+    /// The version of puy the lock file keeps (`docs/spec/packages.md` 7.2): `None` when this one
+    /// is written, for `puy lock`, in a new lock file, and in place of a version older than the
+    /// lowest one of the project.
+    fn kept_toolchain(&mut self) -> Result<Option<Version>, ProviderError> {
+        let Some(line) = self.locked_toolchain.clone().filter(|_| !self.record) else {
+            return Ok(None);
+        };
+        let lowest = match self.workspace {
+            Some(ws) => {
+                let mut lowest = ws.table.package.toolchain.clone();
+                for m in &ws.members {
+                    if let Some(name) = &m.name {
+                        let member = self.path_package(name, &join("", &m.dir))?;
+                        lowest = lowest.max(member.toolchain.clone());
+                    }
+                }
+                lowest
+            }
+            // A script names the version it needs, not the lowest one
+            None if self.root_info.script => None,
+            None => self.manifest.toolchain.clone(),
+        };
+        Ok(lowest.is_none_or(|l| line >= l).then_some(line))
+    }
+
+    /// The notes for a dependency that needs puy `version` or newer: how to get it. (There is no
+    /// `+<version>` on WASI.)
+    fn toolchain_notes(&self, version: &Version) -> Vec<String> {
+        if cfg!(target_os = "wasi") {
+            return Vec::new();
+        }
+        let root = self.root_info;
+        // What the script itself names (a workspace has none here)
+        let metadata = self.manifest.toolchain.as_ref().filter(|_| root.script);
+        // An older puy was named on the spot: that of the lock file will do, where it counts
+        if (!self.record || metadata.is_none())
+            && let Some(line) = self.locked_toolchain.as_ref().filter(|l| *l >= version)
+        {
+            return manifest::use_toolchain(line);
+        }
+        let mut version = version;
+        let mut notes = Vec::new();
+        match metadata {
+            // The metadata was raised already, and the lock file not yet
+            Some(own) if own >= version => version = own,
+            Some(_) => {
+                notes.push(format!(
+                    "write `toolchain = \"{version}\"` in the inline metadata"
+                ));
+                if root.lock_in_cache {
+                    return notes;
+                }
+            }
+            // The standard input and the text of `-e` have no lock file
+            None if root.lock_in_cache && root.name.starts_with('<') => {
+                return manifest::use_toolchain(version);
+            }
+            None => {}
+        }
+        let again = if self.record {
+            ""
+        } else {
+            "; run the command again after it"
+        };
+        notes.push(format!(
+            "`puy +{version} {}` writes puy `{version}` into `{}`{again}",
+            root.lock_command, root.lock_name
+        ));
+        notes
+    }
+
+    /// Forgets the sources of the packages but those the root depends on.
+    fn assign_root(&mut self) -> Result<(), ProviderError> {
+        self.assigned.clear();
+        self.names.clear();
+        for d in &self.manifest.dependencies {
+            let source = self.source_of("", d);
+            self.assign(&d.name, source)?;
+        }
+        Ok(())
+    }
+
     /// The source of a dependency written in the `puy.toml` in the directory `dir` (from the
     /// root of the project).
     fn source_of(&self, dir: &str, d: &Dependency) -> SourceId {
@@ -462,7 +553,7 @@ impl Provider<'_> {
         let file = FileId(self.first_file + self.files.len() as u32);
         let (diags, m) = match (member, self.workspace) {
             (Some(dir), Some(ws)) => manifest::check_member(file, &bytes, &ws.context(dir)),
-            _ => manifest::check_dependency(file, &bytes),
+            _ => manifest::check_dependency(file, &bytes, &|v| self.toolchain_notes(v)),
         };
         self.files.push((shown.clone(), bytes));
         if diags.iter().any(Diagnostic::is_error) {
@@ -728,6 +819,8 @@ fn shown(v: &Json) -> String {
 /// A lock file as read.
 struct Lock {
     bytes: Vec<u8>,
+    /// The version of puy it names, if it is one
+    toolchain: Option<Version>,
     packages: Vec<LockedPackage>,
     extensions: Vec<LockedExtension>,
 }
@@ -830,19 +923,47 @@ fn read_lock(path: &str, name: &str) -> Result<Option<Lock>, Box<Diagnostic>> {
     }
     Ok(Some(Lock {
         bytes,
+        toolchain: toolchain_of(&root).ok().flatten(),
         packages: out,
         extensions,
     }))
 }
 
+/// `toolchain` of a table (a lock file, `[package]`, inline metadata): `Err` when it is not a
+/// version, `None` when it is not there or is that of the workspace (`toolchain.workspace = true`).
+pub fn toolchain_of(table: &puy_toml::Table) -> Result<Option<Version>, ()> {
+    use puy_toml::Value;
+    match table.get("toolchain").map(|item| &item.value) {
+        None | Some(Value::Table(_)) => Ok(None),
+        Some(Value::String(text)) => Version::parse(text).map(Some).ok_or(()),
+        Some(_) => Err(()),
+    }
+}
+
+/// The version of puy in the lock file at `path`, whatever else it has: `None` without the file or
+/// the version, `Err` when it cannot be read.
+pub fn locked_toolchain(path: &str) -> Result<Option<Version>, ()> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| ())?;
+    toolchain_of(&puy_toml::parse(text).map_err(|_| ())?)
+}
+
 /// The lock file's text: the same resolution always gives the same bytes
 /// (`docs/spec/packages.md` 7.1).
-fn lock_text(packages: &[LockedPackage], extensions: &[LockedExtension]) -> String {
+fn lock_text(
+    toolchain: &Version,
+    packages: &[LockedPackage],
+    extensions: &[LockedExtension],
+) -> String {
     let mut out =
         String::from("# This file is generated by `puy`. Do not edit it by hand.\nversion = 1\n");
     out.push_str(&format!(
         "toolchain = {}\n",
-        json_string(&Version::current().to_string())
+        json_string(&toolchain.to_string())
     ));
     for p in packages {
         out.push_str("\n[[package]]\n");
@@ -923,7 +1044,7 @@ pub(crate) fn default_source(manifest: &Manifest) -> String {
 /// Writes `bytes` to `path` through a temporary file and a rename, so that a reader never sees
 /// half a file (`docs/spec/packages.md` 6.4).
 pub(crate) fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let tmp = path.with_extension(format!("tmp{}", crate::temporary::process_number()));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
@@ -949,7 +1070,7 @@ struct Root<'a> {
     lock_in_cache: bool,
     /// The name of the lock file in the diagnostics (`puy.lock`, `greet.pas.lock`)
     lock_name: String,
-    /// The command that writes the lock file (`puy lock`, `puy lock greet.pas`)
+    /// The command that writes the lock file, after `puy` (`lock`, `lock greet.pas`)
     lock_command: String,
     /// The workspace, when the root is one (`docs/spec/packages.md` 8.3)
     workspace: Option<&'a manifest::Workspace>,
@@ -963,8 +1084,8 @@ const WORKSPACE_ROOT: &str = "<workspace>";
 /// changes, fetches the archives into the cache and makes them ready for the compiler
 /// (`docs/spec/packages.md` 9). `files` are the files the diagnostics point into besides the
 /// compiled one, numbered from `first_file`: the `puy.toml` of the path dependencies are added.
-/// A package with dependencies then cleans the cache when it is time (`docs/spec/packages.md`
-/// 6.9).
+/// A package with dependencies or prebuilt extensions then cleans the cache when it is time
+/// (`docs/spec/packages.md` 6.9).
 pub fn prepare(
     root: &str,
     manifest: &Manifest,
@@ -988,11 +1109,11 @@ pub fn prepare(
         lock_path: Some(format!("{root}{LOCK_FILE}")),
         lock_in_cache: false,
         lock_name: LOCK_FILE.to_string(),
-        lock_command: "puy lock".to_string(),
+        lock_command: "lock".to_string(),
         workspace: None,
     };
     let prepared = prepare_dependencies(&root, files, first_file, opts);
-    if !manifest.dependencies.is_empty() {
+    if !manifest.dependencies.is_empty() || !manifest.prebuilt.is_empty() {
         crate::cache::clean_automatically();
     }
     prepared
@@ -1040,11 +1161,11 @@ pub fn prepare_workspace(
         lock_path: Some(format!("{}{LOCK_FILE}", ws.root)),
         lock_in_cache: false,
         lock_name: LOCK_FILE.to_string(),
-        lock_command: "puy lock".to_string(),
+        lock_command: "lock".to_string(),
         workspace: Some(ws),
     };
     let prepared = prepare_dependencies(&root, files, first_file, opts);
-    if !ws.table.dependencies.is_empty() || ws.members.len() > 1 {
+    if !ws.table.dependencies.is_empty() || !ws.table.prebuilt.is_empty() || ws.members.len() > 1 {
         crate::cache::clean_automatically();
     }
     prepared
@@ -1194,7 +1315,7 @@ pub fn prepare_script(
         lock_path,
         lock_in_cache: !use_beside,
         lock_name: format!("{file}.lock"),
-        lock_command: format!("puy lock {path}"),
+        lock_command: format!("lock {path}"),
         workspace: None,
     };
     let prepared = prepare_dependencies(&root, files, first_file, opts);
@@ -1241,6 +1362,12 @@ fn prepare_dependencies(
     let mut provider = Provider {
         root,
         manifest,
+        root_info,
+        locked_toolchain: lock
+            .as_ref()
+            .filter(|_| !root_info.lock_in_cache)
+            .and_then(|l| l.toolchain.clone()),
+        record: opts.record && !opts.locked,
         workspace: root_info.workspace,
         member_text: opts.member_text.as_ref(),
         assigned: BTreeMap::new(),
@@ -1281,22 +1408,30 @@ fn prepare_dependencies(
         old.as_deref()
             .is_some_and(|o| without_toolchain(o) == without_toolchain(text))
     };
+    // The dependencies are chosen for the puy the lock file keeps, so that it can use them
+    // (`docs/spec/packages.md` 5.3)
+    let kept = provider.kept_toolchain().map_err(|diagnostics| Failure {
+        diagnostics,
+        conflict: None,
+    })?;
+    let toolchain = kept.unwrap_or_else(Version::current);
     // The HTTP indexes in the cache first: asked for again only when they do not give the lock
     // file (`docs/spec/packages.md` 6.6)
-    let mut solved = solve(&mut provider, root_info, lock.as_ref());
+    let mut solved = solve(&mut provider, root_info, lock.as_ref(), &toolchain);
     if provider.stale
         && provider.mode == IndexMode::Cached
-        && !matches!(&solved, Ok(l) if same_as_lock(&lock_text(l, &locked_extensions)))
+        && !matches!(&solved, Ok(l)
+            if same_as_lock(&lock_text(&toolchain, l, &locked_extensions)))
     {
         provider.mode = IndexMode::Refresh;
         provider.stale = false;
         provider.indexes.clear();
-        solved = solve(&mut provider, root_info, lock.as_ref());
+        solved = solve(&mut provider, root_info, lock.as_ref(), &toolchain);
     }
     let locked = solved?;
     check_prefixes(root_info, &locked).map_err(|d| Failure::one(*d))?;
     // The lock file (`docs/spec/packages.md` 7.2)
-    let text = lock_text(&locked, &locked_extensions);
+    let text = lock_text(&toolchain, &locked, &locked_extensions);
     let same = same_as_lock(&text);
     if opts.locked && !same {
         let name = &root_info.lock_name;
@@ -1307,7 +1442,7 @@ fn prepare_dependencies(
         };
         return Err(Failure::one(
             e2512(format!("{why}, but `--locked` was given"), None).with_note(format!(
-                "run `{}` and commit the lock file",
+                "run `puy {}` and commit the lock file",
                 root_info.lock_command
             )),
         ));
@@ -1497,7 +1632,7 @@ fn lock_extensions(
             .iter()
             .find(|r| r.name == p.declared.name && r.source == source);
         if let Some(before) = before.filter(|b| b.sha256 != *sha256)
-            && (opts.locked || !opts.record_extensions)
+            && (opts.locked || !opts.record)
         {
             let (name, shown) = (&root_info.lock_name, &p.shown);
             diagnostics.push(
@@ -1508,7 +1643,7 @@ fn lock_extensions(
                 .with_note(format!("the SHA-256 in `{name}` is `{}`", before.sha256))
                 .with_note(format!("the SHA-256 of `{shown}` is `{sha256}`"))
                 .with_note(format!(
-                    "run `{}` to record it if you changed it",
+                    "run `puy {}` to record it if you changed it",
                     root_info.lock_command
                 )),
             );
@@ -1571,22 +1706,21 @@ pub fn changes(
 }
 
 /// Resolves the dependencies of the root with what `provider` reads: the packages of the
-/// solution in name order, with their sources (`docs/spec/packages.md` 5, 7.1).
+/// solution in name order, with their sources (`docs/spec/packages.md` 5, 7.1). Those that need a
+/// newer puy than `toolchain`, or than this one, are not chosen.
 fn solve(
     provider: &mut Provider<'_>,
     root: &Root<'_>,
     lock: Option<&Lock>,
+    toolchain: &Version,
 ) -> Result<Vec<LockedPackage>, Failure> {
     let manifest = provider.manifest;
-    provider.assigned.clear();
-    provider.names.clear();
+    provider.assign_root().map_err(|diagnostics| Failure {
+        diagnostics,
+        conflict: None,
+    })?;
     let mut root_deps = Vec::new();
     for d in &manifest.dependencies {
-        let s = provider.source_of("", d);
-        provider.assign(&d.name, s).map_err(|diagnostics| Failure {
-            diagnostics,
-            conflict: None,
-        })?;
         let set = d
             .version
             .as_ref()
@@ -1608,7 +1742,7 @@ fn solve(
             })
             .unwrap_or_default(),
         upgrade: provider.upgrade.clone(),
-        toolchain: Version::current(),
+        toolchain: toolchain.clone().min(Version::current()),
     };
     let solution = match resolve::resolve(provider, &root_package, &options) {
         Ok(s) => s,
@@ -1619,13 +1753,7 @@ fn solve(
             });
         }
         Err(resolve::ResolveError::NoSolution(why)) => {
-            return Err(no_solution(
-                provider,
-                &root_package,
-                &options,
-                manifest,
-                &why,
-            ));
+            return Err(no_solution(provider, &root_package, &options, &why));
         }
     };
     let mut locked = Vec::new();
@@ -1735,7 +1863,11 @@ fn download<'a>(
         })?;
         requests.push(http::Request {
             url: format!("{url}{}", entry.archive),
-            dest: dir.join(format!("{}.tar.gz.tmp{}", entry.sha256, std::process::id())),
+            dest: dir.join(format!(
+                "{}.tar.gz.tmp{}",
+                entry.sha256,
+                crate::temporary::process_number()
+            )),
             etag: String::new(),
             last_modified: String::new(),
         });
@@ -1958,11 +2090,11 @@ fn no_solution(
     provider: &mut Provider<'_>,
     root: &resolve::Root,
     options: &resolve::Options,
-    manifest: &Manifest,
     why: &resolve::NoSolution,
 ) -> Failure {
     let involved = why.packages();
-    let first = manifest
+    let first = provider
+        .manifest
         .dependencies
         .iter()
         .find(|d| involved.contains(&d.name));
@@ -2006,10 +2138,44 @@ fn no_solution(
             ));
         }
     }
+    // (Not for an explanation that is dropped, since the HTTP indexes are asked for again)
+    let asked_again = provider.stale && provider.mode == IndexMode::Cached;
+    if !asked_again && let Some(v) = sufficient_toolchain(provider, root, options, why) {
+        if options.toolchain < Version::current() {
+            d = d.with_note(format!(
+                "the dependencies are chosen for puy `{}`, the one in `{}`",
+                options.toolchain, provider.root_info.lock_name
+            ));
+        }
+        d.notes.extend(provider.toolchain_notes(&v));
+    }
     Failure {
         diagnostics: vec![d],
         conflict: Some(why.json()),
     }
+}
+
+/// The version of puy that resolves what failed for `why`, when the versions that need a newer puy
+/// are the reason: the lowest one they need, or, when more of them are met then, the next one.
+fn sufficient_toolchain(
+    provider: &mut Provider<'_>,
+    root: &resolve::Root,
+    options: &resolve::Options,
+    why: &resolve::NoSolution,
+) -> Option<Version> {
+    let mut options = options.clone();
+    let mut next = why.lowest_toolchain();
+    while let Some(v) = next.filter(|v| *v > options.toolchain) {
+        options.toolchain = v.clone();
+        // What was tried before may have put the packages elsewhere
+        provider.assign_root().ok()?;
+        next = match resolve::resolve(provider, root, &options) {
+            Ok(_) => return Some(v),
+            Err(resolve::ResolveError::NoSolution(why)) => why.lowest_toolchain(),
+            Err(resolve::ResolveError::Provider(_)) => None,
+        };
+    }
+    None
 }
 
 /// The range `puy add` writes for a version (`^MAJOR.MINOR`, `^0.MINOR.PATCH` for `0.x`).
@@ -2053,6 +2219,28 @@ impl PackageProvider {
 }
 
 impl SourceProvider for PackageProvider {
+    fn read(&mut self, path: &str) -> Result<Vec<u8>, puy_host::HostError> {
+        (&*self).read(path)
+    }
+
+    fn list(&mut self, dir: &str) -> Result<Vec<String>, puy_host::HostError> {
+        (&*self).list(dir)
+    }
+
+    fn list_with_links(
+        &mut self,
+        dir: &str,
+    ) -> Result<(Vec<String>, Vec<String>), puy_host::HostError> {
+        (&*self).list_with_links(dir)
+    }
+
+    fn canonicalize(&mut self, path: &str) -> Result<String, puy_host::HostError> {
+        (&*self).canonicalize(path)
+    }
+}
+
+/// Reading changes nothing: threads that compile at the same time share one provider.
+impl SourceProvider for &PackageProvider {
     fn read(&mut self, path: &str) -> Result<Vec<u8>, puy_host::HostError> {
         match self.archive(path) {
             Some((a, rest)) => a.files.get(&rest).cloned().ok_or_else(|| {
@@ -2190,6 +2378,7 @@ mod tests {
     #[test]
     fn lock_file_text() {
         let text = lock_text(
+            &Version::current(),
             &[LockedPackage {
                 name: "@acme/json".into(),
                 version: Version::parse("1.2.0").expect("valid"),

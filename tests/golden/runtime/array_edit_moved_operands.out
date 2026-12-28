@@ -1,0 +1,12 @@
+delete: 10 12 13
+insert position: 10 99 11 12 13
+insert value: 10 77 11 12 13
+insert array: 10 98 99 11 12 13
+delete field: 10 12 13
+delete counter: 10 12 13
+insert string: a z b c
+constants in a loop: 10 12 99 13
+constants in a loop: 10 12 99 13
+copy: 11 12
+concat: 10 11 12 13 20 21
+set length: 10 11

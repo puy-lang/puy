@@ -29,6 +29,13 @@ pub(super) struct Memory<'a> {
     pub globals: &'a [i64],
 }
 
+/// The text of the instance `h` of the class `class` (`docs/spec/semantics.md` 5.4): the class's
+/// declared name and the handle's number.
+pub(super) fn instance_name(heap: &Heap, class: u32, h: i64) -> String {
+    let name = super::class_decl_name(heap.type_name(class));
+    format!("{name}@{}", h & 0xFFFF_FFFF)
+}
+
 /// The text of the value `v` of the debug type `ty` (1 and up).
 pub(super) fn show(m: Memory<'_>, debug: Option<&DebugSection>, v: i64, ty: u32) -> String {
     shown(m, debug, Loc::Slot(v), ty)
@@ -320,11 +327,7 @@ impl Shower<'_> {
     /// instance).
     fn instance(&self, h: i64) -> String {
         match self.heap.obj_class(h) {
-            Ok(ty) => format!(
-                "{}@{}",
-                super::class_decl_name(self.heap.type_name(ty)),
-                h & 0xFFFF_FFFF
-            ),
+            Ok(ty) => instance_name(self.heap, ty, h),
             Err(BadHandle::Nil) => "nil".to_string(),
             Err(_) => "<destroyed>".to_string(),
         }

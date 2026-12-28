@@ -1,7 +1,7 @@
 # Puy.IO.OSHandle.TOSHandle
 
 ```pascal
-type TOSHandle = class sealed(TRefObject)
+type TOSHandle = class sealed(TRefObject) // reference counted: do not call Free
   function IsClosed: Boolean; native;
   function IsDetached: Boolean; native;
   property Closed: Boolean read IsClosed;

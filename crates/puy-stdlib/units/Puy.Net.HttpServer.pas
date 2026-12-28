@@ -6,6 +6,7 @@ unit Puy.Net.HttpServer;
 interface
 
 uses
+  Puy.IO,
   Puy.Net.EventStream,
   Puy.Net.Http,
   Puy.Net.Sockets,

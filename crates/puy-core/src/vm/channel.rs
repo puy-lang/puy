@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::heap::{BadRef, Heap, OutOfMemory};
 use super::task::{NumberHash, WakeQueue};
-use super::transfer::{self, PackError, Packet};
+use super::transfer::{self, Origin, PackError, Packet};
 use super::{Isolate, RefError, Slot, exc, rt};
 use crate::bytecode::SLOT_REF;
 
@@ -47,6 +47,8 @@ const OP_READY_RECEIVE: i64 = 3;
 const OP_READY_SEND: i64 = 4;
 const OP_TAKE: i64 = 5;
 const OP_SETTLE: i64 = 6;
+const OP_RESEND: i64 = 7;
+const OP_PUT_BACK: i64 = 8;
 
 /// The modes of a receive (`ChannelOp`) and a send (`ChannelSend`, `I184`) besides 0 (now or not
 /// at all): now or else in the queue as the one case of a wait; in the queue as case
@@ -54,6 +56,9 @@ const OP_SETTLE: i64 = 6;
 /// ready already wakes its wait at once).
 const MODE_WAIT: i64 = 1;
 const MODE_CASE: i64 = 2;
+/// The mode of a send as [`MODE_WAIT`] whose value is handed over: its contents move
+/// (`docs/spec/isolates.md` 3.2), and come back when it is not sent ([`OP_PUT_BACK`]).
+const MODE_MOVE: i64 = -1;
 
 /// The body of a channel moved out of the heap (`docs/spec/isolates.md` 14.1).
 #[derive(Debug)]
@@ -80,6 +85,21 @@ struct Entry {
     wait: Arc<OuterWait>,
     index: i32,
     value: Option<Packet>,
+    /// The contents of the value moved into it: it goes back to the sender when it is not sent.
+    moved: bool,
+}
+
+impl Entry {
+    /// Lets go of the value of a sender that was not sent: one that moved is left in the wait for
+    /// the sender, a copy is dropped (with `out`).
+    fn not_sent(&mut self, out: &mut Released) {
+        let value = self.value.take();
+        if self.moved {
+            self.wait.lock().unsent = value;
+        } else {
+            out.dropped.extend(value);
+        }
+    }
 }
 
 /// One wait of a task that waits in a body (`TCaseWait` of `Puy.Tasks` with `Outer` set): the
@@ -98,6 +118,8 @@ struct WaitState {
     closed: bool,
     /// The value a sender gave the receiving case, and the body it came from.
     received: Option<(Arc<ChannelBody>, Packet)>,
+    /// The value of the sending case that was not sent, when its contents had moved.
+    unsent: Option<Packet>,
 }
 
 impl std::fmt::Debug for OuterWait {
@@ -216,6 +238,8 @@ impl ChannelBody {
         while let Some(mut e) = st.senders.pop_front() {
             let mut ws = e.wait.lock();
             if ws.chosen >= 0 {
+                // Only a case of a select, whose value was copied: the one entry of a send that
+                // moved its value leaves the queue when its wait is chosen
                 drop(ws);
                 out.dropped.extend(e.value.take());
                 continue;
@@ -277,7 +301,7 @@ impl ChannelBody {
             let receivers = std::mem::take(&mut st.receivers);
             let senders = std::mem::take(&mut st.senders);
             for mut e in receivers.into_iter().chain(senders) {
-                out.dropped.extend(e.value.take());
+                e.not_sent(&mut out);
                 let mut ws = e.wait.lock();
                 if ws.chosen < 0 {
                     ws.chosen = e.index;
@@ -318,7 +342,8 @@ impl ChannelBody {
         }
     }
 
-    /// Takes the entries of the wait `w` out of the queues; their values are not sent.
+    /// Takes the entries of the wait `w` out of the queues; their values are not sent (one whose
+    /// contents moved is left in the wait).
     fn delist(&self, w: &Arc<OuterWait>) {
         let mut out = Released::default();
         {
@@ -327,7 +352,7 @@ impl ChannelBody {
             let senders = std::mem::take(&mut st.senders);
             for mut e in senders {
                 if Arc::ptr_eq(&e.wait, w) {
-                    out.dropped.extend(e.value.take());
+                    e.not_sent(&mut out);
                 } else {
                     st.senders.push_back(e);
                 }
@@ -342,6 +367,8 @@ struct Registered {
     wait: Arc<OuterWait>,
     /// The bodies it has entries in.
     bodies: Vec<Arc<ChannelBody>>,
+    /// Where the contents of the value it sends came from, when they moved.
+    origin: Option<Origin>,
 }
 
 /// What the scheduler keeps of the channels outside the heap.
@@ -350,6 +377,10 @@ pub(super) struct OuterWaits {
     waits: HashMap<i64, Registered, NumberHash>,
     /// The value the last receive got, before `ChannelTake` makes it again.
     staged: Option<(Arc<ChannelBody>, Packet)>,
+    /// The value of a send in [`MODE_MOVE`] that was not sent, and where its contents came from,
+    /// until it is sent again ([`OP_RESEND`]) or put back ([`OP_PUT_BACK`]). The task does one of
+    /// them before it waits, so there is one at most.
+    unsent: Option<(Packet, Origin)>,
 }
 
 impl OuterWaits {
@@ -366,12 +397,14 @@ impl OuterWaits {
             .map(|(t, _)| *t)
     }
 
-    /// The wait on `token`, made the first time, entered in `body`.
+    /// The wait on `token`, made the first time, entered in `body`; `origin` is where the
+    /// contents of the value it sends came from, when they moved.
     fn enter(
         &mut self,
         token: i64,
         queue: &Arc<WakeQueue>,
         body: &Arc<ChannelBody>,
+        origin: Option<Origin>,
     ) -> Arc<OuterWait> {
         let r = self.waits.entry(token).or_insert_with(|| Registered {
             wait: Arc::new(OuterWait {
@@ -383,7 +416,14 @@ impl OuterWaits {
                 }),
             }),
             bodies: Vec::new(),
+            origin: None,
         });
+        if let Some(o) = origin {
+            // A send that moved its value is the one case of a wait made for it: losing where the
+            // contents came from would lose the value
+            debug_assert!(r.origin.is_none() && r.bodies.is_empty());
+            r.origin = Some(o);
+        }
         if !r.bodies.iter().any(|b| Arc::ptr_eq(b, body)) {
             r.bodies.push(Arc::clone(body));
         }
@@ -548,6 +588,8 @@ impl Isolate {
                 }
             }
             OP_SETTLE => self.channel_settle(token),
+            OP_RESEND => self.channel_resend(r, token)?,
+            OP_PUT_BACK => self.channel_put_back()?,
             _ => {
                 return Err(BadRef {
                     message: format!("`ChannelOp` of operation {op}"),
@@ -570,11 +612,15 @@ impl Isolate {
                 // In the queue whatever is there: a case of a select takes nothing until the
                 // select chooses it, so one that is ready already wakes its wait at once
                 let ready = ChannelBody::ready_receive(&st);
-                let w = self.sched.outer.enter(token, &self.sched.wakes, &body);
+                let w = self
+                    .sched
+                    .outer
+                    .enter(token, &self.sched.wakes, &body, None);
                 st.receivers.push_back(Entry {
                     wait: Arc::clone(&w),
                     index: (mode - MODE_CASE) as i32,
                     value: None,
+                    moved: false,
                 });
                 if ready {
                     out.woken.push(w);
@@ -589,11 +635,15 @@ impl Isolate {
                     Received::Closed => -1,
                     Received::Nothing => {
                         if mode == MODE_WAIT {
-                            let w = self.sched.outer.enter(token, &self.sched.wakes, &body);
+                            let w = self
+                                .sched
+                                .outer
+                                .enter(token, &self.sched.wakes, &body, None);
                             st.receivers.push_back(Entry {
                                 wait: w,
                                 index: 0,
                                 value: None,
+                                moved: false,
                             });
                         }
                         0
@@ -607,7 +657,8 @@ impl Isolate {
 
     /// Ends the wait on `token` in the bodies: its entries leave their queues, and how it ended
     /// is read (the value a sender gave it is staged for `ChannelTake`). -1 when no case took it,
-    /// else the case's index times 2, plus 1 if the case found its channel closed.
+    /// else the case's index times 2, plus 1 if the case found its channel closed. A value whose
+    /// contents moved and that was not sent is kept for `OP_RESEND` or `OP_PUT_BACK`.
     fn channel_settle(&mut self, token: i64) -> i64 {
         let Some(reg) = self.sched.outer.waits.remove(&token) else {
             return -1;
@@ -616,6 +667,9 @@ impl Isolate {
             b.delist(&reg.wait);
         }
         let mut ws = reg.wait.lock();
+        if let (Some(p), Some(origin)) = (ws.unsent.take(), reg.origin) {
+            self.sched.outer.unsent = Some((p, origin));
+        }
         if ws.chosen < 0 {
             return -1;
         }
@@ -629,49 +683,111 @@ impl Isolate {
     /// element) and sends it to the body `R` in mode `Mode` (the wait on `Token`). `rA` is 1
     /// when sent, -1 when the channel is closed, 0 otherwise (put in the queue with the wait, or
     /// not sent). `EOutOfMemory` when the copy does not fit the process (nothing is sent).
+    ///
+    /// In [`MODE_MOVE`] the caller hands over the value: the contents nothing else refers to
+    /// move, and `rA` is 2 more when some were copied. The caller keeps `A` until the value is
+    /// sent, since its blocks take the contents back when it is not.
     pub(super) fn op_channel_send(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
         let regs = &self.task.regs;
         let (r, mode, token, v) = (regs[rb], regs[rb + 1], regs[rb + 2], regs[rb + 3]);
         let body = self.channel_body(r)?;
+        let moves = mode == MODE_MOVE;
         if mode < MODE_CASE && body.lock().closed {
             self.task.regs[ra] = -1;
             return Ok(());
         }
         let room = self.process_room();
-        let p = match transfer::pack(&mut self.heap, v, SLOT_REF, false, room) {
+        let packed = transfer::pack_with_origin(&mut self.heap, v, SLOT_REF, moves, room);
+        let (p, origin) = match packed {
             Ok(p) => p,
             Err(PackError::OutOfMemory) => {
                 return Err(RefError::Rt(rt(exc::OUT_OF_MEMORY, "out of memory")));
             }
             Err(PackError::Bad(b)) => return Err(b.into()),
         };
+        let result = if moves {
+            let copied = if origin.copied { 2 } else { 0 };
+            match self.channel_place(&body, MODE_WAIT, token, p, Some(origin)) {
+                -1 => -1,
+                sent => sent + copied,
+            }
+        } else {
+            self.channel_place(&body, mode, token, p, None)
+        };
+        self.task.regs[ra] = result;
+        Ok(())
+    }
+
+    /// Sends the value of a send in [`MODE_MOVE`] that was not sent again, waiting on `token` if
+    /// needed; the result is that of `ChannelSend`.
+    #[cold]
+    fn channel_resend(&mut self, r: Slot, token: i64) -> Result<i64, BadRef> {
+        let (p, origin) = self.sched.outer.unsent.take().ok_or_else(|| BadRef {
+            message: "no value to send to a channel again".into(),
+        })?;
+        let body = self.channel_body(r)?;
+        Ok(self.channel_place(&body, MODE_WAIT, token, p, Some(origin)))
+    }
+
+    /// Puts the contents of a value that was not sent back into the blocks they came from: 1, or
+    /// 0 when there is none.
+    #[cold]
+    fn channel_put_back(&mut self) -> Result<i64, BadRef> {
+        let Some((p, origin)) = self.sched.outer.unsent.take() else {
+            return Ok(0);
+        };
+        transfer::put_back(&mut self.heap, p, &origin)?;
+        Ok(1)
+    }
+
+    /// Sends the packet `p` to `body` in mode `mode`; the result is that of `ChannelSend`. With
+    /// `origin`, the contents of `p` moved: when it is not sent, it is kept to be put back.
+    fn channel_place(
+        &mut self,
+        body: &Arc<ChannelBody>,
+        mode: i64,
+        token: i64,
+        p: Packet,
+        mut origin: Option<Origin>,
+    ) -> i64 {
         let mut out = Released::default();
+        let moved = origin.is_some();
         let result = {
             let mut st = body.lock();
             if mode >= MODE_CASE {
                 let ready = ChannelBody::ready_send(&st);
-                let w = self.sched.outer.enter(token, &self.sched.wakes, &body);
+                let w = self.sched.outer.enter(token, &self.sched.wakes, body, None);
                 st.senders.push_back(Entry {
                     wait: Arc::clone(&w),
                     index: (mode - MODE_CASE) as i32,
                     value: Some(p),
+                    moved,
                 });
                 if ready {
                     out.woken.push(w);
                 }
                 0
             } else if st.closed {
-                out.dropped.push(p);
+                match origin.take() {
+                    Some(o) => self.sched.outer.unsent = Some((p, o)),
+                    None => out.dropped.push(p),
+                }
                 -1
             } else {
                 match body.send_now(&mut st, p, &mut out) {
                     Ok(()) => 1,
                     Err(p) if mode == MODE_WAIT => {
-                        let w = self.sched.outer.enter(token, &self.sched.wakes, &body);
+                        // The one entry of its wait, which is made here
+                        let origin = origin.take();
+                        let w = self
+                            .sched
+                            .outer
+                            .enter(token, &self.sched.wakes, body, origin);
                         st.senders.push_back(Entry {
                             wait: w,
                             index: 0,
                             value: Some(p),
+                            moved,
                         });
                         0
                     }
@@ -683,8 +799,7 @@ impl Isolate {
             }
         };
         out.finish();
-        self.task.regs[ra] = result;
-        Ok(())
+        result
     }
 
     /// `ChannelTake(R, X)` (`I188`): the value the last receive got, made again here into `rA`
@@ -704,6 +819,24 @@ impl Isolate {
                 Err(RefError::Rt(rt(exc::OUT_OF_MEMORY, "out of memory")))
             }
         }
+    }
+
+    /// `ChannelHeld(A, Type)` (`I221`): the first element of the array `A`, a record or static
+    /// array of type `Type` laid out flat, read into `rA` as `AggLoad` reads it, but in a block
+    /// the isolate's limit does not refuse: the value of a send that was not sent goes back to
+    /// its variable, also when other tasks filled the memory while the send waited
+    /// (`docs/spec/isolates.md` 14.1).
+    #[cold]
+    pub(super) fn op_channel_held(&mut self, ra: usize, rb: usize) -> Result<(), RefError> {
+        let (array, ty) = (self.task.regs[rb], self.task.regs[rb + 1]);
+        let ty = u32::try_from(ty).map_err(|_| BadRef {
+            message: format!("type {ty} out of range"),
+        })?;
+        let limit = self.heap.limit();
+        self.heap.set_limit(None);
+        let read = self.agg_load(ra, Some(array), 0, ty, None);
+        self.heap.set_limit(limit);
+        read
     }
 
     /// A channel moved out of the heap: the tasks waiting on a channel of the isolate, or in a
@@ -739,7 +872,7 @@ mod tests {
         let queue = Arc::new(WakeQueue::default());
         let chan = ChannelBody::open(0, false, VecDeque::new());
         let mut waits = OuterWaits::default();
-        waits.enter(7, &queue, chan.body());
+        waits.enter(7, &queue, chan.body(), None);
         assert_eq!(
             waits.outside_tokens().collect::<Vec<_>>(),
             Vec::<i64>::new()
@@ -764,11 +897,12 @@ mod tests {
         let chan = ChannelBody::open(0, false, VecDeque::new());
         let body = Arc::clone(chan.body());
         let mut waits = OuterWaits::default();
-        let w = waits.enter(7, &queue, &body);
+        let w = waits.enter(7, &queue, &body, None);
         body.lock().senders.push_back(Entry {
             wait: Arc::clone(&w),
             index: 0,
             value: Some(Packet::of_channel(chan.clone())),
+            moved: false,
         });
         let (done, finished) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {

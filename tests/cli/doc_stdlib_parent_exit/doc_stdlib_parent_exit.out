@@ -1,0 +1,13 @@
+# Puy.Process.TCommand.KillOnParentExit
+
+```pascal
+function KillOnParentExit(Value: Boolean = True): TCommand;
+```
+
+Kills the child when this program ends, if it still runs.
+
+- Linux: also when this program is killed (SIGKILL) or crashes. Only the child itself then
+  ends; after a normal end, its group too with `NewProcessGroup`.
+- Windows: also when this program is killed or crashes, with the descendants of the child.
+- macOS and other Unix: only when this program ends by itself, with `Halt` or an exception
+  that is not caught included. If it is killed or crashes, the child goes on.

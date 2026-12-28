@@ -1,0 +1,9 @@
+all: 150000 150000 TRUE
+count: 20 20
+the rest: 70 90 TRUE
+at the end: 0 90
+empty: 0 90
+EReadError: the stream ended before 6 bytes were read
+memory: 4 cdef
+EReadError: the source broke, 14 copied
+EWriteError: the stream took fewer than 3 bytes

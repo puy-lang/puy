@@ -1,0 +1,163 @@
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:36:13
+    |
+ 36 |   FItems[0].Free;
+    |             ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `FItems[0] := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:37:11
+    |
+ 37 |   FStream.Free;
+    |           ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `FStream := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:50:7
+    |
+ 50 |     F.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `F := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:58:9
+    |
+ 58 |       G.Free;
+    |         ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `G := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:72:9
+    |
+ 72 |       F.Free;
+    |         ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `F := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:87:9
+    |
+ 87 |       F.Free;
+    |         ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `F := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:96:7
+    |
+ 96 |     S.Free
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `S := nil`
+
+error[E3019]: `Free` is not supported in Puy
+   --> refcount_free_nil.pas:99:7
+    |
+ 99 |     T.Free;
+    |       ^^^^
+    |
+    = note: assign `nil` instead; reference counted objects are freed automatically
+    = fix: replace with `T := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:105:9
+     |
+ 105 |       U.Free;
+     |         ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `U := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:121:7
+     |
+ 121 |     F.Free;
+     |       ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `F := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:122:7
+     |
+ 122 |     G.Free; // the second
+     |       ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `G := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:123:20
+     |
+ 123 |     {$IFDEF PUY} H.Free; {$ENDIF}
+     |                    ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `H := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:139:11
+     |
+ 139 |     Child.Free;
+     |           ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `Child := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:147:10
+     |
+ 147 |   Result.Free;
+     |          ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `Result := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:153:5
+     |
+ 153 |   S.Free;
+     |     ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `S := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:163:5
+     |
+ 163 |   S.Free;
+     |     ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `S := nil`
+
+error[E3019]: `FreeAndNil` is not supported in Puy
+    --> refcount_free_nil.pas:175:5
+     |
+ 175 |     FreeAndNil(F);
+     |     ^^^^^^^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `F := nil`
+
+error[E3019]: `Free` is not supported in Puy
+    --> refcount_free_nil.pas:199:7
+     |
+ 199 |     M.Free;
+     |       ^^^^
+     |
+     = note: assign `nil` instead; reference counted objects are freed automatically
+     = fix: replace with `M := nil`
+
+error: aborting due to 18 errors

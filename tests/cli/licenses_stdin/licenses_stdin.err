@@ -1,0 +1,2 @@
+error: `licenses` cannot read from stdin
+Try `puy licenses --help` for more information.

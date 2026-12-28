@@ -16,6 +16,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+mod dir_scope;
 mod fs;
 mod handle;
 mod input_pipe;
@@ -31,16 +32,28 @@ mod settings;
 mod websocket;
 mod windows_manifest;
 
-pub use fs::{DirEntry, DirReader, File, FileTimes, FileType, Fs, Metadata, OpenOptions, SeekFrom};
+pub use dir_scope::{
+    DirScope, MAX_SCOPE_LINKS, ScopeLinks, TreeDeletion, has_dot_dot, is_a_link, is_absolute,
+    leads_out,
+};
+pub use fs::{
+    DirEntry, DirReader, File, FileIdentity, FileLock, FileOwner, FileTimes, FileType, Fs,
+    Metadata, OpenOptions, SeekFrom, SharedBytes, copied, no_creation_permissions, same_file,
+};
 pub use handle::{BorrowedOsHandle, OsHandlePin, OsHandleSource, OwnedOsHandle, RawOsHandle};
+#[cfg(not(any(unix, windows)))]
+pub use handle::{HostHandle, HostHandleOps, OwnedHostHandle};
 pub use input_pipe::{InputPipe, InputReader, InputWriter};
 pub use io::{
-    ByteStream, Child, ClientVerification, DEFAULT_TCP_OPTIONS, ExitStatus, KillHow,
-    MAX_UNIX_SOCKET_PATH, NamedPipeListener, Net, PASSED_LISTENERS_VAR, PipeEnds, PipeNamespace,
-    PollHandle, PollSets, PollSource, Process, Readiness, ServerVerification, Signal, SignalWatch,
-    Signals, SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser, StdioSpec,
-    TcpListener, TcpStream, TlsFailure, TlsHost, TlsTrustInfo, TlsTrustReplace, TlsTrustSettings,
-    TlsVerifyError, UdpSocket, UnixListener, UnixStream, signal_watch_closed,
+    ByteStream, CONTAINERS_UNSUPPORTED, Child, ClientVerification, ContainerChange,
+    DEFAULT_TCP_OPTIONS, EnterNamespaces, ExitStatus, IdRange, InterfaceAddress, KillHow,
+    LINUX_START_UNSUPPORTED, LinuxStart, MAX_UNIX_SOCKET_PATH, MountTarget, NamedPipeListener,
+    Namespace, Net, NetworkInterface, OpenedProcess, PASSED_LISTENERS_VAR, PipeEnds, PipeNamespace,
+    PollHandle, PollSets, PollSource, Process, ProcessDetails, Readiness, ServerVerification,
+    Signal, SignalWatch, Signals, SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec,
+    SpawnUser, StdioSpec, TcpListener, TcpStream, TlsFailure, TlsHost, TlsTrustInfo,
+    TlsTrustReplace, TlsTrustSettings, TlsVerifyError, UdpSocket, UnixListener, UnixStream,
+    signal_watch_closed,
 };
 pub use macos_payload::{MACOS_PAYLOAD_RESERVED, link_macos_payload_section};
 pub use manual_clock::{ClockOutOfRange, ClockSubscription, ManualClock, ManualClockView};
@@ -53,7 +66,7 @@ pub use resources::{
 pub use runtime_info::{
     BuildInfo, IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA,
     RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo, RuntimeSection, SHUTDOWN_GRACE_SETTING, TlsSection,
-    byte_count, grace_millis, hex, runtime_build, runtime_target,
+    byte_count, grace_millis, hex, runtime_build, runtime_libc, runtime_target,
 };
 pub use settings::{RuntimeSetting, RuntimeSettings, SettingSource};
 pub use websocket::{WebSocketClient, WebSocketConnection, WebSocketEvent};
@@ -107,6 +120,11 @@ pub enum HostErrorKind {
     InvalidInput,
     /// The operation cannot run in the current host state.
     InvalidOperation,
+    /// The host has no memory for the data of the operation (a buffer allocated under the mark of
+    /// [`alloc`] was refused).
+    OutOfMemory,
+    /// A name leads out of the directory it must stay in ([`DirScope`]). `message` says which part.
+    PathEscapes,
 }
 
 /// A host error. It only carries OS information and knows nothing of Pascal exception classes.
@@ -135,6 +153,11 @@ impl HostError {
 
     pub fn unsupported(message: impl Into<String>) -> Self {
         Self::new(HostErrorKind::Unsupported, message)
+    }
+
+    /// The error of a buffer the allocator refused under the mark of [`alloc`].
+    pub fn out_of_memory() -> Self {
+        Self::new(HostErrorKind::OutOfMemory, "out of memory")
     }
 
     pub fn other(message: impl Into<String>) -> Self {
@@ -171,8 +194,23 @@ impl HostError {
         }
     }
 
-    /// Fixed English text (`docs/spec/diagnostics.md` 4.11). Only `Other` returns the OS text as
-    /// is.
+    /// The error `err` of one step of a longer operation: the message is `step`, a colon and the
+    /// fixed text.
+    pub fn at_step(step: &str, err: &std::io::Error) -> Self {
+        let error = Self::from_io(err);
+        let message = format!("{step}: {}", error.fixed_text());
+        HostError { message, ..error }
+    }
+
+    /// Whether the message is the one [`HostError::at_step`] makes, to show as it is.
+    pub fn names_step(&self) -> bool {
+        // The text of an OS never ends like this: it is not the fixed text
+        self.kind != HostErrorKind::Other
+            && self.message.ends_with(&format!(": {}", self.fixed_text()))
+    }
+
+    /// Fixed English text (`docs/spec/diagnostics.md` 4.11). `Other` returns the OS text as is,
+    /// and the kinds whose text the host wrote itself their message.
     pub fn fixed_text(&self) -> &str {
         match self.kind {
             HostErrorKind::NotFound => "file not found",
@@ -184,7 +222,9 @@ impl HostError {
             HostErrorKind::NoPermission => "permission not granted",
             HostErrorKind::Other
             | HostErrorKind::InvalidInput
-            | HostErrorKind::InvalidOperation => &self.message,
+            | HostErrorKind::InvalidOperation
+            | HostErrorKind::PathEscapes => &self.message,
+            HostErrorKind::OutOfMemory => "out of memory",
             HostErrorKind::ConnectionRefused => "connection refused",
             HostErrorKind::ConnectionReset => "connection reset",
             HostErrorKind::ConnectionAborted => "connection aborted",
@@ -280,6 +320,63 @@ pub trait Console {
     }
 
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>>;
+
+    /// Whether `stream` is a terminal (synchronous). `false` by default: a console that gathers
+    /// the output or serves the input itself (the browser, the tests) is none.
+    fn is_terminal(&mut self, stream: StdStream) -> bool {
+        let _ = stream;
+        false
+    }
+
+    /// The size of the terminal of the standard streams (synchronous), or `Unsupported` when
+    /// none of them is a terminal that tells it.
+    fn terminal_size(&mut self) -> Result<TerminalSize, HostError> {
+        Err(HostError::unsupported(NO_TERMINAL_SIZE))
+    }
+
+    /// Puts the terminal of standard input into raw mode (synchronous;
+    /// `docs/spec/stdlib/Puy.Console/README.md` 5): `read` gives each key as it is typed, without
+    /// echo. Returns the number to pass to [`Console::leave_raw_mode`]. Several may be entered at
+    /// once: the terminal follows the one entered last. `Unsupported` when standard input is not
+    /// a terminal. Whatever ends the program, the runtime puts the terminal back.
+    fn enter_raw_mode(&mut self, mode: RawMode) -> Result<u64, HostError> {
+        let _ = mode;
+        Err(HostError::unsupported(STDIN_NOT_TERMINAL))
+    }
+
+    /// Ends the raw mode [`Console::enter_raw_mode`] numbered `id`: the terminal follows the one
+    /// entered last of those left, or goes back to how it was before the first. A number already
+    /// left does nothing. A terminal that is gone is not a failure.
+    fn leave_raw_mode(&mut self, id: u64) {
+        let _ = id;
+    }
+}
+
+/// The message of [`Console::terminal_size`] without a terminal.
+pub const NO_TERMINAL_SIZE: &str = "none of the standard streams is a terminal with a size";
+/// The message of [`Console::enter_raw_mode`] without a terminal.
+pub const STDIN_NOT_TERMINAL: &str = "standard input is not a terminal";
+
+/// A standard stream ([`Console::is_terminal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StdStream {
+    Input,
+    Output,
+    Error,
+}
+
+/// The size of a terminal in characters. Both are at least 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSize {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// How the raw mode of a terminal treats the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RawMode {
+    /// Ctrl+C is read as the byte 3 instead of interrupting the program.
+    pub ctrl_c_as_byte: bool,
 }
 
 /// Where the records of the log go (`docs/design/logging.md` 4.2, 4.3): the runtime opens the
@@ -440,10 +537,92 @@ pub trait MemoryStats {
 pub mod alloc {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicIsize, Ordering};
 
-    static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
-    static PEAK: AtomicUsize = AtomicUsize::new(0);
+    /// The bytes in use that the threads have moved here. Signed: a block counted on a thread that
+    /// has not moved it yet may be freed on another, which brings this below 0.
+    static ALLOCATED: AtomicIsize = AtomicIsize::new(0);
+    static PEAK: AtomicIsize = AtomicIsize::new(0);
+
+    /// The most bytes, up or down, that a thread counts on its own before it moves them to the
+    /// counters of the process. Counting every allocation on those made the threads wait for each
+    /// other: compiling on 4 threads was slower than on one
+    /// (`docs/notes/benchmark-m7c/M7-162.md`).
+    const BATCH: isize = 16 * 1024;
+
+    /// What the current thread has counted since it last moved its count to the process.
+    struct Local {
+        pending: Cell<isize>,
+        /// The largest `pending` has been since then (at least 0), so that the peak is exact while
+        /// only one thread allocates.
+        high: Cell<isize>,
+        /// [`BATCH`] while the guard of the thread is registered; 0 before that and once the
+        /// thread is ending, when every count is moved at once.
+        batch: Cell<isize>,
+        /// Whether registering the guard has been tried.
+        registered: Cell<bool>,
+    }
+
+    /// Moves the count of its thread to the process when the thread ends.
+    struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            LOCAL.with(|l| {
+                l.settle();
+                l.batch.set(0);
+            });
+        }
+    }
+
+    thread_local! {
+        // A const initializer with no destructor: the allocator may use it at any time, even from
+        // the destructors of other thread-locals
+        static LOCAL: Local = const {
+            Local {
+                pending: Cell::new(0),
+                high: Cell::new(0),
+                batch: Cell::new(0),
+                registered: Cell::new(false),
+            }
+        };
+        static GUARD: Guard = const { Guard };
+    }
+
+    impl Local {
+        #[inline]
+        fn count(&self, change: isize) {
+            let pending = self.pending.get() + change;
+            self.pending.set(pending);
+            if pending > self.high.get() {
+                self.high.set(pending);
+            }
+            if pending.abs() > self.batch.get() {
+                self.overflow();
+            }
+        }
+
+        #[cold]
+        fn overflow(&self) {
+            self.settle();
+            // Marked first: were registering ever to allocate, that is counted without coming here
+            // again. Once the guard is gone the thread keeps `batch` at 0. (A thread that first
+            // allocates after its destructors have run registers too late: up to a batch of its
+            // count is lost.)
+            if !self.registered.replace(true) && GUARD.try_with(|_| ()).is_ok() {
+                self.batch.set(BATCH);
+            }
+        }
+
+        /// Moves the count to the process.
+        fn settle(&self) {
+            let before = ALLOCATED.fetch_add(self.pending.replace(0), Ordering::Relaxed);
+            let top = before + self.high.replace(0);
+            if top > PEAK.load(Ordering::Relaxed) {
+                PEAK.fetch_max(top, Ordering::Relaxed);
+            }
+        }
+    }
 
     /// Shared allocator accounting for the runtimes. An executable installs this as its global
     /// allocator or delegates to it from a wrapper that handles allocation failures.
@@ -480,38 +659,43 @@ pub mod alloc {
 
     /// Records a successful allocation of `size` bytes in the process-wide usage. The one rule
     /// of the accounting, shared by [`CountingAlloc`] and a runtime's wrapper that serves some
-    /// blocks without it (the cache of small blocks of the musl builds): the usage is the sum of
+    /// blocks without it (the cache per thread of the musl builds): the usage is the sum of
     /// the sizes asked for, whatever the system rounded them to or kept aside.
     pub fn count_alloc(size: usize) {
-        let now = ALLOCATED.fetch_add(size, Ordering::Relaxed) + size;
-        PEAK.fetch_max(now, Ordering::Relaxed);
+        LOCAL.with(|l| l.count(size as isize));
     }
 
     /// Records the release of a block of `size` bytes counted by [`count_alloc`].
     pub fn count_free(size: usize) {
-        ALLOCATED.fetch_sub(size, Ordering::Relaxed);
+        LOCAL.with(|l| l.count(-(size as isize)));
     }
 
     /// Records a successful resizing of a counted block from `old` to `new` bytes: the usage
     /// moves by the difference.
     pub fn count_resize(old: usize, new: usize) {
-        if new >= old {
-            count_alloc(new - old);
-        } else {
-            count_free(old - new);
-        }
+        LOCAL.with(|l| l.count(new as isize - old as isize));
     }
 
-    /// Process-wide usage of an executable using [`CountingAlloc`] as its global allocator.
+    /// Moves what the current thread has counted to the process. For a thread about to wait for
+    /// long, whose count the others would miss meanwhile.
+    pub fn settle() {
+        LOCAL.with(Local::settle);
+    }
+
+    /// Process-wide usage of an executable using [`CountingAlloc`] as its global allocator. The
+    /// count of the calling thread is exact; each other thread may hold up to 16 KiB ([`BATCH`])
+    /// that is not in it yet (`docs/design/host-interface.md` 3.8).
     pub struct ProcessMemory;
 
     impl super::MemoryStats for ProcessMemory {
         fn current(&self) -> Option<usize> {
-            Some(ALLOCATED.load(Ordering::Relaxed))
+            let used = ALLOCATED.load(Ordering::Relaxed) + LOCAL.with(|l| l.pending.get());
+            Some(used.max(0) as usize)
         }
 
         fn peak(&self) -> Option<usize> {
-            Some(PEAK.load(Ordering::Relaxed))
+            LOCAL.with(Local::settle);
+            Some(PEAK.load(Ordering::Relaxed) as usize)
         }
 
         fn limit(&self) -> Option<usize> {

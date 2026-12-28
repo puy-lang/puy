@@ -1,0 +1,67 @@
+error[E0700]: undeclared identifier `TMissing`
+   --> record_field_call.pas:13:10
+    |
+ 13 |     Bad: TMissing;
+    |          ^^^^^^^^
+
+error[E0402]: expected a statement
+   --> record_field_call.pas:26:3
+    |
+ 26 |   R.F();
+    |   ^^^^^
+
+error[E0402]: expected a statement
+   --> record_field_call.pas:27:3
+    |
+ 27 |   R.F;
+    |   ^^^
+
+error[E0704]: `R.F` is not a procedure or function
+   --> record_field_call.pas:28:11
+    |
+ 28 |   WriteLn(R.F());
+    |           ^^^
+
+error[E0700]: `TR` has no field `Nope`
+   --> record_field_call.pas:29:5
+    |
+ 29 |   R.Nope();
+    |     ^^^^
+
+error[E0700]: `TR` has no field `Nope`
+   --> record_field_call.pas:30:5
+    |
+ 30 |   R.Nope;
+    |     ^^^^
+
+error[E0402]: expected a statement
+   --> record_field_call.pas:34:3
+    |
+ 34 |   R.G.F();
+    |   ^^^^^^^
+
+error[E0402]: expected a statement
+   --> record_field_call.pas:35:3
+    |
+ 35 |   A[0].F();
+    |   ^^^^^^^^
+
+error[E0704]: `MkR().F` is not a procedure or function
+   --> record_field_call.pas:36:11
+    |
+ 36 |   WriteLn(MkR().F());
+    |           ^^^^^^^
+
+error[E0402]: expected a statement
+   --> record_field_call.pas:37:3
+    |
+ 37 |   R.F(Baz);
+    |   ^^^^^^^^
+
+error[E0700]: undeclared identifier `Baz`
+   --> record_field_call.pas:37:7
+    |
+ 37 |   R.F(Baz);
+    |       ^^^
+
+error: aborting due to 11 errors

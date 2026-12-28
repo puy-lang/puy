@@ -10,7 +10,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use puy_host::StdioSpec;
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE,
-    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0,
+    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_FAILED,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CSTR_LESS_THAN, CompareStringOrdinal};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -634,19 +635,43 @@ pub(super) fn kill(pid: u32, state: &State, how: KillHow, group: bool) -> Result
         .process
         .as_ref()
         .expect("a running child has a process handle");
-    let handle = process.as_raw_handle();
-    // SAFETY: the state lock keeps the owned process handle live for both calls.
-    unsafe {
-        if TerminateProcess(handle, 1) == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(ERROR_ACCESS_DENIED as i32)
-                || WaitForSingleObject(handle, 0) != WAIT_OBJECT_0
-            {
-                return Err(from_io(error));
-            }
-        }
+    terminate(process)
+}
+
+/// How long to wait for a process that is already ending. It stops the calling isolate, and also the
+/// watcher when that has to collect the same child.
+const ENDING_MILLIS: u32 = 100;
+
+/// Ends a process whose handle may end it and wait for it. One that is ending or has ended is no
+/// error.
+pub(super) fn terminate(process: &OwnedHandle) -> Result<(), HostError> {
+    // SAFETY: the handle is open.
+    if unsafe { TerminateProcess(process.as_raw_handle(), 1) } != 0 {
+        return Ok(());
     }
-    Ok(())
+    let error = io::Error::last_os_error();
+    // A process that is already ending refuses it, and takes only a moment to end. The caller may
+    // hold the lock of a child here: the end of the process does not need it.
+    if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+        && ends_within(process, ENDING_MILLIS)?
+    {
+        return Ok(());
+    }
+    Err(from_io(error))
+}
+
+/// Whether the process ends in `millis`. The handle must be one that may be waited for.
+pub(super) fn ends_within(process: &OwnedHandle, millis: u32) -> Result<bool, HostError> {
+    // SAFETY: the handle is open.
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), millis) } {
+        WAIT_OBJECT_0 => Ok(true),
+        WAIT_FAILED => Err(from_io(io::Error::last_os_error())),
+        _ => Ok(false),
+    }
+}
+
+pub(super) fn signal_group(_group: u32, number: i32) -> Result<(), HostError> {
+    check_signal(number)
 }
 
 /// Windows has no zombies: the setting of the reaping of orphans is only kept.
@@ -670,6 +695,7 @@ pub(super) fn become_subreaper() -> Result<(), HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
 
     // The first existing extension in PATHEXT wins, and batch files are refused.
     #[test]
@@ -694,5 +720,83 @@ mod tests {
             check_program(&bat).unwrap_err().kind,
             HostErrorKind::InvalidInput
         );
+    }
+
+    // Killing a child again while it is ending succeeds, also with its watcher and a wait around.
+    #[test]
+    fn kill_again_while_the_child_ends() {
+        let reactor = Reactor::new().unwrap();
+        for round in 0..30 {
+            let mut spec = super::super::tests::command(ping());
+            spec.args = PING_ARGS.map(String::from).to_vec();
+            let root = std::env::var("SystemRoot").unwrap();
+            spec.env.push(("SystemRoot".into(), root));
+            let mut child = super::super::tests::complete(spawn(Rc::clone(&reactor), spec));
+            let mut wait = child.wait();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(wait.as_mut().poll(&mut cx).is_pending(), "{round}");
+            for call in 0..20 {
+                let result = child.kill(KillHow::Kill, false);
+                assert!(result.is_ok(), "{round}/{call}: {result:?}");
+            }
+            let status = super::super::tests::complete(wait);
+            assert_eq!(status, ExitStatus::Exited(1), "{round}");
+        }
+    }
+
+    // A child this process may not end is an error while it runs, and none once it is ending.
+    #[test]
+    fn kill_without_the_right_to_end_the_child() {
+        for round in 0..10 {
+            let mut child = std::process::Command::new(ping())
+                .args(PING_ARGS)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let state = State {
+                process: Some(wait_only(&child)),
+                ..State::default()
+            };
+            let running = kill(child.id(), &state, KillHow::Kill, false);
+            child.kill().unwrap();
+            let ending = kill(child.id(), &state, KillHow::Kill, false);
+            child.wait().unwrap();
+            assert_eq!(
+                running.map_err(|error| error.kind),
+                Err(HostErrorKind::PermissionDenied),
+                "{round}"
+            );
+            assert!(ending.is_ok(), "{round}: {ending:?}");
+        }
+    }
+
+    /// The arguments with which `ping` runs until it is stopped.
+    const PING_ARGS: [&str; 3] = ["-n", "600", "127.0.0.1"];
+
+    fn ping() -> String {
+        format!(
+            r"{}\System32\ping.exe",
+            std::env::var("SystemRoot").unwrap()
+        )
+    }
+
+    /// A handle of `child` that may only wait for it.
+    fn wait_only(child: &std::process::Child) -> OwnedHandle {
+        let mut handle = null_mut();
+        // SAFETY: the child's handle is open, and the new handle has no other owner.
+        unsafe {
+            let own = GetCurrentProcess();
+            let ok = DuplicateHandle(
+                own,
+                child.as_raw_handle(),
+                own,
+                &mut handle,
+                PROCESS_SYNCHRONIZE,
+                0,
+                0,
+            );
+            assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+            OwnedHandle::from_raw_handle(handle)
+        }
     }
 }

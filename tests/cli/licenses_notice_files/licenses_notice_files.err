@@ -1,0 +1,2 @@
+fetched @acme/text 1.0.0
+note: the outputs of `puy build` also hold Puy and third-party software, whose notices are not included; add `--include-toolchain`

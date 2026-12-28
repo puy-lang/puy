@@ -1,0 +1,40 @@
+alone TRUE, left 0
+shared FALSE, left 0 and 10 bytes, sum 315
+now one TRUE, left 0
+empty TRUE, position 8212
+  the file: 8212 bytes, sum 1045110
+meanwhile 0
+waited TRUE
+  after: 3 bytes, sum 14; the file: 8192 bytes, sum 1044480
+waited, shared FALSE
+  left 0 and 8192 bytes, sum 1044580; the file: 8192 bytes, sum 1044480
+places TRUE TRUE TRUE
+  left 0 0 4096 0; size 29576
+  EWriteError: cannot write file 'a.bin': bad file descriptor
+  kept 8192, still shared 5
+  EStreamError: the stream is closed
+  kept 8192
+  ETimeoutError: the time limit of 10 ms was exceeded
+  kept 8192 bytes, sum 1044485; the file: 8192 bytes, sum 1044485
+  ETimeoutError: the time limit of 10 ms was exceeded
+  left 0
+  EStreamError: the stream is broken: an operation on it was abandoned
+  kept 8192
+  ETimeoutError: the time limit of 10 ms was exceeded
+  left 0
+  ETimeoutError: the time limit of 20 ms was exceeded
+  the other kept 8192
+  ETimeoutError: the time limit of 10 ms was exceeded
+  left 0
+closed TRUE, left 0
+  EAliasError: array element 1 is passed to a var parameter of a call in progress
+  kept 8192, written 0
+  given back 9
+  ETimeoutError: the time limit of 10 ms was exceeded
+  left 0
+  given 0 8192 of 8192
+own file TRUE, left 0
+  EWriteError: full
+  kept 8192
+  given 0 8192 of 8192
+own file, lent FALSE, left 0

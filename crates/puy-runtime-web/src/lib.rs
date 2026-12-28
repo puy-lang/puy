@@ -10,7 +10,7 @@
 //!
 //! The runtime and the glue are split into sections, one per feature (`fetch`, `websocket`,
 //! `call`, `sqlite`, `serve`, `sockets`, `clock`, `stdin`, `signals`, `process`, `listeners`,
-//! `pipes`; `docs/spec/web.md` 2), so that the items of the features each touch their own section.
+//! `pipes`, `canvas`; `docs/spec/web.md` 2), so that the items of the features each touch their own section.
 //!
 //! The `counting-allocator` feature supplies the global allocator for the standalone Wasm build,
 //! with the process's memory limit the glue passes and the fatal error F0003 ([`alloc`]).
@@ -29,6 +29,7 @@ pub mod wait;
 
 // The sections of the features (`docs/spec/web.md` 2)
 mod call;
+mod canvas;
 mod clock;
 mod fetch;
 mod listeners;
@@ -91,7 +92,8 @@ fn runtime_extensions() -> puy_core::ext::ExtensionSet {
     let set = signals::extend(set);
     let set = process::extend(set);
     let set = listeners::extend(set);
-    pipes::extend(set)
+    let set = pipes::extend(set);
+    canvas::extend(set)
 }
 
 pub use puy_core::ext::NativeCrate;

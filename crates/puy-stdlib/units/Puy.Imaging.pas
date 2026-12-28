@@ -30,7 +30,6 @@ uses
 {$I Puy.Imaging/ImageTypes.Implementation.inc}
 {$I Puy.Imaging/TPixelImage.Implementation.inc}
 {$I Puy.Imaging/Png.Implementation.inc}
-{$I Puy.Imaging/JpegRead.Implementation.inc}
 {$I Puy.Imaging/JpegWrite.Implementation.inc}
 {$I Puy.Imaging/Resize.Implementation.inc}
 // After the formats, whose functions it calls

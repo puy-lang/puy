@@ -18,7 +18,7 @@ type
   [SerialOmitDefault]
   TUser = record
     [SerialName('user_name')] [JsonName('userName')] [TomlName('user-name')]
-    [CsvName('USER')] [EnvName('USER_NAME')] [XmlName('name')]
+    [CsvName('USER')] [EnvName('USER_NAME')] [XmlName('name')] [YamlName('yaml')]
     UserName: string;
     [Required] Id: Int64;
     [SerialIgnore] Cache: string;
@@ -38,7 +38,8 @@ type
 begin
   WriteLn(SerialNameAttribute.Create('a').Name, ' ', JsonNameAttribute.Create('b').Name, ' ',
     TomlNameAttribute.Create('c').Name, ' ', CsvNameAttribute.Create('d').Name, ' ',
-    EnvNameAttribute.Create('e').Name, ' ', XmlNameAttribute.Create('f').Name, ' [',
+    EnvNameAttribute.Create('e').Name, ' ', XmlNameAttribute.Create('f').Name, ' ',
+    YamlNameAttribute.Create('g').Name, ' [',
     SerialNameAttribute.Create('').Name, ']');
   WriteLn(Ord(SerialNamingAttribute.Create(TSerialNaming.snKebabCase).Naming), ' ',
     SerialTypeKeyAttribute.Create('kind').Key, ' ', SerialTypeNameAttribute.Create('circle').Name);

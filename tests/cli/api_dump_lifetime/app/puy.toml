@@ -1,0 +1,6 @@
+[package]
+name = "@acme/app"
+edition = "2027"
+
+[dependencies]
+"@acme/core" = { path = "../core" }

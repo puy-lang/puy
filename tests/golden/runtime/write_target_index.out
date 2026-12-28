@@ -1,0 +1,27 @@
+1 True 5
+1 True 5
+1 True 5
+1 True 5
+1 True 5
+7 7 7 7 7
+1 True 5
+1 True 5
+1 True 5
+TRUE TRUE TRUE
+a1 1 b2
+a1 1 b2
+a1 1 b2
+TRUE TRUE TRUE
+1 7 5
+a1 7 b2
+a1 7 b2
+a1 7 b2
+a1 7 b2
+a1 7 b2
+7 7 7 7 7
+4 1 7
+2 2 TRUE
+old1 7
+new1 7
+N = 1
+Put(A[Put(N, 5)], 7) = 7

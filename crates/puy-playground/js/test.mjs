@@ -29,7 +29,7 @@ process.on("exit", () => rmSync(site, { recursive: true, force: true }));
 copyFileSync(join(here, "playground.js"), join(site, "playground.js"));
 copyFileSync(join(here, "../../puy-runtime-web/js/puy.js"), join(site, "puy.js"));
 const { load, projectPathError } = await import(pathToFileURL(join(site, "playground.js")).href);
-const { VERSION, unpack } = await import(pathToFileURL(join(site, "puy.js")).href);
+const { VERSION, start, unpack, workerProcesses } = await import(pathToFileURL(join(site, "puy.js")).href);
 const playground = await load(readFileSync(wasmPath));
 
 // Compiles `source` as `main.pas` and runs it: the exit code and the output as [kind, text].
@@ -191,6 +191,16 @@ test("the files of a run are the program's file system", async () => {
   ]);
 });
 
+// The names of `TDirectoryScope` on the file system in memory of the browser runtime (docs/spec/
+// stdlib/System.SysUtils/DirectoryScope.md 5): the golden case, with the output it has natively.
+test("a directory held open keeps its names inside", async () => {
+  const golden = (name) => readFileSync(join(here, "../../../tests/golden/host", name), "utf8");
+  const { exitCode, output } = await compileAndRun(golden("directory_scope_no_links.pas"), { files: {} });
+  assert.equal(exitCode, 0);
+  assert.ok(output.every(([kind]) => kind === "stdout"));
+  assert.equal(output.map(([, text]) => text).join(""), golden("directory_scope_no_links.out"));
+});
+
 // Without `files` the run has no file system, as the output of `web` (docs/spec/web.md 6).
 test("a run without files has no file system", async () => {
   const { exitCode, output } = await compileAndRun(
@@ -340,7 +350,12 @@ test("the example web/text_stats/ answers the calls of its page", { timeout: 60_
 for (const example of EXAMPLES.filter((e) => !e.serves && !e.page)) {
   test(`the example ${exampleId(example)} runs`, async () => {
     const output = [];
-    const { run } = await startExample(example, output);
+    // As the Worker of the page runs it, but there are no Web Workers in Node: an example that
+    // starts child processes does its work without them (the page's test has them)
+    const { run } = await startExample(example, output, {
+      network: { loopback: true },
+      process: workerProcesses({ limit: 4 }),
+    });
     const { exitCode } = await run;
     assert.equal(exitCode, 0, JSON.stringify(output));
   });
@@ -367,6 +382,50 @@ test("files that do not fit in one tree are refused", async () => {
 // A file given as bytes other than a string, an ArrayBuffer or a view is refused (`fileRecord`).
 test("a file that is not a string or bytes is refused", async () => {
   await assert.rejects(playground.compile({ "main.pas": 42 }), (e) => e instanceof TypeError && /a file is not a string or bytes/.test(e.message));
+});
+
+// A child process gets the files the run started with, not what its parent wrote since, and what it
+// writes is its own (docs/spec/web.md 4.12, 4.13). The children are runs in this thread here.
+test("a child process has the files of the run in a file system of its own", async () => {
+  const files = {
+    "data/in.txt": "from the data",
+    "main.pas":
+      "program Main;\nuses Puy.Process, System.IOUtils, System.SysUtils;\nbegin\n" +
+      "  if ParamStr(1) <> '' then\n  begin\n" +
+      "    WriteLn(TFile.ReadAllText('data/in.txt'), ' ', TFile.Exists('data/new.txt'));\n" +
+      "    TFile.WriteAllText('data/in.txt', 'changed');\n" +
+      "    if ParamStr(1) = 'child' then\n      Write(TCommand.CreateSelf.Arg('grandchild').Output.StdoutText);\n" +
+      "    Exit;\n  end;\n" +
+      "  TFile.WriteAllText('data/new.txt', 'x');\n" +
+      "  Write(TCommand.CreateSelf.Arg('child').Output.StdoutText);\n" +
+      "  WriteLn(TFile.ReadAllText('data/in.txt'));\nend.\n",
+  };
+  const compiled = await playground.compile(files);
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+  const spawn = (request) => {
+    const out = new TransformStream();
+    const run = start({
+      ...request.image,
+      args: request.args,
+      files: request.files,
+      stdout: out.writable,
+      onStderr() {},
+      process: { spawn, table: request.table, pid: request.pid },
+    });
+    return { stdout: out.readable, exited: run.then(({ exitCode }) => ({ code: exitCode })) };
+  };
+  const output = [];
+  const { exitCode } = await playground.run(compiled.module, {
+    files,
+    process: { spawn },
+    onOutput: (kind, text) => output.push([kind, text]),
+  });
+  assert.equal(exitCode, 0, JSON.stringify(output));
+  assert.deepEqual(output, [
+    ["stdout", "from the data FALSE\n"],
+    ["stdout", "from the data FALSE\n"],
+    ["stdout", "from the data\n"],
+  ]);
 });
 
 // ---- The export and the import of a project (docs/spec/playground.md 8) ----
@@ -833,10 +892,9 @@ const BUILT = {
 // The files the page compiles and builds with (web/worker.js)
 const builtFiles = { "puy.toml": "", ...BUILT.sources, ...BUILT.data };
 
-// The Build gives the same bytes as `puy build --compress` on the project exported (its
-// puy.toml, sources and data) for `linux-x64` and `web`, and the `dist/web/app/` of the zip is that
-// folder too; `web-standalone` is the `dist/standalone.html` of the zip, named after the program (a
-// runtime given as a function is called once the program compiled); the executable runs.
+// Build matches the bytes of `puy build --compress` on the exported project for `linux-x64`,
+// `web` and `web-standalone`. The web outputs also match the zip's `dist/web/app/` and
+// `dist/standalone.html`. The runtime is requested after compilation and the executable runs.
 test("the Build is the output of puy build --compress", async () => {
   const exported = await playground.exportProject(BUILT, { web: { ...webRuntime, standalone } });
   const dir = join(site, "built");
@@ -849,6 +907,7 @@ test("the Build is the output of puy build --compress", async () => {
   );
   puyBuild(dir, "linux-x64", BUILT.main);
   puyBuild(dir, "web", BUILT.main);
+  puyBuild(dir, "web-standalone", BUILT.main);
   const expectedWeb = folderFiles(join(dir, "dist", "web", "app"));
   assert.deepEqual(Object.keys(expectedWeb), ["app.puyc", "app.wasm", "index.html", "puy-stub.wasm", "puy.js"]);
 
@@ -883,8 +942,12 @@ test("the Build is the output of puy build --compress", async () => {
   assert.equal(page.ok, true, JSON.stringify(page.diagnostics));
   assert.equal(called, 1);
   assert.deepEqual(page.files.map(([name]) => name), ["app.html"]);
+  const expectedPage = folderFiles(join(dir, "dist", "web-standalone"));
+  assert.deepEqual(Object.keys(expectedPage), ["app.html"]);
+  const pageBytes = Buffer.from(page.files[0][1]);
+  assert.ok(pageBytes.equals(expectedPage["app.html"]), "app.html of web-standalone differs");
   assert.ok(
-    zipPage !== null && Buffer.from(page.files[0][1]).equals(Buffer.from(zipPage)),
+    zipPage !== null && pageBytes.equals(Buffer.from(zipPage)),
     "the page of web-standalone is not the dist/standalone.html of the zip",
   );
 

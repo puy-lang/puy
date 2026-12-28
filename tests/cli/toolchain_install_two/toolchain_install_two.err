@@ -1,0 +1,2 @@
+error: `toolchain install` takes one version
+Try `puy toolchain install --help` for more information.

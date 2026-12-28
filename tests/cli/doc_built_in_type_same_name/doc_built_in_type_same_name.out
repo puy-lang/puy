@@ -1,0 +1,21 @@
+# Acme.Geo.Currency
+
+```pascal
+type Currency = record
+  Code: string;
+end;
+```
+
+Shown before the type built into the compiler.
+
+# Currency
+
+`Currency` is a type built into the compiler. Its members are declared in the helper `System.TCurrencyHelper`: write them on a value `X` of the type (`X.ToString`).
+
+# System.TCurrencyHelper
+
+```pascal
+type TCurrencyHelper = record helper for Currency
+  function ToString: string;
+end;
+```

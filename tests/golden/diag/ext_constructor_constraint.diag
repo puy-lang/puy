@@ -1,0 +1,54 @@
+error[E0759]: `TTicket` does not satisfy the constraint `constructor` of `T` in `TMaker<T>`
+   --> ext_constructor_constraint.pas:25:19
+    |
+ 10 |   TMaker<T: class, constructor> = class
+    |          - type parameter declared here
+...
+ 25 |   var A := TMaker<TTicket>.Make;
+    |                   ^^^^^^^
+    |
+    = note: the type needs a public constructor `Create` without parameters, and must not be abstract
+
+error[E0759]: `TToken` does not satisfy the constraint `constructor` of `T` in `TMaker<T>`
+   --> ext_constructor_constraint.pas:26:19
+    |
+ 10 |   TMaker<T: class, constructor> = class
+    |          - type parameter declared here
+...
+ 26 |   var B := TMaker<TToken>.Make;
+    |                   ^^^^^^
+    |
+    = note: the type needs a public constructor `Create` without parameters, and must not be abstract
+
+error[E0759]: `TCounter` does not satisfy the constraint `constructor` of `T` in `TMaker<T>`
+   --> ext_constructor_constraint.pas:27:19
+    |
+ 10 |   TMaker<T: class, constructor> = class
+    |          - type parameter declared here
+...
+ 27 |   var C := TMaker<TCounter>.Make;
+    |                   ^^^^^^^^
+    |
+    = note: the type needs a public constructor `Create` without parameters, and must not be abstract
+
+warning[W0001]: unused variable `E` (unused-variable)
+   --> ext_constructor_constraint.pas:29:7
+    |
+ 29 |   var E := Make<TTicket>;
+    |       ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `E`
+
+error[E0759]: `TTicket` does not satisfy the constraint `constructor` of `T` in `Make`
+   --> ext_constructor_constraint.pas:29:17
+    |
+ 19 | function Make<T: class, constructor>: T;
+    |               - type parameter declared here
+...
+ 29 |   var E := Make<TTicket>;
+    |                 ^^^^^^^
+    |
+    = note: the type needs a public constructor `Create` without parameters, and must not be abstract
+
+error: aborting due to 4 errors; 1 warning emitted

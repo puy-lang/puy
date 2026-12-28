@@ -1,0 +1,7 @@
+bare: "" exit code 0
+echo: "hello there" exit code 0
+broken: [ekBrokenPipe] "said" exit code 0
+failing: "half" exit code 0
+locked: [EInOutError] [ekBrokenPipe] ""
+same: [EInOutError] [ekBrokenPipe] ""
+refused: [ENotSupportedException] [ekBrokenPipe] ""

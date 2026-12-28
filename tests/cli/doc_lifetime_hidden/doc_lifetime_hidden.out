@@ -1,0 +1,26 @@
+# App.Shapes
+
+```pascal
+type TEarly = class(TBase)
+end;
+type TBase = class // not reference counted: call Free
+end;
+type TLate = class(TBase) // not reference counted: call Free
+end;
+type TOuter = class // not reference counted: call Free
+  type TNear = class(TPart) // not reference counted: call Free
+  end;
+  type TMiddle = class // not reference counted: call Free
+    type TFar = class(TPart)
+    end;
+  end;
+end;
+type TOther = class(TProtected) // not reference counted: call Free
+  type TMiddle = class // not reference counted: call Free
+    type TFar = class(TPart)
+    end;
+  end;
+end;
+type TQualified = class(TPrivate.TPart) // not reference counted: call Free
+end;
+```

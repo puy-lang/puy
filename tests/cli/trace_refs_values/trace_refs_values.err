@@ -1,0 +1,2 @@
+error: `--trace-values` needs `--trace`
+Try `puy run --help` for more information.

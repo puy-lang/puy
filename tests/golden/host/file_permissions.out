@@ -1,0 +1,44 @@
+host
+a.txt: fkFile 3
+get: ENotSupportedException ekUnsupported: the file system does not keep the permissions of 'a.txt'
+set: ENotSupportedException ekUnsupported: cannot set the permissions of 'a.txt': not supported
+owner: ENotSupportedException ekUnsupported: cannot set the owner of 'a.txt': not supported
+memory
+a.txt: fkFile 3 rw-r--r-- modified 100 changed 100 device 1 links 1 owner 0:0
+dir: fkDirectory 0 rwxr-xr-x modified 100 changed 100 device 1 links 1 owner 0:0
+TRUE
+a.txt: fkFile 3 rwxr--r-- modified 100 changed 200 device 1 links 1 owner 0:0
+a.txt: fkFile 3 rwxr--r-- modified 100 changed 300 device 1 links 1 owner 1000:0
+a.txt: fkFile 3 rwxr--r-- modified 100 changed 300 device 1 links 1 owner 1000:4294967294
+a.txt: fkFile 4 rwxr--r-- modified 400 changed 400 device 1 links 1 owner 1000:4294967294
+a.txt: fkFile 4 rwxr--r-- modified 100 changed 500 device 1 links 1 owner 1000:4294967294
+dir/b.txt: fkFile 4 rwxr--r-- modified 100 changed 600 device 1 links 1 owner 1000:4294967294
+dir: fkDirectory 0 rwxr-xr-x modified 600 changed 600 device 1 links 1 owner 0:0
+TRUE
+dir/b.txt: fkFile 4 ---r----- 9 11 modified 100 changed 600 device 1 links 1 owner 1000:4294967294
+TRUE
+write: EFCreateError ekPermissionDenied
+dir/b.txt: fkFile 4 -w-r----- 9 11 modified 100 changed 700 device 1 links 1 owner 1000:4294967294
+dir/b.txt: fkFile 4 ---r----- 9 11 modified 100 changed 700 device 1 links 1 owner 1000:4294967294
+copy.txt: fkFile 4 rw-r--r-- modified 700 changed 700 device 1 links 1 owner 0:0
+failures
+info: EFileNotFoundException ekNotFound: cannot read the attributes of 'none': file not found
+get: EFileNotFoundException ekNotFound: cannot read the permissions of 'none': file not found
+set: EFileNotFoundException ekNotFound: cannot set the permissions of 'none': file not found
+owner: EFileNotFoundException ekNotFound: cannot set the owner of 'none': file not found
+get: EArgumentException: the path is empty
+set: EArgumentException: the path is empty
+owner: EArgumentException: the path is empty
+user: EArgumentException: the owner -2 is out of range
+group: EArgumentException: the owner 4294967295 is out of range
+direct: EArgumentException: the owner 4294967295 is out of range
+host: EArgumentException: the owner -2 is out of range
+raw: EInOutError ekNotFound: memory file system: path not found ('none')
+without IFileSystemPermissions
+  (info dir FALSE)
+dir: fkDirectory 0 rwxr-xr-x modified 600 changed 600 device 1 links 1 owner 0:0
+  (info dir TRUE)
+rwxr-xr-x
+get: done
+set: ENotSupportedException ekUnsupported: the installed file system cannot set the permissions of 'dir'
+owner: ENotSupportedException ekUnsupported: the installed file system cannot set the owner of 'dir'

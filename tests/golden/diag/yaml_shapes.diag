@@ -1,0 +1,12 @@
+error[E0798]: YAML cannot hold `TWithJson`
+   --> yaml_shapes.pas:12:20
+    |
+  8 |     Extra: TJSONValue;
+    |     ----- declared here
+...
+ 12 |   TYaml.Deserialize<TWithJson>('');
+    |                    ^^^^^^^^^^^
+    |
+    = note: `Extra` is a JSON value
+
+error: aborting due to 1 error

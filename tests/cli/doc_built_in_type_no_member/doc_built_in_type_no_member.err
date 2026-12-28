@@ -1,0 +1,2 @@
+error: no unit or declaration named `Double.Foo` was found
+  = note: `Double` is built into the compiler and has no member `Foo`; `puy doc Double` shows its members

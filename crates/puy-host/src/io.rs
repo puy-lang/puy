@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use crate::handle::os_handle_unsupported;
-use crate::{HostError, HostErrorKind, HostFuture, IoBackend, OsHandleSource, OwnedOsHandle};
+use crate::{
+    HostError, HostErrorKind, HostFuture, IoBackend, OsHandleSource, OwnedOsHandle, SharedBytes,
+};
 
 /// Directions of I/O readiness (`docs/design/net.md` 9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,14 +145,14 @@ pub trait Net {
 
     /// Binds a TCP listener to `at` and starts listening with the given backlog. The unspecified
     /// IPv6 address (`[::]`) also accepts IPv4 where the OS allows it, and falls back to `0.0.0.0`
-    /// where the OS has no IPv6. Port 0 lets the OS choose.
-    fn tcp_listen(
-        &mut self,
-        at: SocketAddr,
-        backlog: u32,
-    ) -> Result<Box<dyn TcpListener>, HostError> {
+    /// where the OS has no IPv6. Port 0 lets the OS choose. A host with an OS has done it when
+    /// this returns; a child process of the browser waits for the first process, which has the
+    /// table of the ports. Dropping the pending future gives the port up.
+    fn tcp_listen(&mut self, at: SocketAddr, backlog: u32) -> HostFuture<Box<dyn TcpListener>> {
         let _ = (at, backlog);
-        Err(HostError::unsupported("TCP is not available on this host"))
+        crate::ready(Err(HostError::unsupported(
+            "TCP is not available on this host",
+        )))
     }
 
     /// Takes the listening TCP sockets the parent process passed (`TTcpListener.PassedListeners`), in
@@ -187,6 +189,34 @@ pub trait Net {
             "Unix domain sockets are not available on this system",
         ))
     }
+
+    /// The network interfaces of the machine (`TNetworkInterface.All`), those without an address
+    /// too, in the order of their indexes. A host that cannot tell answers `Unsupported` rather
+    /// than an empty list.
+    fn interfaces(&mut self) -> HostFuture<Vec<NetworkInterface>> {
+        crate::ready(Err(HostError::unsupported(
+            "the network interfaces are not available on this host",
+        )))
+    }
+}
+
+/// One network interface of the machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetworkInterface {
+    /// As the user of the OS sees it: `eth0`, or the connection name on Windows.
+    pub name: String,
+    pub index: u32,
+    pub addresses: Vec<InterfaceAddress>,
+    /// Whether it can carry traffic now, not merely whether it is enabled.
+    pub is_up: bool,
+    pub is_loopback: bool,
+}
+
+/// An address of a network interface with the length of its subnet's prefix in bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterfaceAddress {
+    pub ip: IpAddr,
+    pub prefix_length: u8,
 }
 
 /// Verifies TLS peer certificates. Shared by all isolates, which call it through the runtime's
@@ -572,6 +602,12 @@ pub trait ByteStream {
     fn read(&mut self, max: usize) -> HostFuture<Vec<u8>>;
     /// Writes all of `bytes`. A write dropped while pending may have written a prefix.
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()>;
+    /// [`ByteStream::write`] of bytes the host may keep until the write ends, instead of copying
+    /// them. What is kept is let go of before the future is ready or when it is dropped, so that
+    /// the owner of the bytes finds them its own again. By default they are written as any others.
+    fn write_shared(&mut self, bytes: SharedBytes) -> HostFuture<()> {
+        self.write(&bytes)
+    }
 }
 
 /// The reading end followed by the writing end of an anonymous pipe.
@@ -656,6 +692,137 @@ pub enum SpawnUser {
     Id { uid: u32, gid: u32 },
 }
 
+/// A kind of Linux namespace (`TNamespace`), in the order of the Pascal enumeration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Namespace {
+    Mount,
+    Pid,
+    Uts,
+    Ipc,
+    Network,
+    Cgroup,
+    User,
+}
+
+impl Namespace {
+    /// Every kind, in the order of their indexes.
+    pub const ALL: [Namespace; 7] = [
+        Namespace::Mount,
+        Namespace::Pid,
+        Namespace::Uts,
+        Namespace::Ipc,
+        Namespace::Network,
+        Namespace::Cgroup,
+        Namespace::User,
+    ];
+}
+
+/// One line of the user or group map of a new user namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdRange {
+    pub inside: u32,
+    pub outside: u32,
+    pub count: u32,
+}
+
+/// The namespaces of a running process, held open ([`OpenedProcess::namespaces`]).
+#[derive(Clone, Debug)]
+pub struct EnterNamespaces {
+    pub handles: Vec<(Namespace, Arc<OwnedOsHandle>)>,
+    /// Whether the user namespace of the process forbids setting the supplementary groups.
+    pub groups_denied: bool,
+}
+
+/// What a child is started with that only Linux has (`docs/design/linux-containers.md` 3.1).
+#[derive(Clone, Debug, Default)]
+pub struct LinuxStart {
+    pub new_namespaces: Vec<Namespace>,
+    pub enter: Option<EnterNamespaces>,
+    /// The maps of the new user namespace; empty: the own ID becomes 0.
+    pub user_map: Vec<IdRange>,
+    pub group_map: Vec<IdRange>,
+    /// The directory of a cgroup v2.
+    pub cgroup: Option<String>,
+    /// The supplementary groups, in place of those that [`SpawnSpec::user`] gives.
+    pub groups: Option<Vec<u32>>,
+    /// The capabilities to keep, one bit each by the kernel's numbers.
+    pub capabilities: Option<u64>,
+    pub no_new_privileges: bool,
+    /// The program is the running one (`TCommand.CreateSelf`): in a new mount namespace it starts
+    /// so that its file cannot be written from there (3.3).
+    pub own_program: bool,
+}
+
+/// The message where a host has nothing of [`LinuxStart`].
+pub const LINUX_START_UNSUPPORTED: &str =
+    "namespaces, cgroups and capabilities are only supported on Linux";
+
+/// One change to the mounts, the root, the host name or the devices of the whole process
+/// (`Puy.Containers`), which only Linux has. Paths and names have no NUL.
+#[derive(Clone, Copy, Debug)]
+pub enum ContainerChange<'a> {
+    /// The flags have one bit each in the order of `TMountFlag`: read-only, no set-user-ID, no
+    /// devices, no programs. `options` go to the file system as they are.
+    Mount {
+        kind: &'a str,
+        source: &'a str,
+        target: MountTarget<'a>,
+        options: &'a str,
+        flags: u32,
+    },
+    /// Shows `source` on `target` too, `recursive` with the mounts below it, which then all get
+    /// the flags. A failure leaves nothing mounted.
+    Bind {
+        source: &'a str,
+        target: MountTarget<'a>,
+        flags: u32,
+        recursive: bool,
+    },
+    /// With `parent`, a directory of [`crate::DirScope::os_parent`], `target` is the name in it that
+    /// came with it, and a link of that name is not followed. A handle of the target itself would
+    /// keep the mount in use.
+    Unmount {
+        parent: Option<&'a OwnedOsHandle>,
+        target: &'a str,
+        detach: bool,
+    },
+    /// Keeps changes of the mount on `target` and all below it from other namespaces, and theirs
+    /// from it.
+    MakePrivate {
+        target: &'a str,
+    },
+    /// Makes the mount `root` the root of the process and detaches the one before. A failure
+    /// leaves the root and the working directory as they were, unless it is one to detach the
+    /// old root.
+    SwitchRoot {
+        root: &'a str,
+    },
+    SetHostName {
+        name: &'a str,
+    },
+    /// Creates a device file with exactly the permission bits.
+    MakeDevice {
+        path: &'a str,
+        block: bool,
+        major: u32,
+        minor: u32,
+        permissions: u32,
+    },
+}
+
+/// What [`ContainerChange`] mounts on.
+#[derive(Clone, Copy, Debug)]
+pub enum MountTarget<'a> {
+    /// Links are followed.
+    Path(&'a str),
+    /// What [`crate::DirScope::os_target`] found, whatever has become of its name since.
+    Open(&'a OwnedOsHandle),
+}
+
+/// The message where a host has nothing of [`ContainerChange`].
+pub const CONTAINERS_UNSUPPORTED: &str =
+    "mounts, host names and devices are only supported on Linux";
+
 /// A child invocation, including its complete environment.
 #[derive(Clone, Debug)]
 pub struct SpawnSpec {
@@ -674,6 +841,8 @@ pub struct SpawnSpec {
     /// inheritable duplicates and names them in [`PASSED_LISTENERS_VAR`], which it sets
     /// (or removes, without listeners) in the child's environment.
     pub listeners: Vec<Arc<OwnedOsHandle>>,
+    /// Refused with [`LINUX_START_UNSUPPORTED`] by the hosts other than Linux.
+    pub linux: Option<Box<LinuxStart>>,
 }
 
 /// The environment variable that names the listening sockets a parent passed to its child
@@ -713,6 +882,43 @@ pub trait Child {
     /// Sends `how` to the child, or to its process group with `group`. Has no effect once the
     /// exit status has been collected. Group signaling requires `SpawnSpec::new_process_group`.
     fn kill(&mut self, how: KillHow, group: bool) -> Result<(), HostError>;
+}
+
+/// What [`OpenedProcess::details`] reads about a process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessDetails {
+    /// The id of the parent; 0 when it has none that this process can see.
+    pub parent: u32,
+    /// The file name of the program, or the possibly cut name the OS keeps when the file cannot
+    /// be read.
+    pub name: String,
+}
+
+/// A process found by its id ([`Process::open_process`]), which this process need not have
+/// started. It stays the same process: once it has ended, another one that gets its id is never
+/// taken for it. A zombie counts as ended.
+pub trait OpenedProcess {
+    /// Tells the process apart from every other one that had or gets its id on this machine:
+    /// an opaque text, the same each time the process is opened.
+    fn start_id(&self) -> &str;
+
+    /// When the process started, in nanoseconds since the UNIX epoch.
+    fn started(&self) -> i64;
+
+    fn is_running(&mut self) -> Result<bool, HostError>;
+
+    /// The current details; `NotFound` once the process has ended.
+    fn details(&mut self) -> Result<ProcessDetails, HostError>;
+
+    /// Sends `how` to the process. Has no effect once it has ended.
+    fn kill(&mut self, how: KillHow) -> Result<(), HostError>;
+
+    /// Opens the namespaces of `kinds` the process is in, for a child to enter; `NotFound` once
+    /// it has ended.
+    fn namespaces(&mut self, kinds: &[Namespace]) -> Result<EnterNamespaces, HostError> {
+        let _ = kinds;
+        Err(HostError::unsupported(LINUX_START_UNSUPPORTED))
+    }
 }
 
 /// A signal a program can watch (`docs/design/process.md` 6.1). The others cannot be caught,
@@ -838,8 +1044,33 @@ pub trait Process {
         )))
     }
 
+    /// Puts the program of `spec` in the place of this process, and returns only when that fails,
+    /// with the process as it was. The caller has refused what only a child can have: pipes,
+    /// handed-over handles and listeners, a process group, the end with the parent, namespaces and
+    /// a cgroup.
+    fn exec(&mut self, _spec: &SpawnSpec) -> HostError {
+        HostError::unsupported("replacing this program is not available on this host")
+    }
+
     /// Opens the two ends of an anonymous pipe.
     fn pipe(&mut self) -> Result<PipeEnds, HostError>;
+
+    /// Finds the running process `pid`; `NotFound` when there is none.
+    fn open_process(&mut self, pid: u32) -> Result<Box<dyn OpenedProcess>, HostError> {
+        let _ = pid;
+        Err(HostError::unsupported(
+            "opening a process by its ID is not available on this host",
+        ))
+    }
+
+    /// Sends the POSIX signal `number` to the process group `group` (2 or more); `NotFound` when
+    /// no process is in it.
+    fn signal_group(&mut self, group: u32, number: i32) -> Result<(), HostError> {
+        let _ = (group, number);
+        Err(HostError::unsupported(
+            "signaling a process group is not available on this host",
+        ))
+    }
 
     /// Turns the reaping of orphans on or off for the whole process: while on, the host also
     /// collects the exit status of children it did not start (and discards it), so none stays a
@@ -866,6 +1097,18 @@ pub trait Process {
         ))
     }
 
+    /// Changes what a container is made of, for the whole process.
+    fn change_container(&mut self, change: ContainerChange<'_>) -> Result<(), HostError> {
+        let _ = change;
+        Err(HostError::unsupported(CONTAINERS_UNSUPPORTED))
+    }
+
+    /// Tells the mount namespace of the process apart from the others of this machine; `None`
+    /// where there are none, or it cannot be read.
+    fn mount_namespace(&mut self) -> Option<String> {
+        None
+    }
+
     /// The namespace of named pipes on this host.
     fn named_pipe_namespace(&mut self) -> Result<PipeNamespace, HostError> {
         Err(named_pipes_unsupported())
@@ -882,10 +1125,10 @@ pub trait Process {
     }
 
     /// Creates the named pipe at `path` and listens on it. A pipe or file that is already
-    /// there fails with `AddrInUse`.
-    fn named_pipe_listen(&mut self, path: &str) -> Result<Box<dyn NamedPipeListener>, HostError> {
+    /// there fails with `AddrInUse`. It waits where [`Net::tcp_listen`] does.
+    fn named_pipe_listen(&mut self, path: &str) -> HostFuture<Box<dyn NamedPipeListener>> {
         let _ = path;
-        Err(named_pipes_unsupported())
+        crate::ready(Err(named_pipes_unsupported()))
     }
 
     /// Creates a FIFO (`mkfifo`) with mode `0o666` less the umask.

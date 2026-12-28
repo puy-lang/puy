@@ -1,8 +1,8 @@
 program DumpBuiltins;
 
 // The hir and bytecode dumps of the M2b System built-ins (semantics.md chapter 9, bytecode.md 5.2):
-// insert / delete statements, the `arr` concatenation, Odd / UpCase, the `ExitCode` global
-// (kind `exitcode`) and `Halt` without a code reading it.
+// insert / delete statements, `+` of arrays (added to A in place, and a new array), Odd / UpCase,
+// the `ExitCode` global (kind `exitcode`) and `Halt` without a code reading it.
 
 var
   A: TArray<Integer>;
@@ -11,6 +11,7 @@ var
   C: Char;
 begin
   A := A + [1];
+  A := [0] + A;
   Insert(2, A, 0);
   Insert(A, A, 1);
   Delete(A, 0, 1);

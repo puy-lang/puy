@@ -1,0 +1,205 @@
+error[E0700]: undeclared identifier `Foo`
+  --> error_type_calls.pas:7:15
+   |
+ 7 |     const K = Foo;
+   |               ^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+  --> error_type_calls.pas:8:18
+   |
+ 8 |     class var V: TNoSuch;
+   |                  ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+  --> error_type_calls.pas:9:18
+   |
+ 9 |     class var S: TNoSuch;
+   |                  ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:11:8
+    |
+ 11 |     F: TNoSuch;
+    |        ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:12:17
+    |
+ 12 |     property P: TNoSuch read F;
+    |                 ^^^^^^^
+
+error[E0700]: undeclared identifier `Foo`
+   --> error_type_calls.pas:16:15
+    |
+ 16 |     const K = Foo;
+    |               ^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:17:18
+    |
+ 17 |     class var V: TNoSuch;
+    |                  ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:19:8
+    |
+ 19 |     F: TNoSuch;
+    |        ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:22:17
+    |
+ 22 |     property P: TNoSuch read F;
+    |                 ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:25:20
+    |
+ 25 |     function GetP: TNoSuch;
+    |                    ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:26:17
+    |
+ 26 |     property P: TNoSuch read GetP;
+    |                 ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:29:8
+    |
+ 29 | var G: TNoSuch;
+    |        ^^^^^^^
+
+error[E0700]: undeclared identifier `Foo`
+   --> error_type_calls.pas:33:11
+    |
+ 33 | const D = Foo;
+    |           ^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:53:18
+    |
+ 53 | function Failed: TNoSuch;
+    |                  ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:59:19
+    |
+ 59 | procedure Test(A: TNoSuch);
+    |                   ^^^^^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:60:8
+    |
+ 60 | var X: TNoSuch;
+    |        ^^^^^^^
+
+error[E2000]: variable `X` may be read before it is assigned
+   --> error_type_calls.pas:64:6
+    |
+ 60 | var X: TNoSuch;
+    |     - declared here
+...
+ 64 |   if X(1) then WriteLn;
+    |      ^ read here
+    |
+    = note: Puy requires every local variable to be assigned before it is read
+    = fix: add `X := 0;` at the start of the body
+
+error[E0700]: undeclared identifier `Foo`
+   --> error_type_calls.pas:67:12
+    |
+ 67 |   var Y := Foo;
+    |            ^^^
+
+error[E0700]: undeclared identifier `Bar`
+   --> error_type_calls.pas:70:5
+    |
+ 70 |   Y(Bar);
+    |     ^^^
+
+error[E0700]: undeclared identifier `Baz`
+   --> error_type_calls.pas:71:13
+    |
+ 71 |   WriteLn(Y(Baz));
+    |             ^^^
+
+warning[W0001]: unused variable `Bare` (unused-variable)
+   --> error_type_calls.pas:72:7
+    |
+ 72 |   var Bare := Foo;
+    |       ^^^^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `Bare`
+
+error[E0700]: undeclared identifier `Foo`
+   --> error_type_calls.pas:72:15
+    |
+ 72 |   var Bare := Foo;
+    |               ^^^
+
+error[E0402]: expected a statement
+   --> error_type_calls.pas:73:3
+    |
+ 73 |   Bare;
+    |   ^^^^
+
+warning[W0001]: unused variable `Known` (unused-variable)
+   --> error_type_calls.pas:74:7
+    |
+ 74 |   var Known := 1;
+    |       ^^^^^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `Known`
+
+error[E0704]: `Known` is not a procedure or function
+   --> error_type_calls.pas:75:3
+    |
+ 75 |   Known();
+    |   ^^^^^
+
+error[E0700]: undeclared identifier `Foo`
+   --> error_type_calls.pas:83:16
+    |
+ 83 |   for var I in Foo do I();
+    |                ^^^
+
+error[E0700]: undeclared identifier `Foo`
+   --> error_type_calls.pas:84:16
+    |
+ 84 |   for var J := Foo to 3 do J();
+    |                ^^^
+
+error[E0700]: undeclared identifier `TNoSuch`
+   --> error_type_calls.pas:88:11
+    |
+ 88 |     on E: TNoSuch do E();
+    |           ^^^^^^^
+
+error[E0700]: undeclared identifier `Arg`
+    --> error_type_calls.pas:104:7
+     |
+ 104 |   R.F(Arg);
+     |       ^^^
+
+error[E0700]: undeclared identifier `Other`
+    --> error_type_calls.pas:105:7
+     |
+ 105 |   C.P(Other);
+     |       ^^^^^
+
+error[E0402]: expected a statement
+    --> error_type_calls.pas:106:3
+     |
+ 106 |   R.N();
+     |   ^^^^^
+
+error[E0700]: `TR` has no field `Missing`
+    --> error_type_calls.pas:107:5
+     |
+ 107 |   R.Missing();
+     |     ^^^^^^^
+
+error: aborting due to 30 errors; 2 warnings emitted

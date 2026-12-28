@@ -1,0 +1,11 @@
+[package]
+name = "puy-yaml"
+description = "A YAML 1.2 parser with positions and limits (no dependencies, no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

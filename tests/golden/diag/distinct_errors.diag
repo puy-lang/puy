@@ -79,11 +79,11 @@ error[E0769]: cannot declare a distinct type of `TArray<string>`
     = note: a distinct type can be declared for integer, floating-point, `Currency`, `Char`, `Boolean`, `string` and `UTF8String` types
     = suggestion: remove `type` to declare an alias
 
-error[E0700]: undeclared identifier `TSysCharSet`
+error[E0700]: undeclared identifier `TNoSuchSet`
    --> distinct_errors.pas:31:16
     |
- 31 |   TSet2 = type TSysCharSet;       // E0700: no such type
-    |                ^^^^^^^^^^^
+ 31 |   TSet2 = type TNoSuchSet;        // E0700: no such type
+    |                ^^^^^^^^^^
 
 error[E0708]: `K` is not a type
    --> distinct_errors.pas:32:19

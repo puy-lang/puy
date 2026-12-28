@@ -315,7 +315,17 @@ mod native {
             let builds = [
                 ("web", "tests/web/process_run.pas"),
                 ("web", "tests/web/process_signals.pas"),
+                ("web", "tests/web/listeners_prefork.pas"),
+                ("web", "tests/web/listeners_tree.pas"),
+                ("web", "tests/web/listeners_fetch.pas"),
+                ("web", "tests/web/pipes_children.pas"),
+                ("web", "tests/web/supervisor_children.pas"),
+                ("web", "tests/web/app_worker_parts.pas"),
+                ("web", "examples/prefork_server.pas"),
+                ("web", "examples/supervised_prefork.pas"),
+                ("web", "examples/worker_rpc.pas"),
                 ("web", page_processes),
+                ("web", "crates/puy-testsuite/web/canvas_page.pas"),
                 ("web-standalone", page_processes),
             ]
             .map(|program| scope.spawn(move || build(program)));
@@ -432,6 +442,7 @@ mod examples {
         "call_from_js",
         "notify",
         "share_work",
+        "chart",
     ];
 
     /// The input `notify.pas` gets fixed before it starts (in the template page and natively),
@@ -625,6 +636,12 @@ mod examples {
         std::fs::write(
             calls.join("call_from_js.mjs"),
             read(&sources.join("call_from_js.mjs"))?,
+        )
+        .map_err(|e| e.to_string())?;
+        // The page of chart, as the example says
+        std::fs::write(
+            dir.join("chart").join("index.html"),
+            read(&sources.join("chart.html"))?,
         )
         .map_err(|e| e.to_string())?;
         // The page of notify, as the example says; the same program once more with the template

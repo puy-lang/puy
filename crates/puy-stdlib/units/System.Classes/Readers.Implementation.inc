@@ -460,12 +460,12 @@ begin
   end;
 end;
 
-// A file stream to write: a new one, or the end of the file with Append.
+// A file stream to write: a new one, or with Append the end of the file (created if missing).
 function OpenToWrite(const FileName: string; Append: Boolean): TStream;
 begin
-  if Append and FileExists(FileName) then
+  if Append then
   begin
-    Result := TFileStream.Create(FileName, fmOpenWrite);
+    Result := TFileStream.OpenOrCreate(FileName, fmOpenWrite);
     Result.Seek(0, TSeekOrigin.soEnd);
   end
   else

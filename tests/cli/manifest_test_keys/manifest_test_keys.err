@@ -1,0 +1,27 @@
+error[E2513]: invalid pattern `../README.md` in `test.markdown`: a part of the path is empty, `.` or `..`
+  --> puy.toml:8:13
+   |
+ 8 | markdown = ["../README.md", 1, "/a.md"]
+   |             ^^^^^^^^^^^^^^
+
+error[E2513]: expected a string for element 2 of `test.markdown`, found an integer
+  --> puy.toml:8:29
+   |
+ 8 | markdown = ["../README.md", 1, "/a.md"]
+   |                             ^
+
+error[E2513]: invalid pattern `/a.md` in `test.markdown`: it must be a path from the package root, not an absolute path
+  --> puy.toml:8:32
+   |
+ 8 | markdown = ["../README.md", 1, "/a.md"]
+   |                                ^^^^^^^
+
+error[E2513]: unknown key `markdwon` in `[test]`
+  --> puy.toml:9:1
+   |
+ 9 | markdwon = []
+   | ^^^^^^^^
+   |
+   = suggestion: replace with `markdown`
+
+error: aborting due to 4 errors

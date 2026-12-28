@@ -1,2 +1,2 @@
-error: `toolchain install` needs `--target <target>` (`all` for every target)
+error: `toolchain install` needs a version (or `latest`), or `--target <target>` (`all` for every target)
 Try `puy toolchain install --help` for more information.

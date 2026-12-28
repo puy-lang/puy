@@ -26,6 +26,18 @@ struct Directives {
     overload: bool,
 }
 
+/// How the variable a method or property of a record or `record helper` is used on is used
+/// ([`Sema::receiver_place`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Receiver {
+    /// The target of a write: a field of it, or a property.
+    Written,
+    /// A method that may write `Self`, or the value of a property.
+    Called,
+    /// A method that does not write `Self`.
+    Read,
+}
+
 /// A member of a class found by name (`docs/spec/objects.md` 2.3, 2.5).
 #[derive(Debug, Clone)]
 pub(super) enum Member {
@@ -53,6 +65,22 @@ pub(super) enum Member {
     ExcInfo(ExcMember),
     /// `ToString` / `Length` of a built-in helper (`docs/spec/objects.md` 10.7).
     HelperBuiltin(super::types::BuiltinHelper),
+}
+
+impl Member {
+    fn has_error_type(&self) -> bool {
+        use super::types::StaticKind;
+        match self {
+            Self::Static(_, st) => match st.kind {
+                StaticKind::Var(_, ty) | StaticKind::Const(_, ty) | StaticKind::Type(ty) => {
+                    ty.is_error()
+                }
+            },
+            Self::Field { ty, .. } | Self::RecField { ty, .. } => ty.is_error(),
+            Self::Property(_, p) => p.ty.is_error(),
+            _ => false,
+        }
+    }
 }
 
 /// The members of `TObject` about classes (`docs/spec/objects.md` chapter 5).
@@ -169,6 +197,7 @@ impl<'a, 's> Sema<'a, 's> {
     /// after its parent.
     pub(super) fn define_pending_methods(&mut self) {
         let mut pending = std::mem::take(&mut self.pending_classes);
+        let declared: Vec<TypeId> = pending.iter().map(|(id, _, _)| *id).collect();
         while !pending.is_empty() {
             // A class whose parent is not pending any more (and a helper whose type is not:
             // `docs/spec/objects.md` 10.3 compares with the type's members)
@@ -221,6 +250,12 @@ impl<'a, 's> Sema<'a, 's> {
             }
         }
         self.define_pending_impls();
+        if self.input.extension.is_some() {
+            // Once the interfaces are known: a class implementing one is not an extension class
+            for id in declared {
+                self.note_extension_class(id);
+            }
+        }
     }
 
     /// The methods of a class (`docs/spec/objects.md` 2.3, 2.4): a routine per method, and the
@@ -2223,7 +2258,10 @@ impl<'a, 's> Sema<'a, 's> {
         let dispatch = self.method_dispatch(class, &m, inherited);
         let recv = match m.self_kind {
             // `Self` of a record is passed like a `var` argument (chapter 6)
-            SelfKind::Instance if self.types.self_by_ref(owner) => Some(self.record_receiver(recv)),
+            SelfKind::Instance if self.types.self_by_ref(owner) => {
+                let how = self.receiver_of(owner);
+                Some(self.record_receiver(recv, how))
+            }
             SelfKind::Instance => Some(CallArg::Value(recv)),
             SelfKind::Class => Some(CallArg::Value(self.receiver_class_ref(recv))),
             // A static method has no `Self`; the receiver only names the class
@@ -2322,20 +2360,6 @@ impl<'a, 's> Sema<'a, 's> {
             return err_expr(span);
         }
         match member {
-            Member::Static(owner, st) => {
-                // `O.Count`: the class's member; the instance is not read (2.2)
-                if args.is_some() || !value {
-                    lower_args(self);
-                    let text = self.src(range);
-                    self.error(
-                        Code::E(704),
-                        format!("`{text}` is not a procedure or function"),
-                        range,
-                    );
-                    return err_expr(span);
-                }
-                self.static_expr(owner, &st, range, span)
-            }
             Member::Field { name: n, .. } | Member::RecField { name: n, .. }
                 if Self::no_instance(&recv) =>
             {
@@ -2353,6 +2377,24 @@ impl<'a, 's> Sema<'a, 's> {
                     });
                 self.instance_member_error(&n, decl, range);
                 err_expr(span)
+            }
+            _ if (args.is_some() || !value) && member.has_error_type() => {
+                lower_args(self);
+                err_expr(span)
+            }
+            Member::Static(owner, st) => {
+                // `O.Count`: the class's member; the instance is not read (2.2)
+                if args.is_some() || !value {
+                    lower_args(self);
+                    let text = self.src(range);
+                    self.error(
+                        Code::E(704),
+                        format!("`{text}` is not a procedure or function"),
+                        range,
+                    );
+                    return err_expr(span);
+                }
+                self.static_expr(owner, &st, range, span)
             }
             Member::Field { slot, ty, name: n } => {
                 if args.is_some() || !value {
@@ -2740,13 +2782,46 @@ impl<'a, 's> Sema<'a, 's> {
             || (matches!(recv.kind, ExprKind::Error) && matches!(recv.ty, Ty::Record(_)))
     }
 
+    /// How a method of `owner` uses the variable it is called on: no helper of the standard
+    /// library writes `Self` (`driver::tests::stdlib_helpers_do_not_write_self`).
+    pub(super) fn receiver_of(&self, owner: TypeId) -> Receiver {
+        let stdlib = self.types.is_helper(owner)
+            && self.types.class_unit(owner).is_some_and(|u| {
+                if u == self.unit_index {
+                    self.in_stdlib()
+                } else {
+                    self.units[u as usize].stdlib
+                }
+            });
+        if stdlib {
+            Receiver::Read
+        } else {
+            Receiver::Called
+        }
+    }
+
+    /// Whether the variable is the loop variable of a `for` loop around the code being analyzed:
+    /// of its routine, or of an enclosing one for the body of an anonymous method in that loop.
+    fn in_loop_of(&self, id: VarId) -> bool {
+        let (up, var) = self.var_origin(id);
+        self.ctx_at(up).loop_vars.contains(&var)
+    }
+
+    /// [`Sema::in_loop_of`] for a global variable (a loop variable only in `<main>`).
+    fn in_loop_of_global(&self, id: GlobalId) -> bool {
+        self.cur
+            .iter()
+            .chain(&self.outer)
+            .any(|c| c.loop_globals.contains(&id))
+    }
+
     /// `Self` of a record method called on `recv` (`docs/spec/objects.md` chapter 6): a
     /// variable is passed by reference, a field or an element is taken out and put back (as a
     /// `var` argument), and a value that cannot be written (a `const` parameter and its fields,
     /// a constant, a function's result, a property's value, a loop variable) is copied to a
     /// temporary whose reference is passed.
-    pub(super) fn record_receiver(&mut self, recv: Expr) -> CallArg {
-        match self.receiver_place(&recv) {
+    pub(super) fn record_receiver(&mut self, recv: Expr, how: Receiver) -> CallArg {
+        match self.receiver_place(&recv, how) {
             Some(place) => CallArg::Ref {
                 place,
                 is_out: false,
@@ -2755,8 +2830,9 @@ impl<'a, 's> Sema<'a, 's> {
         }
     }
 
-    /// The place an expression read, when it can be written (see [`Sema::record_receiver`]).
-    pub(super) fn receiver_place(&mut self, e: &Expr) -> Option<Place> {
+    /// The place an expression read, when it can be written (see [`Sema::record_receiver`]);
+    /// `how` is what is done with it.
+    pub(super) fn receiver_place(&mut self, e: &Expr, how: Receiver) -> Option<Place> {
         if e.value.is_some() {
             return None;
         }
@@ -2766,33 +2842,43 @@ impl<'a, 's> Sema<'a, 's> {
                 if matches!(
                     kind,
                     VarKind::Param(ParamMode::Const) | VarKind::Exception | VarKind::SelfParam
-                ) || self.cur.as_ref().is_some_and(|c| c.loop_vars.contains(v))
-                    || self.isolate_read_only(*v)
+                ) || self.isolate_read_only(*v)
                 {
                     return None;
                 }
-                self.mark_written(*v, e.span);
+                let in_loop = match how {
+                    // The target of a write: written in an anonymous method, it is E0707 below
+                    Receiver::Written => self.ctx_at(0).loop_vars.contains(v),
+                    Receiver::Called | Receiver::Read => self.in_loop_of(*v),
+                };
+                if in_loop {
+                    return None;
+                }
+                if how != Receiver::Read {
+                    self.mark_written(*v, e.span, how == Receiver::Called);
+                }
                 self.mark_value_written(*v);
                 Some(Place::Var(*v, e.span))
             }
             ExprKind::Global(g) => {
-                if self
-                    .cur
-                    .as_ref()
-                    .is_some_and(|c| c.loop_globals.contains(g))
-                {
+                let in_loop = match how {
+                    // An anonymous method may write it (`docs/spec/semantics.md` 4.5)
+                    Receiver::Written => self.ctx_at(0).loop_globals.contains(g),
+                    Receiver::Called | Receiver::Read => self.in_loop_of_global(*g),
+                };
+                if in_loop {
                     return None;
                 }
-                Some(Place::Global(*g))
+                Some(Place::Global(*g, e.span))
             }
             ExprKind::Field { base, index, name } => Some(Place::Field {
-                base: Box::new(self.receiver_place(base)?),
+                base: Box::new(self.receiver_place(base, how)?),
                 index: *index,
                 ty: e.ty,
                 name: name.clone(),
             }),
             ExprKind::Elem { base, index } => Some(Place::Elem {
-                base: Box::new(self.receiver_place(base)?),
+                base: Box::new(self.receiver_place(base, how)?),
                 index: index.clone(),
                 ty: e.ty,
                 span: e.span,

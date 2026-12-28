@@ -1,0 +1,71 @@
+# System.Classes.TFileStream
+
+```pascal
+type TFileStream = class(THandleStream) // reference counted: do not call Free
+protected
+  class function OpenOrCreate(const AFileName: string; Way: Word): TFileStream; static;
+  class function CreateWithPermissions(const AFileName: string; const Permissions: TFilePermissions): TFileStream; static;
+  class function CreateOver(const AFile: IFileHandle; const AFileName: string): TFileStream; static;
+public
+  constructor Create(const AFileName: string; Mode: Word); overload;
+  constructor Create(const AFileName: string; Mode: Word; Rights: Cardinal); overload;
+  function WriteMoved(var Buffer: TBytes): Boolean;
+  property FileName: string read FFileName;
+end;
+```
+
+A stream on a file opened by name. Raises `EFCreateError` or `EFOpenError` when it cannot be
+created or opened, and `ENotSupportedException` when the target has no files.
+
+`Mode` is one of these:
+
+- `fmCreate`: creates the file, or empties an existing one, to read and write. With
+  `or fmExclusive`, only if nothing is there yet: of several programs that try, one succeeds,
+  and the others get `EFCreateError` with `ekAlreadyExists`.
+- `fmOpenRead`, `fmOpenWrite`, `fmOpenReadWrite`: opens an existing file, at its start.
+
+The `fmShare` modes can be added with `or`, but do nothing: see `TFileLock` of `Puy.Paths`.
+`TFile.Open` of `System.IOUtils` has more ways to open one.
+
+```pascal no-run
+uses System.Classes, System.SysUtils;
+
+var Log := TFileStream.Create('app.log', fmOpenReadWrite);
+Log.Seek(0, TSeekOrigin.soEnd);
+Log.WriteText('done'#10);
+Log.Close;
+```
+
+## TFileStream.Create
+
+```pascal
+constructor Create(const AFileName: string; Mode: Word; Rights: Cardinal); overload;
+```
+
+`Rights` has no effect. To choose the permissions of a new file, use `TFile.CreateNew`.
+
+## TFileStream.WriteMoved
+
+```pascal
+function WriteMoved(var Buffer: TBytes): Boolean;
+```
+
+Writes all of `Buffer` at the position and leaves the variable `nil`, so that nothing can
+change the array through it while the write waits (Puy only).
+
+Returns `True` if no other variable referred to the array: then the write never makes a copy
+of a large one. With `False` the bytes are written all the same, but changing the array
+through another variable meanwhile copies it. Raises `EAliasError` while an element of it is
+lent to a `var` parameter, except with an installed file system, which gets the array as it
+is.
+
+If the write fails, `Buffer` has its array back and the exception goes on. Only a write left
+behind by `TTimeoutOption.AbandonBlocking` leaves it `nil`, as it may still read the array.
+
+## TFileStream.FileName
+
+```pascal
+property FileName: string read FFileName;
+```
+
+The name as it was given.

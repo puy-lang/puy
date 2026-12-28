@@ -434,8 +434,14 @@ impl Deflater {
         }
         // A local while encoding, so that the writes to the chains need not reload its fields.
         let mut matches = self.matches.take().unwrap_or_else(|| {
-            let small = self.bytes.len() < SMALL_INPUT;
-            Matches::new(self.window, effort, if small { self.bytes.len() } else { CHUNK })
+            let size = self.bytes.len();
+            if size >= SMALL_INPUT {
+                return Matches::new(self.window, effort, CHUNK);
+            }
+            // Growing these from nothing would take a good part of the time for a small input.
+            self.tokens.reserve(size);
+            self.writer.output.reserve(size / 2);
+            Matches::new(self.window, effort, size)
         });
         // Until the end is known, a match at the next position must be able to be the longest.
         let end = if last { self.bytes.len() } else { self.bytes.len().saturating_sub(MAX_MATCH) };

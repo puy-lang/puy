@@ -29,6 +29,8 @@ begin
   Check('crop', procedure begin Img.Crop(0, 0, 500, 400); end);
   Check('rotate', procedure begin Img.Rotate90; end);
   Check('flip', procedure begin Img.FlipVertical; end);
+  Check('resize', procedure begin Img.Resize(500, 400); end);
+  Check('small resize', procedure begin Img.Resize(200, 200); end);
   Check('small crop', procedure begin Img.Crop(0, 0, 500, 100); end);
 
   TMemory.SetIsolateLimit(0);

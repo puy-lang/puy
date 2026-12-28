@@ -14,8 +14,8 @@
 //
 // `--self-test` checks the glue itself: the names of its imports against those of the runtime,
 // the exports it calls, the default sinks (`console.log` / `console.error`), that the option
-// `files` is refused by a runtime without a file system, that a `network`, a `clock` or a `stdin`
-// that is not one is refused, and that `run.signal` refuses a name that is not one.
+// `files` is refused by a runtime without a file system, that a `network`, a `clock`, a `stdin` or a
+// canvas that is not one is refused, and that `run.signal` refuses a name that is not one.
 //
 // The runner is split into the same sections as the glue (docs/spec/web.md 2). A section is an
 // object with `setup(ctx)`, which may start what its cases talk to (a server) and returns options
@@ -1176,7 +1176,7 @@ function threadProcesses(runs = []) {
       stdout: stdout.writable,
       stderr: stderr.writable,
       stdoutBuffering: request.stdout === "inherit" ? "line" : "full",
-      process: { spawn, table: request.table, pid: request.pid },
+      process: { spawn, table: request.table, pid: request.pid, listeners: request.listeners },
     });
     runs.push(run);
     return {
@@ -1266,14 +1266,24 @@ const PROCESS_SCRIPTS = {
   },
   process_clock: { options: () => ({ process: threadProcesses(), clock: {} }) },
 
+  // `onProcesses` is told the same list, whenever it changes
   process_limit: {
-    options: () => ({ process: { ...threadProcesses(), limit: 2 } }),
+    options(ctx) {
+      ctx.begun = Date.now();
+      ctx.told = [];
+      return { process: { ...threadProcesses(), limit: 2, onProcesses: (list) => ctx.told.push(list) } };
+    },
     async started(run, ctx) {
       await untilLine(ctx, "two run");
-      processNote(ctx, JSON.stringify(run.processes.list()));
+      // When they started differs from run to run: only whether it is a time of this one
+      const inRun = (time) => time >= ctx.begun && time <= Date.now();
+      processNote(ctx, JSON.stringify(run.processes.list().map((p) => ({ ...p, started: inRun(p.started) }))));
       processNote(ctx, `SIGTERM to 3: ${run.processes.kill(3)}, to 9: ${run.processes.kill(9)}`);
       await run;
       processNote(ctx, `after the end: ${JSON.stringify(run.processes.list())}`);
+      for (const list of ctx.told) {
+        processNote(ctx, `told: ${list.map((p) => `${p.pid} ${p.state}`).join(", ") || "none"}`);
+      }
     },
   },
 
@@ -1354,24 +1364,406 @@ const processSection = {
 // ---- end process ----
 
 // ---- listeners (M7-80) ----
+// The cases listeners_* (docs/spec/web.md 6.2): a tree of processes (`threadProcesses`) with the
+// network inside the page.
+const LISTENERS_SCRIPTS = {
+  // The servers are in the children: the driver asks them, and ends the program.
+  async listeners_fetch(run, ctx) {
+    const url = "http://localhost:8080";
+    const early = await run.network.fetch(8080, `${url}/`);
+    processNote(ctx, `before the servers: ${early.status}`);
+    await untilLine(ctx, "ready");
+    for (let i = 0; listenersText(ctx.told.at(-1) ?? []) !== "8080 http"; i++) {
+      if (i === 500) {
+        throw new Error(`the servers of the case did not run: ${JSON.stringify(ctx.told)}`);
+      }
+      await sleep(10);
+    }
+    // Until both serve
+    const names = new Set();
+    for (let i = 0; names.size < 2; i++) {
+      if (i === 500) {
+        throw new Error(`only ${[...names]} answered`);
+      }
+      names.add((await (await run.network.fetch(8080, `${url}/`)).text()).split(" ")[0]);
+      await sleep(5);
+    }
+    const answers = [];
+    for (const path of ["/a", "/b"]) {
+      const response = await run.network.fetch(8080, url + path, { method: "POST", body: "x".repeat(200000) });
+      answers.push((await response.text()).replace(/^\w+/, (name) => (names.delete(name) ? "a server" : "the same")));
+    }
+    answers.forEach((answer) => processNote(ctx, answer));
+    // A server stopped while it answers, and while one waits for its answer
+    const response = await run.network.fetch(8080, `${url}/stream`);
+    const reader = response.body.getReader();
+    let text = "";
+    while (!text.includes("part 3\n")) {
+      text += new TextDecoder().decode((await reader.read()).value);
+    }
+    processNote(ctx, `${response.status} ${JSON.stringify(text)}`);
+    const waiting = run.network.fetch(8080, `${url}/wait`).then(
+      () => "answered",
+      (e) => e.message,
+    );
+    // One gives up: its server learns that
+    const given = await run.network.fetch(8080, `${url}/stream`);
+    await given.body.cancel();
+    // The connections of the page go to the children too
+    const conn = await run.network.connect(8080);
+    await writeText(conn.writable, "GET /raw HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    processNote(ctx, `raw: ${(await readText(conn.readable)).split("\r\n")[0]}`);
+    // One whose body the page still sends
+    let unsent = "read on";
+    const endless = new ReadableStream({
+      pull: (controller) => controller.enqueue(new Uint8Array(1000)),
+      cancel: () => (unsent = "canceled"),
+    });
+    const sending = run.network
+      .fetch(8080, `${url}/wait`, { method: "POST", body: endless, duplex: "half" })
+      .catch((e) => e.message);
+    await sleep(20);
+    for (const { pid } of run.processes.list().slice(1)) {
+      run.processes.kill(pid, "SIGKILL");
+    }
+    const failure = await sending;
+    await sleep(20);
+    processNote(ctx, `sending: ${failure}, ${unsent}`);
+    const rest = await reader.read().then(
+      () => "more",
+      (e) => e.message,
+    );
+    processNote(ctx, `the stream: ${rest}`);
+    processNote(ctx, `the wait: ${await waiting}`);
+    processNote(ctx, `after the servers: ${(await run.network.fetch(8080, `${url}/`)).status}`);
+    run.signal("SIGTERM");
+    await run;
+    processNote(ctx, `told: ${ctx.told.map((l) => `[${listenersText(l)}]`).join(" ")}`);
+  },
+};
+
 const listenersSection = {
-  async setup() {
-    return {};
+  async setup(ctx) {
+    if (!caseName(ctx).startsWith("listeners_")) {
+      return {};
+    }
+    ctx.told = [];
+    const onListeners = (listeners) => ctx.told.push(listeners);
+    return { process: threadProcesses(), ...addNetwork(ctx, { loopback: true, onListeners }) };
+  },
+  started(run, ctx) {
+    return LISTENERS_SCRIPTS[caseName(ctx)]?.(run, ctx);
   },
   async teardown() {},
 };
 // ---- end listeners ----
 
 // ---- pipes (M7-81) ----
+// The cases pipes_* (docs/spec/web.md 3.12, 4.12): a tree of processes (`threadProcesses`).
+// The fakes of `pipes_fake`, by the name of the program.
+const PIPE_FAKES = {
+  bare: () => ({ exited: sleep(50).then(() => ({ code: 0 })) }),
+  // Says what it is told, and ends with its input
+  echo() {
+    const both = new TransformStream();
+    const exited = Promise.withResolvers();
+    const [out, seen] = both.readable.tee();
+    seen.pipeTo(new WritableStream()).then(() => exited.resolve({ code: 0 }));
+    return { stdin: both.writable, stdout: out, exited: exited.promise };
+  },
+  // Takes nothing, and runs on for a while
+  broken: () => ({
+    stdin: new WritableStream({ write: () => Promise.reject(new Error("no more")) }),
+    stdout: textStream("said"),
+    exited: sleep(200).then(() => ({ code: 0 })),
+  }),
+  // Its output fails after a piece
+  failing() {
+    let said = false;
+    const stdout = new ReadableStream({
+      pull(controller) {
+        if (said) {
+          controller.error(new Error("lost"));
+        } else {
+          said = true;
+          controller.enqueue(new TextEncoder().encode("half"));
+        }
+      },
+    });
+    return { stdout, exited: sleep(50).then(() => ({ code: 0 })) };
+  },
+  // Streams that cannot be used: the start fails
+  locked() {
+    const stdin = new WritableStream();
+    stdin.getWriter();
+    return { stdin, stdout: textStream("x"), exited: new Promise(() => {}) };
+  },
+  same() {
+    const stdout = textStream("x");
+    return { stdout, stderr: stdout, exited: new Promise(() => {}) };
+  },
+  refused() {
+    throw new DOMException("not in this page", "NotAllowedError");
+  },
+};
+
 const pipesSection = {
-  async setup() {
-    return {};
+  async setup(ctx) {
+    const name = caseName(ctx);
+    if (name === "pipes_fake") {
+      return { process: { spawn: (request) => PIPE_FAKES[request.program]() } };
+    }
+    return name.startsWith("pipes_") ? { process: threadProcesses() } : {};
   },
   async teardown() {},
 };
 // ---- end pipes ----
 
-const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection, clockSection, stdinSection, signalsSection, processSection, listenersSection, pipesSection];
+// ---- supervisor (M7-82) ----
+// The cases supervisor_* and app_worker_* (docs/spec/stdlib/Puy.Process/README.md 6.1,
+// docs/spec/stdlib/Puy.Workers/README.md 7): the children are parts of the same program
+// (`threadProcesses`).
+const supervisorSection = {
+  async setup(ctx) {
+    return /^(supervisor|app_worker)_/.test(caseName(ctx)) ? { process: threadProcesses() } : {};
+  },
+  async teardown() {},
+};
+// ---- end supervisor ----
+
+// ---- canvas (M7-94) ----
+// The cases canvas_* (docs/spec/web.md 3.13, 4.14). Node has no canvas: the cases draw on a fake one,
+// which writes what it is told as lines `[<name>] …` among the program's. What a real one shows is
+// checked in Chromium (browser.mjs).
+
+// The state of a fake context: what a new one has. `font` is as the browsers have it, and `filter`
+// is not known, as in Safari.
+const newCanvasState = () => ({
+  matrix: [1, 0, 0, 1, 0, 0],
+  fillStyle: "#000000",
+  strokeStyle: "#000000",
+  globalAlpha: 1,
+  font: "10px sans-serif",
+  textAlign: "start",
+  textBaseline: "alphabetic",
+  globalCompositeOperation: "source-over",
+  shadowColor: "rgba(0, 0, 0, 0)",
+  shadowOffsetX: 0,
+  imageSmoothingEnabled: true,
+  lineWidth: 1,
+  lineCap: "butt",
+  lineJoin: "miter",
+  miterLimit: 10,
+  lineDashOffset: 0,
+});
+
+// The glue marks the context with these when the page may run (`OpenCanvas.leave`): not written,
+// because when that is depends on how long the program runs
+const CANVAS_MARKS = { miterLimit: 10.001, lineDashOffset: 0.001, shadowOffsetX: 0.001 };
+const isCanvasMark = (key, value) => CANVAS_MARKS[key] === value && value !== undefined;
+
+const canvasText = (v) => (ArrayBuffer.isView(v) || Array.isArray(v) ? `[${[...v].join(" ")}]` : (v?.name ?? String(v)));
+
+// A canvas of `width` by `height` pixels. Its `state` is what the context has now, and `log` writes a
+// line.
+function fakeCanvas(name, width, height, write) {
+  const log = (text) => write(`[${name}] ${text}\n`);
+  const canvas = { name, state: newCanvasState(), stack: [], log };
+  let size = [width, height];
+  const special = {
+    save() {
+      log("save");
+      canvas.stack.push({ ...canvas.state });
+    },
+    restore() {
+      log("restore");
+      canvas.state = canvas.stack.pop() ?? canvas.state;
+    },
+    transform(a, b, c, d, e, f) {
+      log(`transform ${[a, b, c, d, e, f].join(" ")}`);
+      const [A, B, C, D, E, F] = canvas.state.matrix;
+      canvas.state.matrix = [
+        A * a + C * b,
+        B * a + D * b,
+        A * c + C * d,
+        B * c + D * d,
+        A * e + C * f + E,
+        B * e + D * f + F,
+      ];
+    },
+    getTransform() {
+      const [a, b, c, d, e, f] = canvas.state.matrix;
+      return { a, b, c, d, e, f };
+    },
+    // The text "fail" stands for what a browser fails on
+    fillText(text, x, y) {
+      if (text === "fail") {
+        throw new Error("the fake fails");
+      }
+      log(`fillText ${JSON.stringify(text)} ${x} ${y}`);
+    },
+    measureText: (text) => ({ width: text.length, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 }),
+    getImageData(x, y, w, h, options) {
+      log(`getImageData ${x} ${y} ${w} ${h} ${options.colorSpace}`);
+      return { data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => i) };
+    },
+  };
+  const gradient = (kind) => (...at) => ({
+    name: `${kind}(${at.join(" ")})`,
+    addColorStop(offset, color) {
+      this.name += ` ${offset} ${color}`;
+    },
+  });
+  special.createLinearGradient = gradient("linear");
+  special.createRadialGradient = gradient("radial");
+  const context = new Proxy(special, {
+    has: (_, key) => key in canvas.state,
+    get: (_, key) =>
+      special[key] ??
+      canvas.state[key] ??
+      ((...args) => log([key, ...args.map(canvasText)].join(" "))),
+    set(_, key, value) {
+      const last = isCanvasMark(key, canvas.state[key]) ? newCanvasState()[key] : canvas.state[key];
+      if (last !== value && !isCanvasMark(key, value)) {
+        log(`${key} = ${canvasText(value)}`);
+      }
+      canvas.state[key] = value;
+      return true;
+    },
+  });
+  // A new size takes all of the state
+  const resize = (at) => ({
+    get: () => size[at],
+    set(n) {
+      size[at] = n;
+      canvas.state = newCanvasState();
+      canvas.stack = [];
+    },
+  });
+  Object.defineProperties(canvas, { width: resize(0), height: resize(1) });
+  canvas.getContext = () => context;
+  return canvas;
+}
+
+// What an image of the program is in: takes the pixels, and nothing larger than 100 pixels.
+class FakeOffscreenCanvas {
+  constructor(width, height) {
+    this.name = `image ${width}x${height}`;
+  }
+  getContext() {
+    const canvas = this;
+    return {
+      putImageData({ data, width }) {
+        if (width > 100) {
+          throw new Error("too large");
+        }
+        canvas.name += ` ${canvasText(data)}`;
+      },
+    };
+  }
+}
+
+class FakeImageData {
+  constructor(data, width, height) {
+    Object.assign(this, { data: data.slice(), width, height });
+  }
+}
+
+const CANVAS_CASES = {
+  // The commands one by one, and what the page finds after them
+  canvas_commands: {
+    canvases(write) {
+      globalThis.OffscreenCanvas = FakeOffscreenCanvas;
+      globalThis.ImageData = FakeImageData;
+      const page = fakeCanvas("page", 4, 2, write);
+      // What the page left on it
+      Object.assign(page.state, { matrix: [2, 0, 0, 2, 0, 0], textBaseline: "top", fillStyle: "red" });
+      CANVAS_CASES.canvas_commands.page = page;
+      return {
+        page,
+        webgl: { getContext: () => null },
+        broken: {
+          getContext() {
+            throw new Error("it was given to a worker");
+          },
+        },
+      };
+    },
+    async started(run) {
+      const { page } = this;
+      await run;
+      const { matrix, textBaseline, fillStyle } = page.state;
+      page.log(`left: ${matrix.join(" ")}, ${textBaseline}, ${fillStyle}, ${page.stack.length} saved`);
+    },
+  },
+
+  // Canvases given while the program runs, and what the page does to one that is open
+  canvas_wait: {
+    canvases: () => undefined,
+    async started(run, ctx) {
+      const write = (text) => ctx.stdout.push(text);
+      const js = (text) => write(`[js] ${text}\n`);
+      await untilLine(ctx, "waiting");
+      for (const [name, canvas] of [["chart", "chart"], ["chart", null], ["chart", {}], [1, null]]) {
+        try {
+          run.canvases.set(name, canvas);
+          js("given");
+        } catch (e) {
+          js(`${e.name}: ${e.message}`);
+        }
+      }
+      js(`deleted: ${run.canvases.delete("chart")}`);
+      // Another name wakes nobody
+      run.canvases.set("other", fakeCanvas("other", 1, 1, write));
+      const chart = fakeCanvas("chart", 100, 50, write);
+      run.canvases.set("chart", chart);
+      await untilLine(ctx, "drawn");
+      // The page draws on it while the program has it open: the program sets all it needs again
+      chart.getContext("2d").fillStyle = "blue";
+      chart.getContext("2d").textBaseline = "top";
+      // The settings of lines, two of the marks of the glue: this is not another size
+      chart.getContext("2d").miterLimit = 4;
+      chart.getContext("2d").lineDashOffset = 2;
+      run.canvases.set("drawn on", chart);
+      await untilLine(ctx, "drawn again");
+      // Another size takes the state of the program too, and the page has another scale
+      chart.width = 300;
+      chart.height = 150;
+      chart.state.matrix = [3, 0, 0, 3, 0, 0];
+      chart.state.textBaseline = "top";
+      js(`deleted: ${run.canvases.delete("chart")}`);
+      run.canvases.set("resized", chart);
+      await untilLine(ctx, "drawn on the new size");
+      // As after the first change, but the program draws nothing after it
+      const last = fakeCanvas("last", 10, 10, write);
+      run.canvases.set("last", last);
+      await untilLine(ctx, "drawn on the last");
+      last.width = 20;
+      last.state.matrix = [2, 0, 0, 2, 0, 0];
+      last.getContext("2d").save();
+      run.canvases.set("end", chart);
+      await run;
+      for (const { log, state, stack } of [chart, last]) {
+        log(`left: ${state.matrix.join(" ")}, ${state.textBaseline}, ${state.globalAlpha}, ${stack.length} saved`);
+      }
+      run.canvases.set("late", chart);
+    },
+  },
+};
+
+const canvasSection = {
+  async setup(ctx) {
+    const canvases = CANVAS_CASES[caseName(ctx)]?.canvases((text) => ctx.stdout.push(text));
+    return canvases === undefined ? {} : { canvases };
+  },
+  started(run, ctx) {
+    return CANVAS_CASES[caseName(ctx)]?.started(run, ctx);
+  },
+  async teardown() {},
+};
+// ---- end canvas ----
+
+const SECTIONS = [core, fetchSection, websocketSection, callSection, sqliteSection, serveSection, socketsSection, clockSection, stdinSection, signalsSection, processSection, listenersSection, pipesSection, supervisorSection, canvasSection];
 
 // The exports the glue calls (crates/puy-runtime-web/src/entry.rs).
 const EXPORTS = [
@@ -1575,6 +1967,8 @@ async function selfTest(glue, ctx) {
     { process: {} },
     { process: { spawn, limit: 0 } },
     { process: { spawn, table: {} } },
+    { process: { spawn, listeners: [{}] } },
+    { process: { spawn, onProcesses: {} } },
     { process: { unavailable: "" } },
     { process: { spawn, unavailable: "both" } },
     { stdout: 1 },
@@ -1596,6 +1990,16 @@ async function selfTest(glue, ctx) {
       processRefused.push(`${e?.name}: ${e?.message ?? e}`);
     }
   }
+  // What is not a canvas refuses the start (docs/spec/web.md 4.14)
+  const canvasesRefused = [];
+  for (const canvases of [1, { chart: "chart" }, { chart: null }]) {
+    try {
+      await glue.start({ wasm: module, payload: await readFile(ctx.payload), canvases });
+      canvasesRefused.push("started");
+    } catch (e) {
+      canvasesRefused.push(`${e?.name}: ${e?.message ?? e}`);
+    }
+  }
   // A worker without a name (a Service Worker) can import the glue
   globalThis.self = globalThis;
   globalThis.WorkerGlobalScope = Object;
@@ -1606,6 +2010,7 @@ async function selfTest(glue, ctx) {
     processRefused.push(`${e?.name}: ${e?.message ?? e}`);
   }
   return {
+    canvasesRefused,
     clockRefused,
     processRefused,
     stdinRefused,

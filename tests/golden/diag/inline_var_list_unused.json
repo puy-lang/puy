@@ -1,0 +1,155 @@
+[
+  {
+    "schema": "puy.diagnostics/1",
+    "diagnostics": [
+      {
+        "code": "W0001",
+        "severity": "warning",
+        "name": "unused-variable",
+        "message": "unused variable `A`",
+        "primary": {
+          "file": "inline_var_list_unused.pas",
+          "start": 180,
+          "end": 181,
+          "line": 7,
+          "column": 7,
+          "end_line": 7,
+          "end_column": 8,
+          "label": "declared here"
+        },
+        "secondary": [],
+        "notes": [
+          "disable with `{$WARN unused-variable OFF}`"
+        ],
+        "fixes": [
+          {
+            "title": "remove `A`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "inline_var_list_unused.pas",
+                "start": 180,
+                "end": 183,
+                "line": 7,
+                "column": 7,
+                "end_line": 7,
+                "end_column": 10,
+                "original": "A, ",
+                "replacement": ""
+              }
+            ]
+          }
+        ],
+        "rendered": "warning[W0001]: unused variable `A` (unused-variable)\n  --> inline_var_list_unused.pas:7:7\n   |\n 7 |   var A, B, C: Integer;\n   |       ^ declared here\n   |\n   = note: disable with `{$WARN unused-variable OFF}`\n   = suggestion: remove `A`"
+      },
+      {
+        "code": "W0001",
+        "severity": "warning",
+        "name": "unused-variable",
+        "message": "unused variable `B`",
+        "primary": {
+          "file": "inline_var_list_unused.pas",
+          "start": 275,
+          "end": 276,
+          "line": 15,
+          "column": 10,
+          "end_line": 15,
+          "end_column": 11,
+          "label": "declared here"
+        },
+        "secondary": [],
+        "notes": [
+          "disable with `{$WARN unused-variable OFF}`"
+        ],
+        "fixes": [
+          {
+            "title": "remove `B`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "inline_var_list_unused.pas",
+                "start": 275,
+                "end": 278,
+                "line": 15,
+                "column": 10,
+                "end_line": 15,
+                "end_column": 13,
+                "original": "B, ",
+                "replacement": ""
+              }
+            ]
+          }
+        ],
+        "rendered": "warning[W0001]: unused variable `B` (unused-variable)\n   --> inline_var_list_unused.pas:15:10\n    |\n 15 |   var A, B, C: Integer;\n    |          ^ declared here\n    |\n    = note: disable with `{$WARN unused-variable OFF}`\n    = suggestion: remove `B`"
+      },
+      {
+        "code": "W0001",
+        "severity": "warning",
+        "name": "unused-variable",
+        "message": "unused variable `C`",
+        "primary": {
+          "file": "inline_var_list_unused.pas",
+          "start": 368,
+          "end": 369,
+          "line": 23,
+          "column": 13,
+          "end_line": 23,
+          "end_column": 14,
+          "label": "declared here"
+        },
+        "secondary": [],
+        "notes": [
+          "disable with `{$WARN unused-variable OFF}`"
+        ],
+        "fixes": [
+          {
+            "title": "remove `C`",
+            "applicability": "suggestion",
+            "edits": [
+              {
+                "file": "inline_var_list_unused.pas",
+                "start": 366,
+                "end": 369,
+                "line": 23,
+                "column": 11,
+                "end_line": 23,
+                "end_column": 14,
+                "original": ", C",
+                "replacement": ""
+              }
+            ]
+          }
+        ],
+        "rendered": "warning[W0001]: unused variable `C` (unused-variable)\n   --> inline_var_list_unused.pas:23:13\n    |\n 23 |   var A, B, C: Integer;\n    |             ^ declared here\n    |\n    = note: disable with `{$WARN unused-variable OFF}`\n    = suggestion: remove `C`"
+      },
+      {
+        "code": "W0001",
+        "severity": "warning",
+        "name": "unused-variable",
+        "message": "unused variable `A`",
+        "primary": {
+          "file": "inline_var_list_unused.pas",
+          "start": 498,
+          "end": 499,
+          "line": 32,
+          "column": 7,
+          "end_line": 32,
+          "end_column": 8,
+          "label": "declared here"
+        },
+        "secondary": [],
+        "notes": [
+          "remove `A` and its assignments if the value is not needed",
+          "disable with `{$WARN unused-variable OFF}`"
+        ],
+        "fixes": [],
+        "rendered": "warning[W0001]: unused variable `A` (unused-variable)\n   --> inline_var_list_unused.pas:32:7\n    |\n 32 |   var A, B: Integer;\n    |       ^ declared here\n    |\n    = note: remove `A` and its assignments if the value is not needed\n    = note: disable with `{$WARN unused-variable OFF}`"
+      }
+    ],
+    "summary": {
+      "errors": 0,
+      "warnings": 4,
+      "notes": 0
+    }
+  }
+]

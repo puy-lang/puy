@@ -2,7 +2,7 @@
 .const
   0: str "\n"
 .type
-  64: dynarray DumpDynArray.TInts slots=0 elem=val
+  64: dynarray DumpDynArray.TInts int32 slots=0 elem=val
   65: dynarray DumpDynArray.TGrid slots=0 elem=ref
 .global
   0: ref A
@@ -17,9 +17,9 @@
   0002  LoadInt      r13, 2
   0003  NewArr       r13, ty64
   0004  LoadZero     r14
-  0005  DynSet       r13, r14, r11
+  0005  BytesSet     r13, r14, r11
   0006  LoadInt      r14, 1
-  0007  DynSet       r13, r14, r12
+  0007  BytesSet     r13, r14, r12
   0008  MoveRef      r0, r13
   0009  StoreGlobalRef r0, g0
   000a  Release      r0
@@ -54,86 +54,83 @@
   0022  LoadZero     r16
   0023  ArrLen       r17, r14
   0024  AddIntI      r17, r17, -1
-  0025  JmpIfLtInt   r17, r16, -> 002c
+  0025  JmpIfLtInt   r17, r16, -> 002b
   .line 17
   0026  Move         r20, r16
-  0027  DynGet       r19, r14, r20
-  0028  AddInt       r18, r15, r19
-  0029  NarrowOvf    r18, r18, 4
-  002a  Move         r15, r18
+  0027  BytesGet     r19, r14, r20
+  0028  AddInt       r15, r15, r19
+  0029  NarrowOvf    r15, r15, 4
   .line 16
-  002b  ForLoopUp    r16, r17, -> 0026
+  002a  ForLoopUp    r16, r17, -> 0026
   .line 18
-  002c  Move         r13, r15
+  002b  Move         r13, r15
   .endinline
   .line 26
-  002d  LoadGlobal   r14, g1
-  002e  DynGet       r15, r14, r11
-  002f  DynSet       r15, r12, r13
-  0030  Release      r1
+  002c  LoadGlobal   r14, g1
+  002d  DynGet       r15, r14, r11
+  002e  BytesSet     r15, r12, r13
+  002f  Release      r1
   .line 27
-  0031  LoadGlobal   r14, g1
-  0032  LoadInt      r15, 1
-  0033  DynGetRef    r3, r14, r15
-  0034  Move         r11, r3
-  0035  LoadZero     r12
-  0036  ArrLen       r13, r11
-  0037  ArrCopy      r11, ty64
-  0038  MoveRef      r2, r11
-  0039  Release      r3
-  003a  StoreGlobalRef r2, g0
-  003b  Release      r2
+  0030  LoadGlobal   r14, g1
+  0031  LoadInt      r15, 1
+  0032  DynGetRef    r3, r14, r15
+  0033  Move         r11, r3
+  0034  LoadZero     r12
+  0035  ArrLen       r13, r11
+  0036  ArrCopy      r11, ty64
+  0037  MoveRef      r2, r11
+  0038  Release      r3
+  0039  StoreGlobalRef r2, g0
+  003a  Release      r2
   .line 28
-  003c  LoadGlobalRef r4, g0
-  003d  LoadZero     r12
-  003e  EqInt        r11, r4, r12
-  003f  NotBool      r11, r11
-  0040  JmpIfFalse   r11, -> 005b
-  0041  LoadGlobalRef r5, g0
-  0042  Release      r6
-  0043  JmpIfEqInt   r5, r6, -> 005b
-  0044  Release      r6
-  0045  Release      r5
-  0046  Release      r4
+  003b  LoadGlobalRef r4, g0
+  003c  LoadZero     r12
+  003d  EqInt        r11, r4, r12
+  003e  NotBool      r11, r11
+  003f  JmpIfFalse   r11, -> 0058
+  0040  LoadGlobalRef r5, g0
+  0041  Release      r6
+  0042  JmpIfEqInt   r5, r6, -> 0058
+  0043  Release      r6
+  0044  Release      r5
+  0045  Release      r4
   .line 29
-  0047  LoadGlobalRef r8, g0
-  0048  Move         r12, r8
+  0046  LoadGlobalRef r8, g0
+  0047  Move         r12, r8
   .inline f1 DumpDynArray.Total line=29
   .line 15
-  0049  LoadZero     r13
+  0048  LoadZero     r13
   .line 16
-  004a  LoadZero     r14
-  004b  ArrLen       r15, r12
-  004c  AddIntI      r15, r15, -1
-  004d  JmpIfLtInt   r15, r14, -> 0054
+  0049  LoadZero     r14
+  004a  ArrLen       r15, r12
+  004b  AddIntI      r15, r15, -1
+  004c  JmpIfLtInt   r15, r14, -> 0051
   .line 17
-  004e  Move         r16, r13
-  004f  DynGet       r17, r12, r14
-  0050  AddInt       r16, r16, r17
-  0051  NarrowOvf    r16, r16, 4
-  0052  Move         r13, r16
+  004d  BytesGet     r17, r12, r14
+  004e  AddInt       r13, r13, r17
+  004f  NarrowOvf    r13, r13, 4
   .line 16
-  0053  ForLoopUp    r14, r15, -> 004e
+  0050  ForLoopUp    r14, r15, -> 004d
   .line 18
-  0054  Move         r11, r13
+  0051  Move         r11, r13
   .endinline
   .line 29
-  0055  IntToStr     r7, r11
-  0056  LoadConst    r9, k0
-  0057  ConcatStr    r7, r7, r9
-  0058  CallHost     r7, h0
-  0059  Release      r8
+  0052  IntToStr     r7, r11
+  0053  LoadConst    r9, k0
+  0054  ConcatStr    r7, r7, r9
+  0055  CallHost     r7, h0
+  0056  Release      r8
   .line 28
-  005a  Jmp          -> 005e
-  005b  Release      r6
-  005c  Release      r5
-  005d  Release      r4
+  0057  Jmp          -> 005b
+  0058  Release      r6
+  0059  Release      r5
+  005a  Release      r4
   .line 30
-  005e  Release      r10
-  005f  StoreGlobalRef r10, g0
-  0060  Release      r10
+  005b  Release      r10
+  005c  StoreGlobalRef r10, g0
+  005d  Release      r10
   .line 31
-  0061  RetVoid
+  005e  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10
 .func 1 DumpDynArray.Total params=1 regs=7
   .local r0 A
@@ -147,7 +144,7 @@
   0003  AddIntI      r3, r3, -1
   0004  JmpIfLtInt   r3, r2, -> 0009
   .line 17
-  0005  DynGet       r5, r0, r2
+  0005  BytesGet     r5, r0, r2
   0006  AddInt       r1, r1, r5
   0007  NarrowOvf    r1, r1, 4
   .line 16

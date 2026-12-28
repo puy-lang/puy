@@ -1,0 +1,11 @@
+out/b=text out/dir/a=text 
+out/b=new out/dir/a=new 
+out/b=text out/dir/a=text 
+out/b=new out/dir/a=new 
+out/b=new out/b.puy-link=mine out/dir/a=text 
+without links
+copied/b=new copied/dir/a=text 
+the archive exceeds the size limit of 8 bytes
+copied/b=text copied/dir/a=text 
+the archive exceeds the size limit of 4 bytes
+copied/b=text copied/dir/a=text 

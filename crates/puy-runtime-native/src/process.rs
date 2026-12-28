@@ -16,6 +16,13 @@ use puy_host::{
 
 use crate::{Reactor, pipe::ChildPipe};
 
+#[cfg(target_os = "linux")]
+mod confined;
+#[cfg(target_os = "linux")]
+mod containers;
+mod opened;
+#[cfg(unix)]
+mod replace;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -24,6 +31,9 @@ mod windows;
 use unix as platform;
 #[cfg(windows)]
 use windows as platform;
+
+#[cfg(target_os = "linux")]
+pub(crate) use containers::{change_container, mount_namespace};
 
 type Job = Box<dyn FnOnce(&mut Children, &platform::Watcher) + Send>;
 type Children = HashMap<u32, Registration>;
@@ -211,6 +221,19 @@ pub(crate) fn start_watcher() -> Result<(), HostError> {
     watcher().map(|_| ())
 }
 
+/// Finds the running process `pid`, whoever started it (`docs/design/process.md` 5.5).
+pub(crate) fn open(pid: u32) -> Result<Box<dyn puy_host::OpenedProcess>, HostError> {
+    opened::open(pid)
+}
+
+/// Sends the signal `number` to the process group `group`.
+pub(crate) fn signal_group(group: u32, number: i32) -> Result<(), HostError> {
+    platform::check_signal(number)?;
+    // The group may be the one of a child, whose wait may now end soon
+    crate::pool::stir();
+    platform::signal_group(group, number)
+}
+
 /// Turns the reaping of orphans on or off for the whole process (`docs/design/process.md` 5.4).
 /// While on, the watcher collects every exited child with `waitpid(-1)`: the runtime's children
 /// still get their status, and the status of any other child is discarded (a child that an
@@ -230,6 +253,15 @@ pub fn reaps_orphans() -> bool {
 /// `Unsupported`.
 pub fn become_subreaper() -> Result<(), HostError> {
     platform::become_subreaper()
+}
+
+/// On Linux, goes on with the start of a child that enters the mount namespace of a process, when
+/// this program was started for it, and never returns then. Tells that this program can do so.
+/// Called first in `main`, while the process has one thread.
+pub fn continue_start() {
+    puy_unpack::executable::claim();
+    #[cfg(target_os = "linux")]
+    confined::continue_start();
 }
 
 pub(crate) fn spawn(reactor: Rc<Reactor>, spec: SpawnSpec) -> HostFuture<Box<dyn Child>> {
@@ -267,6 +299,24 @@ pub(crate) fn spawn(reactor: Rc<Reactor>, spec: SpawnSpec) -> HostFuture<Box<dyn
     })
 }
 
+/// Puts the program of `spec` in the place of this process (`TCommand.Exec`), and returns only the
+/// failure.
+#[cfg(unix)]
+pub(crate) fn exec(spec: SpawnSpec) -> HostError {
+    // The listeners a parent passed to this process are not for the program.
+    crate::net::passed::claim();
+    match invocation(&spec) {
+        Ok((program, dir)) => replace::replace(spec, &program, dir.as_deref()),
+        Err(error) => error,
+    }
+}
+
+/// See the one of Unix.
+#[cfg(not(unix))]
+pub(crate) fn exec(_spec: SpawnSpec) -> HostError {
+    HostError::unsupported("replacing this program is not supported on Windows")
+}
+
 fn invocation(spec: &SpawnSpec) -> Result<(PathBuf, Option<PathBuf>), HostError> {
     if spec.stdio[..2]
         .iter()
@@ -276,6 +326,17 @@ fn invocation(spec: &SpawnSpec) -> Result<(PathBuf, Option<PathBuf>), HostError>
             HostErrorKind::InvalidInput,
             "only the standard error can go to the standard output",
         ));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(linux) = &spec.linux
+        && confined::enters_mounts(linux)
+    {
+        // Both are paths of the namespace the child enters: neither is looked at here
+        return Ok((PathBuf::from(&spec.program), None));
+    }
+    #[cfg(not(target_os = "linux"))]
+    if spec.linux.is_some() {
+        return Err(HostError::unsupported(puy_host::LINUX_START_UNSUPPORTED));
     }
     let dir = spec.dir.as_deref().map(working_directory).transpose()?;
     let program = if spec.program.contains(platform::SEPARATORS) {
@@ -418,6 +479,7 @@ mod tests {
             kill_on_parent_exit: false,
             user: None,
             listeners: Vec::new(),
+            linux: None,
         }
     }
 
@@ -455,7 +517,7 @@ mod tests {
         }
     }
 
-    fn complete<T>(mut future: HostFuture<T>) -> T {
+    pub(super) fn complete<T>(mut future: HostFuture<T>) -> T {
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut cx = Context::from_waker(&waker);
         loop {

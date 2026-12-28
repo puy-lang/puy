@@ -9,6 +9,7 @@
 //! heap: a scalar as it is, a string borrowed ([`heap::Borrowed`]), anything else copied
 //! ([`materialize`]).
 
+use super::packed::each;
 use super::transfer::{self, Frozen, Item, Val};
 use super::*;
 use crate::bytecode::SLOT_REF;
@@ -52,7 +53,7 @@ fn slot_of(f: &Frozen, item: u32, i: usize) -> Result<Val, RefError> {
     let v = match f.items().get(item as usize) {
         Some(Item::Slots { slots, .. }) => *slots.get(i).ok_or_else(bad)?,
         Some(Item::Words { words, .. }) => Val::Plain(*words.get(i).ok_or_else(bad)?),
-        Some(Item::Bytes { bytes, .. }) => Val::Plain(i64::from(*bytes.get(i).ok_or_else(bad)?)),
+        Some(Item::Packed { items, .. }) => Val::Plain(items.get(i).ok_or_else(bad)?),
         _ => return Err(bad()),
     };
     Ok(v)
@@ -121,7 +122,7 @@ impl Isolate {
                     let w = self.heap.width_of(*ty);
                     (words.len() / w.max(1), w, k)
                 }
-                Some(Item::Bytes { bytes, .. }) => (bytes.len(), 1, k),
+                Some(Item::Packed { items, .. }) => (items.len(), 1, k),
                 _ => return Err(RefError::Fatal("`FrozenElem` of no array".into())),
             },
             Val::Plain(_) => return Err(RefError::Fatal("`FrozenElem` of no array".into())),
@@ -182,7 +183,8 @@ impl Isolate {
             Val::Plain(_) => 0,
             Val::Item(k) => match f.items().get(k as usize) {
                 Some(Item::Str(s)) => s.len(),
-                Some(Item::U8(b)) | Some(Item::Bytes { bytes: b, .. }) => b.len(),
+                Some(Item::U8(b)) => b.len(),
+                Some(Item::Packed { items, .. }) => items.len(),
                 Some(Item::Slots { ty, slots }) => slots.len() / self.heap.width_of(*ty).max(1),
                 Some(Item::Words { ty, words }) => words.len() / self.heap.width_of(*ty).max(1),
                 _ => return Err(RefError::Fatal("`FrozenLen` of no string or array".into())),
@@ -274,9 +276,10 @@ impl Isolate {
     /// entry whose hash is `r(B+1)` and whose key equals `r(B+2)` in the table of the frozen
     /// dictionary or set `rB` (0 for an empty one); -1 if there is none. The keys are compared
     /// in the frozen value. Without `agg` the key is a value of one slot: a string when the keys
-    /// have managed slots (compared by content), else compared by its 64 bits. With `agg` it is
-    /// a record (its block, 0 for its default value) laid out flat in the keys, compared slot by
-    /// slot in the same way, the kind of each slot from the type of the keys.
+    /// have managed slots (compared by content), else compared by its 64 bits (packed keys
+    /// are extended to their slots). With `agg` it is a record (its block, 0 for its default value)
+    /// laid out flat in the keys, compared slot by slot in the same way, the kind of each slot
+    /// from the type of the keys.
     pub(super) fn op_frozen_lookup(
         &mut self,
         ra: usize,
@@ -302,6 +305,9 @@ impl Isolate {
                         (None, _) => t.find(h, -1, |_| Err(bad_keys("an entry out of range")))?,
                         (Some(Item::Words { words, .. }), false) => {
                             t.find(h, -1, |i| Ok(at(words, i)? == key))?
+                        }
+                        (Some(Item::Packed { items, .. }), false) => {
+                            each!(items, keys => t.find(h, -1, |i| Ok(at(keys, i)? == key))?)
                         }
                         (Some(Item::Slots { slots, .. }), false) => {
                             let wanted = heap.get(key)?;
@@ -519,9 +525,9 @@ fn make_item(
                 .map_err(|(_, e)| e),
             Err(e) => Err(e),
         },
-        Item::Bytes { ty, bytes } => match copy(bytes) {
-            Ok(b) => heap
-                .place_contents(*ty, heap::Taken::Bytes(b))
+        Item::Packed { ty, items } => match items.part(0, items.len()) {
+            Ok(p) => heap
+                .place_contents(*ty, heap::Taken::Packed(p))
                 .map_err(|(_, e)| e),
             Err(e) => Err(e),
         },
@@ -541,12 +547,13 @@ fn bad_keys(m: &str) -> RefError {
     RefError::Fatal(format!("the keys of a frozen table: {m}"))
 }
 
-/// Entry `i` of an array of a frozen table, or the error of an index outside it.
-fn at(a: &[i64], i: i64) -> Result<i64, RefError> {
+/// Entry `i` of an array of a frozen table (widened: the keys may be packed), or the error of an
+/// index outside it.
+fn at<T: Copy + Into<i64>>(a: &[T], i: i64) -> Result<i64, RefError> {
     usize::try_from(i)
         .ok()
         .and_then(|i| a.get(i))
-        .copied()
+        .map(|x| (*x).into())
         .ok_or_else(|| {
             RefError::Fatal(format!(
                 "a frozen table entry {i} out of range 0..{}",

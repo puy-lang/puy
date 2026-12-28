@@ -1,0 +1,5 @@
+# `puy add` leaves the puy of `puy.lock`
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"

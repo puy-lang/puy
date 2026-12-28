@@ -1,0 +1,14 @@
+running 11 tests (seed 1)
+ok    M.TBox.FValue (example) (Nms)
+ok    M.TBox.Value (example) (Nms)
+ok    M.A (example) (Nms)
+ok    M.A (example 2) (Nms)
+ok    M.A (example 3) (Nms)
+ok    M.A (example 4) (Nms)
+ok    M.A (example 5) (Nms)
+ok    M.A (example 6) (Nms)
+ok    M.Q (example) (Nms)
+ok    M.Q (example 2) (Nms)
+ok    M.Q (example 3) (Nms)
+
+test result: ok. 11 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

@@ -303,6 +303,30 @@ fn walk_stmt(s: &mut Stmt, v: &mut impl HirVisit) {
             walk_expr(index, v);
             walk_expr(count, v);
         }
+        StmtKind::ArrayCopyRange {
+            target,
+            to,
+            source,
+            from,
+            count,
+        } => {
+            walk_place(target, v);
+            walk_expr(to, v);
+            walk_expr(source, v);
+            walk_expr(from, v);
+            walk_expr(count, v);
+        }
+        StmtKind::ArrayFillRange {
+            target,
+            index,
+            count,
+            value,
+        } => {
+            walk_place(target, v);
+            walk_expr(index, v);
+            walk_expr(count, v);
+            walk_expr(value, v);
+        }
         StmtKind::HashRelink {
             buckets,
             hashes,
@@ -329,7 +353,7 @@ fn walk_place(p: &mut Place, v: &mut impl HirVisit) {
     v.place(p);
     match p {
         Place::Var(..) => {}
-        Place::Global(g) => v.global(g),
+        Place::Global(g, _) => v.global(g),
         Place::StrIndex { base, index, .. } => {
             walk_place(base, v);
             walk_expr(index, v);

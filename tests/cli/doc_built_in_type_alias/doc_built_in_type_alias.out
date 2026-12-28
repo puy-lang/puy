@@ -1,0 +1,9 @@
+# NativeInt.MaxValue
+
+`NativeInt` is another name for `Int64`, a type built into the compiler. Write the member as `NativeInt.MaxValue`.
+
+# System.TInt64Helper.MaxValue
+
+```pascal
+const MaxValue = High(Int64);
+```

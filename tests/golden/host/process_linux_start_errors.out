@@ -1,0 +1,15 @@
+EArgumentException: TCommand.CreateRole: the role is empty
+EArgumentException: TCommand.CreateRole: the role is longer than 64 characters
+EArgumentException: TCommand.EnterNamespaces: the process is nil
+EArgumentException: TCommand.UserMap: there is no range
+EArgumentException: TCommand.GroupMap: the count of a range is 0
+EArgumentException: TCommand.Cgroup: the path is empty
+EArgumentException: TCommand.Cgroup: the path contains #0
+EArgumentException: cannot start `foo`: the same kind of namespace is both created and entered
+EArgumentException: cannot start `foo`: the maps need a new user namespace
+EArgumentException: cannot start `foo`: the maps need a new user namespace
+EArgumentException: cannot start `foo`: a program in the mount namespace of a process needs an absolute path
+EArgumentException: cannot start `/bin/foo`: a working directory in the mount namespace of a process needs an absolute path
+EInOutError: cannot start `puy-no-such-program`: program not found
+EArgumentException: cannot start `foo`: the maps need a new user namespace
+taken: TRUE

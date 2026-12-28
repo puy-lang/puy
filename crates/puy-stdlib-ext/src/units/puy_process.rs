@@ -7,7 +7,8 @@ pub mod native {
 
     use puy_ext::prelude::*;
     use puy_ext::{
-        Child, ExitStatus, HostError, HostErrorKind, KillHow, OwnedOsHandle, ProcessUnavailable,
+        Child, ExitStatus, HostError, HostErrorKind, IdRange, KillHow, LinuxStart, Namespace, OpenedProcess,
+        OwnedOsHandle, ProcessUnavailable,
         SpawnSpec, SpawnUser, StdioSpec,
         same_env_name,
     };
@@ -150,25 +151,12 @@ pub mod native {
 
         pub fn send_signal(&mut self, value: i32, named: bool) -> Result<(), PasError> {
             if cfg!(windows) {
-                return Err(PasError::new("ENotSupportedException",
-                    "cannot signal child: signals are not supported on Windows"));
+                return Err(signals_unsupported("signal child"));
             }
-            let number = if named {
-                if value == SIG_OTHER_ORDINAL {
-                    return Err(PasError::argument(
-                        "TChildProcess.SendSignal: sigOther has no signal number",
-                    ));
-                }
-                *SIGNAL_NUMBERS.get(value as usize).ok_or_else(|| invalid_signal(value))?
-            } else {
-                value
-            };
-            if number < 1 {
-                return Err(invalid_signal(number));
-            }
+            let number = signal_number("TChildProcess.SendSignal", value, named)?;
             self.child.kill(KillHow::Signal(number), false).map_err(|error| {
                 if error.kind == HostErrorKind::InvalidInput {
-                    invalid_signal(number)
+                    invalid_signal("TChildProcess.SendSignal", number)
                 } else {
                     child_error(&error, "signal")
                 }
@@ -187,8 +175,26 @@ pub mod native {
         }
     }
 
-    fn invalid_signal(number: i32) -> PasError {
-        PasError::argument(format!("TChildProcess.SendSignal: invalid signal number {number}"))
+    /// The OS number of a `TSignal` ordinal (`named`) or of a number the caller chose.
+    fn signal_number(operation: &str, value: i32, named: bool) -> Result<i32, PasError> {
+        let number = if named {
+            if value == SIG_OTHER_ORDINAL {
+                return Err(PasError::argument(format!(
+                    "{operation}: sigOther has no signal number",
+                )));
+            }
+            *SIGNAL_NUMBERS.get(value as usize).ok_or_else(|| invalid_signal(operation, value))?
+        } else {
+            value
+        };
+        if number < 1 {
+            return Err(invalid_signal(operation, number));
+        }
+        Ok(number)
+    }
+
+    fn invalid_signal(operation: &str, number: i32) -> PasError {
+        PasError::argument(format!("{operation}: invalid signal number {number}"))
     }
 
     fn child_error(error: &HostError, operation: &str) -> PasError {
@@ -196,7 +202,8 @@ pub mod native {
     }
 
     fn spawn_error(error: &HostError, program: &str) -> PasError {
-        let detail = if error.os_code.is_some() { error.fixed_text() } else { &error.message };
+        let own_message = error.os_code.is_none() || error.names_step();
+        let detail = if own_message { &error.message } else { error.fixed_text() };
         let message = format!("cannot start `{program}`: {detail}");
         match error.kind {
             HostErrorKind::InvalidInput => PasError::argument(message),
@@ -236,20 +243,85 @@ pub mod native {
         /// Adds a duplicate of the handle a listener lends (`TTcpListener.OSHandle`).
         pub fn add(&mut self, handle: PasObj<OsHandle>) -> Result<(), PasError> {
             let handle = handle.borrow()?;
-            #[cfg(not(any(unix, windows)))]
-            {
-                let _ = handle.raw()?;
-                Err(PasError::in_out("cannot pass the listener: this target has no OS handles", 0))
-            }
-            #[cfg(any(unix, windows))]
-            {
-                let duplicate = handle.raw()?.get().try_clone_to_owned().map_err(|error| {
-                    let error = HostError::from_io(&error);
-                    PasError::host(&error, format!("cannot pass the listener: {}", error.fixed_text()))
-                })?;
-                self.handles.push(Arc::new(duplicate));
-                Ok(())
-            }
+            let duplicate = handle.raw()?.get().try_clone_to_owned().map_err(|error| {
+                let error = HostError::from_io(&error);
+                PasError::host(&error, format!("cannot pass the listener: {}", error.fixed_text()))
+            })?;
+            self.handles.push(Arc::new(duplicate));
+            Ok(())
+        }
+    }
+
+    /// What only Linux can start a child with (`TCommand.NewNamespaces` and the others).
+    #[pascal_class(name = "TNativeLinuxStart")]
+    pub struct NativeLinuxStart {
+        start: LinuxStart,
+    }
+
+    #[pascal_function]
+    pub fn new_linux_start() -> NativeLinuxStart {
+        NativeLinuxStart { start: LinuxStart::default() }
+    }
+
+    /// The kind with the ordinal `kind` of `TNamespace`.
+    fn namespace(kind: i32) -> Result<Namespace, PasError> {
+        Namespace::ALL.get(kind as usize).copied().ok_or_else(|| PasError::argument("invalid namespace"))
+    }
+
+    #[pascal_methods]
+    impl NativeLinuxStart {
+        pub fn create_namespace(&mut self, kind: i32) -> Result<(), PasError> {
+            self.start.new_namespaces.push(namespace(kind)?);
+            Ok(())
+        }
+
+        /// Opens the namespaces of `target` for the child of `program_name` to enter.
+        pub fn enter_namespaces(
+            &mut self,
+            program_name: &str,
+            target: PasObj<NativeProcess>,
+            kinds: Vec<i32>,
+        ) -> Result<(), PasError> {
+            let kinds = kinds.into_iter().map(namespace).collect::<Result<Vec<_>, _>>()?;
+            let mut target = target.borrow_mut()?;
+            let opened = target.process.namespaces(&kinds);
+            self.start.enter = Some(opened.map_err(|error| {
+                if error.kind == HostErrorKind::Unsupported {
+                    spawn_error(&error, program_name)
+                } else {
+                    target.error(&error, "enter the namespaces of")
+                }
+            })?);
+            Ok(())
+        }
+
+        pub fn add_user_range(&mut self, inside: u32, outside: u32, count: u32) {
+            self.start.user_map.push(IdRange { inside, outside, count });
+        }
+
+        pub fn add_group_range(&mut self, inside: u32, outside: u32, count: u32) {
+            self.start.group_map.push(IdRange { inside, outside, count });
+        }
+
+        pub fn set_cgroup(&mut self, directory: &str) {
+            self.start.cgroup = Some(directory.to_owned());
+        }
+
+        pub fn set_groups(&mut self, ids: Vec<u32>) {
+            self.start.groups = Some(ids);
+        }
+
+        /// One bit for each `TLinuxCapability`, whose ordinals are the numbers of the kernel.
+        pub fn set_capabilities(&mut self, keep: u64) {
+            self.start.capabilities = Some(keep);
+        }
+
+        pub fn set_no_new_privileges(&mut self) {
+            self.start.no_new_privileges = true;
+        }
+
+        pub fn set_own_program(&mut self) {
+            self.start.own_program = true;
         }
     }
 
@@ -292,6 +364,7 @@ pub mod native {
         handles: [Option<PasObj<OsHandle>>; 3],
         options: SpawnOptions,
         listeners: Option<PasObj<NativeListeners>>,
+        linux: Option<PasObj<NativeLinuxStart>>,
     ) -> Result<SpawnSpec, PasError> {
         // Report the missing capability before consulting the environment.
         ctx.host().process()?;
@@ -327,6 +400,10 @@ pub mod native {
                 Some(listeners) => listeners.borrow()?.handles.clone(),
                 None => Vec::new(),
             },
+            linux: match linux {
+                Some(linux) => Some(Box::new(linux.borrow()?.start.clone())),
+                None => None,
+            },
         })
     }
 
@@ -345,12 +422,13 @@ pub mod native {
         error_handle: Option<PasObj<OsHandle>>,
         options: SpawnOptions,
         listeners: Option<PasObj<NativeListeners>>,
+        linux: Option<PasObj<NativeLinuxStart>>,
     ) -> impl Future<Output = Result<NativeChild, PasError>> + 'static {
         let handles = [input_handle, output_handle, error_handle];
         let new_process_group = options.new_process_group;
         let started = stdio.try_into()
             .map_err(|_| PasError::argument("a child needs three standard streams"))
-            .and_then(|stdio| spawn_spec(ctx, program_name, args, changes, clear_env, dir, stdio, handles, options, listeners))
+            .and_then(|stdio| spawn_spec(ctx, program_name, args, changes, clear_env, dir, stdio, handles, options, listeners, linux))
             .and_then(|spec| Ok(ctx.host().process()?.spawn(&spec)));
         let program = program_name.to_owned();
         ctx.set_wait_target(&program);
@@ -361,10 +439,39 @@ pub mod native {
         }
     }
 
+    /// `TCommand.Exec`: returns only with the failure.
+    #[pascal_function]
+    #[allow(clippy::too_many_arguments)]
+    pub fn exec_program(
+        ctx: &mut CallCtx<'_>,
+        program_name: &str,
+        args: Vec<String>,
+        changes: Vec<EnvChange>,
+        clear_env: bool,
+        dir: &str,
+        stdio: Vec<NativeStdio>,
+        options: SpawnOptions,
+        linux: Option<PasObj<NativeLinuxStart>>,
+    ) -> Result<(), PasError> {
+        let stdio = stdio.try_into()
+            .map_err(|_| PasError::argument("a program needs three standard streams"))?;
+        let handles = [None, None, None];
+        let spec = spawn_spec(ctx, program_name, args, changes, clear_env, dir, stdio, handles, options, None, linux)?;
+        let error = ctx.host().process()?.exec(&spec);
+        Err(spawn_error(&error, program_name))
+    }
+
     /// Why the runtime has no `Process`, when it says so itself (a page of the browser); else empty.
     #[pascal_function]
     pub fn process_unavailable(ctx: &mut CallCtx<'_>) -> String {
         ctx.host().extras.get::<ProcessUnavailable>().map_or_else(String::new, |reason| reason.0.clone())
+    }
+
+    /// The mount namespace of this process, or empty where it is not known.
+    #[pascal_function]
+    pub fn mount_namespace(ctx: &mut CallCtx<'_>) -> String {
+        let process = ctx.host().process.as_deref_mut();
+        process.and_then(|process| process.mount_namespace()).unwrap_or_default()
     }
 
     /// `TProcesses.ReapOrphans`: false without the host's `Process`.
@@ -382,6 +489,143 @@ pub mod native {
     pub fn become_subreaper(ctx: &mut CallCtx<'_>) -> Result<(), PasError> {
         ctx.host().process()?.become_subreaper()
             .map_err(|error| process_error(&error, "become a subreaper"))
+    }
+
+    /// A process found by its id, which this program need not have started.
+    #[pascal_class(name = "TNativeProcess")]
+    pub struct NativeProcess {
+        pid: u32,
+        process: Box<dyn OpenedProcess>,
+    }
+
+    /// `None` when no process with the id `pid` is running, unless it is `required`.
+    #[pascal_function]
+    pub fn open_process(
+        ctx: &mut CallCtx<'_>,
+        operation: &str,
+        pid: i64,
+        required: bool,
+    ) -> Result<Option<NativeProcess>, PasError> {
+        let id = u32::try_from(pid).ok().filter(|&id| id != 0).ok_or_else(|| {
+            PasError::argument(format!("TProcesses.{operation}: invalid process ID {pid}"))
+        })?;
+        match ctx.host().process()?.open_process(id) {
+            Ok(process) => Ok(Some(NativeProcess { pid: id, process })),
+            Err(error) if error.kind == HostErrorKind::NotFound => {
+                if required {
+                    return Err(PasError::host(&error, format!(
+                        "cannot open process {id}: no such process is running",
+                    )));
+                }
+                Ok(None)
+            }
+            Err(error) => Err(process_error(&error, &format!("open process {id}"))),
+        }
+    }
+
+    #[pascal_function]
+    pub fn signal_process_group(
+        ctx: &mut CallCtx<'_>,
+        group: i64,
+        value: i32,
+        named: bool,
+    ) -> Result<(), PasError> {
+        const OPERATION: &str = "TProcesses.SignalGroup";
+        // POSIX sends to the own group for 0, and to every process for 1
+        let id = u32::try_from(group).ok().filter(|&id| id > 1).ok_or_else(|| {
+            PasError::argument(format!("{OPERATION}: invalid process group ID {group}"))
+        })?;
+        let host = ctx.host().process()?;
+        let what = format!("signal process group {id}");
+        if cfg!(windows) {
+            return Err(signals_unsupported(&what));
+        }
+        let number = signal_number(OPERATION, value, named)?;
+        host.signal_group(id, number).map_err(|error| match error.kind {
+            HostErrorKind::InvalidInput => invalid_signal(OPERATION, number),
+            HostErrorKind::NotFound => {
+                PasError::host(&error, format!("cannot {what}: no process is in the group"))
+            }
+            _ => process_error(&error, &what),
+        })
+    }
+
+    #[pascal_methods]
+    impl NativeProcess {
+        pub fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        pub fn start_id(&self) -> String {
+            self.process.start_id().to_owned()
+        }
+
+        /// Nanoseconds since the UNIX epoch.
+        pub fn started(&self) -> i64 {
+            self.process.started()
+        }
+
+        pub fn is_running(&mut self) -> Result<bool, PasError> {
+            self.process.is_running().map_err(|error| self.error(&error, "check"))
+        }
+
+        pub fn parent_pid(&mut self) -> Result<u32, PasError> {
+            let details = self.process.details();
+            details.map(|details| details.parent).map_err(|error| self.error(&error, "read"))
+        }
+
+        pub fn name(&mut self) -> Result<String, PasError> {
+            let details = self.process.details();
+            details.map(|details| details.name).map_err(|error| self.error(&error, "read"))
+        }
+
+        pub fn terminate(&mut self) -> Result<(), PasError> {
+            self.process.kill(KillHow::Terminate).map_err(|error| {
+                if error.kind == HostErrorKind::Unsupported {
+                    PasError::host(&error, format!(
+                        "cannot terminate process {}: {}", self.pid, error.message,
+                    ))
+                } else {
+                    self.error(&error, "terminate")
+                }
+            })
+        }
+
+        pub fn kill(&mut self) -> Result<(), PasError> {
+            self.process.kill(KillHow::Kill).map_err(|error| self.error(&error, "kill"))
+        }
+
+        pub fn send_signal(&mut self, value: i32, named: bool) -> Result<(), PasError> {
+            const OPERATION: &str = "TProcess.SendSignal";
+            if cfg!(windows) {
+                return Err(signals_unsupported(&format!("signal process {}", self.pid)));
+            }
+            let number = signal_number(OPERATION, value, named)?;
+            self.process.kill(KillHow::Signal(number)).map_err(|error| {
+                if error.kind == HostErrorKind::InvalidInput {
+                    invalid_signal(OPERATION, number)
+                } else {
+                    self.error(&error, "signal")
+                }
+            })
+        }
+    }
+
+    impl NativeProcess {
+        fn error(&self, error: &HostError, operation: &str) -> PasError {
+            let what = format!("{operation} process {}", self.pid);
+            if error.kind == HostErrorKind::NotFound {
+                PasError::host(error, format!("cannot {what}: the process has ended"))
+            } else {
+                process_error(error, &what)
+            }
+        }
+    }
+
+    fn signals_unsupported(what: &str) -> PasError {
+        PasError::new("ENotSupportedException", format!(
+            "cannot {what}: signals are not supported on Windows",
+        ))
     }
 
     /// An unsupported operation keeps the host's message, which says what is missing.

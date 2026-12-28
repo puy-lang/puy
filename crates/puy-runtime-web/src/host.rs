@@ -103,6 +103,7 @@ fn capabilities() -> HostSet {
     crate::process::install(&mut host);
     crate::listeners::install(&mut host);
     crate::pipes::install(&mut host);
+    crate::canvas::install(&mut host);
     host
 }
 

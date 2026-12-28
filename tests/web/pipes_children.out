@@ -1,0 +1,31 @@
+TRUE TRUE
+LINE 1
+LINE 2
+LINE 3
+exit code 0, exit code 0
+30000 lines, 288894 characters, in order: TRUE
+exit code 0
+TStdio.FromChild: the child has no standard output pipe
+taken 
+LEFT AND LATER
+the stream is closed
+ETimeoutError
+NOT LOST
+TRUE TRUE
+exit code 0
+to the error
+1000 lines, 7893 characters, in order: TRUE
+10 lines, 61 characters, in order: TRUE
+first: more and more
+exit code 5
+exit code 5
+SAID
+signal SIGKILL, exit code 0
+cannot write to pipe: broken pipe
+ekNotFound
+cannot write to pipe: broken pipe
+ekNotFound, 0
+ended: FALSE 0
+1088895
+exit code 0
+left

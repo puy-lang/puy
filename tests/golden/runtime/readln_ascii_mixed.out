@@ -1,0 +1,46 @@
+5: s h o r t
+33: a   l i n e   l o n g e r   t h a n   a   s h o r t   s t r i n g
+0:
+6: #26085 #26412   1 #55357 #56832
+6: a #65533 b #65533   c
+4: c r l f
+5 é u8
+Eoln FALSE, Eof FALSE
+Eoln FALSE, Eof FALSE
+Eoln FALSE, Eof FALSE
+120 12
+11:   r e s t   o f   i t
+Eoln TRUE, Eof FALSE
+10
+Eoln FALSE, Eof FALSE
+26085 34
+3:   #27531 #12426
+Eoln TRUE, Eof FALSE
+10
+5 6
+3:   #26411 #23614
+stream 98 99
+3: d e f
+Eoln TRUE, Eof FALSE
+stream 13 10
+26085
+stream 230 156 172
+3: #35486 #12398 #34892
+Eoln TRUE, Eof FALSE
+stream 13 10
+Eoln FALSE, Eof FALSE
+stream 120 121 122
+6:   a s c i i
+Eoln FALSE, Eof FALSE
+stream 227 129 130
+2: #12356 #12358
+2: #20840 #37096
+Eoln TRUE, Eof FALSE
+0:
+10
+2: #35501 #12416
+stream 13 10
+Eoln FALSE, Eof TRUE
+2:    
+Eoln TRUE, Eof TRUE
+0:

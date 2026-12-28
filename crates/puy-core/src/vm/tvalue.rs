@@ -625,6 +625,7 @@ impl Isolate {
             }
             let t = self.heap.agg_type(target)?;
             let kind = self.heap.slot_kind(t, 0);
+            self.own_elems(target)?;
             self.heap.add_ref_kind(value, kind)?;
             let old = self.heap.any_replace(target, i * w, value)?;
             self.heap.release_kind(old, kind)?;

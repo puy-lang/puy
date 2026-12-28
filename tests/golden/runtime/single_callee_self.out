@@ -1,0 +1,9 @@
+1 EAccessViolation: access to a nil reference
+2 EAccessViolation: access to a nil reference
+3 EAccessViolation: access to a nil reference
+0
+42
+3
+1 EAccessViolation: access to a freed object
+2 EAccessViolation: access to a freed object
+3 EAccessViolation: access to a freed object

@@ -140,7 +140,7 @@ fn run(t: &Task, dir: &str, command: &[String], opts: &Options) -> u8 {
         eprintln!("task `{}`: {}", t.name, command.join(" "));
     }
     let program = if command[0] == "puy" {
-        std::env::current_exe().unwrap_or_else(|_| "puy".into())
+        crate::own_executable().unwrap_or_else(|_| "puy".into())
     } else {
         command[0].clone().into()
     };

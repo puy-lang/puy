@@ -1,10 +1,11 @@
 // The GUID routines (docs/spec/stdlib/System/TGUID.md chapter 3) over TGUID of System.
 
-// A new GUID (TGUID.NewGuid: version 4 from the source of random numbers). The result is 0 (no
-// error); a missing source raises ENotSupportedException.
+/// Sets `Guid` to a new random GUID (version 4). The result is always 0. Raises
+/// `ENotSupportedException` when the host has no source of random numbers. `TGUID.NewGuid` returns
+/// the GUID instead.
 function CreateGUID(out Guid: TGUID): Integer;
-// The GUID in braces, uppercase (TGUID.ToString).
+/// The GUID in braces, with uppercase digits.
 function GUIDToString(const Guid: TGUID): string;
-// The GUID written in braces (TGUID.Create): EConvertError for any other text.
+/// The GUID written in braces. Raises `EConvertError` for any other text.
 function StringToGUID(const S: string): TGUID;
 function IsEqualGUID(const Guid1, Guid2: TGUID): Boolean;

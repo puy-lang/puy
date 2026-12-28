@@ -1,0 +1,7 @@
+error[E2508]: unit `Puy.Trace.Native` is internal to the standard library
+  --> uses_internal_unit_alone.pas:3:6
+   |
+ 3 | uses Puy.Trace.Native;
+   |      ^^^^^^^^^^^^^^^^
+
+error: aborting due to 1 error

@@ -70,6 +70,10 @@ pub struct Program {
     /// and those of the instantiations copied from one: the module keeps them whether an entry
     /// reaches them or not (`docs/spec/units.md` 6.1).
     pub measured: Vec<RoutineId>,
+    /// The instantiations of `SerialLogUseJson<T>` of `Puy.Serialization` whose body calls
+    /// `TJsonDom.UseInRtti`: the module keeps the call only when a value a log writes as JSON can
+    /// be made (`docs/spec/units.md` 6.1; `ir::reach`).
+    pub log_json: Vec<RoutineId>,
 }
 
 /// A text to translate (`docs/spec/i18n.md` 2): a `resourcestring` (its full name as the context,
@@ -190,6 +194,9 @@ pub struct UnitHir {
     /// Compiled for the coverage of its lines (`docs/spec/test.md` 16): all its routines are
     /// kept, as written, with a marker at each statement.
     pub measured: bool,
+    /// The expressions that start with `(` on a line before the one of the first token inside
+    /// ([`crate::syntax::wrapped_parens`]), for the line table (`docs/spec/bytecode.md` 3.2).
+    pub wrapped_parens: Vec<(TextSize, TextSize)>,
 }
 
 /// A declared type for the `hir` dump (`docs/spec/semantics.md` chapter 9).
@@ -296,7 +303,7 @@ pub struct Var {
     /// Read by a nested routine (a read for W0001 and W0017).
     pub read_by_nested: bool,
     /// Where a nested routine first writes it (it cannot be a `for` loop variable; E0707).
-    pub written_by_nested: Option<TextRange>,
+    pub written_by_nested: Option<NestedWrite>,
     /// Written in its routine or a nested one: assigned, passed to a `var` / `out` parameter, a
     /// field or element of it written, or a loop variable (what is E0707 for a `const`
     /// parameter). A managed value parameter that is not written (nor captured) borrows its
@@ -305,6 +312,14 @@ pub struct Var {
     /// Captured by an anonymous method (`docs/spec/objects.md` 9.6): its value lives in a cell
     /// (14.9).
     pub cell: bool,
+}
+
+/// A write of a variable by a nested routine ([`Var::written_by_nested`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestedWrite {
+    pub at: TextRange,
+    /// Not written itself, but the receiver of a method that may write `Self`.
+    pub receiver: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -396,12 +411,14 @@ impl Routine {
 pub enum Place {
     /// A local variable (the second field is where it was written; used for `read here` in definite assignment).
     Var(VarId, TextRange),
-    Global(GlobalId),
+    /// A global variable (and where it was written, as for `Var`).
+    Global(GlobalId, TextRange),
     /// `S[I]` (where `S` is a variable).
     StrIndex {
         base: Box<Place>,
         index: Box<Expr>,
-        /// Position of `[` (the line for `ERangeError`).
+        /// Position of `[` (the line for `ERangeError` when the place has no
+        /// [`Place::start_span`]).
         span: TextRange,
     },
     /// `R.F` (a field of a record place).
@@ -420,7 +437,8 @@ pub enum Place {
         index: Box<Expr>,
         /// The element type.
         ty: Ty,
-        /// Position of `[` (the line for `ERangeError`).
+        /// Position of `[` (the line for `ERangeError` when the place has no
+        /// [`Place::start_span`]).
         span: TextRange,
     },
     /// `O.F`: a field of a class instance (`docs/spec/objects.md` 2.2). The instance is shared, so
@@ -475,6 +493,17 @@ impl Place {
             }
             _ => self,
         }
+    }
+
+    /// The range the place starts at: that of its variable, or of the expression that gives the
+    /// instance. `None` for a place the compiler made that is not written in the source.
+    pub fn start_span(&self) -> Option<TextRange> {
+        let span = match self.root() {
+            Place::Var(_, span) | Place::Global(_, span) => *span,
+            Place::ObjField { base, .. } => base.span,
+            _ => unreachable!("the root of a place is a variable, a global or an object's field"),
+        };
+        (!span.is_empty()).then_some(span)
     }
 }
 
@@ -548,9 +577,9 @@ pub enum StmtKind {
         /// The calls of the enumerator when the collection has no iteration of its own.
         enumerator: Option<Box<Enumerator>>,
     },
-    /// The declaration of an inline variable without an initial value: a captured one gets a new
-    /// cell each time it runs (`docs/spec/objects.md` 9.6).
-    Declare(VarId),
+    /// The declaration of one or more inline variables without an initial value: a captured one
+    /// gets a new cell each time it runs (`docs/spec/objects.md` 9.6).
+    Declare(Vec<VarId>),
     Break,
     Continue,
     /// `Exit` / `Exit(value)`.
@@ -661,6 +690,25 @@ pub enum StmtKind {
         target: Place,
         index: Box<Expr>,
         count: Box<Expr>,
+    },
+    /// `ArrayCopyRange(target, to, source, from, count)` (`docs/spec/bytecode.md` 2.22; the units
+    /// of the standard library only): the `count` elements at `from` of the open array `source`
+    /// copied to `to` in the open array parameter `target`, in place (`I219`).
+    ArrayCopyRange {
+        target: Place,
+        to: Box<Expr>,
+        source: Box<Expr>,
+        from: Box<Expr>,
+        count: Box<Expr>,
+    },
+    /// `ArrayFillRange(target, index, count, value)` (`docs/spec/bytecode.md` 2.22; the units of
+    /// the standard library only): the `count` elements at `index` of the open array parameter
+    /// `target` set to `value`, in place (`I220`).
+    ArrayFillRange {
+        target: Place,
+        index: Box<Expr>,
+        count: Box<Expr>,
+        value: Box<Expr>,
     },
     /// `HashRelink(buckets, hashes, next, count)` (`docs/spec/bytecode.md` 2.23; the units of the
     /// standard library only): the chains of a hash table made again, writing the dynamic arrays
@@ -1535,11 +1583,14 @@ pub enum Builtin {
     /// body `R` of a channel moved out of the heap, or on the wait on `Token` (`I183`).
     ChannelOp,
     /// `ChannelSend(R, Mode, Token, A)` (2.26; the standard library only): copies the value `A`
-    /// (of any type) and sends it to the body `R` (`I184`).
+    /// (of any type), or moves it in mode -1, and sends it to the body `R` (`I184`).
     ChannelSend,
     /// `ChannelTake(R, X)` (2.26; the standard library only): the value the last receive from a
     /// body got, made again here, of the type of `X`, which only gives the type (`I188`).
     ChannelTake,
+    /// `ChannelHeld(A[0])` (2.26; the standard library only): the first element of the dynamic
+    /// array `A`, read without holding what it allocates against the isolate's limit (`I221`).
+    ChannelHeld,
     /// `PoolSubmit(Batch, Index, Main, Runner, Fn, Items)` (2.26; `Puy.Isolates` only): copies
     /// the chunk `Index` of the batch `Batch` (the procedural values `Runner` and `Fn`, read as
     /// values, and the array `Items`) to an isolate of the pool, starting one whose entry is
@@ -1554,8 +1605,9 @@ pub enum Builtin {
     /// `PoolTake(Which, Batch, X)` (2.26; `Puy.Isolates` only): a value of a chunk made again
     /// here, of the type of `X`, which only gives the type (`I190`).
     PoolTake,
-    /// `PoolPut(Mode, V)` (2.26; `Puy.Isolates` only): in an isolate of the pool, copies the
-    /// result of its chunk (`V`, of any type) to the isolate waiting for it (`I191`).
+    /// `PoolPut(Mode, V)` (2.26; `Puy.Isolates` only): in an isolate of the pool, hands the
+    /// result of its chunk (`V`, of any type) to the isolate waiting for it, moving its contents
+    /// where it can: `V` is not read after the call (`I191`).
     PoolPut,
     /// `LogThreshold(Logger)` (2.28; `Puy.Logging` only): the ordinal of the lowest level the
     /// settings let through for the logger (`I209`).

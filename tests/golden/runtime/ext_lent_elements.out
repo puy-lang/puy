@@ -1,0 +1,17 @@
+compare: EAliasError: array element 1 is passed to a var parameter of a call in progress
+beside: EAliasError: array element 1 is passed to a var parameter of a call in progress
+same: EAliasError: array element 1 is passed to a var parameter of a call in progress
+other: 9
+copy: 1
+0 13
+Integer: EAliasError: array element 2 is passed to a var parameter of a call in progress
+copied for a callback: EAliasError: array element 2 is passed to a var parameter of a call in progress
+12
+UInt64: EAliasError: array element 0 is passed to a var parameter of a call in progress
+Single: EAliasError: array element 1 is passed to a var parameter of a call in progress
+array in an array: EAliasError: array element 0 is passed to a var parameter of a call in progress
+string: EAliasError: array element 0 is passed to a var parameter of a call in progress
+TBytes in a record: EAliasError: array element 1 is passed to a var parameter of a call in progress
+array of records in a record: EAliasError: array element 1 is passed to a var parameter of a call in progress
+record: EAliasError: a value containing a location passed to a var parameter of a call in progress cannot be copied
+z 2.5 0.25 2 Some('C') true z [2, 2] [0+1 10+1] 9223372036854775807+-1 255 -32768 65535 4294967295 18446744073709551615 -128 '😀'

@@ -1,0 +1,8 @@
+# The examples of the Markdown files that `markdown` of `[test]` names, after those of the units
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[test]
+markdown = ["README.md", "guides", "**/case.md"]

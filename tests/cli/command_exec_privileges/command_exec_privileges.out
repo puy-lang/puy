@@ -1,0 +1,15 @@
+Uid:	1234	1234	1234	1234
+Gid:	1235	1235	1235	1235
+Groups:	7 8 
+CapInh:	0000000000000400
+CapPrm:	0000000000000400
+CapEff:	0000000000000400
+CapBnd:	0000000000000400
+CapAmb:	0000000000000400
+NoNewPrivs:	1
+Uid:	1234	1234	1234	1234
+Gid:	1235	1235	1235	1235
+Groups:	 
+cannot start `broken`: file not found
+changed: FALSE
+ekPermissionDenied: cannot start `/bin/true`: cannot set the groups: permission denied

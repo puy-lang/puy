@@ -1,0 +1,159 @@
+running 20 tests (seed 1)
+FAIL  Bad.One (example) (Nms)
+FAIL  Bad.One (example 2) (Nms)
+FAIL  Bad.One (example 3) (Nms)
+FAIL  Bad.One (example 4) (Nms)
+FAIL  Bad.Fail (example) (Nms)
+FAIL  Bad.Fail (example 2) (Nms)
+ok    Bad.Fail (example 3) (Nms)
+FAIL  Bad.Fail (example 4) (Nms)
+ERROR Bad.Fail (example 5) (Nms)
+ERROR Bad.Fail (example 6) (Nms)
+ERROR Bad.Fail (example 7) (Nms)
+ERROR Bad.Compiled (example) (Nms)
+ERROR Bad.Compiled (example 2) (Nms)
+ERROR Bad.Compiled (example 3) (Nms)
+FAIL  Bad.Compiled (example 4) (Nms)
+ERROR Bad.Compiled (example 5) (Nms)
+FAIL  Bad.Compiled (example 6) (Nms)
+FAIL  Bad.Compiled (example 7) (Nms)
+ERROR Bad.Ends (example) (Nms)
+ERROR Bad.Ends (example 2) (Nms)
+
+---- Bad.One (example) ----
+error: the output is not that of the `// =>` comments
+  src/Bad.pas:7: expected `c`, found `b`
+stdout:
+1
+b
+
+---- Bad.One (example 2) ----
+error: the output is not that of the `// =>` comments
+  src/Bad.pas:11: `more` was written after the last
+stdout:
+1
+more
+
+---- Bad.One (example 3) ----
+error: the output is not that of the `// =>` comments
+  src/Bad.pas:17: expected `2`, found the end of the output
+stdout:
+1
+
+---- Bad.One (example 4) ----
+error: uncaught exception EAssertionFailed: assertion failed: One = 2
+    One = 1
+  at Example.<main> (src/Bad.pas:22)
+stdout:
+no annotation
+
+---- Bad.Fail (example) ----
+error: the exception is not that of `// raises: EConvertError`
+  src/Bad.pas:27
+error: uncaught exception EArgumentException: N is 1
+  at Bad.Fail (src/Bad.pas:121)
+  at Example.<main> (src/Bad.pas:27)
+
+---- Bad.Fail (example 2) ----
+error: no exception: `// raises: EArgumentException`
+  src/Bad.pas:31
+
+---- Bad.Fail (example 4) ----
+error: the exception is not that of `// raises: EArgumentException`
+  src/Bad.pas:41
+error: uncaught exception EArgumentException: N is 1
+  at Bad.Fail (src/Bad.pas:121)
+  at Example.<main> (src/Bad.pas:40)
+
+---- Bad.Fail (example 5) ----
+error: more than one `// raises:`; the example ends at the first
+  src/Bad.pas:46
+
+---- Bad.Fail (example 6) ----
+error: uncaught exception EArgumentException: N is 1
+  at Bad.Fail (src/Bad.pas:121)
+  at Example.<main> (src/Bad.pas:50)
+
+---- Bad.Fail (example 7) ----
+error: the test called `Halt` (exit code 0)
+
+---- Bad.Compiled (example) ----
+error[E0700]: undeclared identifier `Undeclared`
+   --> src/Bad.pas:59:5
+    |
+ 59 |     Undeclared(1);
+    |     ^^^^^^^^^^
+
+error: aborting due to 1 error
+
+---- Bad.Compiled (example 2) ----
+error[E0700]: undeclared identifier `Undeclared`
+   --> src/Bad.pas:63:5
+    |
+ 63 |     Undeclared(
+    |     ^^^^^^^^^^
+
+error: aborting due to 1 error
+
+---- Bad.Compiled (example 3) ----
+error: a `compile-fail` example has no `// error: <code>`
+  src/Bad.pas:68
+
+---- Bad.Compiled (example 4) ----
+error: the errors are not those of the `// error:` comments
+  src/Bad.pas:72: no error E0700
+  src/Bad.pas:73: error E0700 has no comment
+error[E0700]: undeclared identifier `Undeclared`
+   --> src/Bad.pas:73:5
+    |
+ 73 |     Undeclared(1);
+    |     ^^^^^^^^^^
+
+error: aborting due to 1 error
+
+---- Bad.Compiled (example 5) ----
+error: unknown mark `norun`: `no-run`, `compile-fail` or `ignore` can follow `pascal`
+  src/Bad.pas:77
+
+---- Bad.Compiled (example 6) ----
+error: no warning `unused-function`
+  src/Bad.pas:82
+
+---- Bad.Compiled (example 7) ----
+warning: 1 heap block was not freed
+  TObject: 1
+
+---- Bad.Ends (example) ----
+error[E0700]: undeclared identifier `Undeclared`
+   --> src/Bad.pas:92:5
+    |
+ 92 |     Undeclared(1); // error: E0600
+    |     ^^^^^^^^^^
+
+error: aborting due to 1 error
+
+---- Bad.Ends (example 2) ----
+error: the test did not finish within 1 second
+
+test result: FAILED. 1 ok; 10 failed; 9 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'Bad.One (example)' --exact
+  puy test --seed 1 --filter 'Bad.One (example 2)' --exact
+  puy test --seed 1 --filter 'Bad.One (example 3)' --exact
+  puy test --seed 1 --filter 'Bad.One (example 4)' --exact
+  puy test --seed 1 --filter 'Bad.Fail (example)' --exact
+  puy test --seed 1 --filter 'Bad.Fail (example 2)' --exact
+  puy test --seed 1 --filter 'Bad.Fail (example 4)' --exact
+  puy test --seed 1 --filter 'Bad.Fail (example 5)' --exact
+  puy test --seed 1 --filter 'Bad.Fail (example 6)' --exact
+  puy test --seed 1 --filter 'Bad.Fail (example 7)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example 2)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example 3)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example 4)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example 5)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example 6)' --exact
+  puy test --seed 1 --filter 'Bad.Compiled (example 7)' --exact
+  puy test --seed 1 --filter 'Bad.Ends (example)' --exact
+  puy test --seed 1 --filter 'Bad.Ends (example 2)' --exact

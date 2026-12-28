@@ -39,6 +39,8 @@ pub(super) struct Context<'a> {
     pub base: Option<Baseline>,
     /// `--profile`: measures the isolates of `config`.
     pub profile: Option<(runtime::Profiler, &'a runtime::ProfileOutput)>,
+    /// `--trace`: traces them.
+    pub tracer: Option<runtime::Tracer>,
 }
 
 /// The timer of a measurement, which `TBenchmark` starts and stops through the runner.
@@ -238,6 +240,9 @@ pub(super) fn run(
     }
     if let Some((profiler, output)) = cx.profile {
         profiler.finish(output, &crate::output::reporter(opts));
+    }
+    if let Some(tracer) = cx.tracer {
+        tracer.finish(&crate::output::reporter(opts));
     }
     #[cfg(not(target_os = "wasi"))]
     if let Some(info) = &interrupted {

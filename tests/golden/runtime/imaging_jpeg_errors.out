@@ -1,0 +1,87 @@
+good: 8 x 8, 128
+brighter: 8 x 8, 143
+after the end: 8 x 8, 128
+between the segments: 8 x 8, 128
+comment: 8 x 8, 128
+extended, wide steps: 8 x 8, 160
+-- the file
+start only: EImageError: TPixelImage.Decode: invalid JPEG: the data ends too early
+no end: EImageError: TPixelImage.Decode: invalid JPEG: the data ends too early
+end cut: EImageError: TPixelImage.Decode: invalid JPEG: the data ends too early
+no data: EImageError: TPixelImage.Decode: invalid JPEG: the data ends too early
+second block cut: EImageError: TPixelImage.Decode: invalid JPEG: the data ends too early
+segment cut: EImageError: TPixelImage.Decode: invalid JPEG: the data ends too early
+segment of 1 byte: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+unknown marker: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+-- the header
+no frame: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+nothing: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+no scan: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+height without a scan: EImageError: TPixelImage.Decode: invalid JPEG: a height after the image data is not supported
+segment of 1 byte after the frame: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+two frames: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+width 0: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+height 0: EImageError: TPixelImage.Decode: invalid JPEG: a height after the image data is not supported
+height again: EImageError: TPixelImage.Decode: invalid JPEG: a height after the image data is not supported
+no component: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+component missing: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+factor 5: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+factor 0: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+factor 0 of gray: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+factors of gray: 8 x 8, 128
+10 bits: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+12 bits in the baseline: EImageError: TPixelImage.Decode: invalid JPEG: the header is not valid
+-- the kinds
+12 bits of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: 12 bits a sample are not supported
+two components of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: only gray, YCbCr and RGB images are supported
+four components of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: only gray, YCbCr and RGB images are supported
+3 to 2 of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: this subsampling of the colors is not supported
+lossless of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: lossless, hierarchical and arithmetic coding are not supported
+hierarchical of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: lossless, hierarchical and arithmetic coding are not supported
+arithmetic of 8 x 8: EImageError: TPixelImage.Decode: invalid JPEG: lossless, hierarchical and arithmetic coding are not supported
+large and lossless of 40000 x 8: EImageTooLargeError: TPixelImage.Decode: the image of 40000 x 8 is over the limits (32768 a side, 50000000 pixels)
+-- the tables
+no steps: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+steps cut: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+steps of 3 bytes: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+steps number 4: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+no codes: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+codes cut: EImageError: TPixelImage.Decode: invalid JPEG: a Huffman table is not valid
+codes of class 2: EImageError: TPixelImage.Decode: invalid JPEG: a Huffman table is not valid
+codes number 4: EImageError: TPixelImage.Decode: invalid JPEG: a Huffman table is not valid
+size 16: EImageError: TPixelImage.Decode: invalid JPEG: a Huffman table is not valid
+three codes of 1 bit: EImageError: TPixelImage.Decode: invalid JPEG: a Huffman table is not valid
+codes replaced: 8 x 8, 128
+-- the data
+no such code: EImageError: TPixelImage.Decode: invalid JPEG: the compressed data is damaged
+too many zeros: EImageError: TPixelImage.Decode: invalid JPEG: the compressed data is damaged
+-- the scans
+no component: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+other component: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+codes number 4: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+scan too short: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+two scans: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+one of three: EImageError: TPixelImage.Decode: invalid JPEG: a segment is missing, repeated or out of place
+-- restarts
+good: 16 x 8, 128
+missing: EImageError: TPixelImage.Decode: invalid JPEG: a restart marker is missing or out of place
+second first: EImageError: TPixelImage.Decode: invalid JPEG: a restart marker is missing or out of place
+interval of 1 byte: EImageError: TPixelImage.Decode: invalid JPEG: a segment is not valid
+-- progressive
+good: 8 x 8, 128
+refined: 8 x 8, 129
+whole blocks: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+details first: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+refined first: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+the same twice: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+a bit left out: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+overlapping: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+backwards: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+coefficient 64: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+14 bits: EImageError: TPixelImage.Decode: invalid JPEG: the scans do not follow each other as they have to
+-- the limits
+default side: EImageTooLargeError: TPixelImage.Decode: the image of 32769 x 1 is over the limits (32768 a side, 50000000 pixels)
+default pixels: EImageTooLargeError: TPixelImage.Decode: the image of 10000 x 5001 is over the limits (32768 a side, 50000000 pixels)
+too short for its size: EImageError: TPixelImage.Decode: invalid JPEG: the data is too short for the size of the image
+Jpeg 65535 x 65535, orientation 1
+TPixelImage.ReadInfo: invalid JPEG: a segment is missing, repeated or out of place

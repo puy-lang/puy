@@ -4,7 +4,9 @@
 use std::any::Any;
 
 use puy_core::bytecode::MAX_EXT_SHAPE_DEPTH;
-use puy_core::ext::{ArgView, ErrorExtra, PasStr, PasString, Value};
+use puy_core::ext::{
+    ArgView, ErrorExtra, NumberSlice, Numbers, PasError, PasStr, PasString, Value, copy as fallible,
+};
 use puy_ext_abi::*;
 
 use super::refs::{Instance, Refs};
@@ -24,43 +26,89 @@ pub(super) const fn empty(kind: u32) -> PuyValue {
 pub(super) struct Shown {
     /// The items of records and arrays. Moving a `Vec` leaves its items where they are.
     items: Vec<Vec<PuyValue>>,
-    /// Values copied from the VM, whose texts and bytes are pointed at.
+    /// Values copied from the VM, whose texts, bytes and numbers are pointed at.
     copies: Vec<Value>,
+}
+
+/// What it does when the system has no memory for a list of items.
+#[derive(Clone, Copy)]
+enum Refusal {
+    /// `EOutOfMemory`.
+    Raises,
+    /// F0003.
+    EndsProcess,
+}
+
+impl Refusal {
+    /// An empty list with room for `count` items.
+    fn reserved<T>(self, count: usize) -> Result<Vec<T>, PasError> {
+        match self {
+            Refusal::Raises => fallible::reserved(count),
+            Refusal::EndsProcess => Ok(Vec::with_capacity(count)),
+        }
+    }
+
+    /// Appends `item` to `v`.
+    fn push<T>(self, v: &mut Vec<T>, item: T) -> Result<(), PasError> {
+        if let Refusal::Raises = self {
+            fallible::grow(v, 1)?;
+        }
+        v.push(item);
+        Ok(())
+    }
 }
 
 impl Shown {
     /// The argument `a`, not a reference. It points at the memory of `a` or of `self`, and is valid
-    /// while both are.
-    pub(super) fn argument(&mut self, a: ArgView<'_>) -> PuyValue {
-        match a {
+    /// while both are. `EOutOfMemory` when there is no memory for the items of a record or an array.
+    pub(super) fn argument(&mut self, a: ArgView<'_>) -> Result<PuyValue, PasError> {
+        Ok(match a {
             ArgView::Int(i) => int(i),
             ArgView::Float(f) => double(f),
             ArgView::Str(s) => string(s),
             ArgView::Utf8(s) => bytes(PUY_UTF8, s.as_bytes()),
             ArgView::Bytes(b) => bytes(PUY_BYTES, b),
+            ArgView::Numbers(n) => match n {
+                NumberSlice::Int(s) => numbers(PUY_INT64S, s),
+                NumberSlice::Int32(s) => numbers(PUY_INT32S, s),
+                NumberSlice::UInt32(s) => numbers(PUY_UINT32S, s),
+                NumberSlice::Single(s) => numbers(PUY_SINGLES, s),
+                NumberSlice::Double(s) => numbers(PUY_DOUBLES, s),
+            },
             ArgView::Copied(v) => {
-                let shown = self.value(&v);
+                let shown = self.value_in(&v, Refusal::Raises)?;
                 self.copies.push(v);
                 shown
             }
             ArgView::Nil | ArgView::Reference => empty(PUY_NIL),
-        }
+        })
     }
 
-    /// [`Shown::argument`] pointing at the memory of `self` alone.
-    pub(super) fn copied(&mut self, a: ArgView<'_>) -> PuyValue {
+    /// [`Shown::argument`] pointing at the memory of `self` alone. `EOutOfMemory` when there is no
+    /// memory for the copy.
+    pub(super) fn copied(&mut self, a: ArgView<'_>) -> Result<PuyValue, PasError> {
+        use fallible::{copied_slice, copied_str};
         let copy = match a {
-            ArgView::Str(s) => Value::PasString(s.to_pas_string()),
-            ArgView::Utf8(s) => Value::Str(s.to_string()),
-            ArgView::Bytes(b) => Value::Bytes(b.to_vec()),
+            ArgView::Str(s) => Value::PasString(s.try_to_pas_string()?),
+            ArgView::Utf8(s) => Value::Str(copied_str(s)?),
+            ArgView::Bytes(b) => Value::Bytes(copied_slice(b)?),
+            ArgView::Numbers(n) => Value::Numbers(Box::new(n.to_numbers()?)),
             a => return self.argument(a),
         };
         self.argument(ArgView::Copied(copy))
     }
 
-    /// The value `v` shown in place: valid while `v` and `self` are, also when `v` moves.
+    /// The value `v` shown in place: valid while `v` and `self` are, also when `v` moves. Running
+    /// out of memory ends the process (F0003).
     pub(super) fn value(&mut self, v: &Value) -> PuyValue {
-        match v {
+        self.value_in(v, Refusal::EndsProcess)
+            .unwrap_or_else(|_| unreachable!("a refusal has ended the process"))
+    }
+
+    /// [`Shown::value`], with what a refusal of the memory for the items of a record or an array
+    /// does.
+    fn value_in(&mut self, v: &Value, refusal: Refusal) -> Result<PuyValue, PasError> {
+        Ok(match v {
             Value::Nothing => empty(PUY_NOTHING),
             Value::Nil => empty(PUY_NIL),
             Value::Int(i) => int(*i),
@@ -68,16 +116,36 @@ impl Shown {
             Value::Str(s) => bytes(PUY_UTF8, s.as_bytes()),
             Value::PasString(s) => string(s.as_pas_str()),
             Value::Bytes(b) => bytes(PUY_BYTES, b),
-            Value::Record(v) => self.list(PUY_RECORD, v),
-            Value::Array(v) => self.list(PUY_ARRAY, v),
+            Value::Record(v) => self.list(PUY_RECORD, v, refusal)?,
+            Value::Array(v) => self.list(PUY_ARRAY, v, refusal)?,
+            Value::Numbers(n) => match &**n {
+                Numbers::I32(v) => numbers(PUY_INT32S, v),
+                Numbers::U32(v) => numbers(PUY_UINT32S, v),
+                Numbers::I64(v) => numbers(PUY_INT64S, v),
+                Numbers::U64(v) => numbers(PUY_INT64S, v),
+                Numbers::F32(v) => numbers(PUY_SINGLES, v),
+                Numbers::F64(v) => numbers(PUY_DOUBLES, v),
+                // No value of the VM or of an extension has these
+                Numbers::I8(_) | Numbers::I16(_) | Numbers::U16(_) => {
+                    self.list(PUY_ARRAY, &n.to_values(), refusal)?
+                }
+            },
             // Not at the top of a result, where `ResultSlot` shows them, and there are none in a
             // record or an array (`docs/spec/extensions.md` 8)
             Value::Object(_) | Value::Ref(_) => empty(PUY_NIL),
-        }
+        })
     }
 
-    fn list(&mut self, kind: u32, values: &[Value]) -> PuyValue {
-        let items: Vec<PuyValue> = values.iter().map(|v| self.value(v)).collect();
+    fn list(
+        &mut self,
+        kind: u32,
+        values: &[Value],
+        refusal: Refusal,
+    ) -> Result<PuyValue, PasError> {
+        let mut items = refusal.reserved(values.len())?;
+        for v in values {
+            items.push(self.value_in(v, refusal)?);
+        }
         let shown = PuyValue {
             kind,
             flags: 0,
@@ -86,8 +154,8 @@ impl Shown {
             },
             aux: items.len() as u64,
         };
-        self.items.push(items);
-        shown
+        refusal.push(&mut self.items, items)?;
+        Ok(shown)
     }
 }
 
@@ -112,6 +180,19 @@ pub(super) fn bytes(kind: u32, b: &[u8]) -> PuyValue {
         flags: 0,
         u: PuyValueData { bytes: b.as_ptr() },
         aux: b.len() as u64,
+    }
+}
+
+/// `PUY_INT32S` to `PUY_DOUBLES`, whose pointers are the same: `T` is a number of the size and
+/// alignment of the elements of `kind`, held by its bits.
+fn numbers<T>(kind: u32, n: &[T]) -> PuyValue {
+    PuyValue {
+        kind,
+        flags: 0,
+        u: PuyValueData {
+            bytes: n.as_ptr().cast(),
+        },
+        aux: n.len() as u64,
     }
 }
 
@@ -222,7 +303,7 @@ unsafe fn copy(v: &PuyValue, depth: usize, refs: &Refs<'_>) -> Result<Value, Str
     if depth > MAX_EXT_SHAPE_DEPTH {
         return Err("a value that nests too deep".to_string());
     }
-    let pointer = || "a value with a pointer or a length that is not valid".to_string();
+    let pointer = || BAD_POINTER.to_string();
     // SAFETY: the kind says which field of the union is set, and what it points at
     unsafe {
         Ok(match v.kind {
@@ -250,6 +331,11 @@ unsafe fn copy(v: &PuyValue, depth: usize, refs: &Refs<'_>) -> Result<Value, Str
                     Value::Array(items)
                 }
             }
+            PUY_INT32S => copy_numbers(v.u.int32s, v.aux, Numbers::I32)?,
+            PUY_UINT32S => copy_numbers(v.u.uint32s, v.aux, Numbers::U32)?,
+            PUY_INT64S => copy_numbers(v.u.int64s, v.aux, Numbers::I64)?,
+            PUY_SINGLES => copy_numbers(v.u.singles, v.aux, Numbers::F32)?,
+            PUY_DOUBLES => copy_numbers(v.u.doubles, v.aux, Numbers::F64)?,
             PUY_OBJECT => refs.value(v.aux)?,
             PUY_REF => refs.value(v.u.r#ref)?,
             PUY_NEW_OBJECT => {
@@ -258,6 +344,23 @@ unsafe fn copy(v: &PuyValue, depth: usize, refs: &Refs<'_>) -> Result<Value, Str
             kind => return Err(format!("a value of the unknown kind {kind}")),
         })
     }
+}
+
+const BAD_POINTER: &str = "a value with a pointer or a length that is not valid";
+
+/// The array of the `len` numbers at `data`, copied as a whole.
+///
+/// # Safety
+///
+/// As [`slice`].
+unsafe fn copy_numbers<T: Copy>(
+    data: *const T,
+    len: u64,
+    of: impl FnOnce(Vec<T>) -> Numbers,
+) -> Result<Value, String> {
+    // SAFETY: the caller's promise
+    let n = unsafe { slice(data, len) }.ok_or(BAD_POINTER)?;
+    Ok(Value::Numbers(Box::new(of(n.to_vec()))))
 }
 
 /// The value of the bytes of the kind `kind` (`PUY_ASCII`, `PUY_UTF8` or `PUY_BYTES`).

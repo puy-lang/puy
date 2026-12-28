@@ -11,15 +11,13 @@ end;
 
 procedure TTomlSerialReader.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid reader call: ' + Reason
-      )
-    ]
-  );
+  raise ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid reader call: ' + Reason
+    )
+  ]);
 end;
 
 function TTomlSerialReader.Current: TTomlValue;

@@ -5,7 +5,7 @@
   2: str "x"
   3: utf8 "u"
 .type
-  64: dynarray TArray<Integer> slots=0 elem=val
+  64: dynarray TArray<Integer> int32 slots=0 elem=val
 .global
   0: ref A
   1: ref S
@@ -16,114 +16,124 @@
 .unit DumpBuiltins file="dump_builtins.pas" init=- fini=- entry=0
 .func 0 DumpBuiltins.<main> params=0 regs=16
   .line 13
-  0000  LoadGlobalRef r0, g0
-  0001  LoadInt      r10, 1
-  0002  LoadInt      r11, 1
-  0003  NewArr       r11, ty64
-  0004  LoadZero     r12
-  0005  DynSet       r11, r12, r10
-  0006  MoveRef      r1, r11
-  0007  Move         r10, r0
-  0008  Move         r11, r1
-  0009  ArrConcat    r10, ty64
-  000a  MoveRef      r0, r10
-  000b  StoreGlobalRef r0, g0
-  000c  Release      r0
-  000d  Release      r1
+  0000  LoadInt      r10, 1
+  0001  LoadGlobal   r11, g0
+  0002  ArrLen       r12, r11
+  0003  Move         r13, r11
+  0004  Move         r14, r10
+  0005  Move         r15, r12
+  0006  ArrInsert    r13, ty64
+  0007  Move         r11, r13
+  0008  StoreGlobal  r11, g0
   .line 14
-  000e  LoadInt      r10, 2
-  000f  LoadZero     r11
-  0010  LoadGlobal   r12, g0
-  0011  Move         r13, r12
-  0012  Move         r14, r10
-  0013  Move         r15, r11
-  0014  ArrInsert    r13, ty64
-  0015  Move         r12, r13
-  0016  StoreGlobal  r12, g0
+  0009  LoadZero     r10
+  000a  LoadInt      r11, 1
+  000b  NewArr       r11, ty64
+  000c  LoadZero     r12
+  000d  BytesSet     r11, r12, r10
+  000e  MoveRef      r0, r11
+  000f  LoadGlobalRef r1, g0
+  0010  Move         r10, r0
+  0011  Move         r11, r1
+  0012  ArrConcat    r10, ty64
+  0013  MoveRef      r0, r10
+  0014  StoreGlobalRef r0, g0
+  0015  Release      r0
+  0016  Release      r1
   .line 15
-  0017  LoadGlobalRef r2, g0
-  0018  LoadInt      r10, 1
-  0019  LoadGlobal   r11, g0
-  001a  Move         r12, r11
-  001b  Move         r13, r2
-  001c  Move         r14, r10
-  001d  ArrInsertArr r12, ty64
-  001e  Move         r11, r12
-  001f  StoreGlobal  r11, g0
-  0020  Release      r2
+  0017  LoadInt      r10, 2
+  0018  LoadZero     r11
+  0019  LoadGlobal   r12, g0
+  001a  Move         r13, r12
+  001b  Move         r14, r10
+  001c  Move         r15, r11
+  001d  ArrInsert    r13, ty64
+  001e  Move         r12, r13
+  001f  StoreGlobal  r12, g0
   .line 16
-  0021  LoadZero     r10
-  0022  LoadInt      r11, 1
-  0023  LoadGlobal   r12, g0
-  0024  Move         r13, r12
+  0020  LoadGlobalRef r2, g0
+  0021  LoadInt      r10, 1
+  0022  LoadGlobal   r11, g0
+  0023  Move         r12, r11
+  0024  Move         r13, r2
   0025  Move         r14, r10
-  0026  Move         r15, r11
-  0027  ArrDelete    r13, ty64
-  0028  Move         r12, r13
-  0029  StoreGlobal  r12, g0
+  0026  ArrInsertArr r12, ty64
+  0027  Move         r11, r12
+  0028  StoreGlobal  r11, g0
+  0029  Release      r2
   .line 17
-  002a  LoadConst    r4, k0
-  002b  Move         r10, r4
-  002c  LoadGlobalRef r5, g1
-  002d  Move         r11, r5
-  002e  LoadConst    r6, k1
-  002f  Move         r12, r6
-  0030  ConcatStrN   r3, r10, 3
-  0031  Release      r5
-  0032  StoreGlobalRef r3, g1
-  0033  Release      r3
+  002a  LoadZero     r10
+  002b  LoadInt      r11, 1
+  002c  LoadGlobal   r12, g0
+  002d  Move         r13, r12
+  002e  Move         r14, r10
+  002f  Move         r15, r11
+  0030  ArrDelete    r13, ty64
+  0031  Move         r12, r13
+  0032  StoreGlobal  r12, g0
   .line 18
-  0034  LoadConst    r7, k2
-  0035  LoadInt      r10, 1
-  0036  LoadGlobal   r11, g1
-  0037  Move         r12, r7
-  0038  Move         r13, r10
-  0039  StrInsert    r11, r12
-  003a  StoreGlobal  r11, g1
+  0033  LoadConst    r4, k0
+  0034  Move         r10, r4
+  0035  LoadGlobalRef r5, g1
+  0036  Move         r11, r5
+  0037  LoadConst    r6, k1
+  0038  Move         r12, r6
+  0039  ConcatStrN   r3, r10, 3
+  003a  Release      r5
+  003b  StoreGlobalRef r3, g1
+  003c  Release      r3
   .line 19
-  003b  LoadInt      r10, 1
-  003c  LoadInt      r11, 1
-  003d  LoadGlobal   r12, g1
-  003e  Move         r13, r10
-  003f  Move         r14, r11
-  0040  StrDelete    r12, r13
-  0041  StoreGlobal  r12, g1
+  003d  LoadConst    r7, k2
+  003e  LoadInt      r10, 1
+  003f  LoadGlobal   r11, g1
+  0040  Move         r12, r7
+  0041  Move         r13, r10
+  0042  StrInsert    r11, r12
+  0043  StoreGlobal  r11, g1
   .line 20
-  0042  LoadConst    r8, k3
-  0043  StoreGlobalRef r8, g2
+  0044  LoadInt      r10, 1
+  0045  LoadInt      r11, 1
+  0046  LoadGlobal   r12, g1
+  0047  Move         r13, r10
+  0048  Move         r14, r11
+  0049  StrDelete    r12, r13
+  004a  StoreGlobal  r12, g1
   .line 21
-  0044  LoadGlobalRef r9, g2
-  0045  LoadInt      r10, 1
-  0046  LoadGlobal   r11, g2
-  0047  Move         r12, r9
-  0048  Move         r13, r10
-  0049  U8Insert     r11, r12
-  004a  StoreGlobal  r11, g2
+  004b  LoadConst    r8, k3
+  004c  StoreGlobalRef r8, g2
   .line 22
-  004b  LoadInt      r10, 1
-  004c  LoadInt      r11, 1
-  004d  LoadGlobal   r12, g2
-  004e  Move         r13, r10
-  004f  Move         r14, r11
-  0050  U8Delete     r12, r13
-  0051  StoreGlobal  r12, g2
+  004d  LoadGlobalRef r9, g2
+  004e  LoadInt      r10, 1
+  004f  LoadGlobal   r11, g2
+  0050  Move         r12, r9
+  0051  Move         r13, r10
+  0052  U8Insert     r11, r12
+  0053  StoreGlobal  r11, g2
   .line 23
-  0052  LoadGlobal   r12, g1
-  0053  LoadInt      r13, 1
-  0054  StrIndex     r11, r12, r13
-  0055  UpCaseChar   r10, r11
-  0056  StoreGlobal  r10, g3
+  0054  LoadInt      r10, 1
+  0055  LoadInt      r11, 1
+  0056  LoadGlobal   r12, g2
+  0057  Move         r13, r10
+  0058  Move         r14, r11
+  0059  U8Delete     r12, r13
+  005a  StoreGlobal  r12, g2
   .line 24
-  0057  LoadGlobal   r12, g0
-  0058  ArrLen       r11, r12
-  0059  AndIntI      r10, r11, 1
-  005a  JmpIfFalse   r10, -> 005d
+  005b  LoadGlobal   r12, g1
+  005c  LoadInt      r13, 1
+  005d  StrIndex     r11, r12, r13
+  005e  UpCaseChar   r10, r11
+  005f  StoreGlobal  r10, g3
   .line 25
-  005b  LoadInt      r10, 2
-  005c  StoreGlobal  r10, g4
+  0060  LoadGlobal   r12, g0
+  0061  ArrLen       r11, r12
+  0062  AndIntI      r10, r11, 1
+  0063  JmpIfFalse   r10, -> 0066
   .line 26
-  005d  LoadGlobal   r10, g4
-  005e  Halt         r10
+  0064  LoadInt      r10, 2
+  0065  StoreGlobal  r10, g4
   .line 27
-  005f  RetVoid
+  0066  LoadGlobal   r10, g4
+  0067  Halt         r10
+  .line 28
+  0068  RetVoid
 .finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9

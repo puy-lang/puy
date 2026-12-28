@@ -10,3 +10,4 @@ warning[W0038]: license `GPL-3.0` is deprecated (deprecated-license)
    = suggestion: replace with `GPL-3.0-only`
 
 warning: 1 warning emitted
+note: the outputs of `puy build` also hold Puy and third-party software, whose notices are not included; add `--include-toolchain`

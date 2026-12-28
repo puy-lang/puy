@@ -1,0 +1,6 @@
+# The puy of `puy.lock` is not older than the lowest one of any member: it stays
+[workspace]
+members = ["a", "b"]
+
+[workspace.package]
+toolchain = "0.0.1"

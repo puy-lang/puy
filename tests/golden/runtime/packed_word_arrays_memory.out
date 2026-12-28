@@ -1,0 +1,16 @@
+Byte: 1
+Integer: 4
+Cardinal: 4
+Single: 4
+-5..100: 4
+0..255: 4
+0..4000000000: 4
+type Cardinal: 4
+type Single: 4
+type Byte: 8
+ShortInt: 8
+Word: 8
+Char: 8
+Boolean: 8
+Int64: 8
+Double: 8

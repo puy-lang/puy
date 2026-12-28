@@ -11,15 +11,15 @@ const RUN_LENGTH: usize = 8;
 
 /// Sorts `v` stably by `cmp`, with `work` (as long as `v`) as the room the passes merge into.
 /// Returns the number of comparisons.
-pub fn merge_sort(
-    v: &mut [i64],
-    work: &mut [i64],
-    mut cmp: impl FnMut(i64, i64) -> Ordering,
+pub fn merge_sort<T: Copy>(
+    v: &mut [T],
+    work: &mut [T],
+    mut cmp: impl FnMut(T, T) -> Ordering,
 ) -> u64 {
     debug_assert_eq!(v.len(), work.len());
     let n = v.len();
     let mut count = 0u64;
-    let mut greater = |a: i64, b: i64| {
+    let mut greater = |a: T, b: T| {
         count += 1;
         cmp(a, b) == Ordering::Greater
     };
@@ -38,7 +38,7 @@ pub fn merge_sort(
     let mut in_work = false;
     let mut width = RUN_LENGTH;
     while width < n {
-        let (src, dst): (&[i64], &mut [i64]) = if in_work { (work, v) } else { (v, work) };
+        let (src, dst): (&[T], &mut [T]) = if in_work { (work, v) } else { (v, work) };
         let mut lo = 0;
         while lo < n {
             let mid = (lo + width).min(n);

@@ -273,6 +273,35 @@ fn unwritable_report_keeps_the_exit_code() {
     }
 }
 
+// Neither the compile warning nor the uncaught exception should change the exit
+// code when stderr rejects the report.
+#[cfg(target_os = "linux")]
+#[test]
+fn unwritable_stderr_keeps_the_exception_exit_code() {
+    for (name, warning) in [
+        ("exception-full", ""),
+        ("warning-full", "{$MESSAGE WARN 'before raise'}"),
+    ] {
+        let dir = dir(name);
+        std::fs::write(dir.join("app.pas"), format!("{warning}\n{PROGRAM}"))
+            .expect("write the program");
+        for format in ["text", "json"] {
+            let full = std::fs::File::options()
+                .write(true)
+                .open("/dev/full")
+                .expect("open the device");
+            let status = Command::new(env!("CARGO_BIN_EXE_puy"))
+                .args(["run", "--format", format, "app.pas", "raise"])
+                .current_dir(&dir)
+                .env("PUY_HOME", dir.join("puy-home"))
+                .stderr(full)
+                .status()
+                .expect("run puy");
+            assert_eq!(status.code(), Some(1), "{name} {format}");
+        }
+    }
+}
+
 // With `--format json`, the report is one line of JSON.
 #[test]
 fn json_report_is_one_line() {

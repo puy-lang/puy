@@ -130,21 +130,36 @@ type
     // Sends without waiting: to a receiver waiting or into the buffer (False: neither).
     function PutValue(const Value: T): Boolean;
     // Waits in the queue of the senders (Send) or of the receivers with the value V (to send);
-    // the waiter, which has the value received. Nothing is lent while it waits: the queues are
+    // the waiter, which has the value received, or nil when woken with nothing passed (by the
+    // channel moving out of the heap; isolates.md 14.1). A Send raises EChannelClosed when the
+    // channel closed. Nothing is lent while it waits: the queues are
     // fields the other tasks change (docs/spec/tasks.md 2.3).
     function WaitIn(Send: Boolean; const V: T): TValueWaiter<T>;
+    // Sends within the isolate, waiting if needed (False: the channel is outside the heap, or
+    // moved out while waiting, and the value is not sent)
+    function SendWithin(const Value: T): Boolean;
+    // Send taking Value over: the variable may be left empty. The compiler calls it for a Send of
+    // a temporary value (docs/spec/isolates.md 3.2)
+    procedure SendOwned(var Value: T);
+    // An array of the one value in the variable, which is left empty
+    class function Hold(var Value: T): TArray<T>; static;
+    // SendWithin of the one value in Held
+    function SendHeld(const Held: TArray<T>): Boolean;
     // Receive, or False when the channel is closed and empty.
     function ReceiveOrEnd(out Value: T): Boolean;
     function GetCapacity: Integer;
     function GetClosed: Boolean;
     // The operations through the body outside the heap
-    procedure OuterSend(const Value: T);
+    // Sends the one value in Held, moving what nothing else refers to; Held has it back when it
+    // is not sent (False: some of it was copied)
+    function OuterSend(const Held: TArray<T>): Boolean;
     function OuterReceive(out Value: T): Boolean;
     // The value the last receive from the body got, made again here
     function OuterTake: T;
   public
     constructor Create(Capacity: Integer = 0);
     procedure Send(const Value: T);
+    function SendMoved(var Value: T): Boolean;
     function Receive: T;
     function TrySend(const Value: T): Boolean;
     function TryReceive(out Value: T): Boolean;
@@ -225,11 +240,15 @@ const
   ChanReceive = 2;
   ChanReadyReceive = 3;
   ChanReadySend = 4;
+  ChanResend = 7;
+  ChanPutBack = 8;
   // The modes of a receive and a send: now or not at all; now or else waiting as the one case of
-  // the wait; waiting as the case ChanCase + I of a select
+  // the wait; waiting as the case ChanCase + I of a select. ChanMove sends as ChanWait, with the
+  // value handed over
   ChanNow = 0;
   ChanWait = 1;
   ChanCase = 2;
+  ChanMove = -1;
 
 type
   // The cases of TTask.Select on a channel.
@@ -403,29 +422,89 @@ begin
       else
         FReceivers.Remove(E);
   end;
+  if W.Chosen < 0 then
+  begin
+    // Something may still refer to the waiter: it lets go of the value, whose contents move
+    // only when nothing else refers to them (isolates.md 3.2)
+    E.Value := Default(T);
+    Exit(nil);
+  end;
+  if Send and W.Closed then
+    raise EChannelClosed.Create(ClosedChannel);
   Result := E;
 end;
 
-procedure TChannel<T>.Send(const Value: T);
-var
-  E: TValueWaiter<T>;
+function TChannel<T>.SendWithin(const Value: T): Boolean;
 begin
   while not FMoved do
   begin
     if FClosed then
       raise EChannelClosed.Create(ClosedChannel);
-    if PutValue(Value) then
-      Exit;
-    E := WaitIn(True, Value);
-    if E.Wait.Chosen >= 0 then
-    begin
-      if E.Wait.Closed then
-        raise EChannelClosed.Create(ClosedChannel);
-      Exit;
-    end;
-    // Woken by the channel moving out of the heap (isolates.md 14.1): sent there instead
+    if PutValue(Value) or (WaitIn(True, Value) <> nil) then
+      Exit(True);
   end;
-  OuterSend(Value);
+  Result := False;
+end;
+
+procedure TChannel<T>.Send(const Value: T);
+var
+  V: T;
+begin
+  // SendWithin, without the call: this is what the tasks of an isolate run
+  while not FMoved do
+  begin
+    if FClosed then
+      raise EChannelClosed.Create(ClosedChannel);
+    if PutValue(Value) or (WaitIn(True, Value) <> nil) then
+      Exit;
+  end;
+  V := Value;
+  SendOwned(V);
+end;
+
+procedure TChannel<T>.SendOwned(var Value: T);
+var
+  Held: TArray<T>;
+begin
+  if not FMoved and SendWithin(Value) then
+    Exit;
+  // As Hold does, without the call: no value that can hold an object is handed over here
+  SetLength(Held, 1);
+  Held[0] := Value;
+  Value := Default(T);
+  OuterSend(Held);
+end;
+
+// Hold and SendHeld are routines of their own, so that the temporary variables a record that can
+// hold an object is read into are gone when SendMoved goes on to OuterSend, which moves only what
+// nothing else refers to
+class function TChannel<T>.Hold(var Value: T): TArray<T>;
+begin
+  SetLength(Result, 1);
+  Result[0] := Value;
+  Value := Default(T);
+end;
+
+function TChannel<T>.SendHeld(const Held: TArray<T>): Boolean;
+begin
+  Result := SendWithin(Held[0]);
+end;
+
+function TChannel<T>.SendMoved(var Value: T): Boolean;
+var
+  Held: TArray<T>;
+begin
+  // The variable is empty while the task waits, wherever the channel is (isolates.md 3.2)
+  Held := Hold(Value);
+  try
+    if not FMoved and SendHeld(Held) then
+      Exit(True);
+    Result := OuterSend(Held);
+  except
+    // Not a plain read: other tasks may have filled the isolate's memory while this one waited
+    Value := ChannelHeld(Held[0]);
+    raise;
+  end;
 end;
 
 function TChannel<T>.ReceiveOrEnd(out Value: T): Boolean;
@@ -439,7 +518,7 @@ begin
     if FClosed then
       Exit(False);
     E := WaitIn(False, Default(T));
-    if E.Wait.Chosen >= 0 then
+    if E <> nil then
     begin
       Value := E.Value;
       Exit(not E.Wait.Closed);
@@ -529,41 +608,51 @@ begin
   Result := A[0];
 end;
 
-procedure TChannel<T>.OuterSend(const Value: T);
+function TChannel<T>.OuterSend(const Held: TArray<T>): Boolean;
 var
-  A: TArray<T>;
   W: TCaseWait;
-  R: Integer;
+  R: Int64;
 begin
-  SetLength(A, 1);
-  A[0] := Value;
-  while True do
-  begin
+  Result := True;
+  try
     W := TCaseWait.Create;
-    R := ChannelSend(FOuter, ChanWait, W.Token, A);
+    R := ChannelSend(FOuter, ChanMove, W.Token, Held);
+    if R >= 2 then
+    begin
+      Result := False;
+      R := R - 2;
+    end;
+    while R = 0 do
+    begin
+      // In the queue of the body: another isolate takes the value, or closes the channel
+      W.Outer := True;
+      try
+        WaitTokenWait(W.Token);
+      except
+        // Taken before the task went on: sent, and the deadline or the cancellation raises at
+        // the next wait (docs/spec/tasks.md 7.1)
+        W.Settle;
+        if (W.Chosen < 0) or W.Closed then
+          raise;
+      end;
+      W.Settle;
+      if W.Chosen >= 0 then
+      begin
+        if W.Closed then
+          raise EChannelClosed.Create(ClosedChannel);
+        Exit;
+      end;
+      // Woken without being taken (every other isolate let go of the channel, or another channel
+      // of this isolate moved out): the same packet again, as Held is empty now
+      W := TCaseWait.Create;
+      R := ChannelOp(ChanResend, FOuter, W.Token, 0);
+    end;
     if R < 0 then
       raise EChannelClosed.Create(ClosedChannel);
-    if R > 0 then
-      Exit;
-    // In the queue of the body: another isolate takes the value, or closes the channel
-    W.Outer := True;
-    try
-      WaitTokenWait(W.Token);
-    except
-      // Taken before the task went on: sent, and the deadline or the cancellation raises at the
-      // next wait (docs/spec/tasks.md 7.1)
-      W.Settle;
-      if (W.Chosen < 0) or W.Closed then
-        raise;
-    end;
-    W.Settle;
-    if W.Chosen >= 0 then
-    begin
-      if W.Closed then
-        raise EChannelClosed.Create(ClosedChannel);
-      Exit;
-    end;
-    // Woken without being taken (every other isolate let go of the channel): again
+  except
+    // Not sent: what moved goes back into the value in Held
+    ChannelOp(ChanPutBack, FOuter, 0, 0);
+    raise;
   end;
 end;
 
@@ -1069,8 +1158,13 @@ type
   end;
 
   // What an isolate of the pool runs for a chunk of Map / For: it takes the function and the
-  // items of its chunk, and copies the results back.
+  // items of its chunk, and hands the results back.
   TMapWork<T, R> = class abstract
+  private
+    class function Compute(
+      const Items: TArray<T>;
+      const Fn: TIsolateFunc<T, R>
+    ): TArray<R>; static;
   public
     class procedure Run; static;
   end;
@@ -1253,20 +1347,34 @@ end;
 
 { TMapWork<T, R> }
 
+// The results of the items. A routine of its own, so that the temporary variable that held the
+// last record Fn returned is gone when Run hands the results back: PoolPut moves only what
+// nothing else refers to (isolates.md 3.2).
+class function TMapWork<T, R>.Compute(
+  const Items: TArray<T>;
+  const Fn: TIsolateFunc<T, R>
+): TArray<R>;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Items));
+  for I := 0 to High(Items) do
+    Result[I] := Fn(Items[I]);
+end;
+
 class procedure TMapWork<T, R>.Run;
 var
   Fn: TIsolateFunc<T, R>;
   Items: TArray<T>;
   Results: TArray<R>;
-  I: Integer;
 begin
   Fn := nil;
   Fn := PoolTake(TakeFunc, 0, Fn);
   Items := nil;
   Items := PoolTake(TakeItems, 0, Items);
-  SetLength(Results, Length(Items));
-  for I := 0 to High(Items) do
-    Results[I] := Fn(Items[I]);
+  Results := Compute(Items, Fn);
+  // Moves their contents: Results is not read after this
   PoolPut(PutValue, Results);
 end;
 

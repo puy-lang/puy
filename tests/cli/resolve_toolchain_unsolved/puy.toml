@@ -1,0 +1,12 @@
+# `@acme/json` needs a newer puy, but no puy resolves its dependency: none is named
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+
+[dependencies]
+"@acme/json" = "^1.0"
+
+[sources]
+team = { path = "repo" }
+default = "team"

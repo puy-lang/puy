@@ -1,20 +1,17 @@
-//! `puy help diff` (`docs/spec/doc-comments.md` 6): the differences from Delphi, embedded when
-//! puy is built (`build.rs`).
+//! `puy help diff` (`docs/spec/doc-comments.md` 6): a summary of the differences from Delphi.
 
-/// `docs/delphi-diff.md` (empty in a build without the documents).
-const DIFFERENCES: &str = include_str!(concat!(env!("OUT_DIR"), "/delphi-diff.md"));
+/// The summary. `tests/cli/help_diff.rs` runs its examples.
+const DIFFERENCES: &str = include_str!("help_diff.md");
 
 /// Shows the differences, or the sections whose heading has every word of `words`.
 pub fn run(words: &[String]) -> u8 {
-    if DIFFERENCES.is_empty() {
-        println!("the differences from Delphi are not included in this release yet");
-        return 0;
-    }
+    // A checkout on Windows may have CRLF
+    let text = DIFFERENCES.replace("\r\n", "\n");
     if words.is_empty() {
-        crate::output::write_stdout(DIFFERENCES);
+        crate::output::write_stdout(&text);
         return 0;
     }
-    let found = sections(DIFFERENCES, words);
+    let found = sections(&text, words);
     if found.is_empty() {
         let words: Vec<String> = words.iter().map(|w| format!("`{w}`")).collect();
         eprintln!(

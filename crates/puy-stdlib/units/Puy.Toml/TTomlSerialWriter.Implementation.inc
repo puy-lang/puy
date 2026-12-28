@@ -7,15 +7,13 @@ end;
 
 procedure TTomlSerialWriter.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid writer call: ' + Reason
-      )
-    ]
-  );
+  raise ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid writer call: ' + Reason
+    )
+  ]);
 end;
 
 // Puts V where the next value goes: the top-level table, the value of the name just written,
@@ -159,32 +157,21 @@ begin
   Written;
 end;
 
-// The Double of the shortest digits of V, so that 0.1 is written as 0.1.
 procedure TTomlSerialWriter.WriteSingle(V: Single);
 begin
-  if IsNan(V) or IsInfinite(V) then
-    WriteDouble(V)
-  else
-    WriteDouble(StrToFloat(FloatToStr(V)));
+  WriteDouble(TSerialRules.SingleToDouble(V));
 end;
 
-// The Double of V, when the reader turns it back into V; a Double tells four decimal places
-// apart only below 2^39 in magnitude, so larger values may not come back. Whether the value is
-// in range does not change the error.
-{$WARN unused-variable OFF}
 procedure TTomlSerialWriter.WriteCurrency(V: Currency);
 begin
-  var D: Double := V;
-  var Back: Currency := 0;
-  var InRange: Boolean;
-  if not TSerialRules.TryFloatToCurrency(D, Back, InRange) or (Back <> V) then
+  var D: Double;
+  if not TSerialRules.TryCurrencyToFloat(V, D) then
     Fail(
       TSerialErrorKind.sekOutOfRange,
       TValue.From<Currency>(V).ToString + ' cannot be represented exactly as a TOML float'
     );
   WriteDouble(D);
 end;
-{$WARN unused-variable DEFAULT}
 
 procedure TTomlSerialWriter.WriteString(const V: string);
 begin

@@ -414,6 +414,83 @@ fn profile_is_written_on_request() {
     assert!(std::path::Path::new(&file).exists());
 }
 
+// `PUY_TRACE` traces any program, before the reports of its end; the other variables alone do nothing
+// (`docs/spec/trace.md`).
+#[test]
+fn trace_is_written_on_request() {
+    let (dir, path) = puyc("trace", FAILS, None);
+    let file = dir.file("trace.txt");
+    let others = [
+        ("PUY_TRACE_OUT", file.as_str()),
+        ("PUY_TRACE_FORMAT", "json"),
+        ("PUY_TRACE_EVENTS", "calls"),
+    ];
+    let out = runtime(&["run", &path], &others);
+    assert_eq!(text(&out.stderr), FAILS_REPORT);
+    assert!(!std::path::Path::new(&file).exists());
+    let asked = [
+        others[0],
+        others[1],
+        others[2],
+        ("PUY_TRACE", "Script.Fail"),
+    ];
+    let out = runtime(&["run", &path], &asked);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr), FAILS_REPORT);
+    let trace = std::fs::read_to_string(&file).expect("the file");
+    let lines: Vec<&str> = trace.lines().collect();
+    let [enter, leave] = lines[..] else {
+        panic!("{trace}");
+    };
+    assert!(enter.contains("\"event\":\"enter\""), "{trace}");
+    assert!(leave.contains("\"event\":\"leave\""), "{trace}");
+    assert!(leave.contains("\"raised\":\""), "{trace}");
+    let out = runtime(&["run", &path], &[("PUY_TRACE", "1"), others[2]]);
+    let stderr = text(&out.stderr);
+    let trace = stderr.strip_suffix(FAILS_REPORT).expect("the report last");
+    assert!(trace.contains("  main    enter Script.Fail ("), "{stderr}");
+}
+
+// `PUY_TRACE_VALUES=1` adds the arguments to the trace of a program built with `--variable-dump`,
+// and says that there are none for another one (`docs/spec/trace.md` 1).
+#[test]
+fn trace_has_values_on_request() {
+    let asked = [
+        ("PUY_TRACE", "Script.Fail"),
+        ("PUY_TRACE_EVENTS", "calls"),
+        ("PUY_TRACE_VALUES", "1"),
+    ];
+    let note = "trace: the values are not available: ";
+    for (name, variable_dump) in [("trace-values", true), ("trace-no-values", false)] {
+        let options = CompileOptions {
+            variable_dump,
+            ..Default::default()
+        };
+        let (_dir, path) = puyc_with(name, FAILS, options);
+        let stderr = text(&runtime(&["run", &path], &asked).stderr);
+        assert_eq!(stderr.starts_with(note), !variable_dump, "{stderr}");
+        assert_eq!(stderr.contains(") Code = 3\n"), variable_dump, "{stderr}");
+        assert!(stderr.ends_with(FAILS_REPORT), "{stderr}");
+    }
+}
+
+// `PUY_TRACE_REFS` follows the reference counts of any program: nothing is compiled for it.
+#[test]
+fn trace_follows_reference_counts_on_request() {
+    let (_dir, path) = puyc("trace-refs", FAILS, None);
+    let env = [("PUY_TRACE_REFS", "System.Exception")];
+    let stderr = text(&runtime(&["run", &path], &env).stderr);
+    assert!(
+        stderr.contains(" 0 -> 1 created at Script.Fail ("),
+        "{stderr}"
+    );
+    let freed = " 1 -> 0 freed at Script.<main> (main.pas:6)\n";
+    assert!(
+        stderr.ends_with(&format!("{freed}{FAILS_REPORT}")),
+        "{stderr}"
+    );
+}
+
 // Without a program and without arguments, the runtime says what it is; a command it does not
 // know is a usage error. Both end with exit code 2.
 #[test]

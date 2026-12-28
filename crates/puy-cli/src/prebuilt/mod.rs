@@ -3,8 +3,12 @@
 //! in place of the shared libraries, and a library for each target. Nothing of a library is run
 //! here; [`pack`](mod@pack) makes the packages.
 
+mod cached;
+pub mod link;
 #[cfg(not(target_os = "wasi"))]
 pub mod pack;
+#[cfg(not(target_os = "wasi"))]
+pub mod start;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -91,7 +95,7 @@ struct Library {
     size: u64,
     sha256: String,
     /// The lowest version of glibc it runs with, for the targets of glibc
-    glibc: Option<String>,
+    glibc: Option<(u16, u16)>,
 }
 
 /// A prebuilt extension of the project, read.
@@ -206,8 +210,8 @@ impl Package {
                 l.size,
                 json_string(&l.sha256),
             ));
-            if let Some(glibc) = &l.glibc {
-                out.push_str(&format!("glibc = {}\n", json_string(glibc)));
+            if let Some((major, minor)) = l.glibc {
+                out.push_str(&format!("glibc = \"{major}.{minor}\"\n"));
             }
         }
         out
@@ -217,6 +221,21 @@ impl Package {
     /// [`DESCRIPTION`] was written for. The error is what is wrong. Files it does not name are left
     /// alone, but for declarations.
     fn from_files(files: &Files) -> Result<Package, String> {
+        let package = Package::from_declarations(files)?;
+        for l in &package.libraries {
+            let file = &l.file;
+            let bytes = files.get(file).ok_or(format!("it has no `{file}`"))?;
+            if bytes.len() as u64 != l.size || sha256_hex(bytes) != l.sha256 {
+                return Err(format!(
+                    "`{file}` is not the library `{DESCRIPTION}` was written for"
+                ));
+            }
+        }
+        Ok(package)
+    }
+
+    /// [`Package::from_files`] without a look at the libraries.
+    fn from_declarations(files: &Files) -> Result<Package, String> {
         let text = files
             .get(DESCRIPTION)
             .ok_or_else(|| format!("it has no `{DESCRIPTION}`"))?;
@@ -238,15 +257,6 @@ impl Package {
             .find(|f| !package.units.iter().any(|u| unit_file(&u.name) == **f))
         {
             return Err(format!("`{extra}` is not of a unit in `{DESCRIPTION}`"));
-        }
-        for l in &package.libraries {
-            let file = &l.file;
-            let bytes = files.get(file).ok_or(format!("it has no `{file}`"))?;
-            if bytes.len() as u64 != l.size || sha256_hex(bytes) != l.sha256 {
-                return Err(format!(
-                    "`{file}` is not the library `{DESCRIPTION}` was written for"
-                ));
-            }
         }
         Ok(package)
     }
@@ -326,7 +336,13 @@ impl Package {
                 file,
                 size: integer(t, "size")?,
                 sha256: string(t, "sha256")?,
-                glibc: t.get("glibc").map(|_| string(t, "glibc")).transpose()?,
+                glibc: t
+                    .get("glibc")
+                    .map(|_| {
+                        let text = string(t, "glibc")?;
+                        parse_glibc(&text).ok_or_else(|| format!("invalid `glibc` `{text}`"))
+                    })
+                    .transpose()?,
                 target,
             });
         }
@@ -402,6 +418,18 @@ impl Package {
     }
 }
 
+/// A version of glibc (`2.34`); a third number does not count.
+fn parse_glibc(text: &str) -> Option<(u16, u16)> {
+    let numbers: Vec<u16> = text
+        .split('.')
+        .map(|n| n.parse().ok())
+        .collect::<Option<_>>()?;
+    match numbers[..] {
+        [major, minor] | [major, minor, _] => Some((major, minor)),
+        _ => None,
+    }
+}
+
 fn string(t: &Table, key: &str) -> Result<String, String> {
     match t.get(key).map(|i| &i.value) {
         Some(Value::String(s)) => Ok(s.clone()),
@@ -464,22 +492,58 @@ fn cannot_read(shown: &str, e: &std::io::Error) -> String {
 /// Reads the package at `path` (`shown` in the messages), an archive or its unpacked folder: what
 /// it is, its files, and the SHA-256 of the archive. The error is the message of an E2517.
 fn read(path: &Path, shown: &str) -> Result<(Package, Files, Option<String>), String> {
-    let invalid = |why: String| format!("invalid extension `{shown}`: {why}");
-    let (files, sha256) = if path.is_dir() {
-        (read_folder(path, shown)?, None)
-    } else {
-        // Reading a pipe would wait
-        if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
-            return Err(format!(
-                "cannot read the extension `{shown}`: not a regular file"
-            ));
-        }
-        let bytes = std::fs::read(path).map_err(|e| cannot_read(shown, &e))?;
-        let archive = Archive::read_limited(&bytes, MAX_BYTES).map_err(invalid)?;
-        (archive.files, Some(sha256_hex(&bytes)))
+    if path.is_dir() {
+        let files = read_folder(path, shown)?;
+        let package = Package::from_files(&files).map_err(|why| invalid(shown, &why))?;
+        return Ok((package, files, None));
+    }
+    let bytes = read_archive(path, shown)?;
+    let (package, files) = unpack(&bytes, shown)?;
+    Ok((package, files, Some(sha256_hex(&bytes))))
+}
+
+/// [`read`] without the files, for the compiler, which needs no library: an archive that was
+/// checked before is not unpacked again, but its declarations are taken from `cache`, by the
+/// SHA-256 of the archive as it is now.
+fn read_declarations(
+    path: &Path,
+    shown: &str,
+    cache: Option<&Path>,
+) -> Result<(Package, Option<String>), String> {
+    let Some(cache) = cache.filter(|_| !path.is_dir()) else {
+        return read(path, shown).map(|(package, _, sha256)| (package, sha256));
     };
-    let package = Package::from_files(&files).map_err(invalid)?;
-    Ok((package, files, sha256))
+    let bytes = read_archive(path, shown)?;
+    let sha256 = sha256_hex(&bytes);
+    let entry = cached::Entry::new(cache, &sha256);
+    if let Some(package) = entry.lookup() {
+        return Ok((package, Some(sha256)));
+    }
+    let (package, files) = unpack(&bytes, shown)?;
+    entry.store(&package, files);
+    Ok((package, Some(sha256)))
+}
+
+fn invalid(shown: &str, why: &str) -> String {
+    format!("invalid extension `{shown}`: {why}")
+}
+
+/// The bytes of the archive at `path`.
+fn read_archive(path: &Path, shown: &str) -> Result<Vec<u8>, String> {
+    // Reading a pipe would wait
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err(format!(
+            "cannot read the extension `{shown}`: not a regular file"
+        ));
+    }
+    std::fs::read(path).map_err(|e| cannot_read(shown, &e))
+}
+
+/// The package of the archive `bytes`, checked, and its files.
+fn unpack(bytes: &[u8], shown: &str) -> Result<(Package, Files), String> {
+    let archive = Archive::read_limited(bytes, MAX_BYTES).map_err(|why| invalid(shown, &why))?;
+    let package = Package::from_files(&archive.files).map_err(|why| invalid(shown, &why))?;
+    Ok((package, archive.files))
 }
 
 /// The files of the unpacked package `dir` that its description names, as far as they are there
@@ -540,7 +604,8 @@ fn conflict(
 /// Reads the prebuilt extensions `declared` of the project at `root` (from the working directory,
 /// `""` or ending with `/`), in the order written. The errors are E2517 at their names.
 pub fn load(root: &str, declared: &[PrebuiltExtension]) -> Result<Vec<Prebuilt>, Vec<Diagnostic>> {
-    let set = crate::runtime::extensions();
+    let set = crate::runtime::linked_extensions();
+    let cache = cached::dir();
     let mut owners = Vec::new();
     let mut out = Vec::new();
     let mut diagnostics = Vec::new();
@@ -549,7 +614,8 @@ pub fn load(root: &str, declared: &[PrebuiltExtension]) -> Result<Vec<Prebuilt>,
         if shown.is_empty() {
             shown.push('.');
         }
-        let found = read(Path::new(&shown), &shown).and_then(|(package, _, sha256)| {
+        let found = read_declarations(Path::new(&shown), &shown, cache.as_deref());
+        let found = found.and_then(|(package, sha256)| {
             if package.name != d.name {
                 return Err(format!(
                     "the extension in `{shown}` is `{}`, not `{}`",
@@ -586,9 +652,9 @@ pub fn load(root: &str, declared: &[PrebuiltExtension]) -> Result<Vec<Prebuilt>,
     }
 }
 
-/// The extensions the compiler finds units in: those of this puy, then the prebuilt ones.
+/// The extensions the compiler finds units in: those linked into this puy, then the prebuilt ones.
 pub fn extension_set(prebuilt: &[Prebuilt]) -> ExtensionSet {
-    let mut set = crate::runtime::extensions();
+    let mut set = crate::runtime::linked_extensions();
     for e in prebuilt.iter().flat_map(|p| &p.units) {
         set.add(e);
     }
@@ -603,52 +669,6 @@ fn used<'p>(prebuilt: &'p [Prebuilt], units: &[&str]) -> impl Iterator<Item = &'
             .iter()
             .any(|e| used.contains(&e.unit.to_ascii_lowercase()))
     })
-}
-
-/// Why the program `module` cannot be made or run for `target`, a target of `puy build`, with the
-/// prebuilt extensions it uses (`docs/spec/build.md` 6.9): E2515 for one without a library for the
-/// target, else E2517, as no runtime loads a library yet. `None` when it uses none.
-pub fn cannot_run(
-    prebuilt: &[Prebuilt],
-    module: &puy_core::bytecode::Module,
-    target: Option<&str>,
-) -> Option<Diagnostic> {
-    let units: Vec<&str> = module.ext_units.iter().map(|u| u.name.as_str()).collect();
-    let used: Vec<&Prebuilt> = used(prebuilt, &units).collect();
-    let first = used.first()?;
-    let e2515 =
-        |message: String| Diagnostic::new(Code::E(2515), Severity::Error, message, Stage::Driver);
-    if let Some(target) = target {
-        if matches!(target, "web" | "web-standalone" | "wasi") {
-            let name = &first.declared.name;
-            return Some(
-                e2515(format!(
-                    "the prebuilt extension `{name}` cannot be used on `{target}`"
-                ))
-                .with_note(
-                    "it is a shared library; an extension crate (`path`, `git` or `version` in \
-                     `[extensions]`) is built into the runtime",
-                ),
-            );
-        }
-        if let Some(p) = used.iter().find(|p| !p.package.has_library(target)) {
-            let targets: Vec<String> = p.package.targets().map(|t| format!("`{t}`")).collect();
-            return Some(
-                e2515(format!(
-                    "the extension `{}` has no library for `{target}`",
-                    p.declared.name
-                ))
-                .with_note(format!("it has libraries for {}", targets.join(", "))),
-            );
-        }
-    }
-    Some(
-        e2517(format!(
-            "a program that uses the prebuilt extension `{}` cannot run yet",
-            first.declared.name
-        ))
-        .with_note("`puy check` checks it, and `puy build --emit bytecode` compiles it"),
-    )
 }
 
 /// The target `puy run` and `puy test` run programs for: this computer's.
@@ -666,7 +686,7 @@ mod tests {
     const SOURCE: &str = "unit Demo.A;\ninterface\nimplementation\nend.\n";
 
     /// A package of one unit, with libraries for `targets`, and its files.
-    fn package(targets: &[&str]) -> (Package, Files) {
+    pub(super) fn package(targets: &[&str]) -> (Package, Files) {
         let mut files = Files::new();
         files.insert(unit_file("Demo.A"), SOURCE.as_bytes().to_vec());
         let libraries = targets.iter().map(|target| {
@@ -677,7 +697,7 @@ mod tests {
                 file,
                 size: target.len() as u64,
                 sha256: sha256_hex(target.as_bytes()),
-                glibc: target.ends_with("gnu").then(|| "2.17".to_string()),
+                glibc: target.ends_with("gnu").then_some((2, 17)),
             }
         });
         let package = Package {
@@ -767,6 +787,10 @@ mod tests {
                 "`extension.toml`: invalid `capabilities` of `Demo.A`",
             ),
             (
+                Box::new(edit("sha256 = ", "glibc = \"new\"\nsha256 = ")),
+                "`extension.toml`: invalid `glibc` `new`",
+            ),
+            (
                 Box::new(edit("size = 9", "size = -9")),
                 "`extension.toml`: `size` must be a whole number",
             ),
@@ -776,6 +800,34 @@ mod tests {
             change(&mut files);
             assert_eq!(Package::from_files(&files), Err(why.to_string()));
         }
+    }
+
+    // A package whose library is not the one of its description never gets into the cache: it is
+    // refused each time it is read, and not taken for a checked one the second time.
+    #[test]
+    fn refused_package_is_not_cached() {
+        let dir = std::env::temp_dir().join(format!("puy-prebuilt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let (_, mut files) = package(&["macos-x64"]);
+        files.insert("lib/macos-x64/demo".into(), b"macos-x65".to_vec());
+        let path = dir.join("demo.puyext");
+        let bytes = Archive { files }.write().expect("an archive");
+        std::fs::write(&path, bytes).expect("written");
+        let cache = dir.join("cache");
+        for time in 1..=2 {
+            assert_eq!(
+                read_declarations(&path, "demo.puyext", Some(&cache)),
+                Err(
+                    "invalid extension `demo.puyext`: `lib/macos-x64/demo` is not the library \
+                     `extension.toml` was written for"
+                        .to_string()
+                ),
+                "{time}"
+            );
+        }
+        assert!(!cache.exists());
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     // A target of `puy build` for Linux is met by a library for either libc, and a target is not

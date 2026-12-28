@@ -85,11 +85,15 @@ begin
       Default(TPixelImage).SaveToFile('c.gif');
     end
   );
+  Img.SaveToFile('c.jpg');
+  Img.SaveToFile('d.JPEG');
+  WriteLn(TPixelImage.ReadInfo(TFile.ReadAllBytes('c.jpg')).Format = TImageFormat.Jpeg);
+  WriteLn(TPixelImage.LoadFromFile('d.JPEG').Width);
   Check(
-    'not writable yet',
+    'too large',
     procedure
     begin
-      Img.SaveToFile('c.jpg');
+      TPixelImage.Create(65536, 1).SaveToFile('e.jpg');
     end
   );
   WriteLn(
@@ -99,7 +103,7 @@ begin
     ' ',
     FileExists('c.png'),
     ' ',
-    FileExists('c.jpg')
+    FileExists('e.jpg')
   );
 
   // The file system a program installs is used

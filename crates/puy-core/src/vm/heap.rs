@@ -1,6 +1,7 @@
 //! Heap: one slab of reference-counted blocks, and usage accounting (`docs/design/vm.md` 3.3, 3.11; requirements §5.5).
 
 use super::hash::HashKeys;
+use super::packed::{Elem, Packed, each};
 use super::sort;
 use super::task::TaskId;
 use crate::bytecode::MAX_STRING_LEN;
@@ -11,9 +12,14 @@ use crate::bytecode::{
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::hint::cold_path;
 use std::rc::Rc;
 
-/// String storage. One byte per character if every character is below U+0080, otherwise UTF-16 (§5.5).
+use puy_ext::scan;
+
+/// String storage. A new string takes one byte per character if every character is below U+0080,
+/// otherwise UTF-16 (§5.5); one rewritten in place may stay UTF-16 with only such characters left
+/// (`docs/spec/types.md` 9.1).
 ///
 /// A string block can hold more capacity than its length, so that appending to the only reference
 /// grows it in place (`AppendStr`; `docs/spec/types.md` 9.1). A one-byte string of at most
@@ -69,6 +75,25 @@ impl Borrowed {
 /// making a [`PStr`] (and so a block) larger than one with a buffer.
 pub const SHORT_LEN: usize = 30;
 
+/// Whether two texts of bytes are equal. Empty ones are not left to `memcmp`: an empty slice may
+/// have a dangling pointer, and a `memcmp` of 0 bytes at one takes 40 times as long where the C
+/// library loads through a mask (glibc on a processor with AVX-512: the load faults and is put
+/// right by microcode; `docs/notes/benchmark-m7c/M7-87.md`).
+#[inline(always)]
+pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && (a.is_empty() || a == b)
+}
+
+/// The order of two texts of bytes, the empty ones told apart as in [`bytes_equal`].
+#[inline(always)]
+pub fn bytes_compare(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    if a.is_empty() || b.is_empty() {
+        a.len().cmp(&b.len())
+    } else {
+        a.cmp(b)
+    }
+}
+
 /// A one-byte string of at most [`SHORT_LEN`] characters, in place.
 #[derive(Debug, Clone, Copy)]
 pub struct ShortStr {
@@ -103,18 +128,18 @@ impl ShortStr {
     }
 }
 
-/// The elements of a dynamic array of one-slot elements or of bytes, borrowed as they are held.
+/// The elements of a dynamic array of one-slot elements, borrowed as they are held.
 #[derive(Clone, Copy)]
 pub enum Elems<'a> {
     Slots(&'a [i64]),
-    Bytes(&'a [u8]),
+    Packed(&'a Packed),
 }
 
 impl Elems<'_> {
     pub fn len(&self) -> usize {
         match self {
             Elems::Slots(s) => s.len(),
-            Elems::Bytes(b) => b.len(),
+            Elems::Packed(p) => p.len(),
         }
     }
 
@@ -127,7 +152,7 @@ impl Elems<'_> {
         let i = usize::try_from(i).ok()?;
         match self {
             Elems::Slots(s) => s.get(i).copied(),
-            Elems::Bytes(b) => b.get(i).map(|v| i64::from(*v)),
+            Elems::Packed(p) => p.get(i),
         }
     }
 }
@@ -215,7 +240,7 @@ fn grow<T>(v: &mut Vec<T>, n: usize) -> Result<(), OutOfMemory> {
 /// Makes room for `n` more elements of a live block's buffer, adding at most `room` bytes of
 /// capacity (what is left under the usage limit): double the capacity when that fits, otherwise
 /// exactly what is needed, otherwise `OutOfMemory`.
-fn grow_within<T>(v: &mut Vec<T>, n: usize, room: usize) -> Result<(), OutOfMemory> {
+pub(super) fn grow_within<T>(v: &mut Vec<T>, n: usize, room: usize) -> Result<(), OutOfMemory> {
     let need = v.len().checked_add(n).ok_or(OutOfMemory)?;
     if need <= v.capacity() {
         return Ok(());
@@ -230,11 +255,18 @@ fn grow_within<T>(v: &mut Vec<T>, n: usize, room: usize) -> Result<(), OutOfMemo
     try_reserve(v, want - v.len())
 }
 
-/// Element `i` of a dynamic array of bytes (the block `r`) := the low 8 bits of `v` (the
-/// compiler wrote a `Byte`); returns the old value, zero-extended as a read gives it.
-fn replace_byte(bytes: &mut [u8], r: StrRef, i: usize, v: i64) -> Result<i64, BadRef> {
-    let b = bytes.get_mut(i).ok_or_else(|| slot_out_of_range(r, i))?;
-    Ok(i64::from(std::mem::replace(b, v as u8)))
+/// Whether a buffer shrunk in place uses less than a quarter of its capacity, so that the rest is
+/// given back (`docs/spec/types.md` 9.1). A buffer grown by doubling is at least half full, so at
+/// least a quarter of the capacity was dropped since: the copy is paid for by what was dropped.
+fn mostly_unused<T>(v: &Vec<T>) -> bool {
+    v.len() < v.capacity() / 4
+}
+
+/// Gives back the capacity of a buffer shrunk in place once it is [`mostly_unused`].
+pub(super) fn give_back<T>(v: &mut Vec<T>) {
+    if mostly_unused(v) {
+        v.shrink_to_fit();
+    }
 }
 
 /// The error of slot `i` outside the block `r`.
@@ -242,16 +274,6 @@ fn slot_out_of_range(r: StrRef, i: impl std::fmt::Display) -> BadRef {
     BadRef {
         message: format!("slot {i} out of range in heap block {r}"),
     }
-}
-
-/// A new buffer of exactly `n` bytes: a copy of `prefix` (at most `n` long) padded with 0
-/// (reserved through [`try_reserve`]).
-fn padded_bytes(prefix: &[u8], n: usize) -> Result<Vec<u8>, OutOfMemory> {
-    let mut bytes = Vec::new();
-    try_reserve(&mut bytes, n)?;
-    bytes.extend_from_slice(prefix);
-    bytes.resize(n, 0);
-    Ok(bytes)
 }
 
 /// Appends the buffer's own elements to it (a string appended to itself), growing it within
@@ -426,7 +448,7 @@ impl PStr {
 
     /// A string of the given code units (one byte each when all are below U+0080).
     pub fn from_units(units: &[u16]) -> Result<PStr, OutOfMemory> {
-        if units.iter().all(|u| *u < 0x80) {
+        if scan::is_ascii_units(units) {
             PStr::build_ascii(units.len(), |buf| {
                 for (b, u) in buf.iter_mut().zip(units) {
                     *b = *u as u8;
@@ -624,6 +646,36 @@ impl PStr {
         Ok(())
     }
 
+    /// Cuts the string, which has a text of its own (not a borrowed one), to its first `n` code
+    /// units in place, keeping the capacity for what is appended next until it is
+    /// [`mostly_unused`]. A UTF-16 string is not read to see whether what is left is all ASCII
+    /// (that would take time in the length left at every cut): only when the capacity is given
+    /// back, which copies the text anyway, does it take the form a new string would have.
+    fn truncate(&mut self, n: usize) {
+        let fitted = match self {
+            PStr::Short(s) => {
+                s.len = s.len.min(u8::try_from(n).unwrap_or(u8::MAX));
+                None
+            }
+            PStr::Ascii(a) => {
+                a.truncate(n);
+                (mostly_unused(a) && n <= SHORT_LEN).then(|| PStr::ascii(a))
+            }
+            PStr::Utf16(u) => {
+                u.truncate(n);
+                (mostly_unused(u) && scan::is_ascii_units(u)).then(|| PStr::from_units(u))
+            }
+            PStr::Borrowed(_) => unreachable!("the caller cuts only a text of its own"),
+        };
+        match (fitted, &mut *self) {
+            (Some(Ok(s)), _) => *self = s,
+            (_, PStr::Ascii(a)) => give_back(a),
+            // Also when the system refuses the one-byte copy: the text stays in UTF-16
+            (_, PStr::Utf16(u)) => give_back(u),
+            _ => {}
+        }
+    }
+
     /// The number of bytes the buffer needs to hold this string followed by `other` with no
     /// capacity to spare ([`PStr::append_exact`]).
     fn joined_size(&self, other: &PStr) -> usize {
@@ -717,7 +769,7 @@ impl PStr {
     /// Content equality (independent of representation).
     pub fn equals(&self, other: &PStr) -> bool {
         match (self.view(), other.view()) {
-            (View::Ascii(a), View::Ascii(b)) => a == b,
+            (View::Ascii(a), View::Ascii(b)) => bytes_equal(a, b),
             (View::Utf16(a), View::Utf16(b)) => a == b,
             _ => self.len() == other.len() && self.iter_units().eq(other.iter_units()),
         }
@@ -726,7 +778,7 @@ impl PStr {
     /// Comparison in code point order (§5.11).
     pub fn compare(&self, other: &PStr) -> std::cmp::Ordering {
         match (self.view(), other.view()) {
-            (View::Ascii(a), View::Ascii(b)) => a.cmp(b),
+            (View::Ascii(a), View::Ascii(b)) => bytes_compare(a, b),
             _ => crate::vm::text::compare_units(self.iter_units(), other.iter_units()),
         }
     }
@@ -778,10 +830,10 @@ impl PStr {
     /// place in either representation; `None` when `sub` is empty or does not occur.
     pub fn find(&self, sub: &PStr) -> Option<usize> {
         match (self.view(), sub.view()) {
-            (View::Ascii(s), View::Ascii(t)) => puy_ext::find_units(s, t),
-            (View::Ascii(s), View::Utf16(t)) => puy_ext::find_units(s, t),
-            (View::Utf16(s), View::Ascii(t)) => puy_ext::find_units(s, t),
-            (View::Utf16(s), View::Utf16(t)) => puy_ext::find_units(s, t),
+            (View::Ascii(s), View::Ascii(t)) => scan::find_units(s, t),
+            (View::Ascii(s), View::Utf16(t)) => scan::find_units(s, t),
+            (View::Utf16(s), View::Ascii(t)) => scan::find_units(s, t),
+            (View::Utf16(s), View::Utf16(t)) => scan::find_units(s, t),
         }
     }
 
@@ -860,12 +912,19 @@ enum Body {
         ty: u32,
         slots: Vec<i64>,
     },
-    /// A dynamic array of bytes (`docs/spec/bytecode.md` 2.9; requirements §5.5): the type index
-    /// (an entry with [`crate::bytecode::DYN_BYTES`]) and one byte per element (capacity to
-    /// spare after `SetLen`, as an `Agg`'s slots).
-    Bytes {
+    /// A packed dynamic array (`docs/spec/bytecode.md` 2.9; requirements §5.5): the type index (an
+    /// entry whose flags name the representation) and the elements at the size of their type
+    /// (capacity to spare after `SetLen`, as an `Agg`'s slots).
+    Packed {
         ty: u32,
-        bytes: Vec<u8>,
+        items: Packed,
+    },
+    /// A [`Body::Packed`] whose elements a thread of the host reads, or has read, as it writes them
+    /// to a file (`docs/design/host-interface.md` 3.9). Read as they are; whatever writes them
+    /// takes them back first ([`Heap::take_back`]).
+    Shared {
+        ty: u32,
+        items: std::sync::Arc<Packed>,
     },
     /// An instance of a class (`docs/spec/objects.md` 14.1): the class's type index and the
     /// fields. The handle's generation is in the block's tag. `dying` is the mark of an instance
@@ -1034,7 +1093,8 @@ impl Body {
             Body::Str(s) => s.heap_size() + std::mem::size_of::<PStr>(),
             Body::U8(b) => b.capacity() + std::mem::size_of::<Vec<u8>>(),
             Body::Agg { slots, .. } => slots.capacity() * 8 + std::mem::size_of::<Body>(),
-            Body::Bytes { bytes, .. } => bytes.capacity() + std::mem::size_of::<Body>(),
+            Body::Packed { items, .. } => items.heap_size() + std::mem::size_of::<Body>(),
+            Body::Shared { items, .. } => items.heap_size() + std::mem::size_of::<Body>(),
             Body::Obj { slots, extra, .. } => {
                 slots.len() * 8
                     + extra.as_ref().map_or(0, |x| x.size())
@@ -1244,6 +1304,31 @@ fn slab_index(r: i64) -> Option<usize> {
     usize::try_from((r & 0xFFFF_FFFF) - 1).ok()
 }
 
+/// The slab index of the reference `r` in a slab of `len` blocks, for the fast paths: one
+/// comparison refuses 0 (which wraps around), an instance's handle (its generation is above any
+/// index) and a reference past the slab.
+#[inline(always)]
+fn plain_index(r: i64, len: usize) -> Option<usize> {
+    let index = (r as u64).wrapping_sub(1);
+    likely_some((index < len as u64).then_some(index as usize))
+}
+
+/// The index `i` of an array of `len` elements, `None` out of range: one comparison refuses a
+/// negative one too (compared in 64 bits, which a `usize` may not have).
+#[inline(always)]
+fn element_index(i: i64, len: usize) -> Option<usize> {
+    likely_some(((i as u64) < len as u64).then_some(i as usize))
+}
+
+/// `x`, telling the compiler to lay out the code for `Some` in a line.
+#[inline(always)]
+fn likely_some<T>(x: Option<T>) -> Option<T> {
+    if x.is_none() {
+        cold_path();
+    }
+    x
+}
+
 /// The handle of the instance in slab index `index` with generation `generation`: the index + 1
 /// in the lower 32 bits and the generation in bits 32–55 (`docs/spec/objects.md` 14.1).
 fn make_handle(index: usize, generation: u32) -> i64 {
@@ -1379,7 +1464,8 @@ pub enum JobOrigin {
     /// exception goes to the job below.
     Nested,
     /// The end of a task (`task.rs`): letting go of what its frames held ran destructors; the
-    /// task finishes when they end.
+    /// task finishes when they end. Also the only job of a task made for it
+    /// ([`Heap::take_open_job`]).
     TaskEnd,
 }
 
@@ -1403,6 +1489,17 @@ pub struct Job {
     pub exc: i64,
     pub origin: JobOrigin,
     pub depth: u32,
+}
+
+impl Job {
+    /// The job as the last thing its task does.
+    fn ending_task(self) -> Job {
+        Job {
+            origin: JobOrigin::TaskEnd,
+            depth: 0,
+            ..self
+        }
+    }
 }
 
 /// What the top job asks of the VM (`Heap::run_job`).
@@ -1435,22 +1532,45 @@ pub struct BadRef {
     pub message: String,
 }
 
-/// The ancestors of each class in `types` (`Heap::ancestors`). A parent comes before its children
-/// (the verifier checks it), so its list is already made; a parent that does not is taken as no
-/// parent.
+/// The ancestors of each class in `types` (`Heap::ancestors`).
 fn class_ancestors(types: &[TypeEntry]) -> Vec<Box<[u32]>> {
-    let mut out: Vec<Box<[u32]>> = Vec::with_capacity(types.len());
-    for (i, t) in types.iter().enumerate() {
-        if t.kind != crate::bytecode::TYPE_CLASS {
-            out.push(Box::new([]));
-            continue;
+    const END: usize = crate::bytecode::BUILTIN_TYPE_END as usize;
+
+    fn chain(i: usize, t: &TypeEntry, out: &[Box<[u32]>]) -> Box<[u32]> {
+        if t.kind != TYPE_CLASS {
+            return Box::new([]);
         }
         let mut list = t
             .parent
             .and_then(|p| out.get(p as usize))
             .map_or_else(Vec::new, |l| l.to_vec());
         list.push(i as u32);
-        out.push(list.into_boxed_slice());
+        list.into_boxed_slice()
+    }
+
+    // Exception precedes its parent TRefObject. Visit built-in parents first,
+    // marking each entry on arrival so even a malformed cycle terminates.
+    fn visit(i: usize, types: &[TypeEntry], out: &mut [Box<[u32]>], seen: &mut [bool]) {
+        if i >= out.len() || seen[i] {
+            return;
+        }
+        seen[i] = true;
+        let t = &types[i];
+        if let Some(parent) = t.parent {
+            visit(parent as usize, types, out, seen);
+        }
+        out[i] = chain(i, t, out);
+    }
+
+    let mut out = Vec::with_capacity(types.len());
+    out.resize_with(types.len().min(END), Box::<[u32]>::default);
+    let mut seen = [false; END];
+    for i in 0..out.len() {
+        visit(i, types, &mut out, &mut seen);
+    }
+    // The verifier requires user-defined parents to precede their children.
+    for (i, t) in types.iter().enumerate().skip(END) {
+        out.push(chain(i, t, &out));
     }
     out
 }
@@ -2325,9 +2445,11 @@ impl Heap {
     /// Lets go of the values in `slots`, the first slots of a value of type `ty` (of an element,
     /// for an array type) that no block holds, each as the kind of its slot.
     pub fn release_slots(&mut self, ty: u32, slots: &[i64]) -> Result<(), BadRef> {
-        for (i, &v) in slots.iter().enumerate() {
-            if v != 0 {
-                self.release_kind(v, self.slot_kind(ty, i))?;
+        if self.has_counted_slots(ty) {
+            for (i, &v) in slots.iter().enumerate() {
+                if v != 0 {
+                    self.release_kind(v, self.slot_kind(ty, i))?;
+                }
             }
         }
         Ok(())
@@ -2419,24 +2541,24 @@ impl Heap {
         }
     }
 
-    /// The type of a record, static array or dynamic array block (a dynamic array of bytes
-    /// included).
+    /// The type of a record, static array or dynamic array block (a packed one included).
     pub fn agg_type(&self, r: StrRef) -> Result<u32, BadRef> {
         match &self.block(r, "read")?.body {
-            Some(Body::Agg { ty, .. } | Body::Bytes { ty, .. }) => Ok(*ty),
+            Some(Body::Agg { ty, .. } | Body::Packed { ty, .. } | Body::Shared { ty, .. }) => {
+                Ok(*ty)
+            }
             _ => Err(Self::bad("read", r)),
         }
     }
 
     /// Slot `i` of a record, static array or dynamic array (`None` if `i` is outside the block);
-    /// an element of a dynamic array of bytes reads as its value.
+    /// an element of a packed array reads as its value.
     pub fn slot(&self, r: StrRef, i: i64) -> Result<Option<i64>, BadRef> {
         let i = usize::try_from(i).ok();
         match &self.block(r, "read")?.body {
             Some(Body::Agg { slots, .. }) => Ok(i.and_then(|i| slots.get(i)).copied()),
-            Some(Body::Bytes { bytes, .. }) => {
-                Ok(i.and_then(|i| bytes.get(i)).map(|b| i64::from(*b)))
-            }
+            Some(Body::Packed { items, .. }) => Ok(i.and_then(|i| items.get(i))),
+            Some(Body::Shared { items, .. }) => Ok(i.and_then(|i| items.get(i))),
             _ => Err(Self::bad("read", r)),
         }
     }
@@ -2448,9 +2570,11 @@ impl Heap {
             return Ok(&[]);
         }
         match &self.block(r, "read")?.body {
-            Some(Body::Bytes { bytes, .. }) => Ok(bytes),
-            _ => Err(Self::bad("read", r)),
+            Some(Body::Packed { items, .. }) => items.bytes(),
+            Some(Body::Shared { items, .. }) => items.bytes(),
+            _ => None,
         }
+        .ok_or_else(|| Self::bad("read", r))
     }
 
     /// The bytes of the dynamic array of bytes `r` (0 is empty) to write in place (`BytesCopy` /
@@ -2459,10 +2583,16 @@ impl Heap {
         if r == 0 {
             return Ok(&mut []);
         }
-        match &mut self.block_mut(r, "write")?.body {
-            Some(Body::Bytes { bytes, .. }) => Ok(bytes),
-            _ => Err(Self::bad("write", r)),
+        self.byte_vec(r, "write").map(Vec::as_mut_slice)
+    }
+
+    /// The buffer of the dynamic array of bytes `r` (not 0).
+    fn byte_vec(&mut self, r: StrRef, what: &str) -> Result<&mut Vec<u8>, BadRef> {
+        match &mut self.block_mut(r, what)?.body {
+            Some(Body::Packed { items, .. }) => items.bytes_mut(),
+            _ => None,
         }
+        .ok_or_else(|| Self::bad(what, r))
     }
 
     /// Copies the bytes `from..from + count` of the dynamic array of bytes `src` to `to` in `dst`
@@ -2483,38 +2613,138 @@ impl Heap {
             self.bytes_of_mut(dst)?.copy_within(from..from + count, to);
             return Ok(());
         }
+        if let Some(Body::Shared { items, .. }) = &self.block(src, "read")?.body {
+            let items = std::sync::Arc::clone(items);
+            let from = items.bytes().and_then(|b| b.get(from..from + count));
+            let from = from.ok_or_else(|| Self::bad("read", src))?;
+            self.bytes_of_mut(dst)?[to..to + count].copy_from_slice(from);
+            return Ok(());
+        }
         // Two distinct live blocks: take the source's buffer out while the destination is written
-        let taken = match &mut self.block_mut(src, "read")?.body {
-            Some(Body::Bytes { bytes, .. }) => std::mem::take(bytes),
-            _ => return Err(Self::bad("read", src)),
-        };
+        let taken = std::mem::take(self.byte_vec(src, "read")?);
         let written = self
             .bytes_of_mut(dst)
             .map(|d| d[to..to + count].copy_from_slice(&taken[from..from + count]));
-        if let Some(Body::Bytes { bytes, .. }) = &mut self.block_mut(src, "read")?.body {
-            *bytes = taken;
-        }
+        *self.byte_vec(src, "read")? = taken;
         written
     }
 
-    /// A dynamic array of bytes of type `ty` that takes `bytes` as its buffer, without copying
-    /// (what an extension gives back; 0 when empty).
-    pub fn alloc_bytes_owned(&mut self, ty: u32, bytes: Vec<u8>) -> Result<StrRef, OutOfMemory> {
-        if bytes.is_empty() {
+    // ---- Elements shared with a write of the host (`docs/design/host-interface.md` 3.9) ----
+
+    /// The elements of the dynamic array of bytes `r`, for a thread of the host to read while the
+    /// program goes on: no copy is made unless the array is written meanwhile. `None` for the
+    /// caller to copy what it needs: `r` is no such array, or one of its elements is lent to a
+    /// `var` parameter (its place holds 0 until it is given back).
+    pub fn share_bytes(&mut self, r: StrRef) -> Option<std::sync::Arc<Packed>> {
+        let block = self.live_block_mut(r)?;
+        if block.lent != 0 {
+            return None;
+        }
+        let (ty, items) = match &mut block.body {
+            Some(Body::Shared { items, .. }) => {
+                return items
+                    .bytes()
+                    .is_some()
+                    .then(|| std::sync::Arc::clone(items));
+            }
+            Some(Body::Packed { ty, items }) if items.bytes().is_some() => (*ty, items.take()),
+            _ => return None,
+        };
+        let items = std::sync::Arc::new(items);
+        block.body = Some(Body::Shared {
+            ty,
+            items: std::sync::Arc::clone(&items),
+        });
+        Some(items)
+    }
+
+    /// Makes the elements of the array `r` its own again if they are shared with a write that has
+    /// ended (nothing is copied), so that the fast paths read and write them.
+    pub fn settle(&mut self, r: StrRef) {
+        let Some(block) = self.live_block_mut(r) else {
+            return;
+        };
+        let Some(Body::Shared { ty, items }) = &mut block.body else {
+            return;
+        };
+        let ty = *ty;
+        if let Some(items) = std::sync::Arc::get_mut(items) {
+            let items = items.take();
+            block.body = Some(Body::Packed { ty, items });
+        }
+    }
+
+    /// Makes the elements of the array `r` its own again before they are written: every write to
+    /// a packed array goes through here (a write that does not is an internal error, as the
+    /// other functions do not write a [`Body::Shared`]). If a write of the host still reads them,
+    /// they are copied, and `OutOfMemory`, with nothing changed, says there is no room for that.
+    /// Does nothing for any other value.
+    #[inline]
+    pub fn take_back(&mut self, r: StrRef) -> Result<(), OutOfMemory> {
+        if !self.is_shared(r) {
+            return Ok(());
+        }
+        match self.shared_len(r) {
+            Some(n) => self.replace_shared(r, n, n),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the elements of `r` are a [`Body::Shared`].
+    #[inline]
+    pub fn is_shared(&self, r: StrRef) -> bool {
+        self.plain_index(r)
+            .is_some_and(|i| matches!(self.blocks[i].body, Some(Body::Shared { .. })))
+    }
+
+    /// The number of elements of the array `r` when a write of the host still reads them
+    /// ([`Heap::settle`] has been tried).
+    #[cold]
+    #[inline(never)]
+    fn shared_len(&mut self, r: StrRef) -> Option<usize> {
+        self.settle(r);
+        match &self.live_block_mut(r)?.body {
+            Some(Body::Shared { items, .. }) => Some(items.len()),
+            _ => None,
+        }
+    }
+
+    /// Gives the array `r`, whose elements a write of the host reads, elements of its own: a copy
+    /// of the first `keep`, padded with 0 to `n`. The write keeps the others, which no longer
+    /// count toward the usage of the isolate, as a copy the host makes does not.
+    fn replace_shared(&mut self, r: StrRef, keep: usize, n: usize) -> Result<(), OutOfMemory> {
+        let room = self.room();
+        let block = self.live_block_mut(r).expect("the caller saw the block");
+        let Some(Body::Shared { ty, items }) = &block.body else {
+            unreachable!("the caller saw the shared elements");
+        };
+        let before = items.heap_size();
+        if n.saturating_mul(items.width()) > room.saturating_add(before) {
+            return Err(OutOfMemory);
+        }
+        let (ty, own) = (*ty, items.padded(keep, n)?);
+        let after = own.heap_size();
+        block.body = Some(Body::Packed { ty, items: own });
+        self.change_used(before, after);
+        Ok(())
+    }
+
+    /// A packed dynamic array of type `ty` that takes `items`, of the representation of `ty`, as
+    /// its buffer, without copying (what an extension gives back; 0 when empty).
+    pub fn alloc_packed_owned(&mut self, ty: u32, items: Packed) -> Result<StrRef, OutOfMemory> {
+        debug_assert!(self.packed_of(ty).is_some_and(|p| p.alike(&items)));
+        if items.is_empty() {
             return Ok(0);
         }
-        if bytes.len() > MAX_STRING_LEN {
+        if items.len() > MAX_STRING_LEN {
             return Err(OutOfMemory);
         }
-        let body = Body::Bytes { ty, bytes };
-        if !self.fits(body.size()) {
-            return Err(OutOfMemory);
-        }
-        Ok(self.place(body))
+        self.alloc(Body::Packed { ty, items })
     }
 
     /// The slots of an array block (0 is an empty dynamic array): [`Heap::len`] and
-    /// [`Heap::slot`] with one look at the block.
+    /// [`Heap::slot`] with one look at the block. A packed array has none, and is an error
+    /// ([`Heap::array_elems`] reads either).
     pub fn elems(&self, r: StrRef) -> Result<&[i64], BadRef> {
         if r == 0 {
             return Ok(&[]);
@@ -2522,7 +2752,20 @@ impl Heap {
         self.agg(r, "read").map(|(_, s)| s)
     }
 
-    /// The elements of the dynamic arrays `refs` (0 is empty) whose elements take one slot each,
+    /// The elements of the array block `r` (0 is an empty dynamic array) as they are held.
+    pub fn array_elems(&self, r: StrRef) -> Result<Elems<'_>, BadRef> {
+        if r == 0 {
+            return Ok(Elems::Slots(&[]));
+        }
+        match &self.block(r, "read")?.body {
+            Some(Body::Agg { slots, .. }) => Ok(Elems::Slots(slots)),
+            Some(Body::Packed { items, .. }) => Ok(Elems::Packed(items)),
+            Some(Body::Shared { items, .. }) => Ok(Elems::Packed(items)),
+            _ => Err(Self::bad("read", r)),
+        }
+    }
+
+    /// The elements of the dynamic arrays `refs` (0 is empty) held in one slot each,
     /// for the hash table instructions (`docs/spec/bytecode.md` 2.23); anything else is an error
     /// naming the array by its entry of `whats`. One look at each block and at the table of the
     /// types that qualify ([`Heap::hash_types`]), so that an instruction checks all its arrays
@@ -2546,7 +2789,7 @@ impl Heap {
     }
 
     /// The kind of the slots of the elements of the dynamic array `r` of one-slot elements that
-    /// [`Heap::hash_arrays`] accepted (`HashAppend`): how its keys or values are counted.
+    /// [`Heap::hash_elems`] accepted (`HashAppend`): how its keys or values are counted.
     pub fn hash_elem_kind(&self, r: StrRef) -> u8 {
         match slab_index(r).and_then(|i| self.blocks.get(i)?.body.as_ref()) {
             Some(Body::Agg { ty, .. }) => self.slot_kind(*ty, 0),
@@ -2555,7 +2798,7 @@ impl Heap {
     }
 
     /// The type, the number of elements and the number of slots of an element of the dynamic
-    /// array `r` (a dynamic array of bytes too; `None` for anything else, 0 included): the keys
+    /// array `r` (a packed one too; `None` for anything else, 0 included): the keys
     /// and values `HashRemove` lets go of.
     pub fn dyn_shape(&self, r: StrRef) -> Option<(u32, usize, usize)> {
         if (r as u64) >> 32 != 0 {
@@ -2566,22 +2809,25 @@ impl Heap {
                 let w = self.width_of(*ty).max(1);
                 Some((*ty, slots.len() / w, w))
             }
-            Body::Bytes { ty, bytes } => Some((*ty, bytes.len(), 1)),
+            Body::Packed { ty, items } => Some((*ty, items.len(), 1)),
+            Body::Shared { ty, items } => Some((*ty, items.len(), 1)),
             _ => None,
         }
     }
 
-    /// Replaces slot `i` of the dynamic array `r` (a block of slots; `i` counts slots, not
-    /// elements, and is in range), in place while shared as `DynSet` writes, and returns the old
-    /// value (`HashAppend`, `HashRemove`; one look at the block).
+    /// Replaces slot `i` of the dynamic array `r` (`i` counts slots, not elements, and is in
+    /// range; an element of a packed array keeps the low bits of `v`), in place while shared
+    /// as `DynSet` writes, and returns the old value (`HashAppend`, `HashRemove`; one look at the
+    /// block).
     pub fn hash_put(&mut self, r: StrRef, i: usize, v: i64) -> Result<i64, BadRef> {
         match slab_index(r).and_then(|k| self.blocks.get_mut(k)?.body.as_mut()) {
             Some(Body::Agg { slots, .. }) if i < slots.len() => {
                 Ok(std::mem::replace(&mut slots[i], v))
             }
-            _ => Err(BadRef {
-                message: format!("slot {i} out of range in heap block {r}"),
-            }),
+            Some(Body::Packed { items, .. }) => {
+                items.put(i, v).ok_or_else(|| slot_out_of_range(r, i))
+            }
+            _ => Err(slot_out_of_range(r, i)),
         }
     }
 
@@ -2611,31 +2857,40 @@ impl Heap {
             Some(Body::Agg { slots, .. }) => {
                 at.and_then(|i| slots.get(i)).copied().ok_or(slots.len())
             }
-            Some(Body::Bytes { bytes, .. }) => at
-                .and_then(|i| bytes.get(i))
-                .map(|b| i64::from(*b))
-                .ok_or(bytes.len()),
+            Some(Body::Packed { items, .. }) => at.and_then(|i| items.get(i)).ok_or(items.len()),
+            Some(Body::Shared { items, .. }) => at.and_then(|i| items.get(i)).ok_or(items.len()),
             _ => return Err(Self::bad("read", r)),
         })
     }
 
-    /// The keys of a hash table (`HashLookupInt`, `HashLookupStr`; `docs/spec/bytecode.md` 2.23):
-    /// the elements of the dynamic array `r` of one-slot elements or of bytes (0 is empty);
-    /// anything else is an error.
-    pub fn hash_keys(&self, r: StrRef) -> Result<Elems<'_>, BadRef> {
+    /// The keys or the values of a hash table (`docs/spec/bytecode.md` 2.23): the elements of the
+    /// dynamic array `r` of one-slot elements, packed or not (0 is empty); anything else is an
+    /// error naming the array by `what`.
+    pub fn hash_elems(&self, r: StrRef, what: &str) -> Result<Elems<'_>, BadRef> {
+        self.hash_elems_fast(r)
+            .ok_or_else(|| self.hash_array_error(r, what))
+    }
+
+    /// [`Heap::hash_elems`] without the error, as [`Heap::hash_arrays_fast`].
+    #[inline(always)]
+    pub fn hash_elems_fast(&self, r: StrRef) -> Option<Elems<'_>> {
         if r == 0 {
-            return Ok(Elems::Slots(&[]));
+            return Some(Elems::Slots(&[]));
         }
-        if let Some(slots) = self.hash_slots(r) {
-            return Ok(Elems::Slots(slots));
+        if (r as u64) >> 32 != 0 {
+            return None;
         }
-        match self.block(r, "read").map(|b| &b.body) {
-            Ok(Some(Body::Bytes { bytes, .. })) => Ok(Elems::Bytes(bytes)),
-            _ => Err(self.hash_array_error(r, "the keys")),
+        match self.blocks.get(slab_index(r)?)?.body.as_ref()? {
+            Body::Agg { ty, slots } if self.hash_types.get(*ty as usize) == Some(&true) => {
+                Some(Elems::Slots(slots))
+            }
+            Body::Packed { items, .. } => Some(Elems::Packed(items)),
+            Body::Shared { items, .. } => Some(Elems::Packed(items)),
+            _ => None,
         }
     }
 
-    /// The slots of the block `r` (not 0) if it is a dynamic array of one-slot elements.
+    /// The slots of the block `r` (not 0) if it is a dynamic array of elements in one slot each.
     #[inline]
     fn hash_slots(&self, r: StrRef) -> Option<&[i64]> {
         if (r as u64) >> 32 != 0 {
@@ -2790,8 +3045,8 @@ impl Heap {
     ) -> Result<Result<u64, OutOfMemory>, BadRef> {
         use crate::bytecode::{SORT_DOUBLE, SORT_INT, SORT_SINGLE, SORT_STR, SORT_UINT, SORT_UTF8};
         let index = slab_index(r).expect("the caller checked the array");
-        if let Some(Body::Bytes { bytes, .. }) = self.blocks[index].body.as_mut() {
-            return Self::sort_bytes(bytes, r, lo, hi, kind).map(Ok);
+        if matches!(self.blocks[index].body, Some(Body::Packed { .. })) {
+            return self.sort_packed(index, r, lo, hi, kind);
         }
         let elems = match &self.blocks[index].body {
             Some(Body::Agg { slots, .. }) => slots.get(lo..hi),
@@ -2854,7 +3109,7 @@ impl Heap {
             // `SORT_UTF8`
             _ => sort::merge_sort(v, &mut work, |a, b| {
                 let s = |x| self.get_u8(x).expect("checked above");
-                s(a).cmp(s(b))
+                bytes_compare(s(a), s(b))
             }),
         };
         self.used -= size;
@@ -2864,36 +3119,41 @@ impl Heap {
         Ok(Ok(count))
     }
 
-    /// [`Heap::sort_slots`] of a dynamic array of bytes: the bytes compare as integers whether
-    /// signed or not (`SORT_INT`, `SORT_UINT`; another kind is an internal error), and equal ones
-    /// cannot be told apart, so a counting sort is stable. Returns the number of elements as the
-    /// number of comparisons (the work is linear).
-    fn sort_bytes(
-        bytes: &mut [u8],
+    /// [`Heap::sort_slots`] of the packed array `r` (the block `index`).
+    fn sort_packed(
+        &mut self,
+        index: usize,
         r: StrRef,
         lo: usize,
         hi: usize,
         kind: i64,
-    ) -> Result<u64, BadRef> {
-        use crate::bytecode::{SORT_INT, SORT_UINT};
-        if kind != SORT_INT && kind != SORT_UINT {
+    ) -> Result<Result<u64, OutOfMemory>, BadRef> {
+        let room = self.room();
+        let Some(Body::Packed { items, .. }) = self.blocks[index].body.as_mut() else {
+            return Err(Self::bad("sort", r));
+        };
+        if lo > hi || hi > items.len() {
             return Err(BadRef {
-                message: format!("`ArraySortRange` of the bytes of heap block {r} by kind {kind}"),
+                message: format!("`ArraySortRange` of the slots {lo}..{hi} of heap block {r}"),
             });
         }
-        let range = bytes.get_mut(lo..hi).ok_or_else(|| BadRef {
-            message: format!("`ArraySortRange` of the slots {lo}..{hi} of heap block {r}"),
-        })?;
-        let mut counts = [0usize; 256];
-        for b in range.iter() {
-            counts[*b as usize] += 1;
+        let size = items.sort_room(hi - lo);
+        if size > room {
+            return Ok(Err(OutOfMemory));
         }
-        let mut at = 0;
-        for (b, c) in counts.iter().enumerate() {
-            range[at..at + c].fill(b as u8);
-            at += c;
+        let Some(count) = items.sort(lo, hi, kind) else {
+            return Err(BadRef {
+                message: format!(
+                    "`ArraySortRange` of the packed elements of heap block {r} by kind {kind}"
+                ),
+            });
+        };
+        if count.is_ok() {
+            // The room of the merges counts in the peak
+            self.change_used(0, size);
+            self.used -= size;
         }
-        Ok((hi - lo) as u64)
+        Ok(count)
     }
 
     /// The slots of the live record or array block `r` for the fast paths of the slot reads and
@@ -2927,39 +3187,56 @@ impl Heap {
         }
     }
 
-    /// The bytes of the live dynamic array of bytes `r` for the fast paths of `BytesGet` /
-    /// `BytesSet` (written while shared, as a dynamic array is), or `None` when `r` is not one or
-    /// one of its elements is lent (the body reports why, and reads any other array).
+    /// The value of element `i` of the packed array `r` (`BytesGet`), or of an array of slots (a
+    /// static array given to an open array parameter), or `None` when `r` is neither, one of its
+    /// elements is lent or `i` is out of range (the body reports why). The ways out are marked
+    /// cold so that the packed elements are read in a line: each taken jump shows in a loop over
+    /// an array (`docs/notes/benchmark-m7c/M7-151.md`).
     #[inline(always)]
-    fn bytes_fast(&mut self, r: StrRef) -> Option<&mut Vec<u8>> {
-        // An instance's handle has its generation above
-        if (r as u64) >> 32 != 0 {
-            return None;
-        }
-        let block = self.blocks.get_mut(slab_index(r)?)?;
+    pub fn packed_get_fast(&self, r: StrRef, i: i64) -> Option<i64> {
+        let block = likely_some(self.blocks.get(plain_index(r, self.blocks.len())?))?;
         if block.lent != 0 {
+            cold_path();
             return None;
         }
-        match block.body.as_mut()? {
-            Body::Bytes { bytes, .. } => Some(bytes),
-            _ => None,
+        match &block.body {
+            Some(Body::Packed { items, .. }) => {
+                each!(items, v => v.get(element_index(i, v.len())?).map(|x| x.slot()))
+            }
+            Some(Body::Agg { slots, .. }) => slots.get(element_index(i, slots.len())?).copied(),
+            _ => {
+                cold_path();
+                None
+            }
         }
     }
 
-    /// Element `i` of the dynamic array of bytes `r` (`BytesGet`), or `None` as
-    /// [`Heap::bytes_fast`] says or when `i` is out of range.
+    /// Writes the low bits of `v` to element `i` of the packed array `r` (`BytesSet`; written
+    /// while shared, as a dynamic array is), or `v` to that of an array of slots that holds its
+    /// only reference, or `None` with nothing written as [`Heap::packed_get_fast`] says.
     #[inline(always)]
-    pub fn bytes_get_fast(&mut self, r: StrRef, i: i64) -> Option<i64> {
-        self.bytes_fast(r)?
-            .get(usize::try_from(i).ok()?)
-            .map(|b| i64::from(*b))
-    }
-
-    /// Writes the low 8 bits of `v` to element `i` of the dynamic array of bytes `r`
-    /// (`BytesSet`), or `None` with nothing written as [`Heap::bytes_get_fast`] says.
-    #[inline(always)]
-    pub fn bytes_set_fast(&mut self, r: StrRef, i: i64, v: i64) -> Option<()> {
-        *self.bytes_fast(r)?.get_mut(usize::try_from(i).ok()?)? = v as u8;
+    pub fn packed_set_fast(&mut self, r: StrRef, i: i64, v: i64) -> Option<()> {
+        let index = plain_index(r, self.blocks.len())?;
+        let block = likely_some(self.blocks.get_mut(index))?;
+        if block.lent != 0 {
+            cold_path();
+            return None;
+        }
+        match &mut block.body {
+            Some(Body::Packed { items, .. }) => each!(items, x => {
+                let i = element_index(i, x.len())?;
+                *x.get_mut(i)? = Elem::cut(v);
+            }),
+            Some(Body::Agg { slots, .. }) if block.rc == 1 => {
+                cold_path();
+                let i = element_index(i, slots.len())?;
+                *slots.get_mut(i)? = v;
+            }
+            _ => {
+                cold_path();
+                return None;
+            }
+        }
         Some(())
     }
 
@@ -3095,20 +3372,30 @@ impl Heap {
         self.plain_index(r).is_some_and(|i| self.blocks[i].rc == 1)
     }
 
-    /// The number of slots of a record or array (the elements of a dynamic array of bytes).
+    /// The number of slots of a record or array (the elements of a packed array).
     pub fn slot_count(&self, r: StrRef) -> Result<usize, BadRef> {
         match &self.block(r, "read")?.body {
             Some(Body::Agg { slots, .. }) => Ok(slots.len()),
-            Some(Body::Bytes { bytes, .. }) => Ok(bytes.len()),
+            Some(Body::Packed { items, .. }) => Ok(items.len()),
+            Some(Body::Shared { items, .. }) => Ok(items.len()),
             _ => Err(Self::bad("read", r)),
         }
     }
 
-    /// Whether a type is a dynamic array of bytes ([`TypeEntry::is_dyn_bytes`]).
-    pub fn is_bytes_type(&self, ty: u32) -> bool {
-        self.types
-            .get(ty as usize)
-            .is_some_and(TypeEntry::is_dyn_bytes)
+    /// The type and the elements of the packed array `r`, shared with a write of the host or not;
+    /// `None` for any other block.
+    fn packed_elems(&self, r: StrRef, what: &str) -> Result<Option<(u32, &Packed)>, BadRef> {
+        Ok(match &self.block(r, what)?.body {
+            Some(Body::Packed { ty, items }) => Some((*ty, items)),
+            Some(Body::Shared { ty, items }) => Some((*ty, items)),
+            _ => None,
+        })
+    }
+
+    /// No elements of the representation of the packed arrays of type `ty`; `None` when `ty` is any
+    /// other type.
+    fn packed_of(&self, ty: u32) -> Option<Packed> {
+        Packed::new(self.types.get(ty as usize)?.packing())
     }
 
     /// Whether a type is a dynamic array.
@@ -3142,12 +3429,14 @@ impl Heap {
     }
 
     /// Writes `v` into slot `i` of a record, static array or dynamic array as
-    /// [`Heap::slot_mut`] allows it, and returns the old value. An element of a dynamic array of
-    /// bytes keeps the low 8 bits of `v` (the compiler wrote a `Byte`).
+    /// [`Heap::slot_mut`] allows it, and returns the old value. An element of a packed array keeps
+    /// the low bits of `v` (the compiler wrote a value of its type).
     pub fn slot_replace(&mut self, r: StrRef, i: i64, v: i64) -> Result<i64, BadRef> {
-        if let Some(Body::Bytes { bytes, .. }) = &mut self.block_mut(r, "write")?.body {
-            let at = usize::try_from(i).map_err(|_| slot_out_of_range(r, i))?;
-            return replace_byte(bytes, r, at, v);
+        if let Some(Body::Packed { items, .. }) = &mut self.block_mut(r, "write")?.body {
+            return usize::try_from(i)
+                .ok()
+                .and_then(|i| items.put(i, v))
+                .ok_or_else(|| slot_out_of_range(r, i));
         }
         Ok(std::mem::replace(self.slot_mut(r, i)?, v))
     }
@@ -3188,9 +3477,135 @@ impl Heap {
         }
         match &mut self.block_mut(r, "write")?.body {
             Some(Body::Agg { slots, .. }) => rotate(slots.get_mut(lo..hi), r, lo, hi, by, left),
-            Some(Body::Bytes { bytes, .. }) => rotate(bytes.get_mut(lo..hi), r, lo, hi, by, left),
+            Some(Body::Packed { items, .. }) => {
+                each!(items, v => rotate(v.get_mut(lo..hi), r, lo, hi, by, left))
+            }
             _ => Err(Self::bad("rotate", r)),
         }
+    }
+
+    /// Copies the elements `from..from + count` of the array `src` to `to` in the array `dst`
+    /// (`ArrayCopyRange`; the two may be the same block, the ranges may overlap). Each is a
+    /// dynamic or static array; `dst` is written as [`Heap::any_slots_mut`] allows it. The ranges
+    /// are in the arrays and `count` is not 0 (the caller checked them). On `OutOfMemory` nothing
+    /// has changed.
+    pub fn copy_elems(
+        &mut self,
+        dst: StrRef,
+        to: usize,
+        src: StrRef,
+        from: usize,
+        count: usize,
+    ) -> Result<Result<(), OutOfMemory>, BadRef> {
+        let ty = self.agg_type(dst)?;
+        let w = self.width_of(ty);
+        if self.width_of(self.agg_type(src)?) != w {
+            return Err(BadRef {
+                message: format!("elements of heap block {src} have another width"),
+            });
+        }
+        let (to, from, n) = (to * w, from * w, count * w);
+        if self.has_counted_slots(ty) {
+            return self.replace_slots(ty, dst, to, n, |heap, new| {
+                new.extend_from_slice(&heap.agg(src, "copy")?.1[from..from + n]);
+                Ok(())
+            });
+        }
+        if dst == src {
+            match &mut self.block_mut(dst, "write")?.body {
+                Some(Body::Packed { items, .. }) => {
+                    each!(items, v => v.copy_within(from..from + n, to));
+                }
+                _ => self.any_slots_mut(dst)?.copy_within(from..from + n, to),
+            }
+            return Ok(Ok(()));
+        }
+        // The elements of `src` are read while the body of `dst` is out of the slab
+        if !matches!(self.block(dst, "write")?.body, Some(Body::Packed { .. })) {
+            self.any_slots_mut(dst)?;
+        }
+        let mut body = self.take_body(dst, "write")?;
+        let done = self.array_elems(src).map(|items| match (&mut body, items) {
+            (Body::Agg { slots, .. }, Elems::Slots(s)) => {
+                slots[to..to + n].copy_from_slice(&s[from..from + n]);
+            }
+            (Body::Agg { slots, .. }, Elems::Packed(p)) => {
+                p.copy_to(&mut slots[to..to + n], from);
+            }
+            (Body::Packed { items, .. }, Elems::Slots(s)) => {
+                items.copy_slots(to, &s[from..from + n]);
+            }
+            (Body::Packed { items, .. }, Elems::Packed(p)) => items.copy_from(to, p, from, n),
+            _ => unreachable!("checked to be an array above"),
+        });
+        self.put_body(dst, body);
+        done.map(Ok)
+    }
+
+    /// Sets the elements `index..index + count` of the array `dst` to `value` (`ArrayFillRange`),
+    /// a slot or, for an array whose elements are flat, a record or static array (0 is the
+    /// default). The block, the range and `OutOfMemory` are as for [`Heap::copy_elems`].
+    pub fn fill_elems(
+        &mut self,
+        dst: StrRef,
+        index: usize,
+        count: usize,
+        value: i64,
+    ) -> Result<Result<(), OutOfMemory>, BadRef> {
+        if let Some(Body::Packed { items, .. }) = &mut self.block_mut(dst, "write")?.body {
+            items.fill(index, index + count, value);
+            return Ok(Ok(()));
+        }
+        let ty = self.agg_type(dst)?;
+        let w = self.width_of(ty);
+        let (lo, n) = (index * w, count * w);
+        let mut item = Vec::new();
+        self.push_slots(&mut item, 0, w, Piece::Elem(value))?;
+        if self.has_counted_slots(ty) {
+            return self.replace_slots(ty, dst, lo, n, |_, new| {
+                for _ in 0..count {
+                    new.extend_from_slice(&item);
+                }
+                Ok(())
+            });
+        }
+        let range = &mut self.any_slots_mut(dst)?[lo..lo + n];
+        match item[..] {
+            [v] => range.fill(v),
+            _ => range
+                .chunks_exact_mut(w)
+                .for_each(|e| e.copy_from_slice(&item)),
+        }
+        Ok(Ok(()))
+    }
+
+    /// Replaces the `n` slots at `lo` (whole elements) of the array `dst` of type `ty`, which
+    /// holds counted values, with those `fill` gives. The new values are counted before the old
+    /// ones are let go of, and those only once every slot is written, so a value in both stays
+    /// alive and nothing sees a range half written.
+    fn replace_slots(
+        &mut self,
+        ty: u32,
+        dst: StrRef,
+        lo: usize,
+        n: usize,
+        fill: impl FnOnce(&Self, &mut Vec<i64>) -> Result<(), BadRef>,
+    ) -> Result<Result<(), OutOfMemory>, BadRef> {
+        let size = n * 8;
+        let mut values = Vec::new();
+        if size > self.room() || try_reserve(&mut values, n).is_err() {
+            return Ok(Err(OutOfMemory));
+        }
+        // The room counts in the peak
+        self.change_used(0, size);
+        self.used -= size;
+        fill(self, &mut values)?;
+        // Refused before anything is counted when `dst` may not be written
+        self.any_slots_mut(dst)?;
+        self.add_ref_slots(ty, 0, &values)?;
+        self.any_slots_mut(dst)?[lo..lo + n].swap_with_slice(&mut values);
+        self.release_slots(ty, &values)?;
+        Ok(Ok(()))
     }
 
     // ---- Flat places (`docs/spec/bytecode.md` 2.8; `docs/design/records.md` 3.4) ----
@@ -3206,30 +3621,32 @@ impl Heap {
     }
 
     /// The type and number of slots of the live record, array or instance block `r` (the
-    /// elements of a dynamic array of bytes).
+    /// elements of a packed array).
     pub fn any_shape(&self, r: StrRef) -> Result<(u32, usize), BadRef> {
         match &self.block(r, "read")?.body {
-            Some(Body::Bytes { ty, bytes }) => Ok((*ty, bytes.len())),
+            Some(Body::Packed { ty, items }) => Ok((*ty, items.len())),
+            Some(Body::Shared { ty, items }) => Ok((*ty, items.len())),
             _ => self.any_slots(r).map(|(t, s)| (t, s.len())),
         }
     }
 
-    /// Slot `i` of the live record, array or instance block `r` (an element of a dynamic array
-    /// of bytes reads as its value).
+    /// Slot `i` of the live record, array or instance block `r` (an element of a packed
+    /// array reads as its value).
     pub fn any_slot(&self, r: StrRef, i: usize) -> Result<i64, BadRef> {
         let v = match &self.block(r, "read")?.body {
-            Some(Body::Bytes { bytes, .. }) => bytes.get(i).map(|b| i64::from(*b)),
+            Some(Body::Packed { items, .. }) => items.get(i),
+            Some(Body::Shared { items, .. }) => items.get(i),
             _ => self.any_slots(r)?.1.get(i).copied(),
         };
         v.ok_or_else(|| slot_out_of_range(r, i))
     }
 
     /// Writes `v` into slot `i` of the live record, array or instance block `r` as
-    /// [`Heap::any_slots_mut`] allows it, and returns the old value (an element of a dynamic
-    /// array of bytes keeps the low 8 bits of `v`, as [`Heap::slot_replace`]).
+    /// [`Heap::any_slots_mut`] allows it, and returns the old value (an element of a packed
+    /// array keeps the low bits of `v`, as [`Heap::slot_replace`]).
     pub fn any_replace(&mut self, r: StrRef, i: usize, v: i64) -> Result<i64, BadRef> {
-        if let Some(Body::Bytes { bytes, .. }) = &mut self.block_mut(r, "write")?.body {
-            return replace_byte(bytes, r, i, v);
+        if let Some(Body::Packed { items, .. }) = &mut self.block_mut(r, "write")?.body {
+            return items.put(i, v).ok_or_else(|| slot_out_of_range(r, i));
         }
         Ok(std::mem::replace(self.any_slot_mut(r, i)?, v))
     }
@@ -3301,6 +3718,25 @@ impl Heap {
             .map_or(SLOT_PLAIN, |t| t.slot_kind(i))
     }
 
+    /// Whether some slot of a block of type `ty` is counted (not [`SLOT_PLAIN`]). When none is, the
+    /// slots of a record or an array, however many, need no look to be counted or let go of.
+    fn has_counted_slots(&self, ty: u32) -> bool {
+        self.types
+            .get(ty as usize)
+            .is_some_and(|t| t.refs.iter().any(|&k| k != SLOT_PLAIN))
+    }
+
+    /// Counts the values in `slots`, which are the slots from `first` on of a block of type `ty`
+    /// ([`Heap::release_slots`] lets go of them).
+    fn add_ref_slots(&mut self, ty: u32, first: usize, slots: &[i64]) -> Result<(), BadRef> {
+        if self.has_counted_slots(ty) {
+            for (i, &v) in slots.iter().enumerate() {
+                self.add_ref_kind(v, self.slot_kind(ty, first + i))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Counts a value held in a slot of kind `kind`.
     pub fn add_ref_kind(&mut self, v: i64, kind: u8) -> Result<(), BadRef> {
         match kind {
@@ -3338,9 +3774,9 @@ impl Heap {
         if rc == 1 {
             return Ok(Ok(r));
         }
-        if let Some(Body::Bytes { ty, bytes }) = &self.block(r, "copy")?.body {
-            // A value open array parameter of bytes: the copy holds no references
-            let copy = match self.new_bytes(*ty, bytes, bytes.len()) {
+        if let Some((ty, items)) = self.packed_elems(r, "copy")? {
+            // A value open array parameter: the copy holds no references
+            let copy = match self.new_packed(ty, items, items.len(), items.len()) {
                 Ok(body) => self.place(body),
                 Err(e) => return Ok(Err(e)),
             };
@@ -3357,9 +3793,7 @@ impl Heap {
         };
         let (bty, from) = self.agg(r, "copy")?;
         slots.copy_from_slice(from);
-        for (i, v) in slots.iter().enumerate() {
-            self.add_ref_kind(*v, self.slot_kind(bty, i))?;
-        }
+        self.add_ref_slots(bty, 0, &slots)?;
         let copy = match self.alloc_agg(bty, slots) {
             Ok(c) => c,
             Err(e) => {
@@ -3396,7 +3830,8 @@ impl Heap {
         }
         match &self.block(r, "read")?.body {
             Some(Body::Agg { ty, slots }) => Ok(slots.len() / self.width_of(*ty)),
-            Some(Body::Bytes { bytes, .. }) => Ok(bytes.len()),
+            Some(Body::Packed { items, .. }) => Ok(items.len()),
+            Some(Body::Shared { items, .. }) => Ok(items.len()),
             _ => Err(Self::bad("read", r)),
         }
     }
@@ -3416,29 +3851,84 @@ impl Heap {
         if n > MAX_STRING_LEN {
             return Err(OutOfMemory);
         }
-        if self.is_bytes_type(ty) {
-            return self.alloc_bytes(ty, &[], n);
+        if let Some(none) = self.packed_of(ty) {
+            let body = self.new_packed(ty, &none, 0, n)?;
+            return Ok(self.place(body));
         }
         self.alloc_slots(ty, &[], n * self.width_of(ty))
     }
 
-    /// A dynamic array of bytes of type `ty` with a copy of `prefix`, padded with 0 to `n`
-    /// elements. Checks the usage limit before allocating.
-    fn alloc_bytes(&mut self, ty: u32, prefix: &[u8], n: usize) -> Result<StrRef, OutOfMemory> {
-        let body = self.new_bytes(ty, prefix, n)?;
-        Ok(self.place(body))
-    }
-
-    /// The body of a dynamic array of bytes of type `ty`: a copy of `prefix` (which may be the
-    /// bytes of a block of this heap) padded with 0 to `n` elements, made only when it fits in the
-    /// usage limit. The caller places it ([`Heap::place`]).
-    fn new_bytes(&self, ty: u32, prefix: &[u8], n: usize) -> Result<Body, OutOfMemory> {
-        if !self.fits(n + std::mem::size_of::<Body>()) {
+    /// A dynamic array of type `ty` of the values `items`, whose elements take one slot each, or are
+    /// packed, and hold no reference. Checks the usage limit before allocating.
+    pub fn alloc_elems(
+        &mut self,
+        ty: u32,
+        items: impl ExactSizeIterator<Item = i64>,
+    ) -> Result<StrRef, OutOfMemory> {
+        let n = items.len();
+        if n == 0 {
+            return Ok(0);
+        }
+        let packed = self.packed_of(ty);
+        let width = packed.as_ref().map_or(8, Packed::width);
+        if n > MAX_STRING_LEN || !self.fits(n * width + std::mem::size_of::<Body>()) {
             return Err(OutOfMemory);
         }
-        Ok(Body::Bytes {
+        if let Some(mut p) = packed {
+            p.reserve(n)?;
+            p.extend_values(items);
+            return Ok(self.place(Body::Packed { ty, items: p }));
+        }
+        let mut slots = Vec::new();
+        try_reserve(&mut slots, n)?;
+        slots.extend(items);
+        Ok(self.place(Body::Agg { ty, slots }))
+    }
+
+    /// [`Heap::alloc_elems`] of `slots`, which become the block's unless the elements are packed.
+    pub fn alloc_elems_owned(&mut self, ty: u32, slots: Vec<i64>) -> Result<StrRef, OutOfMemory> {
+        if slots.is_empty() {
+            return Ok(0);
+        }
+        if self.packed_of(ty).is_some() {
+            return self.alloc_elems(ty, slots.into_iter());
+        }
+        if slots.len() > MAX_STRING_LEN {
+            return Err(OutOfMemory);
+        }
+        self.alloc_agg(ty, slots)
+    }
+
+    /// [`Heap::alloc_elems`] of the elements `items`, which become the block's when that is how it
+    /// holds them.
+    pub fn alloc_elems_packed(
+        &mut self,
+        ty: u32,
+        mut items: Packed,
+    ) -> Result<StrRef, OutOfMemory> {
+        if self.packed_of(ty).is_some_and(|p| p.alike(&items)) {
+            items.shrink_to_fit();
+            return self.alloc_packed_owned(ty, items);
+        }
+        each!(&items, v => self.alloc_elems(ty, v.iter().map(|x| x.slot())))
+    }
+
+    /// The body of a packed array of type `ty`: a copy of the first `keep` of `items` (which may be
+    /// those of a block of this heap) padded with 0 to `n` elements, made only when it fits in the
+    /// usage limit. The caller places it ([`Heap::place`]).
+    fn new_packed(
+        &self,
+        ty: u32,
+        items: &Packed,
+        keep: usize,
+        n: usize,
+    ) -> Result<Body, OutOfMemory> {
+        if !self.fits(n * items.width() + std::mem::size_of::<Body>()) {
+            return Err(OutOfMemory);
+        }
+        Ok(Body::Packed {
             ty,
-            bytes: padded_bytes(prefix, n)?,
+            items: items.padded(keep, n)?,
         })
     }
 
@@ -3475,8 +3965,11 @@ impl Heap {
             self.release(r)?;
             return Ok(Ok(0));
         }
-        if matches!(self.block(r, "resize")?.body, Some(Body::Bytes { .. })) {
-            return self.set_bytes_len(r, n);
+        if matches!(
+            self.block(r, "resize")?.body,
+            Some(Body::Packed { .. } | Body::Shared { .. })
+        ) {
+            return self.set_packed_len(r, n);
         }
         let (bty, old) = {
             let (t, s) = self.agg(r, "resize")?;
@@ -3502,9 +3995,7 @@ impl Heap {
                     })
                 } else {
                     let dropped = slots.split_off(n);
-                    if n < slots.capacity() / 4 {
-                        slots.shrink_to_fit();
-                    }
+                    give_back(slots);
                     Ok((dropped, before, slots.capacity()))
                 }
             };
@@ -3517,9 +4008,8 @@ impl Heap {
             if n < old && self.block(r, "resize")?.lent != 0 {
                 self.forget_lent_slots(r, n, &mut dropped);
             }
-            for (k, v) in dropped.into_iter().enumerate() {
-                self.release_kind(v, self.slot_kind(bty, n + k))?;
-            }
+            // Whole elements, so the first dropped slot is the first of an element
+            self.release_slots(bty, &dropped)?;
             return Ok(Ok(r));
         }
         // The copy is made before its elements are counted, so a failure has nothing to give back
@@ -3531,48 +4021,38 @@ impl Heap {
             Ok(c) => c,
             Err(e) => return Ok(Err(e)),
         };
-        for (i, v) in kept.into_iter().enumerate() {
-            self.add_ref_kind(v, self.slot_kind(bty, i))?;
-        }
+        self.add_ref_slots(bty, 0, &kept)?;
         self.release(r)?;
         Ok(Ok(copy))
     }
 
-    /// [`Heap::set_len`] of the dynamic array of bytes `r` (not 0) to `n` (not 0) elements, in
-    /// place with capacity to spare when `r` holds its only reference, otherwise in a copy.
-    fn set_bytes_len(
+    /// [`Heap::set_len`] of the packed array `r` (not 0) to `n` (not 0) elements, in place with
+    /// capacity to spare when `r` holds its only reference, otherwise in a copy.
+    fn set_packed_len(
         &mut self,
         r: StrRef,
         n: usize,
     ) -> Result<Result<StrRef, OutOfMemory>, BadRef> {
-        let block = self.block(r, "resize")?;
-        let Some(Body::Bytes { ty, bytes }) = &block.body else {
-            return Err(Self::bad("resize", r));
+        let read = if self.is_shared(r) {
+            self.shared_len(r)
+        } else {
+            None
         };
-        let (bty, old) = (*ty, bytes.len());
-        if block.rc == 1 {
+        if self.block(r, "resize")?.rc == 1 {
+            if let Some(old) = read {
+                // A write of the host still reads the elements: copied at the new length
+                return Ok(self.replace_shared(r, old.min(n), n).map(|()| r));
+            }
             let room = self.room();
-            let resized: Result<(usize, usize), OutOfMemory> = {
-                let Some(Body::Bytes { bytes, .. }) = &mut self.block_mut(r, "resize")?.body else {
-                    unreachable!("checked above");
-                };
-                let before = bytes.capacity();
-                if n > old {
-                    grow_within(bytes, n - old, room).map(|()| {
-                        bytes.resize(n, 0);
-                        (before, bytes.capacity())
-                    })
-                } else {
-                    bytes.truncate(n);
-                    if n < bytes.capacity() / 4 {
-                        bytes.shrink_to_fit();
-                    }
-                    Ok((before, bytes.capacity()))
-                }
+            let Some(Body::Packed { items, .. }) = &mut self.block_mut(r, "resize")?.body else {
+                return Err(Self::bad("resize", r));
             };
-            let Ok((before, after)) = resized else {
+            let old = items.len();
+            let before = items.heap_size();
+            if items.resize(n, room).is_err() {
                 return Ok(Err(OutOfMemory));
-            };
+            }
+            let after = items.heap_size();
             self.change_used(before, after);
             // A lent element dropped here is lent no more (as in `set_len`)
             if n < old && self.block(r, "resize")?.lent != 0 {
@@ -3580,11 +4060,10 @@ impl Heap {
             }
             return Ok(Ok(r));
         }
-        let copy = match &self.block(r, "copy")?.body {
-            Some(Body::Bytes { bytes, .. }) => self.new_bytes(bty, &bytes[..old.min(n)], n),
-            _ => unreachable!("checked above"),
+        let Some((ty, items)) = self.packed_elems(r, "copy")? else {
+            return Err(Self::bad("resize", r));
         };
-        let copy = match copy {
+        let copy = match self.new_packed(ty, items, items.len().min(n), n) {
             Ok(body) => self.place(body),
             Err(e) => return Ok(Err(e)),
         };
@@ -3637,47 +4116,15 @@ impl Heap {
         if n == 0 {
             return Ok(Ok(0));
         }
-        if self.is_bytes_type(ty) {
-            return self.build_bytes(ty, pieces, n);
+        if let Some(items) = self.packed_of(ty) {
+            return self.build_packed(ty, items, pieces, n);
         }
         let mut items: Vec<i64> = Vec::new();
         if try_reserve(&mut items, n * w).is_err() {
             return Ok(Err(OutOfMemory));
         }
         for p in pieces {
-            match *p {
-                Piece::Range(r, start, end) if end > start => {
-                    if let Some(Body::Bytes { bytes, .. }) = &self.block(r, "copy")?.body {
-                        // Bytes into an array of one-slot elements
-                        if w != 1 {
-                            return Err(BadRef {
-                                message: format!("elements of heap block {r} have another width"),
-                            });
-                        }
-                        items.extend(bytes[start..end].iter().map(|b| i64::from(*b)));
-                        continue;
-                    }
-                    let (rty, slots) = self.agg(r, "copy")?;
-                    if self.width_of(rty) != w {
-                        return Err(BadRef {
-                            message: format!("elements of heap block {r} have another width"),
-                        });
-                    }
-                    items.extend_from_slice(&slots[start * w..end * w]);
-                }
-                Piece::Range(..) => {}
-                Piece::Elem(v) if w == 1 => items.push(v),
-                Piece::Elem(0) => items.resize(items.len() + w, 0),
-                Piece::Elem(v) => {
-                    let (_, slots) = self.agg(v, "copy")?;
-                    if slots.len() != w {
-                        return Err(BadRef {
-                            message: format!("heap block {v} is not an element of width {w}"),
-                        });
-                    }
-                    items.extend_from_slice(slots);
-                }
-            }
+            self.push_slots(&mut items, 0, w, *p)?;
         }
         // The usage limit is checked before the elements are counted, so a failure has nothing
         // to give back
@@ -3686,49 +4133,167 @@ impl Heap {
             return Ok(Err(OutOfMemory));
         }
         if let Body::Agg { slots, .. } = &body {
-            for (i, v) in slots.iter().enumerate() {
-                self.add_ref_kind(*v, self.slot_kind(ty, i))?;
-            }
+            self.add_ref_slots(ty, 0, slots)?;
         }
         Ok(Ok(self.place(body)))
     }
 
-    /// [`Heap::build_dyn`] of the dynamic array of bytes of type `ty` from pieces of `n` (1 to
-    /// 2^31 - 1) elements in all: a range of an array of bytes, or of an array of one-slot
-    /// elements (an open array parameter given a static array of `Byte`), and elements, whose low
-    /// 8 bits are taken (the compiler gave `Byte`s).
-    fn build_bytes(
+    /// Puts `piece` (not an empty range) at the end of the dynamic array `r` in place, when `r` has
+    /// no other reference and its elements are laid out as those of `ty` (`ArrInsert` and
+    /// `ArrInsertArr` at the end; the array keeps its own type, which another instantiation of a
+    /// shared function may have given it (`docs/spec/generics.md` 7), as in [`Heap::set_len`];
+    /// `docs/spec/types.md` 9.1): the buffer grows with capacity to spare within the usage limit,
+    /// so appending is amortized O(1), and the elements already there stay where they are. `None`
+    /// with nothing changed when the caller must make a new array. On `OutOfMemory` the array is
+    /// unchanged. The piece may be a range of `r` itself.
+    pub fn append_dyn(
         &mut self,
+        r: StrRef,
         ty: u32,
-        pieces: &[Piece],
-        n: usize,
-    ) -> Result<Result<StrRef, OutOfMemory>, BadRef> {
-        let mut bytes: Vec<u8> = Vec::new();
-        if try_reserve(&mut bytes, n).is_err() {
-            return Ok(Err(OutOfMemory));
+        piece: Piece,
+    ) -> Result<Option<Result<(), OutOfMemory>>, BadRef> {
+        if r == 0 {
+            return Ok(None);
         }
-        for p in pieces {
-            match *p {
-                Piece::Range(r, start, end) if end > start => match &self.block(r, "copy")?.body {
-                    Some(Body::Bytes { bytes: b, .. }) => bytes.extend_from_slice(&b[start..end]),
+        let block = self.block(r, "append")?;
+        let rc = block.rc;
+        let Some(Body::Agg { ty: bty, .. } | Body::Packed { ty: bty, .. }) = &block.body else {
+            return Ok(None);
+        };
+        let bty = *bty;
+        let w = self.width_of(ty);
+        let packing = |t: u32| self.types.get(t as usize).map(TypeEntry::packing);
+        let alike = self.is_dyn_type(bty) && packing(bty) == packing(ty) && self.width_of(bty) == w;
+        if rc != 1 || !alike {
+            return Ok(None);
+        }
+        let n = match piece {
+            Piece::Range(_, start, end) => end - start,
+            Piece::Elem(_) => 1,
+        };
+        let old = self.len(r)?;
+        if old.saturating_add(n) > MAX_STRING_LEN {
+            return Ok(Some(Err(OutOfMemory)));
+        }
+        let room = self.room();
+        // The elements of another block are read while the body of `r` is out of the slab
+        let mut body = self.take_body(r, "append")?;
+        let before = body.size();
+        let done = match &mut body {
+            Body::Agg { slots, .. } => match grow_within(slots, n * w, room) {
+                Ok(()) => self
+                    .push_slots(slots, r, w, piece)
+                    .and_then(|()| self.add_ref_slots(bty, old * w, &slots[old * w..]))
+                    .map(Ok),
+                Err(e) => Ok(Err(e)),
+            },
+            Body::Packed { items, .. } => match items.grow_within(n, room) {
+                Ok(()) => self.push_packed(items, r, piece).map(Ok),
+                Err(e) => Ok(Err(e)),
+            },
+            _ => unreachable!("checked to be an array above"),
+        };
+        let after = body.size();
+        self.put_body(r, body);
+        self.change_used(before, after);
+        done.map(Some)
+    }
+
+    /// Appends the slots of `piece`, whose elements take `w` slots, to `items` without counting
+    /// them ([`Heap::build_dyn`], [`Heap::append_dyn`]). `items` are the slots of the block
+    /// `this`, which are out of the slab (0 for a block not made yet).
+    fn push_slots(
+        &self,
+        items: &mut Vec<i64>,
+        this: StrRef,
+        w: usize,
+        piece: Piece,
+    ) -> Result<(), BadRef> {
+        match piece {
+            Piece::Range(r, start, end) if end > start => {
+                if r == this {
+                    items.extend_from_within(start * w..end * w);
+                    return Ok(());
+                }
+                if let Some((_, from)) = self.packed_elems(r, "copy")? {
+                    // Packed elements into an array of one-slot elements
+                    if w != 1 {
+                        return Err(BadRef {
+                            message: format!("elements of heap block {r} have another width"),
+                        });
+                    }
+                    from.append_to(items, start, end);
+                    return Ok(());
+                }
+                let (rty, slots) = self.agg(r, "copy")?;
+                if self.width_of(rty) != w {
+                    return Err(BadRef {
+                        message: format!("elements of heap block {r} have another width"),
+                    });
+                }
+                items.extend_from_slice(&slots[start * w..end * w]);
+            }
+            Piece::Range(..) => {}
+            Piece::Elem(v) if w == 1 => items.push(v),
+            Piece::Elem(0) => items.resize(items.len() + w, 0),
+            Piece::Elem(v) => {
+                let (_, slots) = self.agg(v, "copy")?;
+                if slots.len() != w {
+                    return Err(BadRef {
+                        message: format!("heap block {v} is not an element of width {w}"),
+                    });
+                }
+                items.extend_from_slice(slots);
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Heap::push_slots`] for a packed array: a range of a packed array, or of an array of
+    /// one-slot elements (an open array parameter given a static array), and elements, whose low
+    /// bits are taken (the compiler gave values of the type of the elements).
+    fn push_packed(&self, items: &mut Packed, this: StrRef, piece: Piece) -> Result<(), BadRef> {
+        match piece {
+            Piece::Range(r, start, end) if end > start => {
+                if r == this {
+                    items.extend_within(start, end);
+                    return Ok(());
+                }
+                match &self.block(r, "copy")?.body {
+                    Some(Body::Packed { items: from, .. }) => items.extend_from(from, start, end),
+                    Some(Body::Shared { items: from, .. }) => items.extend_from(from, start, end),
                     Some(Body::Agg { ty: rty, slots }) if self.width_of(*rty) == 1 => {
-                        bytes.extend(slots[start..end].iter().map(|v| *v as u8));
+                        items.extend_slots(&slots[start..end]);
                     }
                     _ => {
                         return Err(BadRef {
-                            message: format!("heap block {r} is not an array of bytes"),
+                            message: format!("heap block {r} is not an array of one-slot elements"),
                         });
                     }
-                },
-                Piece::Range(..) => {}
-                Piece::Elem(v) => bytes.push(v as u8),
+                }
             }
+            Piece::Range(..) => {}
+            Piece::Elem(v) => items.push(v),
         }
-        let body = Body::Bytes { ty, bytes };
-        if !self.fits(body.size()) {
+        Ok(())
+    }
+
+    /// [`Heap::build_dyn`] of the packed array of type `ty` from pieces of `n` (1 to 2^31 - 1)
+    /// elements in all ([`Heap::push_packed`]); `items` are none, of its representation.
+    fn build_packed(
+        &mut self,
+        ty: u32,
+        mut items: Packed,
+        pieces: &[Piece],
+        n: usize,
+    ) -> Result<Result<StrRef, OutOfMemory>, BadRef> {
+        if items.reserve(n).is_err() {
             return Ok(Err(OutOfMemory));
         }
-        Ok(Ok(self.place(body)))
+        for p in pieces {
+            self.push_packed(&mut items, 0, *p)?;
+        }
+        Ok(self.alloc(Body::Packed { ty, items }))
     }
 
     /// The string a reference points to, for writing in place, when the reference is its only one
@@ -3745,6 +4310,43 @@ impl Heap {
             Some(Body::Str(s)) => Ok(Some(s)),
             _ => unreachable!("checked to be a string above"),
         }
+    }
+
+    /// Cuts the `string` or `UTF8String` `r` to its first `n` units in place, when `r` is its only
+    /// reference (`StrSetLen`, `U8SetLen` and the `StrDelete` / `U8Delete` of the end of the text;
+    /// `docs/spec/types.md` 9.1): nothing is allocated for the result, and the capacity stays for
+    /// what is appended next. `false` with nothing changed when the caller must make a new value:
+    /// the string is shared or borrowed from a frozen value, or nothing is left (the empty string
+    /// is 0).
+    pub fn cut_text(&mut self, r: StrRef, n: usize) -> Result<bool, BadRef> {
+        if r == 0 || n == 0 {
+            return Ok(false);
+        }
+        let block = self.block_mut(r, "resize")?;
+        let own = match &block.body {
+            Some(Body::Str(s)) => !s.is_borrowed(),
+            Some(Body::U8(_)) => true,
+            _ => false,
+        };
+        if block.rc != 1 || !own {
+            return Ok(false);
+        }
+        let (before, after) = match block.body_to_rewrite() {
+            Some(Body::Str(s)) => {
+                let before = s.heap_size();
+                s.truncate(n);
+                (before, s.heap_size())
+            }
+            Some(Body::U8(b)) => {
+                let before = b.capacity();
+                b.truncate(n);
+                give_back(b);
+                (before, b.capacity())
+            }
+            _ => unreachable!("checked to be a text above"),
+        };
+        self.change_used(before, after);
+        Ok(true)
     }
 
     /// Appends the string `x` to the string block `r` in place (`AppendStr`; the caller has checked
@@ -4068,21 +4670,23 @@ impl Heap {
         let index = self.plain_index(r)?;
         let i = usize::try_from(i).ok()?;
         let block = &self.blocks[index];
-        let Some(Body::Agg { ty, slots }) = &block.body else {
-            return None;
+        let (ty, len) = match &block.body {
+            Some(Body::Agg { ty, slots }) => (*ty, slots.len()),
+            Some(Body::Packed { ty, items }) => (*ty, items.len()),
+            _ => return None,
         };
-        let ty = *ty;
         // An element of a flat record takes more than one slot: the path reads differently
-        if i >= slots.len() || (block.rc != 1 && !self.is_dyn_type(ty)) || self.width_of(ty) != 1 {
+        if i >= len || (block.rc != 1 && !self.is_dyn_type(ty)) || self.width_of(ty) != 1 {
             return None;
         }
         if block.lent != 0 && self.any_loan(|l| l.covers(r, i)) {
             return None;
         }
-        let Some(Body::Agg { slots, .. }) = &mut self.blocks[index].body else {
-            unreachable!("the block was checked above");
+        let value = match &mut self.blocks[index].body {
+            Some(Body::Agg { slots, .. }) => std::mem::take(&mut slots[i]),
+            Some(Body::Packed { items, .. }) => items.put(i, 0)?,
+            _ => unreachable!("the block was checked above"),
         };
-        let value = std::mem::take(&mut slots[i]);
         loan.containers = self.loan_containers.len();
         loan.ncontainers = 1;
         loan.loc = Some((r, i));
@@ -4317,6 +4921,7 @@ impl Heap {
             Some(Body::Agg { ty, slots }) => {
                 slots.get(i) == Some(&0) && (block.rc == 1 || self.is_dyn_type(*ty))
             }
+            Some(Body::Packed { items, .. }) => items.get(i) == Some(0),
             _ => false,
         }
     }
@@ -4343,6 +4948,11 @@ impl Heap {
                 let index = slab_index(r).expect("the fast path accepted the block");
                 match &mut self.blocks[index].body {
                     Some(Body::Agg { slots, .. }) => slots[i] = value,
+                    Some(Body::Packed { items, .. }) => {
+                        items
+                            .put(i, value)
+                            .expect("the fast path accepted the element");
+                    }
                     Some(Body::Obj { slots, .. }) => slots[i] = value,
                     _ => unreachable!("the fast path accepted the block"),
                 }
@@ -4623,6 +5233,15 @@ impl Heap {
         }
     }
 
+    /// [`Heap::check_share`] for `v`, given as an element of an array of type `ty`: a plain value
+    /// (an integer that happens to be the number of a lent block) is not a reference.
+    pub fn check_elem(&self, ty: u32, v: i64) -> Result<(), Aliased> {
+        if !self.lending() || (self.width_of(ty) == 1 && self.slot_kind(ty, 0) != SLOT_REF) {
+            return Ok(());
+        }
+        self.check_share(v)
+    }
+
     /// Refuses copying or moving the elements `start..end` of the array `r` when one of them is
     /// lent or contains a lent location (`Copy`, `+`, `Insert`, `SetLength` of a shared array).
     pub fn check_copy(&self, r: StrRef, start: usize, end: usize) -> Result<(), Aliased> {
@@ -4630,7 +5249,7 @@ impl Heap {
             return Ok(());
         }
         let Ok(Block {
-            body: Some(Body::Agg { ty, .. } | Body::Bytes { ty, .. }),
+            body: Some(Body::Agg { ty, .. } | Body::Packed { ty, .. } | Body::Shared { ty, .. }),
             ..
         }) = self.block(r, "copy")
         else {
@@ -4916,7 +5535,8 @@ impl Heap {
             Dec::Freed(
                 Body::Str(_)
                 | Body::U8(_)
-                | Body::Bytes { .. }
+                | Body::Packed { .. }
+                | Body::Shared { .. }
                 | Body::Callable(_)
                 | Body::Cell {
                     kind: SLOT_PLAIN, ..
@@ -5079,12 +5699,7 @@ impl Heap {
         };
         // A record or array type with no managed slot (a record of ordinals and reals) holds
         // nothing to let go of. Not looked for in an instance, whose class mostly has some
-        if matches!(body, Body::Agg { .. })
-            && self
-                .types
-                .get(*ty as usize)
-                .is_none_or(|t| t.refs.iter().all(|&k| k == SLOT_PLAIN))
-        {
+        if matches!(body, Body::Agg { .. }) && !self.has_counted_slots(*ty) {
             return Ok(None);
         }
         let n = slots.len();
@@ -5110,7 +5725,8 @@ impl Heap {
                 | Dec::Freed(
                     Body::Str(_)
                     | Body::U8(_)
-                    | Body::Bytes { .. }
+                    | Body::Packed { .. }
+                    | Body::Shared { .. }
                     | Body::Callable(_)
                     | Body::Cell {
                         kind: SLOT_PLAIN, ..
@@ -5454,6 +6070,16 @@ impl Heap {
         std::mem::swap(&mut self.jobs, &mut other.0);
     }
 
+    /// Takes the open job away from the running task, for a task that has nothing else to do: it
+    /// ends with the job (`JobOrigin::TaskEnd`).
+    pub fn take_open_job(&mut self) -> JobStack {
+        debug_assert!(self.open, "a job was opened");
+        self.open = false;
+        let jobs: Vec<Job> = self.jobs.pop().into_iter().map(Job::ending_task).collect();
+        self.count_capacity::<Job>(0, jobs.capacity());
+        JobStack(jobs)
+    }
+
     /// Whether a release job of the running task holds the exception `x` (it is being unwound
     /// while the job's destructors run; `docs/spec/tasks.md` 5.3).
     pub fn jobs_hold(&self, x: i64) -> bool {
@@ -5672,13 +6298,14 @@ impl Heap {
             let name = match body {
                 Body::Str(_) => Cow::Borrowed("string"),
                 Body::U8(_) => Cow::Borrowed("UTF8String"),
-                Body::Agg { ty, .. } | Body::Bytes { ty, .. } | Body::Obj { ty, .. } => {
-                    Cow::Borrowed(
-                        self.types
-                            .get(*ty as usize)
-                            .map_or("<unknown>", |t| &t.name),
-                    )
-                }
+                Body::Agg { ty, .. }
+                | Body::Packed { ty, .. }
+                | Body::Shared { ty, .. }
+                | Body::Obj { ty, .. } => Cow::Borrowed(
+                    self.types
+                        .get(*ty as usize)
+                        .map_or("<unknown>", |t| &t.name),
+                ),
                 Body::Callable(c) => Cow::Owned(match c.kind {
                     CallableKind::Routine => format!("<closure {}>", func_name(c.func)),
                     CallableKind::Method | CallableKind::ClassMethod => {
@@ -6095,7 +6722,8 @@ impl Heap {
             Body::Str(s) => Contents::Str(s),
             Body::U8(b) => Contents::U8(b),
             Body::Agg { ty, slots } => Contents::Agg { ty: *ty, slots },
-            Body::Bytes { ty, bytes } => Contents::Bytes { ty: *ty, bytes },
+            Body::Packed { ty, items } => Contents::Packed { ty: *ty, items },
+            Body::Shared { ty, items } => Contents::Packed { ty: *ty, items },
             Body::Obj {
                 ty, slots, extra, ..
             } => Contents::Obj {
@@ -6113,17 +6741,23 @@ impl Heap {
             | Body::Isolate(_)
             | Body::Channel(_) => Contents::Other,
         };
+        // Elements a write still reads count as another reference to them, so that they are copied
+        // and not moved ([`Heap::take_contents`]). Only this heap adds a holder of them, so the
+        // answer that there is none stays true
+        let read = matches!(&block.body, Some(Body::Shared { items, .. })
+            if std::sync::Arc::strong_count(items) > 1);
         Ok(Seen {
             contents,
-            rc: block.rc,
+            rc: block.rc.saturating_add(u32::from(read)),
             lent: block.lent != 0,
         })
     }
 
-    /// Takes the contents of the string, `UTF8String`, dynamic array or dynamic array of bytes
-    /// block `r` out, leaving it empty (its only reference is about to be let go; `docs/spec/
-    /// isolates.md` 3.2). The usage no longer counts them.
+    /// Takes the contents of the string, `UTF8String` or dynamic array block `r` out,
+    /// leaving it empty (its only reference is about to be let go; `docs/spec/isolates.md` 3.2).
+    /// The usage no longer counts them.
     pub fn take_contents(&mut self, r: StrRef) -> Result<Taken, BadRef> {
+        self.settle(r);
         let block = self.block_mut(r, "move")?;
         let body = block
             .body_to_rewrite()
@@ -6134,7 +6768,8 @@ impl Heap {
             Body::Str(s) => Taken::Str(std::mem::replace(s, PStr::Ascii(Vec::new()))),
             Body::U8(b) => Taken::U8(std::mem::take(b)),
             Body::Agg { slots, .. } => Taken::Slots(std::mem::take(slots)),
-            Body::Bytes { bytes, .. } => Taken::Bytes(std::mem::take(bytes)),
+            Body::Packed { items, .. } => Taken::Packed(items.take()),
+            // Read by a write: [`Heap::contents`] told the caller to copy them
             _ => return Err(Self::bad("move", r)),
         };
         let after = body.size();
@@ -6142,17 +6777,41 @@ impl Heap {
         Ok(taken)
     }
 
+    /// Puts the contents `t`, which [`Heap::take_contents`] took out of the block `r`, back into
+    /// it (a value that was not sent; `docs/spec/isolates.md` 3.2). They were the isolate's
+    /// before, so the usage limit does not refuse them.
+    #[cold]
+    pub fn put_back_contents(&mut self, r: StrRef, t: Taken) -> Result<(), BadRef> {
+        let block = self.block_mut(r, "move")?;
+        let body = block
+            .body_to_rewrite()
+            .as_mut()
+            .expect("block_mut returns live blocks");
+        let before = body.size();
+        match (&mut *body, t) {
+            (Body::Str(s), Taken::Str(t)) => *s = t,
+            (Body::U8(b), Taken::U8(t)) => *b = t,
+            (Body::Agg { slots, .. }, Taken::Slots(t)) => *slots = t,
+            (Body::Packed { items, .. }, Taken::Packed(t)) => *items = t,
+            _ => return Err(Self::bad("move", r)),
+        }
+        let after = body.size();
+        self.change_used(before, after);
+        Ok(())
+    }
+
     /// A block of type `ty` (unused for a string) that takes the contents `t` as they are, holding
-    /// one reference (0 for an empty string or dynamic array of bytes), or the contents back when
+    /// one reference (0 for an empty string or packed array), or the contents back when
     /// they do not fit the usage limit.
     pub fn place_contents(&mut self, ty: u32, t: Taken) -> Result<StrRef, (Taken, OutOfMemory)> {
         let body = match t {
             Taken::Str(s) if s.is_empty() => return Ok(0),
-            Taken::U8(b) | Taken::Bytes(b) if b.is_empty() => return Ok(0),
+            Taken::U8(b) if b.is_empty() => return Ok(0),
+            Taken::Packed(p) if p.is_empty() => return Ok(0),
             Taken::Str(s) => Body::Str(s),
             Taken::U8(b) => Body::U8(b),
             Taken::Slots(slots) => Body::Agg { ty, slots },
-            Taken::Bytes(bytes) => Body::Bytes { ty, bytes },
+            Taken::Packed(items) => Body::Packed { ty, items },
         };
         if self.fits(body.size()) {
             return Ok(self.place(body));
@@ -6162,7 +6821,7 @@ impl Heap {
                 Body::Str(s) => Taken::Str(s),
                 Body::U8(b) => Taken::U8(b),
                 Body::Agg { slots, .. } => Taken::Slots(slots),
-                Body::Bytes { bytes, .. } => Taken::Bytes(bytes),
+                Body::Packed { items, .. } => Taken::Packed(items),
                 _ => unreachable!("made from contents above"),
             },
             OutOfMemory,
@@ -6181,7 +6840,7 @@ impl Heap {
             Body::Str(s) => Some(Taken::Str(s)),
             Body::U8(b) => Some(Taken::U8(b)),
             Body::Agg { slots, .. } => Some(Taken::Slots(slots)),
-            Body::Bytes { bytes, .. } => Some(Taken::Bytes(bytes)),
+            Body::Packed { items, .. } => Some(Taken::Packed(items)),
             _ => None,
         }
     }
@@ -6224,10 +6883,10 @@ pub enum Contents<'a> {
         ty: u32,
         slots: &'a [i64],
     },
-    /// A dynamic array of bytes.
-    Bytes {
+    /// A packed dynamic array.
+    Packed {
         ty: u32,
-        bytes: &'a [u8],
+        items: &'a Packed,
     },
     /// An instance: its class, slots, and an exception object's stack trace, `Suppressed` and
     /// recorded `Assert` values; `ext` when it holds the Rust value of an extension class.
@@ -6251,7 +6910,7 @@ pub enum Taken {
     Str(PStr),
     U8(Vec<u8>),
     Slots(Vec<i64>),
-    Bytes(Vec<u8>),
+    Packed(Packed),
 }
 
 #[cfg(test)]
@@ -6261,6 +6920,90 @@ mod tests {
     /// A heap that reuses indexes, with the built-in types only (`TObject` is type 19).
     fn heap() -> Heap {
         Heap::new(None, true, &[])
+    }
+
+    /// A heap of at most `limit` bytes with the type 64, `TArray<Byte>`, and an array of it with
+    /// the elements 0, 1, ... (`n` of them).
+    fn heap_with_bytes(limit: Option<usize>, n: u8) -> (Heap, StrRef) {
+        let bytes = TypeEntry {
+            kind: TYPE_DYNARRAY,
+            name: "TArray<Byte>".into(),
+            flags: crate::bytecode::DYN_BYTES,
+            ..TypeEntry::default()
+        };
+        let mut h = Heap::new(limit, true, &[bytes]);
+        let r = h.alloc_elems(64, (0..n).map(i64::from).collect::<Vec<_>>().into_iter());
+        (h, r.expect("a small array"))
+    }
+
+    /// Where the bytes of the array `r` are.
+    fn bytes_at(h: &Heap, r: StrRef) -> *const u8 {
+        h.bytes_of(r).unwrap().as_ptr()
+    }
+
+    // Sharing the elements with a write moves no byte, and neither does taking them back once the
+    // write has let go of them; the array counts the same all the while
+    #[test]
+    fn shared_elements_come_back_without_a_copy() {
+        let (mut h, r) = heap_with_bytes(None, 100);
+        let (at, used) = (bytes_at(&h, r), h.used);
+        let first = h.share_bytes(r).unwrap();
+        let second = h.share_bytes(r).unwrap();
+        assert_eq!(first.bytes().unwrap().as_ptr(), at);
+        assert_eq!(second.bytes().unwrap().as_ptr(), at);
+        assert_eq!((bytes_at(&h, r), h.used), (at, used));
+        drop((first, second));
+        h.take_back(r).unwrap();
+        assert!(!h.is_shared(r));
+        assert_eq!((bytes_at(&h, r), h.used), (at, used));
+        assert_eq!(h.slot_replace(r, 1, 9), Ok(1));
+    }
+
+    // An array written while a write reads its elements gets a copy, and the write keeps what it
+    // was given; a write that forgets to take them back is an internal error, not a change of them
+    #[test]
+    fn taking_back_elements_in_use_copies_them() {
+        let (mut h, r) = heap_with_bytes(None, 100);
+        let given = h.share_bytes(r).unwrap();
+        assert!(h.slot_replace(r, 1, 9).is_err());
+        h.take_back(r).unwrap();
+        assert_eq!(h.slot_replace(r, 1, 9), Ok(1));
+        assert_eq!(h.bytes_of(r).unwrap()[..3], [0, 9, 2]);
+        assert_eq!(given.bytes().unwrap()[..3], [0, 1, 2]);
+    }
+
+    // The copy takes the place of the elements in the usage, so an array that fills the limit can
+    // be written and cut while a write reads it
+    #[test]
+    fn copy_of_elements_in_use_fits_where_they_were() {
+        let (h, _) = heap_with_bytes(None, 100);
+        let (mut h, r) = heap_with_bytes(Some(h.used), 100);
+        let given = h.share_bytes(r).unwrap();
+        h.take_back(r).unwrap();
+        let again = h.share_bytes(r).unwrap();
+        assert_eq!(h.set_len(r, 64, 10), Ok(Ok(r)));
+        assert_eq!(h.bytes_of(r).unwrap(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(h.used, h.limit.unwrap() - 90);
+        assert_eq!((given.len(), again.len()), (100, 100));
+        let last = h.share_bytes(r).unwrap();
+        assert_eq!(h.set_len(r, 64, 101), Ok(Err(OutOfMemory)));
+        assert_eq!(h.bytes_of(r).unwrap().len(), 10);
+        drop(last);
+    }
+
+    // The contents move to another isolate only when no write reads them
+    #[test]
+    fn elements_in_use_are_not_moved() {
+        let (mut h, r) = heap_with_bytes(None, 100);
+        let given = h.share_bytes(r).unwrap();
+        assert_eq!(h.contents(r).unwrap().rc, 2);
+        drop(given);
+        assert_eq!(h.contents(r).unwrap().rc, 1);
+        let at = bytes_at(&h, r);
+        let Taken::Packed(p) = h.take_contents(r).unwrap() else {
+            panic!("the elements of a packed array");
+        };
+        assert_eq!(p.bytes().unwrap().as_ptr(), at);
     }
 
     // The generation word and the remembered hash of a text sit in the block without making it
@@ -6298,6 +7041,55 @@ mod tests {
         );
         assert!(h.unique_str_mut(s).unwrap().is_some());
         assert_eq!(remembered(&h), 0);
+    }
+
+    // Cutting a text in place forgets the hash its block remembers, like the other in-place
+    // rewrites, for a string in place, in a buffer of either form, and a `UTF8String`.
+    #[test]
+    fn cutting_a_text_forgets_its_hash() {
+        let keys = HashKeys::new(0);
+        let mut h = heap();
+        let long = "a".repeat(40);
+        let texts = [
+            h.alloc_str(PStr::from_text("abc").unwrap()).unwrap(),
+            h.alloc_str(PStr::from_text(&long).unwrap()).unwrap(),
+            h.alloc_str(PStr::from_text("abé").unwrap()).unwrap(),
+        ];
+        for (idx, r) in texts.into_iter().enumerate() {
+            h.str_hash(r, &keys).unwrap();
+            assert_eq!(h.cut_text(r, 2), Ok(true), "{idx}");
+            let units = h.get(r).unwrap().units().unwrap();
+            assert_eq!(units.len(), 2, "{idx}");
+            let expected = keys.units(units.into_iter());
+            assert_eq!(h.str_hash(r, &keys).unwrap(), expected, "{idx}");
+        }
+        let u = h.alloc_u8(b"abc".to_vec()).unwrap();
+        h.u8_hash(u, &keys).unwrap();
+        assert_eq!(h.cut_text(u, 2), Ok(true));
+        assert_eq!(h.u8_hash(u, &keys).unwrap(), keys.bytes(b"ab"));
+    }
+
+    // The usage follows the capacity a cut gives back, and a shared text is left alone. A UTF-16
+    // string whose rest is all ASCII takes the one-byte form when its capacity is given back.
+    #[test]
+    fn cutting_a_text_counts_the_capacity_given_back() {
+        let mut h = heap();
+        let empty = h.used;
+        let text = format!("{}é", "a".repeat(399));
+        let r = h.alloc_str(PStr::from_text(&text).unwrap()).unwrap();
+        let block = std::mem::size_of::<PStr>();
+        assert_eq!(h.used - empty, block + 800);
+        assert_eq!(h.cut_text(r, 100), Ok(true));
+        assert_eq!(h.used - empty, block + 800);
+        assert_eq!(h.cut_text(r, 99), Ok(true));
+        assert_eq!(h.used - empty, block + 99);
+        h.add_ref(r).unwrap();
+        assert_eq!(h.cut_text(r, 1), Ok(false));
+        assert_eq!(h.get(r).unwrap().len(), 99);
+        h.release(r).unwrap();
+        assert_eq!(h.cut_text(r, 20), Ok(true));
+        assert!(matches!(h.get(r).unwrap(), PStr::Short(_)));
+        assert_eq!(h.used - empty, block);
     }
 
     // A short string kept in place makes the string value no larger than one holding a buffer, so

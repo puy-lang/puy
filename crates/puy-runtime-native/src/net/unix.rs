@@ -1,7 +1,7 @@
 //! Unix domain sockets over the isolate's I/O reactor.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::net::Shutdown;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,8 +12,8 @@ use mio::net::{TcpListener as MioListener, TcpStream as MioStream};
 #[cfg(unix)]
 use mio::net::{UnixListener as MioListener, UnixStream as MioStream};
 use puy_host::{
-    ByteStream, HostError, HostFuture, OsHandleSource, OwnedOsHandle, PollSource, UnixListener,
-    UnixStream,
+    ByteStream, HostError, HostFuture, OsHandleSource, OwnedOsHandle, PollSource, SharedBytes,
+    UnixListener, UnixStream, copied,
 };
 
 #[cfg_attr(unix, path = "unix/unix.rs")]
@@ -152,26 +152,14 @@ impl ByteStream for Stream {
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
-        let bytes = bytes.to_vec();
-        let mut offset = 0;
-        self.0
-            .operation(Interest::WRITABLE, move |registration, cx| {
-                while offset < bytes.len() {
-                    match registration.source().write(&bytes[offset..]) {
-                        Ok(0) => {
-                            let err = io::Error::from(io::ErrorKind::WriteZero);
-                            return Poll::Ready(Err(HostError::from_io(&err)));
-                        }
-                        Ok(count) => offset += count,
-                        Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                            ready!(wait_after_block(registration, cx, Interest::WRITABLE));
-                        }
-                        Err(err) => return Poll::Ready(Err(HostError::from_io(&err))),
-                    }
-                }
-                Poll::Ready(Ok(()))
-            })
+        match copied(bytes) {
+            Ok(bytes) => endpoint::write_all(&self.0, bytes),
+            Err(err) => puy_host::ready(Err(err)),
+        }
+    }
+
+    fn write_shared(&mut self, bytes: SharedBytes) -> HostFuture<()> {
+        endpoint::write_all(&self.0, bytes)
     }
 }
 

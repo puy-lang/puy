@@ -71,7 +71,7 @@ error[E3019]: `Free` is not supported in Puy
     |     ^^^^
     |
     = note: assign `nil` instead; reference counted objects are freed automatically
-    = suggestion: replace with `E := nil`
+    = fix: replace with `E := nil`
 
 error[E3019]: `Destroy` is not supported in Puy
    --> exception_errors.pas:37:5
@@ -80,7 +80,7 @@ error[E3019]: `Destroy` is not supported in Puy
     |     ^^^^^^^
     |
     = note: assign `nil` instead; reference counted objects are freed automatically
-    = suggestion: replace with `E := nil`
+    = fix: replace with `E := nil`
 
 error[E3019]: `FreeAndNil` is not supported in Puy
    --> exception_errors.pas:38:3

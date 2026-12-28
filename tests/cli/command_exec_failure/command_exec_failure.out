@@ -1,0 +1,12 @@
+ekNotFound: cannot start `puy-no-such-program`: program not found
+ekNotFound: cannot start `/nowhere/program`: file not found
+ekPermissionDenied: cannot start `./plain`: permission denied
+ekNotFound: cannot start `/bin/sh`: the working directory `nowhere` does not exist
+ekOther: cannot start `/bin/sh`: the working directory `plain` is not a directory
+ekNotFound: cannot start `/bin/sh`: cannot open `nowhere.txt`: file not found
+ekNotFound: cannot start `/bin/sh`: user `puy-no-such-user` not found
+ekNotFound: cannot start `../broken`: file not found
+files: ""
+input: typed
+EInOutError
+at last

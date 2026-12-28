@@ -4,17 +4,20 @@
 //!
 //! The VM keeps the bytes the host gave and not read yet; the lines of `ReadLn` are cut from them
 //! here (the line break is `LF`, with a `CR` before it) and decoded from UTF-8 (an invalid
-//! sequence becomes U+FFFD), and the stream reads the same bytes, so that the two read in turn.
+//! sequence becomes U+FFFD) once their text is read, and the stream reads the same bytes, so that
+//! the two read in turn. The text of an ASCII line is its bytes, read where they are.
 //! The instructions are restartable: one that needs more bytes asks the host for them and runs
 //! again from the start once they are in the buffer (the position it reached is kept here).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
+use std::ops::Range;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 
+use puy_ext::scan;
 use puy_host::{HostError, HostFuture};
 
 use super::heap::{OutOfMemory, try_extend, try_reserve};
@@ -35,7 +38,7 @@ pub(super) struct InputBuf {
     head: usize,
     /// Where the search for the next line break goes on (none in `head..scanned`).
     scanned: usize,
-    /// The current line (decoded, without its line break).
+    /// The current line, which starts at `head`.
     /// `None` once the line break has been read (or before the first line).
     line: Option<Line>,
     /// The host returned no bytes (the end of input; not asked again).
@@ -45,12 +48,109 @@ pub(super) struct InputBuf {
 /// A line cut from the bytes at `head`.
 #[derive(Debug)]
 struct Line {
-    units: Vec<u16>,
+    text: Text,
     /// Its bytes without the line break, and with it.
-    text: usize,
+    text_len: usize,
     len: usize,
-    /// The position once a read has started. An unread line has no position yet, even if empty.
+    /// The position (in code units) once a read has started. An unread line has no position yet,
+    /// even if empty.
     pos: Option<usize>,
+}
+
+/// The code units of a line, without its line break.
+#[derive(Debug)]
+enum Text {
+    /// Not looked at: nothing has been read from the line.
+    Unread,
+    /// All below U+0080: the bytes of the line, not copied.
+    Ascii,
+    /// Decoded from the bytes ([`decode`]).
+    Units(Vec<u16>),
+    /// Read to the end: nothing is left before the line break.
+    Read,
+}
+
+impl Text {
+    /// The text of the UTF-8 `bytes`; `None` if it is longer than a string can be, or there is no
+    /// memory for it.
+    fn of(bytes: &[u8]) -> Option<Text> {
+        if bytes.is_ascii() {
+            return (bytes.len() <= MAX_STRING_LEN).then_some(Text::Ascii);
+        }
+        // A UTF-16 code unit takes at least one byte, so the count is at most the bytes'
+        let mut count = 0;
+        decode(bytes, |_, _| count += 1);
+        let mut units = Vec::new();
+        if count > MAX_STRING_LEN || try_reserve(&mut units, count).is_err() {
+            return None;
+        }
+        decode(bytes, |u, _| units.push(u));
+        Some(Text::Units(units))
+    }
+}
+
+/// The code units of a line a read has started on, borrowed.
+#[derive(Clone, Copy)]
+enum Units<'a> {
+    Ascii(&'a [u8]),
+    Utf16(&'a [u16]),
+}
+
+impl Units<'_> {
+    fn len(self) -> usize {
+        match self {
+            Units::Ascii(a) => a.len(),
+            Units::Utf16(u) => u.len(),
+        }
+    }
+
+    fn get(self, i: usize) -> Option<u16> {
+        match self {
+            Units::Ascii(a) => a.get(i).map(|&b| b.into()),
+            Units::Utf16(u) => u.get(i).copied(),
+        }
+    }
+
+    fn string(self, range: Range<usize>) -> Result<PStr, OutOfMemory> {
+        match self {
+            Units::Ascii(a) => PStr::ascii(&a[range]),
+            Units::Utf16(u) => PStr::from_units(&u[range]),
+        }
+    }
+
+    /// The first word from `pos` on, up to a blank or the end (empty, at the end, if there is none).
+    fn word_from(self, pos: usize) -> Range<usize> {
+        match self {
+            Units::Ascii(a) => word_from(a, pos),
+            Units::Utf16(u) => word_from(u, pos),
+        }
+    }
+
+    /// Whether there is nothing but blanks from `pos` on.
+    fn is_blank_from(self, pos: usize) -> bool {
+        match self {
+            Units::Ascii(a) => skip_blanks(a, pos) == a.len(),
+            Units::Utf16(u) => skip_blanks(u, pos) == u.len(),
+        }
+    }
+}
+
+/// The first position from `pos` on that is not blank (the end if there is none).
+fn skip_blanks<T: Copy + Into<u16>>(units: &[T], mut pos: usize) -> usize {
+    while pos < units.len() && is_blank(units[pos].into()) {
+        pos += 1;
+    }
+    pos
+}
+
+/// [`Units::word_from`] in either form.
+fn word_from<T: Copy + Into<u16>>(units: &[T], pos: usize) -> Range<usize> {
+    let start = skip_blanks(units, pos);
+    let mut end = start;
+    while end < units.len() && !is_blank(units[end].into()) {
+        end += 1;
+    }
+    start..end
 }
 
 /// What an instruction needs before it can go on.
@@ -111,7 +211,7 @@ impl InputBuf {
     fn cut_line(&mut self) -> Result<(), Need> {
         let start = self.head;
         let from = self.scanned.max(start);
-        let (text_end, end) = match self.raw[from..].iter().position(|b| *b == b'\n') {
+        let (text_end, end) = match scan::first_index(&self.raw[from..], b'\n') {
             Some(i) => {
                 let lf = from + i;
                 let text_end = if lf > start && self.raw[lf - 1] == b'\r' {
@@ -129,25 +229,57 @@ impl InputBuf {
             None if start < self.raw.len() => (self.raw.len(), self.raw.len()),
             None => return Ok(()),
         };
-        let bytes = &self.raw[start..text_end];
-        // A UTF-16 code unit takes at least one byte, so the count is at most the bytes'
-        let mut count = 0;
-        decode(bytes, |_, _| count += 1);
-        let mut units = Vec::new();
-        if count > MAX_STRING_LEN || try_reserve(&mut units, count).is_err() {
-            // The line is dropped, as it could not be read
-            self.head = end;
-            self.scanned = end;
-            return Err(Need::TooLong);
-        }
-        decode(bytes, |u, _| units.push(u));
         self.line = Some(Line {
-            units,
-            text: text_end - start,
+            text: Text::Unread,
+            text_len: text_end - start,
             len: end - start,
             pos: None,
         });
         Ok(())
+    }
+
+    /// Starts or goes on with a read of the current line: its code units, and the position in them.
+    /// `Ok(None)` at the end of input.
+    // Inlined, as each number and character is read through it; the start of a line is apart
+    #[inline(always)]
+    fn reading(&mut self) -> Result<Option<(Units<'_>, &mut usize)>, Need> {
+        if self.line.as_ref().is_none_or(|line| line.pos.is_none()) {
+            self.start_reading()?;
+        }
+        let Some(line) = &mut self.line else {
+            return Ok(None);
+        };
+        let units = match &line.text {
+            Text::Units(u) => Units::Utf16(u),
+            Text::Read => Units::Ascii(&[]),
+            Text::Ascii => Units::Ascii(&self.raw[self.head..self.head + line.text_len]),
+            Text::Unread => unreachable!("`start_reading` looks at the text of a line first"),
+        };
+        Ok(Some((units, line.pos.get_or_insert(0))))
+    }
+
+    /// Looks at the text of the current line and sets the position to its start, if there is a
+    /// line.
+    fn start_reading(&mut self) -> Result<(), Need> {
+        let start = self.head;
+        let Some(line) = self.current()? else {
+            return Ok(());
+        };
+        line.pos = Some(0);
+        let end = start + line.text_len;
+        match Text::of(&self.raw[start..end]) {
+            Some(text) => {
+                if let Some(line) = &mut self.line {
+                    line.text = text;
+                }
+                Ok(())
+            }
+            None => {
+                // The line is dropped, as it could not be read
+                self.next_line();
+                Err(Need::TooLong)
+            }
+        }
     }
 
     /// Drops the current line with its line break (the next is read from the bytes after it).
@@ -162,42 +294,45 @@ impl InputBuf {
     /// to the next blank or line end. `''` when there is none (or at the end of input).
     fn word(&mut self, cross: bool) -> Result<Result<PStr, OutOfMemory>, Need> {
         loop {
-            let Some(Line { units, pos, .. }) = self.current()? else {
+            let Some((units, pos)) = self.reading()? else {
                 return Ok(PStr::from_units(&[]));
             };
-            let pos = pos.get_or_insert(0);
-            while *pos < units.len() && is_blank(units[*pos]) {
-                *pos += 1;
-            }
-            if *pos == units.len() && cross {
+            let word = units.word_from(*pos);
+            *pos = word.end;
+            if word.is_empty() && cross {
                 self.next_line();
                 continue;
             }
-            let start = *pos;
-            while *pos < units.len() && !is_blank(units[*pos]) {
-                *pos += 1;
-            }
-            return Ok(PStr::from_units(&units[start..*pos]));
+            return Ok(units.string(word));
         }
     }
 
     /// From the position to the end of the line (`''` at the end of input).
     fn rest(&mut self) -> Result<Result<PStr, OutOfMemory>, Need> {
-        let Some(line) = self.current()? else {
+        let Some((units, pos)) = self.reading()? else {
             return Ok(PStr::from_units(&[]));
         };
-        let start = line.pos.replace(line.units.len()).unwrap_or_default();
-        Ok(PStr::from_units(&line.units[start..]))
+        let start = std::mem::replace(pos, units.len());
+        if start > 0 || matches!(units, Units::Ascii(_)) {
+            return Ok(units.string(start..units.len()));
+        }
+        // The whole of a line that is not ASCII: its units become the string
+        if let Some(Line { text, pos, .. }) = &mut self.line
+            && let Text::Units(units) = std::mem::replace(text, Text::Read)
+        {
+            *pos = Some(0);
+            return Ok(Ok(PStr::Utf16(units)));
+        }
+        Ok(PStr::from_units(&[]))
     }
 
     /// One code unit; the line break at the end of a line (`Read` then goes on with the next
     /// line, when `consume`: in `Read`). `None` at the end of input.
     fn char(&mut self, consume: bool) -> Result<Option<u16>, Need> {
-        let Some(line) = self.current()? else {
+        let Some((units, pos)) = self.reading()? else {
             return Ok(None);
         };
-        let pos = line.pos.get_or_insert(0);
-        if let Some(&u) = line.units.get(*pos) {
+        if let Some(u) = units.get(*pos) {
             *pos += 1;
             return Ok(Some(u));
         }
@@ -228,14 +363,16 @@ impl InputBuf {
             return Ok(true);
         };
         // An unread line is still available to ReadLn, even when it is empty.
-        let Some(pos) = line.pos else {
+        if line.pos.is_none() {
             return Ok(false);
-        };
-        if line.units[pos..].iter().any(|u| !is_blank(*u)) {
+        }
+        let len = line.len;
+        if let Some((units, pos)) = self.reading()?
+            && !units.is_blank_from(*pos)
+        {
             return Ok(false);
         }
         // A byte after the line is the start of the next one
-        let len = line.len;
         let after = self.head + len;
         if after < self.raw.len() {
             return Ok(false);
@@ -248,10 +385,16 @@ impl InputBuf {
 
     /// `Eoln`: at the end of a line, or `Eof`.
     fn at_eoln(&mut self) -> Result<bool, Need> {
-        Ok(match self.current()? {
-            Some(line) => line.pos.unwrap_or_default() == line.units.len(),
-            None => true,
-        })
+        let Some(line) = self.current()? else {
+            return Ok(true);
+        };
+        // A line not read from is not looked at
+        if line.pos.is_none() {
+            return Ok(line.text_len == 0);
+        }
+        Ok(self
+            .reading()?
+            .is_none_or(|(units, pos)| *pos == units.len()))
     }
 
     /// How many bytes the standard input stream (`ConsoleRead`) can read now, up to `max`, from
@@ -262,8 +405,12 @@ impl InputBuf {
         // The position in a line read from becomes the position in the bytes (the same bytes
         // are left to read, so doing it again changes nothing)
         if let Some(line) = self.line.take() {
-            let text = &self.raw[self.head..self.head + line.text];
-            self.head += byte_offset(text, line.pos.unwrap_or_default());
+            let pos = line.pos.unwrap_or_default();
+            self.head += match line.text {
+                Text::Unread | Text::Ascii => pos,
+                Text::Read => line.text_len,
+                Text::Units(_) => byte_offset(&self.raw[self.head..self.head + line.text_len], pos),
+            };
             self.scanned = self.head;
         }
         let avail = self.raw.len() - self.head;
@@ -455,6 +602,11 @@ impl Isolate {
                 if let Err(e) = self.heap.check_slots(buf, index as i64, (index + n) as i64) {
                     return super::RefError::from(e).into_step();
                 }
+                if n > 0
+                    && let Err(e) = self.own_elems(buf)
+                {
+                    return e.into_step();
+                }
                 let bytes = self.input.take(n);
                 match self.heap.bytes_of_mut(buf) {
                     Ok(dst) => dst[index..index + n].copy_from_slice(bytes),
@@ -463,6 +615,12 @@ impl Isolate {
                 n
             }
             op::intr::CONSOLE_WRITE | op::intr::CONSOLE_WRITE_ERROR => {
+                if let Err(e) = self
+                    .heap
+                    .check_slots(buf, index as i64, (index + count) as i64)
+                {
+                    return super::RefError::from(e).into_step();
+                }
                 let mut data = Vec::new();
                 match self.heap.bytes_of(buf) {
                     Ok(b) => {

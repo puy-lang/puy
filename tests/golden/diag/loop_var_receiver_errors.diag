@@ -1,0 +1,100 @@
+error[E0707]: cannot assign to `A`
+   --> loop_var_receiver_errors.pas:66:13
+    |
+ 66 |     WriteLn(A.Show);
+    |             ^ the loop variable of the enclosing routine
+...
+ 85 |   for A in Items do
+    |       - used as the loop variable here
+    |
+    = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+    = note: the method can write `Self`; copy the variable to a local variable of this routine and call the method on that
+
+error[E0707]: cannot assign to `B`
+   --> loop_var_receiver_errors.pas:71:13
+    |
+ 71 |     WriteLn(B.Helped);
+    |             ^ the loop variable of the enclosing routine
+...
+ 87 |   for B in Items do
+    |       - used as the loop variable here
+    |
+    = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+    = note: the method can write `Self`; copy the variable to a local variable of this routine and call the method on that
+
+error[E0707]: cannot assign to `C`
+   --> loop_var_receiver_errors.pas:76:13
+    |
+ 76 |     WriteLn(C.Twice);
+    |             ^ the loop variable of the enclosing routine
+...
+ 89 |   for C in Items do
+    |       - used as the loop variable here
+    |
+    = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+    = note: the method can write `Self`; copy the variable to a local variable of this routine and call the method on that
+
+error[E0707]: cannot assign to `S`
+   --> loop_var_receiver_errors.pas:81:24
+    |
+ 81 |     WriteLn(S.ToUpper, S.Own);
+    |                        ^ the loop variable of the enclosing routine
+...
+ 91 |   for S in ['a'] do
+    |       - used as the loop variable here
+    |
+    = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+    = note: the method can write `Self`; copy the variable to a local variable of this routine and call the method on that
+
+error[E0707]: cannot assign to `D`
+   --> loop_var_receiver_errors.pas:94:32
+    |
+ 94 |   F := procedure begin WriteLn(D.Show) end;
+    |                                ^ the loop variable of the enclosing routine
+ 95 |   for D in Items do
+    |       - used as the loop variable here
+    |
+    = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+    = note: the method can write `Self`; copy the variable to a local variable of this routine and call the method on that
+
+error[E0707]: cannot assign to `R`
+    --> loop_var_receiver_errors.pas:102:26
+     |
+ 102 |     Call(procedure begin R.N := 1 end);
+     |                          ^ the loop variable of the enclosing routine
+     |
+     = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+
+error[E0707]: cannot assign to `R`
+    --> loop_var_receiver_errors.pas:104:26
+     |
+ 104 |     Call(procedure begin R.Field := 1 end);
+     |                          ^ the loop variable of the enclosing routine
+     |
+     = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+
+error[E0707]: cannot assign to `R`
+    --> loop_var_receiver_errors.pas:106:26
+     |
+ 106 |     Call(procedure begin R.Twice := 1 end);
+     |                          ^ the loop variable of the enclosing routine
+     |
+     = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+
+error[E0707]: cannot assign to `R`
+    --> loop_var_receiver_errors.pas:108:33
+     |
+ 108 |     Call(procedure begin Change(R.N) end);
+     |                                 ^ the loop variable of the enclosing routine
+     |
+     = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+
+error[E0707]: cannot assign to `S`
+    --> loop_var_receiver_errors.pas:110:26
+     |
+ 110 |     Call(procedure begin S := S.ToUpper end);
+     |                          ^ the loop variable of the enclosing routine
+     |
+     = note: a nested routine or an anonymous method cannot write a variable its enclosing routine uses as a `for` loop variable
+
+error: aborting due to 10 errors

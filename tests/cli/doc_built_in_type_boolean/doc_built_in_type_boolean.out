@@ -1,0 +1,14 @@
+# Boolean
+
+`Boolean` is a type built into the compiler. Its members are declared in the helper `System.TBooleanHelper`: write them on a value `X` of the type (`X.ToInteger`) or on the name of the type (`Boolean.Parse`).
+
+# System.TBooleanHelper
+
+```pascal
+type TBooleanHelper = record helper for Boolean
+  class function Parse(const S: string): Boolean; static;
+  class function TryParse(const S: string; out Value: Boolean): Boolean; static;
+  function ToInteger: Integer;
+  function ToString: string;
+end;
+```

@@ -57,6 +57,12 @@ fn git(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// [`git`] in the bare repository `db`. Named with `--git-dir`: with `safe.bareRepository=explicit`
+/// Git does not use a bare repository it only finds in the current folder.
+fn git_db(db: &Path, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
+    git(&[&[os("--git-dir"), db.as_os_str()], args].concat())
+}
+
 fn os(s: &str) -> &std::ffi::OsStr {
     std::ffi::OsStr::new(s)
 }
@@ -77,7 +83,11 @@ pub fn db(cache: &Path, url: &str) -> Result<PathBuf, String> {
         )
     })?;
     // Made aside and renamed, so that another puy never sees half a repository
-    let tmp = parent.join(format!("{}.tmp{}", url_hash(url), std::process::id()));
+    let tmp = parent.join(format!(
+        "{}.tmp{}",
+        url_hash(url),
+        crate::temporary::process_number()
+    ));
     let _ = std::fs::remove_dir_all(&tmp);
     git(&[os("init"), os("--quiet"), os("--bare"), tmp.as_os_str()])?;
     if std::fs::rename(&tmp, &dir).is_err() {
@@ -98,15 +108,16 @@ pub fn has_commit(db: &Path, commit: &str) -> bool {
 /// The commit `name` names in `db`.
 fn resolve(db: &Path, name: &str) -> Option<String> {
     let spec = format!("{name}^{{commit}}");
-    let out = git(&[
-        os("-C"),
-        db.as_os_str(),
-        os("rev-parse"),
-        os("--verify"),
-        os("--quiet"),
-        os("--end-of-options"),
-        os(&spec),
-    ])
+    let out = git_db(
+        db,
+        &[
+            os("rev-parse"),
+            os("--verify"),
+            os("--quiet"),
+            os("--end-of-options"),
+            os(&spec),
+        ],
+    )
     .ok()?;
     let commit = String::from_utf8_lossy(&out).trim().to_string();
     (!commit.is_empty()).then_some(commit)
@@ -115,8 +126,6 @@ fn resolve(db: &Path, name: &str) -> Option<String> {
 /// Fetches `refspecs` of `url` into `db`.
 fn fetch_refs(db: &Path, url: &str, refspecs: &[&str]) -> Result<(), String> {
     let mut args = vec![
-        os("-C"),
-        db.as_os_str(),
         os("fetch"),
         os("--quiet"),
         os("--no-tags"),
@@ -125,7 +134,7 @@ fn fetch_refs(db: &Path, url: &str, refspecs: &[&str]) -> Result<(), String> {
         os(url),
     ];
     args.extend(refspecs.iter().map(|r| os(r)));
-    git(&args).map(|_| ())
+    git_db(db, &args).map(|_| ())
 }
 
 /// Whether a tag or branch name can be put in a refspec as it is.
@@ -193,19 +202,20 @@ fn fetch_rev(db: &Path, url: &str, rev: &str) -> Result<String, String> {
 /// The file `path` of the commit `commit`, `None` when the commit has none.
 pub fn file_at(db: &Path, commit: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
     let spec = format!("{commit}:{path}");
-    let listed = git(&[
-        os("-C"),
-        db.as_os_str(),
-        os("ls-tree"),
-        os("--name-only"),
-        os(commit),
-        os("--"),
-        os(path),
-    ])?;
+    let listed = git_db(
+        db,
+        &[
+            os("ls-tree"),
+            os("--name-only"),
+            os(commit),
+            os("--"),
+            os(path),
+        ],
+    )?;
     if listed.is_empty() {
         return Ok(None);
     }
-    git(&[os("-C"), db.as_os_str(), os("show"), os(&spec)]).map(Some)
+    git_db(db, &[os("show"), os(&spec)]).map(Some)
 }
 
 /// The archive of the commit `commit` of `url` (fetched into `db`): kept in the cache in the
@@ -222,13 +232,7 @@ pub fn archive(
         crate::cache::touch(&file);
         return Archive::read(&bytes).map(|a| (a, false));
     }
-    let tar = git(&[
-        os("-C"),
-        db.as_os_str(),
-        os("archive"),
-        os("--format=tar"),
-        os(commit),
-    ])?;
+    let tar = git_db(db, &[os("archive"), os("--format=tar"), os(commit)])?;
     // Read with the rules of the archives (no links, no paths out of the package), and written
     // again in their form
     let archive = Archive::read(&puy_stdlib_ext::gzip::compress(&tar))?;

@@ -1,0 +1,146 @@
+; puy ir 1
+.global
+.func f0 DumpSingleCallee.<main> params=0
+  .reg v0 A: TAnimal local
+  .reg v1 B: TBird local
+  .reg v2 S: TOne local
+  .reg t0: TAnimal temp
+  .reg t1: TBird temp
+  .reg t2: TSource temp
+  .reg t3: TAnimal temp
+  .reg t4: TBird temp
+  .reg t5: TSource temp
+bb0:
+  .line 80
+  LoadZero     v0
+  New          v0, DumpSingleCallee.TAnimal
+  .line 81
+  LoadZero     v1
+  New          v1, DumpSingleCallee.TBird
+  .line 82
+  LoadZero     v2
+  New          v2, DumpSingleCallee.TOne
+  .line 83
+  Move         t0, v0
+  Move         t1, v1
+  Move         t2, v2
+  Call         -, f6(t0, t1, t2)
+  .line 84
+  Move         t3, v1
+  Move         t4, v1
+  Move         t5, v2
+  Call         -, f6(t3, t4, t5)
+  .line 85
+  Free         v2
+  .line 86
+  Free         v1
+  .line 87
+  Free         v0
+  .line 88
+  RetVoid
+.finally
+.func f1 DumpSingleCallee.TAnimal.Legs params=1
+  .reg v0 Self: TAnimal self
+  .reg v1 Result: Integer result
+bb0:
+  .line 42
+  ObjGet       v1, v0, 0
+  .line 43
+  Ret          v1
+.finally
+.func f2 DumpSingleCallee.TAnimal.Name params=1
+  .reg v0 Self: TAnimal self
+  .reg v1 Result: string result
+bb0:
+  .line 47
+  LoadConst    v1, "animal"
+  .line 48
+  Ret          v1
+.finally v1
+.func f3 DumpSingleCallee.TAnimal.Sound params=1
+  .reg v0 Self: TAnimal self
+  .reg v1 Result: string result
+bb0:
+  .line 52
+  LoadConst    v1, "..."
+  .line 53
+  Ret          v1
+.finally v1
+.func f4 DumpSingleCallee.TBird.Name params=1
+  .reg v0 Self: TBird self
+  .reg v1 Result: string result
+bb0:
+  .line 57
+  LoadConst    v1, "bird"
+  .line 58
+  Ret          v1
+.finally v1
+.func f5 DumpSingleCallee.TOne.Next params=1
+  .reg v0 Self: TOne self
+  .reg v1 Result: Integer result
+bb0:
+  .line 67
+  LoadInt      v1, 1
+  .line 68
+  Ret          v1
+.finally
+.func f6 DumpSingleCallee.Show params=3
+  .reg v0 A: TAnimal param
+  .reg v1 B: TBird param
+  .reg v2 S: TSource param
+  .reg t0: string temp
+  .reg t1: Integer temp
+  .reg t2: TAnimal temp
+  .reg t3: string temp
+  .reg t4: string temp
+  .reg t5: TAnimal temp
+  .reg t6: string temp
+  .reg t7: string temp
+  .reg t8: TBird temp
+  .reg t9: string temp
+  .reg t10: string temp
+  .reg t11: TAnimal temp
+  .reg t12: string temp
+  .reg t13: string temp
+  .reg t14: Integer temp
+  .reg t15: TSource temp
+  .reg t16: string temp
+bb0:
+  .line 72
+  Move         t2, v0
+  CallMethod   t1, f1(t2)
+  IntToStr     t0, t1
+  LoadConst    t3, "\n"
+  ConcatStr    t0, t0, t3
+  CallHost     -, h0(t0)
+  .line 73
+  Move         t5, v0
+  CallVirtual  t5, DumpSingleCallee.TAnimal.Name[7](t5)
+  MoveRef      t4, t5
+  LoadConst    t6, "\n"
+  ConcatStr    t4, t4, t6
+  CallHost     -, h0(t4)
+  .line 74
+  Move         t8, v1
+  CallMethod   t8, f4(t8)
+  MoveRef      t7, t8
+  LoadConst    t9, "\n"
+  ConcatStr    t7, t7, t9
+  CallHost     -, h0(t7)
+  .line 75
+  Move         t11, v0
+  CallMethod   t11, f3(t11)
+  MoveRef      t10, t11
+  LoadConst    t12, "\n"
+  ConcatStr    t10, t10, t12
+  CallHost     -, h0(t10)
+  .line 76
+  Move         t15, v2
+  CallMethod   t14, f5(t15)
+  IntToStr     t13, t14
+  LoadConst    t16, "\n"
+  ConcatStr    t13, t13, t16
+  CallHost     -, h0(t13)
+  .line 77
+  RetVoid
+.finally t0, t3, t4, t6, t7, t9, t10, t12, t13, t16

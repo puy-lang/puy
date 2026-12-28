@@ -358,6 +358,22 @@ mod native {
                 v["networkRefused"]
             ));
         }
+        // What is not a canvas refuses the start (`docs/spec/web.md` 4.14)
+        let expected = [
+            "TypeError: puy: `canvases` is not an object",
+            r#"TypeError: puy: the canvas "chart" is not a canvas"#,
+            r#"TypeError: puy: the canvas "chart" is not a canvas"#,
+        ];
+        let got: Vec<&str> = v["canvasesRefused"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str()).collect())
+            .unwrap_or_default();
+        if got != expected {
+            errors.push(format!(
+                "the glue took a canvas that is not one: {}",
+                v["canvasesRefused"]
+            ));
+        }
         // `clock` that is not one refuses the start, and `run.clock` gives its error; with an
         // option that is not one, the move waits for nothing (`docs/spec/web.md` 4.11)
         let expected = [
@@ -414,6 +430,8 @@ mod native {
             "TypeError: puy: `process.spawn` is not a function",
             "RangeError: puy: invalid process.limit: 0",
             "TypeError: puy: `process.table` and `process.pid` are not those of a request",
+            "TypeError: puy: `process.listeners` are not those of a request",
+            "TypeError: puy: `process.onProcesses` is not a function",
             "TypeError: puy: `process.unavailable` is not a text alone",
             "TypeError: puy: `process.unavailable` is not a text alone",
             "TypeError: puy: `stdout` is not a WritableStream",

@@ -4,8 +4,9 @@ program ProcessUnsupported;
 // ENotSupportedException and starts nothing.
 
 uses
+  Puy.IO,
   Puy.IO.Pipes,
-  Puy.Net.Sockets,
+  Puy.IO.Poll,
   Puy.Process,
   System.SysUtils;
 
@@ -38,21 +39,43 @@ begin
     end
   );
   Fails(
-    'TPipe',
+    'NewNamespaces',
+    procedure
+    begin
+      TCommand.CreateSelf.Arg('x').NewNamespaces([TNamespace.Pid]).Spawn;
+    end
+  );
+  Fails(
+    'Exec',
+    procedure
+    begin
+      TCommand.CreateSelf.Arg('x').Exec;
+    end
+  );
+  // The Pid of a child here is a number of the page, not of the OS
+  Fails(
+    'Open',
+    procedure
+    begin
+      TProcesses.Open(3);
+    end
+  );
+  Fails(
+    'SignalGroup',
+    procedure
+    begin
+      TProcesses.SignalGroup(3, 15);
+    end
+  );
+  // Its pipes work, but not in a TPoll
+  Fails(
+    'TPoll',
     procedure
     begin
       var Reader: TPipeReader;
       var Writer: TPipeWriter;
       TPipe.Create(Reader, Writer);
-      Writer.Close;
-      Reader.Close;
-    end
-  );
-  Fails(
-    'PassListener',
-    procedure
-    begin
-      TCommand.CreateSelf.Arg('x').PassListener(TTcpListener.Listen(0)).Spawn;
+      TPoll.Create.Add(Reader, [TPollEvent.Read]);
     end
   );
 end.

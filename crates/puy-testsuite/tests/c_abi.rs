@@ -2,9 +2,13 @@
 //! compiler, loaded with the native runtime's loader, and called from Pascal programs. They are
 //! not cases, since a program cannot name a library yet.
 //!
-//! Building this workspace on Linux takes a C compiler already (ring and SQLite), so there is no
-//! way to run without one: the tests fail if there is none.
-#![cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+//! Building this workspace takes a C compiler already (ring and SQLite), so there is no way to run
+//! without one: the tests fail if there is none. The extensions use the threads of POSIX, so they
+//! are not for Windows, whose loader `shared_ext.rs` and the tests of `puy` cover.
+#![cfg(all(
+    any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"),
+    target_pointer_width = "64"
+))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +28,11 @@ fn build(name: &str, source: &str, defines: &[&str]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("c_abi");
     std::fs::create_dir_all(&dir).expect("the directory of the test is writable");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let target = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+    let system = match std::env::consts::OS {
+        "macos" => "apple-darwin",
+        _ => "unknown-linux-gnu",
+    };
+    let target = format!("{}-{system}", std::env::consts::ARCH);
     let compiler = cc::Build::new()
         .target(&target)
         .host(&target)
@@ -125,7 +133,7 @@ struct Run {
 
 fn run_program(declared: &'static Extension, run: &'static Extension, body: &str) -> Run {
     let src = format!(
-        "program P;\nuses System.SysUtils, Puy.Tasks, Puy.Isolates, {}{}{};\n{body}\n",
+        "program P;\nuses System.SysUtils, Puy.Tasks, Puy.Isolates, {}{}{}{};\n{body}\n",
         declared.unit,
         if body.contains("TLog") {
             ", Puy.Logging"
@@ -134,6 +142,11 @@ fn run_program(declared: &'static Extension, run: &'static Extension, body: &str
         },
         if body.contains("THolder") {
             ", TestExt"
+        } else {
+            ""
+        },
+        if body.contains("TMemoryFileSystem") {
+            ", Puy.Testing"
         } else {
             ""
         }
@@ -291,6 +304,186 @@ fn records_and_arrays_nest() {
     );
     assert_eq!(end.map(|st| st.code), Ok(0));
     assert_eq!(out, "-3.5 [三]\n-2.5 []\n-1.5 [one]\n0\n");
+}
+
+// An array of numbers is shown as a whole, in the kind of the declared type of its elements:
+// PUY_INT32S = 13, PUY_UINT32S = 14, PUY_INT64S = 15 (the ordinals held in 8 bytes too),
+// PUY_SINGLES = 16 and PUY_DOUBLES = 17; an empty one too.
+#[test]
+fn arrays_of_numbers_are_shown_as_a_whole() {
+    assert_eq!(
+        written(
+            "WriteLn(NumberKinds([1, 2], [3], [4, 5, 6], [7], [8, 9], [True], [0.5], [1.5, 2.5]));\n\
+             WriteLn(NumberKinds(nil, nil, nil, nil, nil, nil, nil, nil));"
+        ),
+        "13:2 14:1 15:3 15:1 15:2 15:1 16:1 17:2\n13:0 14:0 15:0 15:0 15:0 15:0 16:0 17:0\n"
+    );
+}
+
+// Arrays of numbers come back with the least and greatest values of their types, a UInt64 by its
+// bits; numbers of another kind and numbers one by one are converted to the declared type.
+#[test]
+fn arrays_of_numbers_come_back() {
+    let (out, end) = run("var S: TArray<Single>; D: TArray<Double>;\nbegin\n  \
+         for var X in EchoIntegers([Low(Integer), 0, High(Integer)]) do Write(X, ' ');\n  \
+         WriteLn;\n  for var X in EchoCardinals([0, High(Cardinal)]) do Write(X, ' ');\n  \
+         WriteLn;\n  for var X in EchoUInt64s([0, High(UInt64)]) do Write(X, ' ');\n  WriteLn;\n  \
+         S := EchoSingles([0.5, -0.0]);\n  WriteLn(S[0]:0:2, ' ', 1 / S[1] < 0);\n  \
+         D := EchoDoubles([1e300, -2.5]);\n  WriteLn(D[0] = 1e300, ' ', D[1]:0:2);\n  \
+         for var X in Widened([7, -8]) do Write(X:0:1, ' ');\n  WriteLn;\n  \
+         for var X in OneByOne do Write(X, ' ');\n  WriteLn;\n  \
+         for var X in RereadNumbers do Write(X, ' ');\n  WriteLn;\n  \
+         WriteLn(Length(EchoIntegers(nil)));\nend.");
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    assert_eq!(
+        out,
+        "-2147483648 0 2147483647 \n0 4294967295 \n0 18446744073709551615 \n0.50 TRUE\n\
+         TRUE -2.50\n7.0 -8.0 \n-1 2147483647 3 \n4 -5 \n0\n"
+    );
+}
+
+// The elements are those of the array itself, not a copy; a function that calls back gets a copy,
+// since the callback may change the array.
+#[test]
+fn arrays_of_numbers_are_passed_in_place() {
+    assert_eq!(
+        written(
+            "var A: TArray<Integer> := [10, 20, 30];\nWriteLn(InPlace(A, A));\n\
+             WriteLn(InPlaceCallsBack(A, A));"
+        ),
+        "TRUE\nFALSE\n"
+    );
+}
+
+// The copy a function that calls back gets has the kind and the values of the array, for each
+// kind, also when it is empty.
+#[test]
+fn copied_arrays_of_numbers_keep_their_kinds() {
+    let (out, end) = run("var S: TArray<Single>; D: TArray<Double>;\nbegin\n  \
+         WriteLn(CopiedKinds([1], [2], [3], [0.5], [1.5]));\n  \
+         WriteLn(CopiedKinds(nil, nil, nil, nil, nil));\n  \
+         for var X in CopiedCardinals([7, High(Cardinal)]) do Write(X, ' ');\n  \
+         for var X in CopiedUInt64s([7, High(UInt64)]) do Write(X, ' ');\n  \
+         S := CopiedSingles([0.5, -0.0]);\n  WriteLn(S[0]:0:2, ' ', 1 / S[1] < 0);\n  \
+         D := CopiedDoubles([1e300, -2.5]);\n  WriteLn(D[0] = 1e300, ' ', D[1]:0:2);\nend.");
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    assert_eq!(
+        out,
+        "13:1 14:1 15:1 16:1 17:1\n13:0 14:0 15:0 16:0 17:0\n\
+         7 4294967295 7 18446744073709551615 0.50 TRUE\nTRUE -2.50\n"
+    );
+}
+
+// A subrange and a distinct type have the kind of the type they are of, but only TBytes is
+// PUY_BYTES: a distinct type of Byte is PUY_INT64S.
+#[test]
+fn arrays_of_ranges_have_the_kind_of_their_base() {
+    assert_eq!(
+        written(
+            "WriteLn(RangeKinds([1], [2], [3], [4]));\nWriteLn(RangeKinds(nil, nil, nil, nil));"
+        ),
+        "13:1 14:1 13:1 15:1\n13:0 14:0 13:0 15:0\n"
+    );
+}
+
+// The rows of an array have the kinds an argument has, at any depth and also when they are empty;
+// those of a TBytes (PUY_BYTES = 7) and of strings (PUY_ARRAY = 9 of PUY_ASCII = 4) stay as they
+// are.
+#[test]
+fn rows_of_numbers_are_shown_as_a_whole() {
+    assert_eq!(
+        written(
+            "WriteLn(RowKinds([[1, 2], [], nil], [[3], []], [[4], []], [[0.5], []], [[[1.5, 2.5], []], []], \
+             [[1], []], [['a'], []]));\nWriteLn(RowKinds(nil, nil, nil, nil, nil, nil, nil));"
+        ),
+        "9:3[13:2 13:0 13:0] 9:2[14:1 14:0] 9:2[15:1 15:0] 9:2[16:1 16:0] \
+         9:2[9:2[17:2 17:0] 9:0] 9:2[7:1 7:0] 9:2[9:1[4:1] 9:0]\n9:0 9:0 9:0 9:0 9:0 9:0 9:0\n"
+    );
+}
+
+/// A `TArray<TOuter>` of two records, the first of which has its fields filled.
+const OUTER: &str = "var A: TArray<TOuter>;\nbegin\n  SetLength(A, 2);\n  A[0].Name := 'one';\n  \
+                     A[0].Series.I := [Low(Integer), 2];\n  A[0].Series.C := [High(Cardinal)];\n  \
+                     A[0].Series.L := [Low(Int64), 0, 1];\n  A[0].Series.U := [High(UInt64)];\n  \
+                     A[0].Series.W := [65535];\n  A[0].Series.F := [True, False];\n  \
+                     A[0].Series.S := [0.5];\n  A[0].Series.D := [1e300, -2.5];\n  \
+                     A[0].Series.B := [7];\n  A[0].Series.T := ['a'];\n  \
+                     A[0].Rows := [[1.5, -0.0], []];\n";
+
+// The arrays of numbers in the fields of a record have the kinds an argument has, also when the
+// record is in a record or an array, or at its default value. The copy a function that calls back gets is the same.
+#[test]
+fn fields_of_numbers_are_shown_as_a_whole() {
+    let (out, end) = run(&format!(
+        "{OUTER}  WriteLn(SeriesKinds(A[0].Series));\n  WriteLn(SeriesKinds(Default(TSeries)));\n  \
+         WriteLn(OuterKinds(A));\n  WriteLn(OuterKindsCallsBack(A) = OuterKinds(A));\nend."
+    ));
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    let full = "8:10[13:2 14:1 15:3 15:1 15:1 15:2 16:1 17:2 7:1 9:1[4:1]]";
+    let empty = "8:10[13:0 14:0 15:0 15:0 15:0 15:0 16:0 17:0 7:0 9:0]";
+    assert_eq!(
+        out,
+        format!(
+            "{full}\n{empty}\n9:2[8:3[4:3 {full} 9:2[16:2 16:0]] 8:3[4:0 {empty} 9:0]]\nTRUE\n"
+        )
+    );
+}
+
+// What an argument shows is a result as it is: the arrays in it come back with the same values.
+#[test]
+fn nested_arrays_of_numbers_come_back() {
+    let (out, end) = run(&format!(
+        "{OUTER}  var B := EchoOuter(A);\n  WriteLn(OuterKinds(B) = OuterKinds(A));\n  \
+         var X := B[0].Series;\n  \
+         WriteLn(X.I[0], ' ', X.C[0], ' ', X.L[0], ' ', X.U[0], ' ', X.W[0], ' ', X.F[0], X.F[1]);\n  \
+         WriteLn(X.S[0]:0:1, ' ', X.D[0] = 1e300, ' ', X.D[1]:0:1, ' ', X.B[0], ' ', X.T[0]);\n  \
+         WriteLn(B[0].Rows[0][0]:0:1, ' ', 1 / B[0].Rows[0][1] < 0);\nend."
+    ));
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    assert_eq!(
+        out,
+        "TRUE\n-2147483648 4294967295 -9223372036854775808 18446744073709551615 65535 TRUEFALSE\n\
+         0.5 TRUE -2.5 7 a\n1.5 TRUE\n"
+    );
+}
+
+// The rows of an array are read and given as a whole.
+#[test]
+fn arrays_of_numbers_inside_an_array() {
+    assert_eq!(
+        written(
+            "for var Row in Rows([[1, 2, 3], [], [4]]) do\nbegin\n  \
+             for var X in Row do Write(X, ' ');\n  WriteLn('|');\nend;"
+        ),
+        "3 2 1 |\n|\n4 |\n"
+    );
+}
+
+// Any kind that holds values of the declared type will do; numbers outside it, wrong pointers,
+// flags and reals for ordinals are F0001.
+#[test]
+fn wrong_arrays_of_numbers_are_fatal() {
+    let sums = "for var Kind in [0, 1, 2, 8] do\nbegin\n  var Sum := 0;\n  \
+                for var X in BadNumbers(Kind) do Sum := Sum + X;\n  WriteLn(Sum);\nend;";
+    assert_eq!(written(sums), "65536\n65536\n0\n65536\n");
+    let gave = |what: &str| format!("the extension gave {what} (in `Demo.C.BadNumbers`)");
+    let mismatch =
+        |what: &str| format!("internal error: extension function `BadNumbers` gave {what}");
+    for (kind, message) in [
+        (3, mismatch("70000, outside the range 0..65535 of its type")),
+        (
+            4,
+            gave("a value with a pointer or a length that is not valid"),
+        ),
+        (
+            5,
+            gave("a value with a pointer or a length that is not valid"),
+        ),
+        (6, gave("a value with the unknown flags 0x1")),
+        (7, mismatch("Float(1.5) for a value of kind `int`")),
+    ] {
+        assert_eq!(fatal(&format!("BadNumbers({kind})")), message, "{kind}");
+    }
 }
 
 // A result of the extension's own shows what was put in it, and takes a part of it again.
@@ -1199,6 +1392,306 @@ fn a_deadline_in_the_handler_raises_later() {
     );
 }
 
+// ---- Tasks and other threads (8.5) ----
+
+/// The unit `Demo.Tasks` of `tests/c/tasks.c`.
+fn tasks() -> &'static Extension {
+    static TASKS: OnceLock<&Extension> = OnceLock::new();
+    TASKS.get_or_init(|| {
+        let units = load("tasks", "tasks", &[]).unwrap_or_else(|e| panic!("{e}"));
+        units[0]
+    })
+}
+
+/// The jobs of `tests/c/tasks.c` are counted for the whole process: the tests that read the counts
+/// run one at a time, and so do those that hand out jobs.
+fn jobs() -> std::sync::MutexGuard<'static, ()> {
+    static JOBS: Mutex<()> = Mutex::new(());
+    JOBS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What `statements` write with `Demo.Tasks`, in a program that ends with code 0 and leaks nothing.
+fn tasks_written(statements: &str) -> String {
+    let (out, end) = run_with(tasks(), tasks(), &format!("begin\n{statements}\nend."));
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    out
+}
+
+/// The numbers of `Report`: the jobs run and dropped, and the data of threads freed.
+fn report() -> [i32; 3] {
+    let line = tasks_written("WriteLn(Report);");
+    let n = line.split(|c: char| !c.is_ascii_digit());
+    let n: Vec<i32> = n.filter_map(|n| n.parse().ok()).collect();
+    n.try_into().expect("three numbers")
+}
+
+/// Waits until `Report` is `want`: a thread may be at its last step when the program ended.
+fn reports(want: [i32; 3]) {
+    let mut got = report();
+    for _ in 0..200 {
+        if got == want {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        got = report();
+    }
+    assert_eq!(got, want);
+}
+
+const NEXT: &str = "function(X: Integer): Integer begin Sleep(5); Result := X + 1 end";
+
+// A function returns the wait of the task it started as its own, or starts one task after another
+// from its `poll`. The exception of a task comes out of the call, and so does the failure to start.
+#[test]
+fn tasks_of_an_extension() {
+    assert_eq!(
+        tasks_written(&format!(
+            "WriteLn(Start({NEXT}, 4), ' ', Chain({NEXT}, 0, 3));\n\
+             try\n  Chain(function(X: Integer): Integer begin\n    \
+             if X = 2 then raise EArgumentException.Create('two');\n    Result := X + 1 end, 0, 9);\n\
+             except\n  on E: EArgumentException do WriteLn(E.Message);\nend;\n\
+             try\n  Bad({NEXT}, 3);\nexcept\n  \
+             on E: EArgumentException do WriteLn(E.Message);\nend;\n\
+             StartDetached(function(X: Integer): Integer begin\n    \
+             Sleep(5); WriteLn('detached ', X); Result := 0 end, 6);\nSleep(50);"
+        )),
+        "5 3\ntwo\nthe callback takes 1 arguments, 2 given\ndetached 6\n"
+    );
+}
+
+// A task started from `poll` counts as one of the call: a wait of it for the task that waits for it
+// is a cycle (docs/spec/tasks.md 9.2), which without that would never end.
+#[test]
+fn a_task_from_poll_is_waited_for() {
+    let body = "var Caller: ITask;\nbegin\n  Caller := TTask.Future(procedure begin\n    \
+         WriteLn(Chain(function(X: Integer): Integer begin\n      Sleep(1);\n      \
+         if X = 1 then\n        try Caller.Wait except on E: EDeadlockError do WriteLn('cycle') end;\n      \
+         Result := X + 1 end, 0, 2));\n  end);\n  Caller.Wait;\nend.";
+    let (out, end) = run_with(tasks(), tasks(), body);
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    assert_eq!(out, "cycle\n2\n");
+}
+
+// What an extension does wrong with a task: a wait polled after it ended raises, wrong arguments
+// and flags are fatal whatever the function does with the wait, in a function and in `poll`.
+#[test]
+fn wrong_use_of_tasks() {
+    assert_eq!(
+        tasks_written(&format!(
+            "try\n  Again({NEXT});\nexcept\n  \
+             on E: EInvalidOperation do WriteLn(E.Message);\nend;"
+        )),
+        "the wait was polled after it ended\n"
+    );
+    let fatal = |call: String| {
+        let (out, end) = run_with_leaks(&format!("begin\n  {call};\nend."));
+        assert_eq!(out, "", "{call}");
+        end.expect_err(&call)
+    };
+    assert_eq!(
+        fatal(format!("Bad({NEXT}, 0)")),
+        "the extension gave `spawn` the unknown flags 0x2 (in `Demo.Tasks.Bad`)"
+    );
+    let kind = "the extension gave a value of the unknown kind 77";
+    assert_eq!(
+        fatal(format!("Bad({NEXT}, 1)")),
+        format!("{kind} (in `Demo.Tasks.Bad`)")
+    );
+    assert_eq!(
+        fatal(format!("BadLater({NEXT})")),
+        format!("{kind} (in `Demo.Tasks.BadLater`)")
+    );
+    assert_eq!(
+        fatal(format!("Bad({NEXT}, 2)")),
+        "internal error: extension function `a callback` gave Float(1.5) for a value of kind `int`"
+    );
+}
+
+// Starting tasks leaves the arguments of the function where they are, in the heap of the VM (4.2).
+#[test]
+fn arguments_stay_while_tasks_start() {
+    let text = "StringOfChar('x', 40)";
+    assert_eq!(
+        tasks_written(&format!("WriteLn(Untouched({NEXT}, {text}));")),
+        "TRUE\n"
+    );
+}
+
+/// Runs the program `body` with `Demo.Tasks`, which may leak.
+fn run_with_leaks(body: &str) -> (String, End) {
+    let r = run_program(tasks(), tasks(), body);
+    (r.out, r.end)
+}
+
+// `drop` can start no task, no job and no lane: each says so, and does nothing (9).
+#[test]
+fn drop_starts_nothing() {
+    let _jobs = jobs();
+    let before = report();
+    assert_eq!(
+        tasks_written(&format!(
+            "WriteLn(Refused({NEXT}));\nWriteLn(RefusedSoFar);"
+        )),
+        "5\n3\n"
+    );
+    assert_eq!(report(), before);
+}
+
+// A job runs on another thread while other tasks run, and its data is dropped once: also when a
+// deadline drops the wait, which does not stop it.
+#[test]
+fn jobs_run_on_another_thread() {
+    let _jobs = jobs();
+    let [ran, dropped, freed] = report();
+    assert_eq!(
+        tasks_written(
+            "WriteLn(Offloaded(0));\n\
+             var F := TTask.Future<Integer>(function: Integer begin Result := Slow(50, 'x') end);\n\
+             Sleep(1);\nWriteLn('others run');\nWriteLn(F.Value);"
+        ),
+        "0\nothers run\n50\n"
+    );
+    reports([ran + 2, dropped + 2, freed]);
+    let timeout = "var F := TTask.Future(procedure begin Sleep(1000) end);\n\
+         try\n  TTask.WithTimeout(5, procedure begin Offloaded(100) end);\n\
+         except\n  on E: ETimeoutError do WriteLn('timeout');\nend;\nF.Cancel;";
+    assert_eq!(tasks_written(timeout), "timeout\n");
+    reports([ran + 3, dropped + 3, freed]);
+}
+
+// The jobs of a lane run in the order they were put on it, also those left when it is let go of. One
+// kept until the isolate ended is let go of then.
+#[test]
+fn jobs_of_a_lane_run_in_order() {
+    let _jobs = jobs();
+    let [ran, dropped, freed] = report();
+    assert_eq!(tasks_written("WriteLn(OnLane(4));"), "1234\n");
+    reports([ran + 5, dropped + 5, freed]);
+    assert_eq!(tasks_written("KeepLane;"), "");
+}
+
+// The helper of the header for a thread of the extension's own: `finish` gives the value or the
+// exception, also when the thread is done before the first `poll`, and the data is freed once, by the
+// thread when the wait was dropped before.
+#[test]
+fn a_thread_of_the_extension_completes_a_wait() {
+    let _jobs = jobs();
+    let [ran, dropped, freed] = report();
+    assert_eq!(
+        tasks_written(
+            "WriteLn(Threaded(20, 0), ' ', Threaded(1, 2));\n\
+             try\n  Threaded(1, 1);\nexcept\n  \
+             on E: EArgumentException do WriteLn(E.Message);\nend;\n\
+             try\n  TTask.WithTimeout(5, procedure begin Threaded(100, 0) end);\n\
+             except\n  on E: ETimeoutError do WriteLn('timeout');\nend;"
+        ),
+        "40 2\nfrom the thread\ntimeout\n"
+    );
+    reports([ran, dropped, freed + 4]);
+}
+
+// ---- Files (8.6) ----
+
+/// The unit `Demo.Files` of `tests/c/files.c`.
+fn files() -> &'static Extension {
+    static FILES: OnceLock<&Extension> = OnceLock::new();
+    FILES.get_or_init(|| {
+        let units = load("files", "files", &[]).unwrap_or_else(|e| panic!("{e}"));
+        units[0]
+    })
+}
+
+/// Runs `statements` with `Demo.Files` in a program whose files are in memory.
+fn run_with_files(statements: &str) -> (String, End) {
+    let r = run_program(
+        files(),
+        files(),
+        &format!(
+            "begin\nTFileSystem.Install(TMemoryFileSystem.Create);\n\
+             {statements}\nTFileSystem.Uninstall;\nend."
+        ),
+    );
+    if r.end.is_ok() {
+        assert_eq!(r.leaks, Vec::<(String, u64)>::new());
+    }
+    (r.out, r.end)
+}
+
+// The operations go to the file system the program installed, also one after another from the
+// `poll` of the extension, with a file it keeps; their values are laid out as the header says, and
+// a failure tells its kind.
+#[test]
+fn files_of_the_installed_file_system() {
+    let (out, end) = run_with_files(
+        "WriteLn(Steps('one'));\nWriteLn(Length(Load('one')), ' ', FileExists('one'));\n\
+         CreateDir('dir');\nWriteLn(Sum('one', False), ' ', Sum('.', True));\n\
+         WriteLn(KindOf('one'), ' ', KindOf('none'), ' ', KindOf('dir'));\n\
+         try\n  Load('none');\nexcept\n  \
+         on E: EInOutError do WriteLn(E.ErrorKind);\nend;",
+    );
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    // A file of 6 bytes with three times; the names `one` and `dir`, one of a directory
+    assert_eq!(out, "2cde6\n6 TRUE\n600111 1006\n0 1 3\nekNotFound\n");
+}
+
+// What an extension gives wrongly is fatal, whatever it does with the wait, and `drop` starts no
+// operation (9).
+#[test]
+fn wrong_use_of_files() {
+    let (out, end) = run_with_files("Refused('one');\nWriteLn(RefusedSoFar);");
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    assert_eq!(out, "1\n");
+    for (kind, message) in [
+        (0, "the unknown mode 4"),
+        (1, "a path that is not valid UTF-8"),
+        (2, "a path that is NULL"),
+        (3, "the unknown time 3"),
+        (4, "the unknown flag 2"),
+        (5, "the unknown flag 2"),
+        (6, "the unknown flag 2"),
+    ] {
+        let (_, end) = run_with_files(&format!("Wrong({kind});"));
+        assert_eq!(
+            end.expect_err(message),
+            format!("the extension gave a file operation {message} (in `Demo.Files.Wrong`)")
+        );
+    }
+}
+
+// A reference that is not to a file: an instance is told so by an exception, and what no operation
+// can be given is fatal.
+#[test]
+fn a_reference_to_no_file() {
+    let (out, end) = run_with_files(
+        "try\n  SizeOfObject(TMemoryFileSystem.Create);\nexcept\n  \
+         on E: EInvalidCast do WriteLn('not a file');\nend;",
+    );
+    assert_eq!(end.map(|st| st.code), Ok(0), "{out}");
+    assert_eq!(out, "not a file\n");
+    let (_, end) = run_with_files("SeekWrongly(TMemoryFileSystem.Create);");
+    assert_eq!(
+        end.expect_err("a fatal error"),
+        "the extension gave a file operation the unknown origin 3 (in `Demo.Files.SeekWrongly`)"
+    );
+    let (_, end) = run_with_files("SizeOfCallable(procedure begin end);");
+    assert_eq!(
+        end.expect_err("a fatal error"),
+        "internal error: extension function `FileOf` gave a value that is not of its declared type"
+    );
+}
+
+// A unit whose declarations do not name the unit that does the operations is told so.
+#[test]
+fn files_without_the_unit_are_fatal() {
+    let units = load("files-unsaid", "files", &["-DUNSAID"]).unwrap_or_else(|e| panic!("{e}"));
+    let r = run_program(units[0], units[0], "begin\nLoad('one');\nend.");
+    let message = r.end.expect_err("a fatal error");
+    assert!(
+        message.contains("`uses System.FileSystem.Internal` in its declarations"),
+        "{message}"
+    );
+}
+
 // ---- Isolates (3.3) ----
 
 // Each isolate has its own data, made by `isolate_start` at its first call and freed by
@@ -1340,7 +1833,12 @@ fn failures_to_load_are_told_apart() {
         ),
         (
             4,
-            version("revision 2 of the function table `core`, and this runtime has revision 1"),
+            version("revision 4 of the function table `core`, and this runtime has revision 3"),
+        ),
+        // Built before there were `mem_try_alloc` and `mem_try_realloc`
+        (
+            26,
+            version("revision 2 of the function table `core`, and this runtime has revision 3"),
         ),
         (5, table("a reserved field is not 0")),
         (6, table("a function of the unit `Demo.Table` has no name")),

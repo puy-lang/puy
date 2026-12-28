@@ -82,7 +82,7 @@ impl Net for NetWithTestTrust {
         &mut self,
         at: SocketAddr,
         backlog: u32,
-    ) -> Result<Box<dyn puy_host::TcpListener>, HostError> {
+    ) -> HostFuture<Box<dyn puy_host::TcpListener>> {
         self.0.tcp_listen(at, backlog)
     }
 
@@ -100,6 +100,10 @@ impl Net for NetWithTestTrust {
         backlog: u32,
     ) -> Result<Box<dyn puy_host::UnixListener>, HostError> {
         self.0.unix_listen(path, backlog)
+    }
+
+    fn interfaces(&mut self) -> HostFuture<Vec<puy_host::NetworkInterface>> {
+        self.0.interfaces()
     }
 }
 

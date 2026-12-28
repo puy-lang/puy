@@ -255,7 +255,7 @@ fn from_script(
         output::emit_standalone(&d, opts, false);
         failure(2, String::new())
     })?;
-    let loaded = manifest::load_for_file(from, &bytes);
+    let loaded = manifest::load_by_metadata(from, &bytes);
     if loaded.diagnostics.iter().any(Diagnostic::is_error) {
         let mut sources = puy_core::source::SourceMap::new();
         sources.add(puy_core::source::SourceFile::new(from, bytes.clone()));

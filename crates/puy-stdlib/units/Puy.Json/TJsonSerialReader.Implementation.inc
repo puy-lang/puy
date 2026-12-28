@@ -23,7 +23,7 @@ begin
       PathNote) then
     Text := Copy(Text, 1, Length(Text) - Length(PathNote));
   var Kind := TSerialErrorKind.sekSyntax;
-  if Pos('maximum nesting depth of ', Text) = 1 then
+  if TSerialRules.IsDepthMessage(Text) then
     Kind := TSerialErrorKind.sekDepth;
   Result := TSerialError.Create(E.Path, Kind, Text);
 end;
@@ -96,15 +96,13 @@ end;
 
 procedure TJsonSerialReader.InvalidCall(const Reason: string);
 begin
-  raise ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid reader call: ' + Reason
-      )
-    ]
-  );
+  raise ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid reader call: ' + Reason
+    )
+  ]);
 end;
 
 // The kind of the next value as the errors name it.

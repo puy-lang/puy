@@ -41,7 +41,7 @@ pub fn emit_diagnostics(
             if to_stdout {
                 println!("{line}");
             } else {
-                eprintln!("{line}");
+                crate::runtime::launch::Reporter::write_json_line(line);
             }
         }
         Format::Text => {

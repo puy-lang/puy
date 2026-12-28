@@ -8,7 +8,8 @@ use std::task::{Poll, ready};
 
 use mio::{Interest, Registry, Token, windows::NamedPipe};
 use puy_host::{
-    ByteStream, HostError, HostErrorKind, HostFuture, NamedPipeListener, OsHandleSource, PollSource,
+    ByteStream, HostError, HostErrorKind, HostFuture, NamedPipeListener, OsHandleSource,
+    PollSource, SharedBytes,
 };
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY,
@@ -250,6 +251,10 @@ impl ByteStream for NamedStream {
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
+        super::write_copied(&self.0, bytes)
+    }
+
+    fn write_shared(&mut self, bytes: SharedBytes) -> HostFuture<()> {
         super::write_all(&self.0, bytes)
     }
 }

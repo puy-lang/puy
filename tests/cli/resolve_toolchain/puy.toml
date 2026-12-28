@@ -1,0 +1,12 @@
+# `@acme/json` needs puy 99.0.0, and `@acme/text`, which it depends on, 99.1.0
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+
+[dependencies]
+"@acme/json" = "^1.0"
+
+[sources]
+team = { path = "repo" }
+default = "team"

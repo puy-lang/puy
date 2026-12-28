@@ -3,12 +3,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::task::{Poll, ready};
 
 use puy_host::{
-    ByteStream, HostError, HostFuture, NamedPipeListener, OsHandleSource, OwnedOsHandle, PipeEnds,
-    PipeNamespace, PollSource, Process, SpawnSpec,
+    ByteStream, HostError, HostFuture, NamedPipeListener, OpenedProcess, OsHandleSource,
+    OwnedOsHandle, PipeEnds, PipeNamespace, PollSource, Process, SharedBytes, SpawnSpec, copied,
 };
 
 use crate::endpoint::{self, Endpoint, wait_after_block};
@@ -34,8 +35,20 @@ impl Process for NativeProcess {
         crate::process::spawn(Rc::clone(&self.0), spec.clone())
     }
 
+    fn exec(&mut self, spec: &SpawnSpec) -> HostError {
+        crate::process::exec(spec.clone())
+    }
+
     fn pipe(&mut self) -> Result<PipeEnds, HostError> {
         open(&self.0).map_err(|err| HostError::from_io(&err))
+    }
+
+    fn open_process(&mut self, pid: u32) -> Result<Box<dyn OpenedProcess>, HostError> {
+        crate::process::open(pid)
+    }
+
+    fn signal_group(&mut self, group: u32, number: i32) -> Result<(), HostError> {
+        crate::process::signal_group(group, number)
     }
 
     fn reap_orphans(&mut self, on: bool) -> Result<(), HostError> {
@@ -48,6 +61,16 @@ impl Process for NativeProcess {
 
     fn become_subreaper(&mut self) -> Result<(), HostError> {
         crate::process::become_subreaper()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn change_container(&mut self, change: puy_host::ContainerChange<'_>) -> Result<(), HostError> {
+        crate::process::change_container(change)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn mount_namespace(&mut self) -> Option<String> {
+        crate::process::mount_namespace()
     }
 
     #[cfg(target_os = "linux")]
@@ -79,14 +102,16 @@ impl Process for NativeProcess {
     }
 
     #[cfg(unix)]
-    fn named_pipe_listen(&mut self, path: &str) -> Result<Box<dyn NamedPipeListener>, HostError> {
-        let listener = crate::net::unix::listen(&self.0, path, NAMED_PIPE_BACKLOG)?;
-        Ok(Box::new(UnixPipeListener(listener)))
+    fn named_pipe_listen(&mut self, path: &str) -> HostFuture<Box<dyn NamedPipeListener>> {
+        let listener = crate::net::unix::listen(&self.0, path, NAMED_PIPE_BACKLOG);
+        puy_host::ready(
+            listener.map(|l| Box::new(UnixPipeListener(l)) as Box<dyn NamedPipeListener>),
+        )
     }
 
     #[cfg(windows)]
-    fn named_pipe_listen(&mut self, path: &str) -> Result<Box<dyn NamedPipeListener>, HostError> {
-        windows::named_listen(&self.0, path)
+    fn named_pipe_listen(&mut self, path: &str) -> HostFuture<Box<dyn NamedPipeListener>> {
+        puy_host::ready(windows::named_listen(&self.0, path))
     }
 
     #[cfg(unix)]
@@ -337,6 +362,13 @@ impl ByteStream for LazyEnd {
         with_open(&self.state, &self.reactor, |stream| stream.write(bytes))
             .unwrap_or_else(|err| puy_host::ready(Err(err)))
     }
+
+    fn write_shared(&mut self, bytes: SharedBytes) -> HostFuture<()> {
+        with_open(&self.state, &self.reactor, |stream| {
+            stream.write_shared(bytes)
+        })
+        .unwrap_or_else(|err| puy_host::ready(Err(err)))
+    }
 }
 
 /// The OS handle of a [`LazyEnd`], lent to an extension. It refers to the end without keeping
@@ -468,22 +500,54 @@ impl ByteStream for PipeWriter {
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
-        // Only Unix pairs have the flag; as the OS does, an empty write succeeds without a reader.
-        #[cfg(unix)]
-        if !bytes.is_empty() && self.1.as_ref().is_some_and(|closed| closed.get()) {
-            let err = io::Error::from_raw_os_error(libc::EPIPE);
-            return puy_host::ready(Err(HostError::from_io(&err)));
+        if let Err(err) = self.check_reader(bytes) {
+            return puy_host::ready(Err(err));
+        }
+        write_copied(&self.0, bytes)
+    }
+
+    fn write_shared(&mut self, bytes: SharedBytes) -> HostFuture<()> {
+        if let Err(err) = self.check_reader(&bytes) {
+            return puy_host::ready(Err(err));
         }
         write_all(&self.0, bytes)
     }
 }
 
-/// Writes all of `bytes` to a pipe end or a Windows named pipe.
-fn write_all<S: Source + 'static>(endpoint: &Endpoint<S>, bytes: &[u8]) -> HostFuture<()>
+impl PipeWriter {
+    /// The error of writing `bytes` when the reader in the same isolate has closed. Only Unix
+    /// pairs have the flag; as the OS does, an empty write succeeds without a reader.
+    #[cfg_attr(windows, allow(unused_variables))]
+    fn check_reader(&self, bytes: &[u8]) -> Result<(), HostError> {
+        #[cfg(unix)]
+        if !bytes.is_empty() && self.1.as_ref().is_some_and(|closed| closed.get()) {
+            let err = io::Error::from_raw_os_error(libc::EPIPE);
+            return Err(HostError::from_io(&err));
+        }
+        Ok(())
+    }
+}
+
+/// [`write_all`] of a copy of `bytes`.
+fn write_copied<S: Source + 'static>(endpoint: &Endpoint<S>, bytes: &[u8]) -> HostFuture<()>
 where
     for<'a> &'a S: Write,
 {
-    let bytes = bytes.to_vec();
+    match copied(bytes) {
+        Ok(bytes) => write_all(endpoint, bytes),
+        Err(err) => puy_host::ready(Err(err)),
+    }
+}
+
+/// Writes all of `bytes`, copied or shared, to a pipe end or a Windows named pipe. On Windows mio
+/// copies each part it submits, so nothing in flight refers to `bytes`.
+fn write_all<S: Source + 'static>(
+    endpoint: &Endpoint<S>,
+    bytes: impl Deref<Target = [u8]> + 'static,
+) -> HostFuture<()>
+where
+    for<'a> &'a S: Write,
+{
     let mut offset = 0;
     endpoint.operation(Interest::WRITABLE, move |registration, cx| {
         if bytes.is_empty() {
@@ -626,6 +690,44 @@ mod tests {
             1
         );
         assert_eq!(&byte, b"x");
+    }
+
+    #[test]
+    fn shared_bytes_are_let_go_of_when_the_write_ends() {
+        // The owner of the bytes takes them back without a copy once nothing else holds them: when
+        // the write is ready (even before its future is dropped), is abandoned after a part, or
+        // fails as the pipe is closed.
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let bytes: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(vec![7; 4 << 20]);
+        let holders = || std::sync::Arc::strong_count(&bytes);
+        for end in ["read", "dropped", "closed"] {
+            let reactor = Reactor::new().unwrap();
+            let (mut reader, mut writer) = open(&reactor).unwrap();
+            let shared = SharedBytes::new(bytes.clone(), 0..bytes.len()).unwrap();
+            let mut write = writer.write_shared(shared);
+            assert!(write.as_mut().poll(&mut cx).is_pending(), "{end}");
+            assert_eq!(holders(), 2, "{end}");
+            match end {
+                "read" => {
+                    let mut received = 0;
+                    while received < bytes.len() {
+                        match reader.read(64 * 1024).as_mut().poll(&mut cx) {
+                            Poll::Ready(read) => received += read.unwrap().len(),
+                            Poll::Pending => reactor.wait(None).unwrap(),
+                        }
+                        if holders() == 2 {
+                            let _ = write.as_mut().poll(&mut cx);
+                        }
+                    }
+                }
+                "dropped" => drop(write),
+                _ => {
+                    drop(writer);
+                    assert!(matches!(write.as_mut().poll(&mut cx), Poll::Ready(Err(_))));
+                }
+            }
+            assert_eq!(holders(), 1, "{end}");
+        }
     }
 
     #[test]

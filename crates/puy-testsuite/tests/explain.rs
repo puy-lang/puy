@@ -1,4 +1,4 @@
-//! Checks the code examples in `docs/explain/<code>.md` (requirements §13.2, `docs/spec/diagnostics.md` chapter 1).
+//! Checks the code examples in `crates/puy-core/explain/<code>.md` (requirements §13.2, `docs/spec/diagnostics.md` chapter 1).
 //!
 //! - `pascal compile-fail`: lines annotated `// error: <code>` get an error with that code, and
 //!   unannotated lines get no error. A block with no annotations is an error.
@@ -68,7 +68,7 @@ fn compile_block(b: &Block) -> puy_core::driver::CompileOutput {
 fn explain_examples() {
     let mut failures: Vec<String> = Vec::new();
     for (code, text) in explain::all() {
-        let name = format!("docs/explain/{code}.md");
+        let name = format!("crates/puy-core/explain/{code}.md");
         let bs = blocks(text);
         assert!(!bs.is_empty(), "{name}: no code blocks");
         for b in &bs {

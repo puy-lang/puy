@@ -1,0 +1,15 @@
+end point: 0.0.0.0:0
+plain HTTP: TRUE
+200 /one tls=True remote=0.0.0.0:0 local=0.0.0.0:0
+ALPN: http/1.1
+200 /two tls=True remote=0.0.0.0:0 local=0.0.0.0:0
+closed: 0
+200 /one tls=True remote=0.0.0.0:0 local=0.0.0.0:0
+ALPN: h2
+200 /two tls=True remote=0.0.0.0:0 local=0.0.0.0:0
+closed: 0
+200 WriteTimeout 60000
+200 WriteTimeout 1234
+505 HTTP version `HTTP/2.0` is not supported
+errors reported: 0
+after Run: the listener is closed

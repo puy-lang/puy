@@ -126,16 +126,18 @@ bb0:
   .reg t4: Integer temp
   .reg t5: - ref
   .reg t6: Int64 temp
-  .reg t7: THolder temp
-  .reg t8: Int64 temp
-  .reg t9: THolder temp
-  .reg t10: TPoint temp
-  .reg t11: string temp
-  .reg t12: string temp
+  .reg t7: Int64 temp
+  .reg t8: THolder temp
+  .reg t9: Int64 temp
+  .reg t10: Int64 temp
+  .reg t11: THolder temp
+  .reg t12: TPoint temp
   .reg t13: string temp
   .reg t14: string temp
   .reg t15: string temp
   .reg t16: string temp
+  .reg t17: string temp
+  .reg t18: string temp
 bb0:
   .line 56
   LoadInt      t0, 1
@@ -166,40 +168,42 @@ bb0:
   Move         v9, v7
   Move         v10, v8
   .line 63
-  LoadZero     t6
-  Move         t7, v1
-  SlotSet      t6, t7, 0, v9
-  SlotSet      t6, t7, 1, v10
+  ObjGet       t6, v1, 0
+  LoadZero     t7
+  Move         t8, v1
+  SlotSet      t7, t8, 0, v9
+  SlotSet      t7, t8, 1, v10
   .line 64
-  LoadZero     t8
-  Move         t9, v1
-  SlotGet      v5, t8, t9, 0
-  SlotGet      v6, t8, t9, 1
+  ObjGet       t9, v1, 0
+  LoadZero     t10
+  Move         t11, v1
+  SlotGet      v5, t10, t11, 0
+  SlotGet      v6, t10, t11, 1
   .line 65
   Release      v4
   .line 66
   Unique       v4, DumpExpandLocals.TPoint
   FieldSet     v4, 0, v5
   .line 67
-  Move         t10, v4
-  Call         -, f2(t10)
+  Move         t12, v4
+  Call         -, f2(t12)
   .line 68
-  IntToStr     t11, v7
-  LoadConst    t12, " "
-  ConcatStr    t11, t11, t12
-  IntToStr     t13, v10
-  ConcatStr    t11, t11, t13
+  IntToStr     t13, v7
   LoadConst    t14, " "
-  ConcatStr    t11, t11, t14
-  AssignRef    t15, v11
-  ConcatStr    t11, t11, t15
-  LoadConst    t16, "\n"
-  ConcatStr    t11, t11, t16
-  CallHost     -, h0(t11)
-  Release      t15
+  ConcatStr    t13, t13, t14
+  IntToStr     t15, v10
+  ConcatStr    t13, t13, t15
+  LoadConst    t16, " "
+  ConcatStr    t13, t13, t16
+  AssignRef    t17, v11
+  ConcatStr    t13, t13, t17
+  LoadConst    t18, "\n"
+  ConcatStr    t13, t13, t18
+  CallHost     -, h0(t13)
+  Release      t17
   .line 69
   RetVoid
-.finally v11, v4, t11, t12, t13, t14, t15, t16
+.finally v11, v4, t13, t14, t15, t16, t17, t18
 .func f4 DumpExpandLocals.Kept params=1
   .reg v0 A: array of TPoint const param
   .reg v1 P: TPoint local

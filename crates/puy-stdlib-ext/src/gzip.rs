@@ -19,7 +19,7 @@ pub fn compress_max(data: &[u8]) -> Vec<u8> {
 fn compress_with(data: &[u8], level: u8) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
     Deflater::new(32 * 1024, level).write(data, true, &mut out);
-    out.extend(codec::crc32(0, data).to_le_bytes());
+    out.extend(crc32(data).to_le_bytes());
     out.extend((data.len() as u32).to_le_bytes());
     out
 }
@@ -54,6 +54,19 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
         at += 2;
     }
     let body = data.get(at..).ok_or_else(bad)?;
+    let (out, offset) = inflate(body, limit)?;
+    let trailer = body.get(offset..offset + 8).ok_or_else(bad)?;
+    let crc = u32::from_le_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
+    let size = u32::from_le_bytes([trailer[4], trailer[5], trailer[6], trailer[7]]);
+    if crc != crc32(&out) || size != out.len() as u32 {
+        return Err("damaged compressed data (checksum mismatch)".to_string());
+    }
+    Ok(out)
+}
+
+/// Decompresses the DEFLATE data at the start of `body` (RFC 1951: that of a gzip member or of a
+/// file of a ZIP archive), and says how many bytes of `body` it takes. Fails as [`decompress`] does.
+pub fn inflate(body: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
     let mut inflater = Inflater::new(32 * 1024);
     let mut out = Vec::new();
     let mut offset = 0;
@@ -74,13 +87,12 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
             return Err(format!("it is larger than {limit} bytes when decompressed"));
         }
     }
-    let trailer = body.get(offset..offset + 8).ok_or_else(bad)?;
-    let crc = u32::from_le_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
-    let size = u32::from_le_bytes([trailer[4], trailer[5], trailer[6], trailer[7]]);
-    if crc != codec::crc32(0, &out) || size != out.len() as u32 {
-        return Err("damaged compressed data (checksum mismatch)".to_string());
-    }
-    Ok(out)
+    Ok((out, offset))
+}
+
+/// The CRC-32 of `data`, as gzip and ZIP keep it.
+pub fn crc32(data: &[u8]) -> u32 {
+    codec::crc32(0, data)
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@
 include!(concat!(env!("OUT_DIR"), "/units.rs"));
 
 pub mod gzip;
+mod memory;
+mod stream_write;
 pub mod tz;
 
 /// The standard library's extensions, for the compiler and the isolate alike.

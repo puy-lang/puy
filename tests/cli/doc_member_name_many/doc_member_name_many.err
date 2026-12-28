@@ -1,0 +1,2 @@
+error: no unit or declaration named `Frobnicated` was found
+  = note: a member is looked up with its type: `T1.Frobnicated`, `T2.Frobnicated`, `T3.Frobnicated`, `T4.Frobnicated`, `T5.Frobnicated`, `T6.Frobnicated`, `T7.Frobnicated`, `T8.Frobnicated`, `T9.Frobnicated`, `T10.Frobnicated` and 2 more

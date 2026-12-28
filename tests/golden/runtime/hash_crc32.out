@@ -1,0 +1,30 @@
+check value: TRUE
+empty: 00000000
+a: e8b7be43
+fox: 414fa339
+UTF-8: a80b52e5
+range: CBF43926
+whole: TRUE
+head: TRUE
+empty at the end: 0
+nil: 0
+split: 10 of 10
+nothing: 00000000
+so far: 9be3e0a3 155
+string: cbf43926
+cardinal: 3421780262
+integer: -873187034
+bytes: 203 244 57 38
+GetHashBytes: 4 232
+copy: TRUE
+Reset: 0
+Reset(value): cbf43926
+length: EArgumentOutOfRangeException: length 15 is out of range 0..14
+negative length: EArgumentOutOfRangeException: length -1 is out of range 0..14
+offset: EArgumentOutOfRangeException: offset 15 is out of range 0..14
+negative offset: EArgumentOutOfRangeException: offset -1 is out of range 0..14
+range past the end: EArgumentOutOfRangeException: length 5 is out of range 0..4
+large range: EArgumentOutOfRangeException: length 2147483647 is out of range 0..13
+Update length: EArgumentOutOfRangeException: length 15 is out of range 0..14
+Update range: EArgumentOutOfRangeException: length 5 is out of range 0..4
+Update offset: EArgumentOutOfRangeException: offset -1 is out of range 0..14

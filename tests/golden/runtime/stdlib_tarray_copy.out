@@ -1,0 +1,26 @@
+bytes: 1 2 3 8 9 6
+shared: 1 2 3 8 9 6
+to the right: 1 2 1 2 3 8
+to the left: 2 3 8 2 3 8
+integers: 0 1 -2 3
+0.0 1.5 -2.5
+int64: 1 1 2 3
+strings: a a b c
+strings: x1 y b c
+static: 1 2 3 -2 3
+its copy: 1 2 3 4 5
+from static: 3 -2 3 3
+overlapping: 1 1 2 3 -2
+row 0: 0 0 0
+row 1: 1 2 3
+9
+ [ 0] [b 2] [c 3] [c 3]
+[] [text1]
+destroy 3
+destroy 4
+copied
+destroy 5
+moved
+1 1 2
+destroy 1
+destroy 2

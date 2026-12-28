@@ -1,0 +1,3 @@
+# A program of a member: the member and what it reaches, not `other`
+[workspace]
+members = ["core", "cli", "other"]

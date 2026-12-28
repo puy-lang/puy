@@ -185,7 +185,7 @@ begin
   if Format = TImageFormat.Png then
     Result := Image.EncodePng
   else
-    Result := EncodeDefaultJpeg(Image);
+    Result := Image.EncodeJpeg;
 end;
 
 class function TPixelImage.ReadInfo(const Data: TBytes): TImageInfo;

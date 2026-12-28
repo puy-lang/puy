@@ -1,6 +1,8 @@
 const
   ZLibChunkSize = 32 * 1024;
   DeflateMethod = 8;
+  UnexpectedEndText = 'unexpected end of compressed data';
+  ChecksumMismatchText = 'compressed data checksum mismatch';
 
 type
   TZLibFormat = TZCompressionStream.TFormat;
@@ -39,6 +41,19 @@ begin
   end;
 end;
 
+// Reads what PutWord32 writes.
+function GetWord32(const Buffer: TBytes; Offset: Integer; LittleEndian: Boolean): Cardinal;
+begin
+  Result := 0;
+  for var I := 0 to 3 do
+  begin
+    var Index := I;
+    if not LittleEndian then
+      Index := 3 - I;
+    Result := Result or (Cardinal(Buffer[Offset + Index]) shl (8 * I));
+  end;
+end;
+
 procedure UpdateTrailerState(
   Format: TZLibFormat;
   var Checksum, MemberSize: Cardinal;
@@ -55,6 +70,37 @@ begin
       MemberSize := Cardinal((UInt64(MemberSize) + UInt64(Count)) and $FFFFFFFF);
     end;
   end;
+end;
+
+function ZLibHeader(Level: TZCompressionLevel; Bits: Byte): TBytes;
+begin
+  SetLength(Result, 2);
+  Result[0] := (Bits - 8) shl 4 or DeflateMethod;
+  var Flags := Ord(Level) shl 6;
+  Result[1] := Flags + (31 - ((Integer(Result[0]) shl 8 or Flags) mod 31)) mod 31;
+end;
+
+function ZLibTrailer(Checksum: Cardinal): TBytes;
+begin
+  SetLength(Result, 4);
+  PutWord32(Result, 0, Checksum, False);
+end;
+
+function ReadZLibTrailer(const Buffer: TBytes; Offset: Integer): Cardinal;
+begin
+  Result := GetWord32(Buffer, Offset, False);
+end;
+
+// Sets Bits to the window of the stream. Returns why the header is refused, or ''.
+function CheckZLibHeader(Method, Flags, MaxBits: Byte; out Bits: Byte): string;
+begin
+  Bits := (Method shr 4) + 8;
+  if ((Method and $F) <> DeflateMethod) or (Bits > MaxBits) or
+      (((Integer(Method) shl 8 or Flags) mod 31) <> 0) then
+    Exit('invalid zlib header');
+  if (Flags and $20) <> 0 then
+    Exit('zlib preset dictionaries are not supported');
+  Result := '';
 end;
 
 { TZCompressionStream }
@@ -114,11 +160,7 @@ begin
     TZLibFormat.zfZlib:
     begin
       FChecksum := 1;
-      var Header: TBytes;
-      SetLength(Header, 2);
-      Header[0] := (Bits - 8) shl 4 or DeflateMethod;
-      var Flags := Ord(Level) shl 6;
-      Header[1] := Flags + (31 - ((Integer(Header[0]) shl 8 or Flags) mod 31)) mod 31;
+      var Header := ZLibHeader(Level, Bits);
       FDest.WriteBuffer(Header, Length(Header));
     end;
     TZLibFormat.zfGzip:
@@ -148,10 +190,7 @@ begin
   var Trailer: TBytes;
   case FFormat of
     TZLibFormat.zfZlib:
-    begin
-      SetLength(Trailer, 4);
-      PutWord32(Trailer, 0, FChecksum, False);
-    end;
+      Trailer := ZLibTrailer(FChecksum);
     TZLibFormat.zfGzip:
     begin
       SetLength(Trailer, 8);
@@ -247,6 +286,11 @@ begin
     raise EZDecompressionError.Create(FFailure);
 end;
 
+function TZDecompressionStream.GetCanSeek: Boolean;
+begin
+  Result := False;
+end;
+
 function TZDecompressionStream.Refill: Boolean;
 begin
   var Available := FEnd - FOffset;
@@ -262,21 +306,18 @@ end;
 function TZDecompressionStream.NextByte: Byte;
 begin
   if (FOffset = FEnd) and not Refill then
-    Fail('unexpected end of compressed data');
+    Fail(UnexpectedEndText);
   Result := FInput[FOffset];
   Inc(FOffset);
 end;
 
 function TZDecompressionStream.ReadWord32(LittleEndian: Boolean): Cardinal;
 begin
-  Result := 0;
+  var Bytes: TBytes;
+  SetLength(Bytes, 4);
   for var I := 0 to 3 do
-  begin
-    var Index := I;
-    if not LittleEndian then
-      Index := 3 - I;
-    Result := Result or (Cardinal(NextByte) shl (8 * Index));
-  end;
+    Bytes[I] := NextByte;
+  Result := GetWord32(Bytes, 0, LittleEndian);
 end;
 
 procedure TZDecompressionStream.SkipBytes(Count: Integer);
@@ -284,7 +325,7 @@ begin
   while Count > 0 do
   begin
     if (FOffset = FEnd) and not Refill then
-      Fail('unexpected end of compressed data');
+      Fail(UnexpectedEndText);
     var N := FEnd - FOffset;
     if N > Count then
       N := Count;
@@ -309,12 +350,9 @@ begin
     begin
       var Method := NextByte;
       var Flags := NextByte;
-      Bits := (Method shr 4) + 8;
-      if ((Method and $F) <> DeflateMethod) or (Bits > FWindowBits) or
-          (((Integer(Method) shl 8 or Flags) mod 31) <> 0) then
-        Fail('invalid zlib header');
-      if (Flags and $20) <> 0 then
-        Fail('zlib preset dictionaries are not supported');
+      var Failure := CheckZLibHeader(Method, Flags, FWindowBits, Bits);
+      if Failure <> '' then
+        Fail(Failure);
       FChecksum := 1;
     end;
     TZLibFormat.zfGzip:
@@ -349,11 +387,11 @@ begin
   case FFormat of
     TZLibFormat.zfZlib:
       if ReadWord32(False) <> FChecksum then
-        Fail('compressed data checksum mismatch');
+        Fail(ChecksumMismatchText);
     TZLibFormat.zfGzip:
     begin
       if ReadWord32(True) <> FChecksum then
-        Fail('compressed data checksum mismatch');
+        Fail(ChecksumMismatchText);
       if ReadWord32(True) <> FMemberSize then
         Fail('gzip member size mismatch');
       FMemberComplete := True;
@@ -385,7 +423,7 @@ begin
             FDone := True;
             Break;
           end;
-          Fail('unexpected end of compressed data');
+          Fail(UnexpectedEndText);
         end;
         StartMember;
       end;
@@ -405,7 +443,7 @@ begin
       Inc(Result, N);
       Inc(FPosition, N);
       if not Chunk.Finished and (N < Limit) and not Refill then
-        Fail('unexpected end of compressed data');
+        Fail(UnexpectedEndText);
     end;
   except
     if FFailure = '' then

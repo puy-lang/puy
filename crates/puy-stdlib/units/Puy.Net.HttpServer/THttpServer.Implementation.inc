@@ -9,7 +9,7 @@ type
   // A connection an acceptor passes to Run, with the TLS settings of its listener; or a request
   // of the receiver of a listener (README.md 3.3), with the listener's address.
   TAcceptedClient = record
-    Client: TTcpClient;
+    Client: TIOStream;
     IsTls: Boolean;
     Tls: TTlsServerOptions;
     Received: TReceivedRequest;
@@ -275,7 +275,7 @@ type
     FLocal: TIPEndPoint;
     FIsTls: Boolean;
     FDiscarding: Boolean;
-    procedure ReadLocalEndPoint(const Client: TTcpClient);
+    procedure ReadLocalEndPoint(const Client: TStream);
     function Handshake: Boolean;
     function ServeRequest: Boolean;
     function UpgradeRefusal(const Request: THttpServerRequest): string;
@@ -351,7 +351,7 @@ type
     FTimeout: Integer;
     FClock: TStopwatch;
     procedure ConnectionEnded(const Connection: TServerPeer);
-    procedure ReleaseClient(const Client: TTcpClient);
+    procedure ReleaseClient(const Client: TIOStream);
     function StartConnection(
       const Server: THttpServer;
       const Group: TTaskGroup;
@@ -359,7 +359,7 @@ type
     ): Boolean;
     procedure StartAcceptor(
       const Group: TTaskGroup;
-      const Listener: TTcpListener;
+      const Listener: IStreamListener;
       IsTls: Boolean;
       const Tls: TTlsServerOptions
     );
@@ -1104,11 +1104,10 @@ begin
   FWriter := THttpWriter.Create(FStream);
   FRemote := Remote;
   FIsTls := Connection is TTlsStream;
-  if Connection is TTcpClient then
-    ReadLocalEndPoint(TTcpClient(Connection));
+  ReadLocalEndPoint(Connection);
 end;
 
-procedure TServerConnection.ReadLocalEndPoint(const Client: TTcpClient);
+procedure TServerConnection.ReadLocalEndPoint(const Client: TStream);
 begin
   FLocal := SocketEndPoint(Client, False);
 end;
@@ -2083,13 +2082,17 @@ begin
 end;
 
 procedure THttpServer.AddListener(
-  const Listener: TTcpListener;
+  const Listener: IStreamListener;
   IsTls: Boolean;
   const Tls: TTlsServerOptions
 );
 begin
-  // First, as it fails on a closed listener: the server then keeps none of it.
-  var EndPoint := Listener.LocalEndPoint;
+  // First, as both fail on a closed listener: the server then keeps none of it.
+  var EndPoint := Default(TIPEndPoint);
+  if Listener is TTcpListener then
+    EndPoint := (Listener as TTcpListener).LocalEndPoint
+  else
+    Listener.Address;
   FListeners := FListeners + [Listener];
   FListenerTls := FListenerTls + [IsTls];
   FListenerTlsOptions := FListenerTlsOptions + [Tls];
@@ -2110,9 +2113,7 @@ begin
   AddListener(TTcpListener.Listen(EndPoint), False, Default(TTlsServerOptions));
 end;
 
-// A listener made elsewhere, such as one the parent process passed: the server owns it from now
-// on and closes it as it closes its own.
-procedure THttpServer.Listen(const Listener: TTcpListener);
+procedure THttpServer.Listen(const Listener: IStreamListener);
 begin
   if Listener = nil then
     raise EArgumentNilException.Create('THttpServer.Listen: the listener is nil');
@@ -2152,11 +2153,27 @@ begin
   AddListener(TTcpListener.Listen(EndPoint), True, Options);
 end;
 
+// A listener made elsewhere may fail to close: the others close all the same. Its Close may also
+// wait: a listener stays in the list until it is closed, so that Run closes the rest at its end
+// when the task closing them is canceled.
 procedure THttpServer.CloseListeners;
 begin
-  for var Listener in FListeners do
-    Listener.Close;
-  FListeners := nil;
+  while Length(FListeners) > 0 do
+  begin
+    var Failure: Exception := nil;
+    try
+      FListeners[0].Close;
+    except
+      on E: Exception do
+        Failure := E;
+    end;
+    if Failure <> nil then
+    begin
+      TTask.CheckCanceled;
+      TLog.Logger(HttpLoggerName).Warn('closing a listener failed', ['error', Failure]);
+    end;
+    FListeners := Copy(FListeners, 1, MaxInt);
+  end;
   FListenerTls := nil;
   FListenerTlsOptions := nil;
 end;
@@ -2253,18 +2270,30 @@ begin
     FWake.TrySend(True);
 end;
 
-procedure TServerRun.ReleaseClient(const Client: TTcpClient);
+// Closes an accepted connection. A stream of a listener made elsewhere may fail to close, which
+// is a failure of that connection only.
+procedure CloseClient(const Client: TIOStream);
 begin
   try
-    if Client <> nil then
-      Client.Close;
-  finally
-    FSlots.Release;
+    Client.Close;
+  except
+    on Exception do
+    begin
+      // The connection is over either way
+    end;
   end;
 end;
 
+procedure TServerRun.ReleaseClient(const Client: TIOStream);
+begin
+  if Client <> nil then
+    CloseClient(Client);
+  FSlots.Release;
+end;
+
 // Starts the task of an accepted connection; returns False, leaving the client to the caller,
-// when the TLS settings no longer hold.
+// when the TLS settings no longer hold or the stream is already closed (one of a listener made
+// elsewhere): such a connection closes like a failed handshake, and Run goes on.
 function TServerRun.StartConnection(
   const Server: THttpServer;
   const Group: TTaskGroup;
@@ -2273,29 +2302,22 @@ function TServerRun.StartConnection(
 begin
   Result := False;
   var Client := Accepted.Client;
-  var Remote := Default(TIPEndPoint);
+  var Stream := Client;
+  var Remote: TIPEndPoint;
+  // No I/O
   try
-    Remote := Client.RemoteEndPoint;
+    Remote := SocketEndPoint(Client, True);
+    // ListenTls checked the settings, but ClientTrust is a shared reference that may have
+    // changed since
+    if Accepted.IsTls then
+      Stream := TTlsStream.CreateServer(Client, Accepted.Tls);
+    // The close_notify at the end must not wait forever on a client that stops reading. The
+    // stream of a TTlsListener has no timeout either, unless its maker set one.
+    if (Stream is TTlsStream) and (Stream.WriteTimeout = -1) then
+      Stream.WriteTimeout := Server.FOptions.WriteTimeout;
   except
-    // The peer may be gone already; the first read then closes the connection.
-    on ESocketError do
-      Remote := Default(TIPEndPoint);
-  end;
-  var Stream: TStream := Client;
-  if Accepted.IsTls then
-  begin
-    // No I/O. ListenTls checked the settings, but ClientTrust is a shared reference that may
-    // have changed since; such a connection closes like a failed handshake, and Run goes on.
-    var Tls: TTlsStream;
-    try
-      Tls := TTlsStream.CreateServer(Client, Accepted.Tls);
-    except
-      on Exception do
-        Exit;
-    end;
-    // The close_notify at the end must not wait forever on a client that stops reading.
-    Tls.WriteTimeout := Server.FOptions.WriteTimeout;
-    Stream := Tls;
+    on Exception do
+      Exit;
   end;
   var Connection := TServerConnection.Create(Server, Stream, Remote, True);
   if Accepted.IsTls then
@@ -2310,8 +2332,8 @@ begin
           Connection.Serve;
         finally
           // Closing a TLS stream sends close_notify and closes the client.
-          Stream.Close;
-          Client.Close;
+          CloseClient(Stream);
+          CloseClient(Client);
         end;
       finally
         ConnectionEnded(Connection);
@@ -2413,9 +2435,21 @@ begin
   FAcceptors := FAcceptors + [Task];
 end;
 
+// Whether Listener was closed: Address then fails (Puy.Net.Transport/README.md 4).
+function IsListenerClosed(const Listener: IStreamListener): Boolean;
+begin
+  Result := False;
+  try
+    Listener.Address;
+  except
+    on Exception do
+      Result := True;
+  end;
+end;
+
 procedure TServerRun.StartAcceptor(
   const Group: TTaskGroup;
-  const Listener: TTcpListener;
+  const Listener: IStreamListener;
   IsTls: Boolean;
   const Tls: TTlsServerOptions
 );
@@ -2430,34 +2464,50 @@ begin
         if RetryDelay > 0 then
           Sleep(Cardinal(RetryDelay));
         FSlots.Acquire;
-        var Client: TTcpClient := nil;
+        var Client: TIOStream := nil;
         var AssignedSlot := False;
         try
           if FStopping then
             Exit;
+          var Failure: Exception := nil;
           try
-            Client := Listener.Accept;
+            Client := Listener.AcceptStream;
           except
-            on E: EInOutError do
-            begin
-              if FStopping then
-                Exit;
-              if not (E is ESocketError) then
-                raise;
-              if RetryDelay = 0 then
-                RetryDelay := 5
-              else
-                RetryDelay := Min(RetryDelay * 2, 1000);
-              TLog.Logger(HttpLoggerName).Warn(
-                'accept failed; retrying',
-                ['error', E, 'retry_ms', RetryDelay]
-              );
-              Continue;
-            end;
+            on E: Exception do
+              Failure := E;
           end;
-          RetryDelay := 0;
+          if Failure <> nil then
+            TTask.CheckCanceled;
+          // Closing the listener may have ended the wait
           if FStopping then
             Exit;
+          if Failure <> nil then
+          begin
+            // Not a cancellation of this task: the group would take it for one, and the listener
+            // would stop accepting without a word
+            if (Failure is ECanceledError) or (Failure is EInterrupted) then
+              raise EInvalidOperation.Create(
+                'THttpServer.Run: AcceptStream of the listener raised ' + Failure.ClassName +
+                    ': ' + Failure.Message
+              );
+            if not (Failure is EInOutError) or IsListenerClosed(Listener) then
+              raise Failure;
+            if RetryDelay = 0 then
+              RetryDelay := 5
+            else
+              RetryDelay := Min(RetryDelay * 2, 1000);
+            TLog.Logger(HttpLoggerName).Warn(
+              'accept failed; retrying',
+              ['error', Failure, 'retry_ms', RetryDelay]
+            );
+            Continue;
+          end;
+          // Trying again could fail at once forever
+          if Client = nil then
+            raise EInvalidOperation.Create(
+              'THttpServer.Run: AcceptStream of the listener returned nil'
+            );
+          RetryDelay := 0;
           var Accepted := Default(TAcceptedClient);
           Accepted.Client := Client;
           Accepted.IsTls := IsTls;
@@ -2541,7 +2591,11 @@ begin
   FStopping := True;
   if FTimeout > 0 then
     FClock := TStopwatch.StartNew;
-  Server.CloseListeners;
+  // At once for TCP, whose Close does not wait. Run closes the others, as their Close may wait:
+  // Shutdown returns at once, and the task that called it may be canceled.
+  for var Listener in Server.FListeners do
+    if Listener is TTcpListener then
+      Listener.Close;
   for var Acceptor in FAcceptors do
     Acceptor.Cancel;
   for var Connection in FConnections do
@@ -2607,13 +2661,13 @@ begin
         Server.FListenerTls[I],
         Server.FListenerTlsOptions[I]
       );
-    // The receivers of the plain listeners, one for each port (127.0.0.1 and ::1 may both
-    // listen on it): a request of a receiver has no TLS
+    // The receivers of the plain TCP listeners, one for each port (127.0.0.1 and ::1 may both
+    // listen on it): a request of a receiver has no TLS, and another listener has no port
     var Ports: TArray<Word> := nil;
     for var I := 0 to High(Server.FListeners) do
-      if not Server.FListenerTls[I] then
+      if not Server.FListenerTls[I] and (Server.FListeners[I] is TTcpListener) then
       begin
-        var Local := Server.FListeners[I].LocalEndPoint;
+        var Local := (Server.FListeners[I] as TTcpListener).LocalEndPoint;
         var Opened := False;
         for var Port in Ports do
           if Port = Local.Port then
@@ -2626,6 +2680,14 @@ begin
           StartReceiver(Group, Queue, Local);
       end;
     AcceptConnections(Server, Group);
+    // In a task of its own, so that a Close that waits does not hold up ShutdownTimeout; the
+    // group waits for it
+    Group.Future(
+      procedure
+      begin
+        Server.CloseListeners;
+      end
+    );
     WaitForShutdown;
   finally
     if Signals <> nil then

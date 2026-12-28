@@ -1,0 +1,12 @@
+same path: TRUE
+name: TRUE
+/memfd:puy
+0
+0
+0 1234 1
+deny
+7
+8
+cannot start `/bin/sh`: cannot set the groups: permission denied
+cannot start `/bin/sh`: cannot create the namespaces: permission denied
+exit code 3

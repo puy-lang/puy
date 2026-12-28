@@ -1,0 +1,24 @@
+=== zip, links there before
+up/x: EZipException: cannot extract the entry "up/x": 'up' leads out of the directory (ekPathEscapes)
+up/deeper/x: EZipException: cannot extract the entry "up/deeper/x": 'up' leads out of the directory (ekPathEscapes)
+up/deeper/: EZipException: cannot extract the entry "up/deeper/": 'up' leads out of the directory (ekPathEscapes)
+file: EZipException: cannot extract the entry "file": 'file' leads out of the directory (ekPathEscapes)
+any/file: EZipException: cannot extract the entry "any/file": 'file' leads out of the directory (ekPathEscapes)
+absolute/x: EZipException: cannot extract the entry "absolute/x": 'absolute' leads out of the directory (ekPathEscapes)
+inside/y: ok
+  real: new FALSE
+  outside: kept=safe TRUE
+through the path: new
+=== zip, a link meanwhile
+all: EZipException: cannot extract the entry "d/second": 'd' leads out of the directory (ekPathEscapes)
+  outside: kept=safe TRUE
+=== tar
+a file: ETarError: cannot extract the entry "d/second": 'd' is a symbolic link (ekPathEscapes)
+  outside: kept=safe TRUE
+a directory: ETarError: cannot extract the entry "d/sub": 'd' is a symbolic link (ekPathEscapes)
+  outside: kept=safe TRUE
+the target of a hard link: ETarError: cannot extract the entry "copy": 'd' is a symbolic link (ekPathEscapes)
+  outside: kept=safe TRUE
+  copied: FALSE
+the end: ETarError: cannot extract the entry "d": 'd' is a symbolic link (ekPathEscapes)
+  outside: kept=safe TRUE

@@ -1,7 +1,7 @@
 //! The Markdown and the JSON of `puy doc` and `puy api-dump` (`docs/spec/doc-comments.md` 4, 5).
 
 use puy_core::diagnostics::json::JsonWriter;
-use puy_core::doc::{self, Decl, Place};
+use puy_core::doc::{self, Decl, Lifetime, Place};
 use puy_core::source::SourceMap;
 
 use puy_core::doc::comment::{Comment, Item};
@@ -94,7 +94,7 @@ fn push_documented(out: &mut String, d: &Decl, parents: &str, level: usize) {
     if d.doc.is_some() {
         out.push('\n');
         out.push_str(&heading(level, &path));
-        push_code(out, std::slice::from_ref(&d.text));
+        push_code(out, &[with_lifetime(d)]);
         push_comment(out, d.doc.as_ref(), level);
     }
     for m in &d.members {
@@ -136,7 +136,7 @@ fn push_comment(out: &mut String, doc: Option<&doc::Comment>, level: usize) {
 /// The lines of a declaration: with the members of a type but the private ones, and a line where
 /// their visibility changes (the first are public).
 fn push_decl(lines: &mut Vec<String>, d: &Decl, indent: &str) {
-    lines.push(format!("{indent}{}", d.text));
+    lines.push(format!("{indent}{}", with_lifetime(d)));
     let Some(end) = &d.end else { return };
     let mut visibility = "public";
     let inner = format!("{indent}  ");
@@ -148,6 +148,16 @@ fn push_decl(lines: &mut Vec<String>, d: &Decl, indent: &str) {
         push_decl(lines, m, &inner);
     }
     lines.push(format!("{indent}{end}"));
+}
+
+/// The text of the declaration, for a class with how its instances are freed.
+fn with_lifetime(d: &Decl) -> String {
+    let note = match d.type_info.as_ref().and_then(|i| i.lifetime) {
+        Some(Lifetime::ReferenceCounted) => " // reference counted: do not call Free",
+        Some(Lifetime::Manual) => " // not reference counted: call Free",
+        None => "",
+    };
+    format!("{}{note}", d.text)
 }
 
 // ---- JSON ----
@@ -169,7 +179,7 @@ impl Json<'_> {
         self.comment(shown.unit.doc.as_ref(), files);
         self.w.field_array("uses");
         for u in &shown.unit.uses {
-            self.w.string(u);
+            self.w.string(&u.name);
         }
         self.w.end_array().end_field();
         self.w.field_array("declarations");
@@ -234,6 +244,11 @@ impl Json<'_> {
                         .field_opt_string("helper_for", i.helper_for.as_deref());
                     self.w
                         .field_opt_string("definition", i.definition.as_deref());
+                    let lifetime = i.lifetime.map(|l| match l {
+                        Lifetime::ReferenceCounted => "reference_counted",
+                        Lifetime::Manual => "manual",
+                    });
+                    self.w.field_opt_string("lifetime", lifetime);
                     self.w.end_object().end_field();
                 }
                 None => {

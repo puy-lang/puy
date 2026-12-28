@@ -430,28 +430,49 @@ begin
   FUsed := J;
 end;
 
-procedure TDictionary<K, V>.Place(NewCapacity: Integer);
+procedure TDictionary<K, V>.ResizeArrays(NewCapacity: Integer);
+const
+  MAX_BUCKETS = 1 shl 30;
 var
   N: Integer;
 begin
-  // The live entries go to the front, then each array keeps its first FUsed entries in the new
-  // capacity (NewCapacity is at least FCount), and the chains are made again
-  if FUsed > FCount then
-    MoveLiveToFront;
-  SetLength(FKeyItems, NewCapacity);
-  SetLength(FValueItems, NewCapacity);
-  SetLength(FHashes, NewCapacity);
-  SetLength(FNext, NewCapacity);
   N := 0;
-  if NewCapacity > 0 then
-  begin
-    N := 1;
-    while N < NewCapacity do
-      N := 2 * N;
+  try
+    SetLength(FKeyItems, NewCapacity);
+    SetLength(FValueItems, NewCapacity);
+    SetLength(FHashes, NewCapacity);
+    SetLength(FNext, NewCapacity);
+    // The least power of 2 not below the capacity (the greatest an Integer holds at most)
+    if NewCapacity > 0 then
+    begin
+      N := 1;
+      while (N < NewCapacity) and (N < MAX_BUCKETS) do
+        N := 2 * N;
+    end;
+    SetLength(FBuckets, N);
+  except
+    // The arrays grown before the one there was no room for
+    SetLength(FKeyItems, FCapacity);
+    SetLength(FValueItems, FCapacity);
+    SetLength(FHashes, FCapacity);
+    SetLength(FNext, FCapacity);
+    raise;
   end;
-  SetLength(FBuckets, N);
   FMask := N - 1;
   FCapacity := NewCapacity;
+end;
+
+procedure TDictionary<K, V>.Place(NewCapacity: Integer);
+begin
+  // The live entries go to the front, each array keeps its first FUsed entries in the new capacity
+  // (NewCapacity is at least FCount), and the chains are made again. The entries move before the
+  // arrays change size only when they would not fit otherwise: shrinking does not run out of
+  // memory, so a dictionary there is no room to grow is left as it was.
+  if NewCapacity < FUsed then
+    MoveLiveToFront;
+  ResizeArrays(NewCapacity);
+  if FUsed > FCount then
+    MoveLiveToFront;
   HashRelink(FBuckets, FHashes, FNext, FUsed);
 end;
 
@@ -628,21 +649,19 @@ begin
     OldKeys[I] := Default(K);
     OldValues[I] := Default(V);
   end;
-  if KeepCapacity then
-    if (FCapacity = 0) and (FMask = Mask) then
-    begin
-      // Nothing was added or reshaped while the entries were let go of: the buckets are still
-      // empty and of the right size
-      SetLength(FKeyItems, N);
-      SetLength(FValueItems, N);
-      SetLength(FHashes, N);
-      SetLength(FNext, N);
-      FCapacity := N;
-    end
-    else if FCapacity < N then
-      // A destructor added entries: they are kept, and the capacity grows back to N
-      Place(N);
-  ItemsRemoved(Removed, 0);
+  try
+    if KeepCapacity then
+      if (FCapacity = 0) and (FMask = Mask) then
+        // Nothing was added or reshaped while the entries were let go of: the buckets are still
+        // empty and of the right size
+        ResizeArrays(N)
+      else if FCapacity < N then
+        // A destructor added entries: they are kept, and the capacity grows back to N
+        Place(N);
+  finally
+    // The entries left, also when there was no room for the capacity
+    ItemsRemoved(Removed, 0);
+  end;
 end;
 
 function TDictionary<K, V>.TryGetValue(const Key: K; out Value: V): Boolean;

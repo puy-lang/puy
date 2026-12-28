@@ -1,0 +1,11 @@
+EArgumentException: TProcesses.Open: invalid process ID 0
+EArgumentException: TProcesses.Open: invalid process ID -1
+EArgumentException: TProcesses.Open: invalid process ID 4294967296
+EArgumentException: TProcesses.TryOpen: invalid process ID 0
+EArgumentException: TProcesses.TryOpen: invalid process ID -5
+EInOutError ekNotFound: cannot open process 2147483647: no such process is running
+EInOutError ekNotFound: cannot open process 4294967295: no such process is running
+FALSE TRUE
+EArgumentException: TProcesses.SignalGroup: invalid process group ID 0
+EArgumentException: TProcesses.SignalGroup: invalid process group ID 1
+EArgumentException: TProcesses.SignalGroup: invalid process group ID -1

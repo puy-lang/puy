@@ -1,0 +1,3 @@
+FALSE
+none of the standard streams is a terminal with a size
+raw mode can only be used in the main isolate

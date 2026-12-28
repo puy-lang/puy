@@ -1,0 +1,1 @@
+licenses bin/app.pas

@@ -10,6 +10,11 @@ without running it), and LICENSE, NOTICE and THIRD-PARTY-NOTICES from the workin
 `puy build --target TARGET` and `puy toolchain install` fetch it into the toolchains of
 PUY_HOME. The archive is a ustar tar in gzip on every target, which is what `puy` reads.
 
+For the TARGETs of Linux that load shared libraries (`linux-x64-musl`, `linux-x64-gnu` and those of
+arm64), the folder also holds the `puy` of BIN_DIR, linked as the runtime is, which `puy run` and
+`puy test` hand such programs over to, and for musl its dynamic loader `ld-musl.so`, which starts
+both. BIN_DIR holds the loader, and the `puy-stub` of the TARGET without a libc in its name.
+
 For the TARGET `web`, BIN_DIR is the directory of `puy_runtime_web.wasm` (the browser runtime
 built for wasm32-unknown-unknown) and `puy_stub_web.wasm` (the unpacker of
 `puy build --compress`, built for the same target), and the folder holds them as
@@ -62,10 +67,16 @@ def runtime_files(target: str, bin_dir: Path) -> list:
         ]
     exe = ".exe" if target.startswith("windows-") else ""
     runtime = bin_dir / f"puy-runtime{exe}"
-    description = subprocess.run(
-        [str(runtime), "--describe"], check=True, capture_output=True
-    ).stdout
-    return [
+    loader = bin_dir / "ld-musl.so"
+    command = [str(runtime), "--describe"]
+    linked = []
+    if target.endswith(("-musl", "-gnu")):
+        linked.append(("puy", (bin_dir / "puy").read_bytes(), 0o755))
+    if target.endswith("-musl"):
+        linked.append((loader.name, loader.read_bytes(), 0o755))
+        command.insert(0, str(loader))
+    description = subprocess.run(command, check=True, capture_output=True).stdout
+    return linked + [
         (f"puy-runtime{exe}", runtime.read_bytes(), 0o755),
         (f"puy-stub{exe}", (bin_dir / f"puy-stub{exe}").read_bytes(), 0o755),
         ("describe.json", description, 0o644),

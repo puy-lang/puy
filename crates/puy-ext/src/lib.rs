@@ -55,15 +55,18 @@ pub use puy_ext_macros::{
     pascal_function, pascal_methods, pascal_module, pascal_record,
 };
 pub use puy_host::{
-    Absent, BenchTimer, BorrowedOsHandle, ByteStream, CancelMode, Capability, Child,
-    ClientVerification, Clock, ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind,
-    HostFuture, HostSet, IoBackend, KillHow, LocalZone, MAX_UNIX_SOCKET_PATH, MemoryStats,
-    NamedPipeListener, OpenOptions, OsHandlePin, OsHandleSource, OwnedOsHandle, PipeNamespace,
-    PollHandle, PollSets, PollSource, ProcessUnavailable, Readiness, SeekFrom, ServerVerification,
-    Signal, SignalWatch, SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser,
-    StdioSpec, TcpListener, TcpStream, TestRunner, TlsFailure, TlsHost, TlsTrustInfo,
+    Absent, BenchTimer, BorrowedOsHandle, ByteStream, CONTAINERS_UNSUPPORTED, CancelMode,
+    Capability, Child, ClientVerification, Clock, Console, ContainerChange, EnterNamespaces,
+    ExitStatus, File, FileTimes, FileType, HostError, HostErrorKind, HostFuture, HostSet, IdRange,
+    IoBackend, KillHow, LinuxStart, LocalZone, MAX_UNIX_SOCKET_PATH, MemoryStats, MountTarget,
+    NamedPipeListener, Namespace, NetworkInterface, OpenOptions, OpenedProcess, OsHandlePin,
+    OsHandleSource, OwnedOsHandle, PipeNamespace, PollHandle, PollSets, PollSource, ProcessDetails,
+    ProcessUnavailable, RawMode, Readiness, SeekFrom, ServerVerification, SharedBytes, Signal,
+    SignalWatch, SilentSignalWatch, SocketOption, SocketOptionValue, SpawnSpec, SpawnUser,
+    StdStream, StdioSpec, TcpListener, TcpStream, TestRunner, TlsFailure, TlsHost, TlsTrustInfo,
     TlsTrustReplace, TlsTrustSettings, TlsVerifyError, UdpSocket, UnixListener, UnixStream,
 };
+pub use puy_host::{DirReader, DirScope, FileLock, Metadata, ScopeLinks, TreeDeletion};
 pub use puy_host::{
     IsolateSection, LoggingSection, ProcessSection, RUNTIME_INFO_SCHEMA_VERSION, RuntimeInfo,
     RuntimeSection, RuntimeSetting, RuntimeSettings, SHUTDOWN_GRACE_SETTING, SettingSource,
@@ -73,14 +76,40 @@ pub use puy_host::{ResourceGzip, ResourceInfo, Resources, check_resource_name, h
 // The host's own WebSocket client (the browser's; `docs/design/wasm.md` 4.7)
 pub use puy_host::{WebSocketClient, WebSocketConnection, WebSocketEvent};
 
+/// Runs the closure, whose allocations may be refused without ending the process
+/// (`docs/design/host-interface.md` 3.8). For the standard library; not part of the extension
+/// API (the mark of a shared library is not the one the runtime's allocator reads).
+#[doc(hidden)]
+pub use puy_host::alloc::fallible;
+
 mod env;
 pub use env::{EnvTable, check_env_var, is_env_name, same_env_name};
 
 mod log;
 pub use log::{LogField, LogFields, LogLevel, LogRecord, LogValue};
 
+#[cfg(not(feature = "shared"))]
+mod trace;
+#[cfg(not(feature = "shared"))]
+#[doc(hidden)]
+pub use trace::{TraceKind, TraceRecord};
+
 pub mod os_handle;
 pub use os_handle::{OsHandle, OsHandleRef};
+
+#[doc(hidden)]
+pub mod copy;
+mod numbers;
+#[doc(hidden)]
+pub use numbers::{Number, NumberSlice, Numbers};
+
+#[doc(hidden)]
+pub mod scan;
+
+mod files;
+#[doc(hidden)]
+pub use files::{FILES_UNIT, FileOp, Request as FileRequest};
+pub use files::{FileCall, FileEntry, FileInfo, FileKind, FileMode, FileTime, Files, OpenFile};
 
 mod export;
 #[doc(hidden)]
@@ -90,10 +119,11 @@ pub mod shared;
 /// What an extension module uses: `use puy_ext::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        AbandonToken, CallCtx, CancelMode, LogFields, LogLevel, LogRecord, PasChar, PasError,
-        PasFn, PasObj, PasRef, PasStr, PasString, PascalException, TaskCall, Utf8String, Value,
-        pascal_callback, pascal_class, pascal_const, pascal_constructor, pascal_enum,
-        pascal_exception, pascal_function, pascal_methods, pascal_module, pascal_record,
+        AbandonToken, CallCtx, CancelMode, FileMode, Files, LogFields, LogLevel, LogRecord,
+        OpenFile, PasChar, PasError, PasFn, PasObj, PasRef, PasStr, PasString, PascalException,
+        TaskCall, Tasks, Utf8String, Value, pascal_callback, pascal_class, pascal_const,
+        pascal_constructor, pascal_enum, pascal_exception, pascal_function, pascal_methods,
+        pascal_module, pascal_record,
     };
 }
 
@@ -315,7 +345,10 @@ pub enum ArgView<'a> {
     /// A `UTF8String`.
     Utf8(&'a str),
     Bytes(&'a [u8]),
-    /// A record or a dynamic array, copied.
+    /// A dynamic array of numbers, as the VM holds it.
+    Numbers(NumberSlice<'a>),
+    /// A record or another dynamic array, copied. The arrays of numbers in it are
+    /// [`Value::Numbers`].
     Copied(Value),
     /// An instance or a callable value that is `nil`.
     Nil,
@@ -594,22 +627,41 @@ impl<'a> PasStr<'a> {
             return None;
         }
         let found = match (*self, *sub) {
-            (PasStr::Ascii(s), PasStr::Ascii(t)) => find_units(&s[start..end], t),
-            (PasStr::Ascii(s), PasStr::Utf16(t)) => find_units(&s[start..end], t),
-            (PasStr::Utf16(s), PasStr::Ascii(t)) => find_units(&s[start..end], t),
-            (PasStr::Utf16(s), PasStr::Utf16(t)) => find_units(&s[start..end], t),
+            (PasStr::Ascii(s), PasStr::Ascii(t)) => scan::find_units(&s[start..end], t),
+            (PasStr::Ascii(s), PasStr::Utf16(t)) => scan::find_units(&s[start..end], t),
+            (PasStr::Utf16(s), PasStr::Ascii(t)) => scan::find_units(&s[start..end], t),
+            (PasStr::Utf16(s), PasStr::Utf16(t)) => scan::find_units(&s[start..end], t),
         };
         found.map(|i| start + i)
     }
 
     /// The string copied, in the same form.
     pub fn to_pas_string(&self) -> PasString {
-        match *self {
-            PasStr::Ascii(_) => PasString(PasStringRepr::Ascii(
-                self.as_ascii().expect("the one-byte form").to_string(),
-            )),
-            PasStr::Utf16(u) => PasString(PasStringRepr::Utf16(u.to_vec())),
-        }
+        let Ok(copy) = self.copy_with(
+            |s| Ok::<_, std::convert::Infallible>(s.to_string()),
+            |u| Ok(u.to_vec()),
+        );
+        copy
+    }
+
+    /// [`PasStr::to_pas_string`], or `EOutOfMemory` when there is no memory for the copy.
+    #[doc(hidden)]
+    pub fn try_to_pas_string(&self) -> Result<PasString, PasError> {
+        self.copy_with(copy::copied_str, copy::copied_slice)
+    }
+
+    /// The string in the same form, its text copied by `ascii` or its code units by `utf16`.
+    fn copy_with<E>(
+        &self,
+        ascii: impl FnOnce(&str) -> Result<String, E>,
+        utf16: impl FnOnce(&[u16]) -> Result<Vec<u16>, E>,
+    ) -> Result<PasString, E> {
+        Ok(PasString(match *self {
+            PasStr::Ascii(_) => {
+                PasStringRepr::Ascii(ascii(self.as_ascii().expect("the one-byte form"))?)
+            }
+            PasStr::Utf16(u) => PasStringRepr::Utf16(utf16(u)?),
+        }))
     }
 }
 
@@ -620,27 +672,6 @@ impl fmt::Display for PasStr<'_> {
             PasStr::Utf16(_) => self.chars().try_for_each(|c| fmt::Write::write_char(f, c)),
         }
     }
-}
-
-/// The 0-based index of the first occurrence of `sub` in `s`, comparing UTF-16 code units (a
-/// one-byte string's bytes are its code units); `None` when `sub` is empty or does not occur.
-/// Shared by the VM's `Pos` and [`PasStr::find_in`]; not part of the extension API.
-#[doc(hidden)]
-pub fn find_units<A, B>(s: &[A], sub: &[B]) -> Option<usize>
-where
-    A: Copy + Into<u16>,
-    B: Copy + Into<u16>,
-{
-    let (first, rest) = sub.split_first()?;
-    let first: u16 = (*first).into();
-    let last = s.len().checked_sub(sub.len())?;
-    (0..=last).find(|&i| {
-        s[i].into() == first
-            && s[i + 1..i + sub.len()]
-                .iter()
-                .zip(rest)
-                .all(|(x, y)| (*x).into() == (*y).into())
-    })
 }
 
 impl PartialEq<str> for PasStr<'_> {
@@ -680,10 +711,20 @@ impl PasString {
             .unwrap_or_else(|| PasString(PasStringRepr::Utf16(units.to_vec())))
     }
 
+    /// [`PasString::from_utf16_slice`], or `EOutOfMemory` when there is no memory for the copy.
+    #[cfg(feature = "shared")]
+    fn try_from_utf16_slice(units: &[u16]) -> Result<PasString, PasError> {
+        if !scan::is_ascii_units(units) {
+            return PasStr::Utf16(units).try_to_pas_string();
+        }
+        let bytes = copy::copied(units.iter().map(|&u| u as u8))?;
+        Ok(PasString::from_ascii(bytes).expect("units below U+0080 are ASCII"))
+    }
+
     /// The one-byte string of `units` when all are below U+0080: the one place of the rule that
     /// keeps such text in the one-byte form.
     fn ascii_of_units(units: &[u16]) -> Option<PasString> {
-        if !units.iter().all(|&u| u < 0x80) {
+        if !scan::is_ascii_units(units) {
             return None;
         }
         let bytes = units.iter().map(|&u| u as u8).collect();
@@ -801,6 +842,11 @@ pub enum Value {
     /// A dynamic array other than `TBytes`: the values of its elements (copied each time it is
     /// passed).
     Array(Vec<Value>),
+    /// A dynamic array of numbers a function gives back, as a whole: what a `Vec` of integers or
+    /// reals becomes. An argument an extension reads never is one ([`CallCtx::value`] gives
+    /// [`Value::Array`]).
+    #[doc(hidden)]
+    Numbers(Box<Numbers>),
     /// A new instance of an extension class holding this value ([`Value::object`]).
     Object(Rc<dyn Any>),
     /// A Pascal value the extension holds (an instance, a callable value, …): the result takes a
@@ -836,7 +882,10 @@ impl Value {
     pub fn into_string(self) -> Option<String> {
         match self {
             Value::Str(s) => Some(s),
-            Value::PasString(s) => Some(s.as_pas_str().to_string()),
+            Value::PasString(s) => match s.into_parts() {
+                Ok(s) => Some(s),
+                Err(units) => Some(PasStr::Utf16(&units).to_string()),
+            },
             _ => None,
         }
     }
@@ -865,6 +914,7 @@ impl fmt::Debug for Value {
             Value::Bytes(b) => write!(f, "Bytes({b:?})"),
             Value::Record(v) => f.debug_tuple("Record").field(v).finish(),
             Value::Array(v) => f.debug_tuple("Array").field(v).finish(),
+            Value::Numbers(n) => write!(f, "{n:?}"),
             Value::Object(_) => f.write_str("Object"),
             Value::Ref(r) => write!(f, "Ref({})", r.raw),
             Value::Nil => f.write_str("Nil"),
@@ -998,8 +1048,9 @@ pub enum ErrorExtra {
 }
 
 /// The values of `TIOErrorKind` (`System.SysUtils`; `docs/spec/exceptions.md` 2.2), in ordinal
-/// order: the kind of a host error that `EInOutError` and `ENotSupportedException` carry.
-pub const IO_ERROR_KINDS: [&str; 20] = [
+/// order: the kind of a host error that `EInOutError` and `ENotSupportedException` carry. A new value
+/// goes last: extensions built before give the ordinals (`docs/spec/c-abi.md` 4.4).
+pub const IO_ERROR_KINDS: [&str; 21] = [
     "ekNone",
     "ekNotFound",
     "ekPermissionDenied",
@@ -1020,22 +1071,27 @@ pub const IO_ERROR_KINDS: [&str; 20] = [
     "ekHostNotFound",
     "ekNetworkUnreachable",
     "ekHostUnreachable",
+    "ekPathEscapes",
 ];
 
 /// What the exception of a host error carries (`docs/spec/bytecode.md` chapter 4): whether it
 /// is `ENotSupportedException` (a missing capability: `Unsupported`, `NoPermission`) rather than
-/// `EInOutError`, its `ErrorCode` (the OS code, 0 when there is none) and its `ErrorKind`. The one
-/// mapping, shared by [`PasError::host`] and the VM's own host calls.
-pub fn host_exception(e: &HostError) -> (bool, i64, i64) {
+/// `EInOutError`, its `ErrorCode` (the OS code, 0 when there is none) and its `ErrorKind`; `None`
+/// when it is `EOutOfMemory`, which carries nothing. The one mapping, shared by
+/// [`PasError::host`] and the VM's own host calls.
+pub fn host_exception(e: &HostError) -> Option<(bool, i64, i64)> {
+    if e.kind == HostErrorKind::OutOfMemory {
+        return None;
+    }
     let not_supported = matches!(
         e.kind,
         HostErrorKind::Unsupported | HostErrorKind::NoPermission
     );
-    (
+    Some((
         not_supported,
         i64::from(e.os_code.unwrap_or(0)),
         io_error_kind(e.kind),
-    )
+    ))
 }
 
 /// The ordinal of `TIOErrorKind` (an index of [`IO_ERROR_KINDS`]) for a host error's kind.
@@ -1048,7 +1104,11 @@ pub fn io_error_kind(kind: HostErrorKind) -> i64 {
         HostErrorKind::Unsupported => 5,
         HostErrorKind::NoPermission => 6,
         HostErrorKind::Interrupted => 7,
-        HostErrorKind::Other | HostErrorKind::InvalidInput | HostErrorKind::InvalidOperation => 8,
+        // `OutOfMemory` raises `EOutOfMemory`, which has no kind ([`host_exception`])
+        HostErrorKind::Other
+        | HostErrorKind::InvalidInput
+        | HostErrorKind::InvalidOperation
+        | HostErrorKind::OutOfMemory => 8,
         HostErrorKind::ConnectionRefused => 9,
         HostErrorKind::ConnectionReset => 10,
         HostErrorKind::ConnectionAborted => 11,
@@ -1060,10 +1120,49 @@ pub fn io_error_kind(kind: HostErrorKind) -> i64 {
         HostErrorKind::HostNotFound => 17,
         HostErrorKind::NetworkUnreachable => 18,
         HostErrorKind::HostUnreachable => 19,
+        HostErrorKind::PathEscapes => 20,
     }
 }
 
+/// The kinds that are a value of `TIOErrorKind` each.
+const HOST_KINDS: [HostErrorKind; 20] = [
+    HostErrorKind::NotFound,
+    HostErrorKind::PermissionDenied,
+    HostErrorKind::IsDirectory,
+    HostErrorKind::AlreadyExists,
+    HostErrorKind::Unsupported,
+    HostErrorKind::NoPermission,
+    HostErrorKind::Interrupted,
+    HostErrorKind::Other,
+    HostErrorKind::ConnectionRefused,
+    HostErrorKind::ConnectionReset,
+    HostErrorKind::ConnectionAborted,
+    HostErrorKind::NotConnected,
+    HostErrorKind::AddrInUse,
+    HostErrorKind::AddrNotAvailable,
+    HostErrorKind::BrokenPipe,
+    HostErrorKind::TimedOut,
+    HostErrorKind::HostNotFound,
+    HostErrorKind::NetworkUnreachable,
+    HostErrorKind::HostUnreachable,
+    HostErrorKind::PathEscapes,
+];
+
 impl PasError {
+    /// The kind of an error of the host or of a file system (`ErrorKind` of its exception), such
+    /// as that of an operation of [`Files`]. `None` for any other failure, and for an exception of
+    /// Pascal's ([`PasError::Pascal`]).
+    pub fn host_kind(&self) -> Option<HostErrorKind> {
+        let PasError::Raise {
+            extra: ErrorExtra::Host { kind, .. },
+            ..
+        } = self
+        else {
+            return None;
+        };
+        HOST_KINDS.into_iter().find(|k| io_error_kind(*k) == *kind)
+    }
+
     /// A new exception of the class `class` with the message `message`.
     pub fn new(class: impl Into<Cow<'static, str>>, message: impl Into<String>) -> PasError {
         PasError::Raise {
@@ -1138,8 +1237,18 @@ impl PasError {
     /// The exception of a host error with the message `message`: `ENotSupportedException` for a
     /// missing capability (`Unsupported`, `NoPermission`), `EInOutError` for the rest, with the
     /// error's kind (`ErrorKind`) and OS code (`ErrorCode`) (`docs/spec/bytecode.md` chapter 4).
+    /// A host without memory for the data (`OutOfMemory`) is `EOutOfMemory` with its own message.
     pub fn host(e: &HostError, message: impl Into<String>) -> PasError {
-        let (not_supported, code, kind) = host_exception(e);
+        Self::of_host(e, message.into())
+    }
+
+    /// [`PasError::host`], out of line: copied into each of its many callers it made the runtime
+    /// 1% larger (`docs/notes/benchmark-m7c/M7-158.md`).
+    #[inline(never)]
+    fn of_host(e: &HostError, message: String) -> PasError {
+        let Some((not_supported, code, kind)) = host_exception(e) else {
+            return PasError::new("EOutOfMemory", e.fixed_text().to_string());
+        };
         let class = if not_supported {
             "ENotSupportedException"
         } else {
@@ -1147,7 +1256,7 @@ impl PasError {
         };
         PasError::Raise {
             class: Cow::Borrowed(class),
-            message: message.into(),
+            message,
             extra: ErrorExtra::Host { code, kind },
         }
     }
@@ -1172,9 +1281,13 @@ pub enum RefKind {
 #[derive(Default)]
 pub struct ReleaseQueue {
     refs: RefCell<Vec<(i64, RefKind)>>,
+    #[cfg(not(feature = "shared"))]
+    starts: RefCell<Vec<TaskStart>>,
     tasks: RefCell<Vec<DroppedTask>>,
     foreign: RefCell<Vec<ForeignDrop>>,
     logs: Cell<bool>,
+    #[cfg(not(feature = "shared"))]
+    pub(crate) files: files::Board,
     /// Whether anything was queued since it was last found empty: one look for all of the above.
     marked: Cell<bool>,
     /// In a shared library there is no queue: the references are the runtime's.
@@ -1189,6 +1302,18 @@ impl fmt::Debug for ReleaseQueue {
             .field("tasks", &self.tasks)
             .finish_non_exhaustive()
     }
+}
+
+/// A task to start, asked for while there was no VM to ask ([`Tasks`]).
+#[cfg(not(feature = "shared"))]
+#[doc(hidden)]
+pub struct TaskStart {
+    /// The callable value as [`PasRef::raw`] gives it: alive until the VM takes this, since it lets
+    /// go of no reference before.
+    pub callable: (i64, RefKind, u32),
+    pub args: Vec<Value>,
+    pub detached: bool,
+    pub shared: Rc<TaskShared>,
 }
 
 /// The future of a task an extension started, dropped ([`ReleaseQueue::take_tasks`]).
@@ -1211,6 +1336,24 @@ impl ReleaseQueue {
     /// Takes the references queued so far.
     pub fn take(&self) -> Vec<(i64, RefKind)> {
         std::mem::take(&mut self.refs.borrow_mut())
+    }
+
+    /// The isolate goes away: nothing is to keep the queue any more.
+    #[cfg(not(feature = "shared"))]
+    pub fn end_files(&self) {
+        self.files.clear();
+    }
+
+    /// Whether there are tasks to start.
+    #[cfg(not(feature = "shared"))]
+    pub fn has_starts(&self) -> bool {
+        self.marked.get() && !self.starts.borrow().is_empty()
+    }
+
+    /// Takes the tasks to start, in the order they were asked for.
+    #[cfg(not(feature = "shared"))]
+    pub fn take_starts(&self) -> Vec<TaskStart> {
+        std::mem::take(&mut self.starts.borrow_mut())
     }
 
     /// Takes the futures of tasks dropped so far.
@@ -1251,6 +1394,10 @@ impl ReleaseQueue {
 
     /// Whether nothing is queued, the records of the log aside.
     pub fn is_taken(&self) -> bool {
+        #[cfg(not(feature = "shared"))]
+        if !self.starts.borrow().is_empty() {
+            return false;
+        }
         self.refs.borrow().is_empty()
             && self.tasks.borrow().is_empty()
             && self.foreign.borrow().is_empty()
@@ -1300,6 +1447,12 @@ impl PasRef {
     #[doc(hidden)]
     pub fn raw(&self) -> (i64, RefKind, u32) {
         (self.raw, self.kind, self.tag)
+    }
+}
+
+impl fmt::Debug for PasRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PasRef({})", self.raw)
     }
 }
 
@@ -1379,7 +1532,8 @@ pub const REENTERED: &str = "the extension object is in use by a call in progres
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct TaskShared {
-    id: i64,
+    /// 0 until the task started.
+    id: Cell<i64>,
     queue: Rc<ReleaseQueue>,
     state: RefCell<TaskSharedState>,
 }
@@ -1395,13 +1549,19 @@ struct TaskSharedState {
 }
 
 impl TaskShared {
-    /// The state of the task numbered `id`, whose future, once dropped, is queued in `queue`.
+    /// The state of the task numbered `id` (0: it did not start yet), whose future, once dropped,
+    /// is queued in `queue`.
     pub fn new(id: i64, queue: Rc<ReleaseQueue>) -> Rc<TaskShared> {
         Rc::new(TaskShared {
-            id,
+            id: Cell::new(id),
             queue,
             state: RefCell::default(),
         })
+    }
+
+    /// The task started, with the number `id`.
+    pub fn started(&self, id: i64) {
+        self.id.set(id);
     }
 
     /// The task finished with `result`: the future gives it out, and the task awaiting it is
@@ -1451,6 +1611,9 @@ enum TaskCallInner {
     },
     /// The task could not start: the future gives out this failure.
     Failed(Option<PasError>),
+    /// The runtime of a shared library has it.
+    #[cfg(feature = "shared")]
+    Runtime(shared::RuntimeWait),
 }
 
 impl TaskCall {
@@ -1470,6 +1633,13 @@ impl TaskCall {
             inner: TaskCallInner::Failed(Some(e)),
         }
     }
+
+    #[cfg(feature = "shared")]
+    pub(crate) fn runtime(wait: shared::RuntimeWait) -> TaskCall {
+        TaskCall {
+            inner: TaskCallInner::Runtime(wait),
+        }
+    }
 }
 
 /// The failure of a future polled again after it gave out its result.
@@ -1486,6 +1656,8 @@ impl Future for TaskCall {
             TaskCallInner::Failed(e) => std::task::Poll::Ready(Err(e
                 .take()
                 .unwrap_or_else(|| PasError::invalid_operation(POLLED_AFTER_DONE)))),
+            #[cfg(feature = "shared")]
+            TaskCallInner::Runtime(wait) => wait.poll(cx),
             TaskCallInner::Started { shared, .. } => {
                 let mut st = shared.state.borrow_mut();
                 if st.done {
@@ -1515,17 +1687,62 @@ impl Drop for TaskCall {
                 Some(Err(PasError::Pascal(r))) => r.raw().0,
                 _ => 0,
             };
-            shared.queue.tasks.borrow_mut().push(DroppedTask {
-                id: shared.id,
-                cancel: *cancel && !st.done,
-                done: st.done,
-                unread,
-            });
-            shared.queue.mark();
+            // One that did not start is looked at when it does
+            if shared.id.get() != 0 {
+                shared.queue.tasks.borrow_mut().push(DroppedTask {
+                    id: shared.id.get(),
+                    cancel: *cancel && !st.done,
+                    done: st.done,
+                    unread,
+                });
+                shared.queue.mark();
+            }
             st.result.take()
         };
         // Its references are queued after the task, so they live until the VM handled it
         drop(result);
+    }
+}
+
+/// Starts tasks from the future a function returned, where there is no [`CallCtx`]
+/// ([`CallCtx::tasks`]; `docs/spec/extensions.md` 5.7). It is `'static`: an `async` block takes it
+/// along. For the future of its own call while that is polled, and for the function itself; not for
+/// the `Drop` of a value.
+#[derive(Debug, Clone)]
+pub struct Tasks {
+    queue: Rc<ReleaseQueue>,
+}
+
+impl Tasks {
+    /// [`CallCtx::spawn_call`].
+    pub fn spawn_call<S>(&self, f: &PasFn<S>, args: Vec<Value>) -> TaskCall {
+        self.start(&f.handle, args, false)
+    }
+
+    /// [`CallCtx::spawn_detached`].
+    pub fn spawn_detached<S>(&self, f: &PasFn<S>, args: Vec<Value>) -> TaskCall {
+        self.start(&f.handle, args, true)
+    }
+
+    #[cfg(feature = "shared")]
+    fn start(&self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
+        shared::spawn(&self.queue, f, &args, detached)
+    }
+
+    /// Asks for a task that calls `f`: it starts once the VM has control again, so that nothing in
+    /// its heap changes meanwhile.
+    #[cfg(not(feature = "shared"))]
+    #[doc(hidden)]
+    pub fn start(&self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
+        let shared = TaskShared::new(0, Rc::clone(&self.queue));
+        self.queue.starts.borrow_mut().push(TaskStart {
+            callable: f.raw(),
+            args,
+            detached,
+            shared: Rc::clone(&shared),
+        });
+        self.queue.mark();
+        TaskCall::started(shared, !detached)
     }
 }
 
@@ -1551,6 +1768,11 @@ pub trait Vm {
     /// The argument copied into an owned value: an ordinal, a real, a string, a `TBytes`, or a
     /// record or a dynamic array with the values of its fields or elements.
     fn arg_value(&self, i: usize) -> Result<Value, PasError>;
+    /// The argument, a dynamic array, as an array of numbers in place, or `None` when its elements
+    /// are something else.
+    fn arg_numbers(&self, _i: usize) -> Result<Option<NumberSlice<'_>>, PasError> {
+        Ok(None)
+    }
     /// The value an instance of an extension class holds, and the instance, counted (`None`:
     /// `nil`).
     fn arg_object(&mut self, i: usize) -> Result<Option<ObjectArg>, PasError>;
@@ -1570,9 +1792,9 @@ pub trait Vm {
     fn set_env_var(&mut self, name: &str, value: Option<&str>) -> Result<(), PasError>;
     fn env_vars(&mut self) -> Result<Vec<(String, String)>, PasError>;
     /// Runs `job` through the host's offload capability, or at once without one.
-    fn offload(&mut self, job: Box<dyn FnOnce() + Send>) -> HostFuture<()>;
+    fn offload(&mut self, job: Job) -> JobFuture;
     /// [`CallCtx::lane`].
-    fn lane(&mut self) -> Result<Box<dyn puy_host::Lane>, PasError>;
+    fn lane(&mut self) -> Result<LaneOf, PasError>;
     /// Whether a record of `level` of the logger `logger` is written ([`CallCtx::log_enabled`]).
     fn log_enabled(&mut self, level: LogLevel, logger: &str) -> bool;
     /// Queues a record, to be written once the function returned ([`CallCtx::log`]).
@@ -1584,6 +1806,8 @@ pub trait Vm {
     /// future: the task inherits the deadlines and the cancellation of the running task unless
     /// `detached` (`docs/design/extensions.md` 3.9).
     fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall;
+    /// Where what is asked for without the VM waits for it.
+    fn queue(&self) -> Rc<ReleaseQueue>;
     /// The token through which the VM tells the call's future that it was abandoned (made at the
     /// first request; [`CallCtx::abandon_token`]).
     fn abandon_token(&mut self) -> AbandonToken;
@@ -1610,6 +1834,18 @@ pub trait IsolateVm {
     /// Whether the routine is a function ([`CallCtx::has_result`]).
     fn has_result(&self) -> bool;
     fn host(&mut self) -> &mut HostSet;
+    /// The bytes `range` of the `TBytes` argument `i`, shared with the array instead of copied
+    /// ([`BytesArg::share`]).
+    fn share_bytes(
+        &mut self,
+        i: usize,
+        range: std::ops::Range<usize>,
+    ) -> Result<Option<puy_host::SharedBytes>, PasError>;
+    /// Whether nothing but the caller's variable refers to the `TBytes` argument `i`
+    /// ([`BytesArg::is_unique`]).
+    fn bytes_unique(&self, i: usize) -> Result<bool, PasError>;
+    /// How many calls of the host the running task has left behind ([`CallCtx::abandoned_calls`]).
+    fn abandoned_calls(&self) -> u32;
     fn runtime_warning(&mut self, warning: ExtWarning);
     fn isolate_memory(&self) -> IsolateMemory;
     fn reset_isolate_peak(&mut self);
@@ -1633,13 +1869,16 @@ pub trait IsolateVm {
     fn resources(&self) -> Option<std::sync::Arc<dyn puy_host::Resources>>;
     /// The package of the caller ([`CallCtx::caller_package`]).
     fn caller_package(&self) -> u32;
+    /// Whether records of `kind` are traced ([`CallCtx::trace_enabled`]).
+    fn trace_enabled(&mut self, kind: TraceKind) -> bool;
+    /// Writes a record to the trace, if its kind is traced ([`CallCtx::trace`]).
+    fn trace(&mut self, record: TraceRecord);
 }
 
 /// What the runtime takes of the VM to serve a prebuilt extension (`docs/spec/c-abi.md`).
 #[doc(hidden)]
 pub trait ForeignVm {
     fn states(&mut self) -> &mut ForeignStates;
-    fn queue(&self) -> Rc<ReleaseQueue>;
     /// Argument `i`, an instance or a callable value, counted (`None`: `nil`).
     fn arg_reference(&mut self, i: usize) -> Result<Option<ReferenceArg>, PasError>;
     /// Another reference to the value of `r`, counted.
@@ -1648,6 +1887,45 @@ pub trait ForeignVm {
     fn instance_value(&self, r: &PasRef) -> Option<Rc<dyn Any>>;
     /// The text of the fatal error a callback ended with, on its way to end the isolate.
     fn fatal_of_call(&self) -> Option<String>;
+}
+
+/// A `TBytes` argument of a routine that takes the [`CallCtx`], read through it when needed
+/// instead of being copied before the call as `&[u8]` is (`docs/design/extensions.md` 3.5): what
+/// [`BytesArg::get`] borrows keeps the context from calling back into Pascal. For the standard
+/// library; not part of the extension API.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct BytesArg(usize);
+
+impl BytesArg {
+    /// The fewest bytes a call shares with the array instead of copying them ([`BytesArg::share`]):
+    /// below it the copy costs less than sharing (`docs/notes/benchmark-m7c/M7-178.md`).
+    pub const MIN_SHARED: usize = 4096;
+
+    pub fn get<'a>(&self, ctx: &'a CallCtx<'_>) -> Result<Cow<'a, [u8]>, PasError> {
+        ctx.bytes(self.0)
+    }
+
+    /// The bytes `range` of the argument for a call that goes on after the function returned, read
+    /// where they are: if the program writes the array meanwhile, the array is copied then
+    /// (`docs/design/host-interface.md` 3.9). `None` when it is better to copy the range now: it
+    /// is small, or a small part of the array.
+    #[cfg(not(feature = "shared"))]
+    pub fn share(
+        &self,
+        ctx: &mut CallCtx<'_>,
+        range: std::ops::Range<usize>,
+    ) -> Result<Option<puy_host::SharedBytes>, PasError> {
+        ctx.vm.isolate().share_bytes(self.0, range)
+    }
+
+    /// Whether no variable, field or element besides the one the caller passed refers to the
+    /// array and none of its elements is lent to a `var` parameter, so that nothing else can write
+    /// it (an empty array: yes).
+    #[cfg(not(feature = "shared"))]
+    pub fn is_unique(&self, ctx: &CallCtx<'_>) -> Result<bool, PasError> {
+        ctx.vm.isolate_ref().bytes_unique(self.0)
+    }
 }
 
 /// Tells the future of a suspendable call that the VM abandoned it (`docs/spec/tasks.md` 5.4):
@@ -1722,10 +2000,32 @@ pub enum ExtWarning {
 /// The result of work passed to [`CallCtx::offload`]. Dropping it discards the result.
 pub type Offloaded<T> = Pin<Box<dyn Future<Output = Result<T, PasError>> + 'static>>;
 
+/// Work for another thread.
+#[doc(hidden)]
+pub type Job = Box<dyn FnOnce() + Send>;
+
+/// Done once a [`Job`] ran, or could not: the host's own future.
+#[cfg(not(feature = "shared"))]
+#[doc(hidden)]
+pub type JobFuture = HostFuture<()>;
+/// Done once a [`Job`] ran, or could not: the wait of the runtime.
+#[cfg(feature = "shared")]
+#[doc(hidden)]
+pub type JobFuture = shared::JobWait;
+
+/// The serial worker behind an [`ExtLane`].
+#[cfg(not(feature = "shared"))]
+#[doc(hidden)]
+pub type LaneOf = Box<dyn puy_host::Lane>;
+/// The serial worker behind an [`ExtLane`].
+#[cfg(feature = "shared")]
+#[doc(hidden)]
+pub type LaneOf = shared::RuntimeLane;
+
 /// A serial worker taken with [`CallCtx::lane`]: kept by an extension object for as long as the
 /// resource it serves lives. Dropping it lets the thread finish the work already put on it.
 pub struct ExtLane {
-    lane: Box<dyn puy_host::Lane>,
+    lane: LaneOf,
 }
 
 impl ExtLane {
@@ -1740,7 +2040,7 @@ impl ExtLane {
 /// Hands `f` to a host's thread through `run` (an [`puy_host::Offload`] or a
 /// [`puy_host::Lane`]), its value taken back once the host has run it.
 fn hand_off<T: Send + 'static>(
-    run: impl FnOnce(Box<dyn FnOnce() + Send>) -> HostFuture<()>,
+    run: impl FnOnce(Job) -> JobFuture,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Offloaded<T> {
     let result = Arc::new(Mutex::new(None));
@@ -1750,7 +2050,7 @@ fn hand_off<T: Send + 'static>(
         *slot.lock().expect("only assigning a value under the lock") = Some(value);
     }));
     Box::pin(async move {
-        done.await.map_err(|e| PasError::host(&e, e.to_string()))?;
+        done.await.map_err(PasError::from)?;
         let value = result
             .lock()
             .expect("only moving a value under the lock")
@@ -1818,9 +2118,13 @@ impl<'a> CallCtx<'a> {
         self.vm.arg_utf8(i)
     }
 
-    /// A `string` or `UTF8String` argument, copied.
+    /// A `string` or `UTF8String` argument, copied (`EOutOfMemory` when there is no memory for the
+    /// copy).
     pub fn string(&self, i: usize) -> Result<String, PasError> {
-        self.vm.arg_utf8(i).map(Cow::into_owned)
+        match self.vm.arg_utf8(i)? {
+            Cow::Borrowed(s) => copy::copied_str(s),
+            Cow::Owned(s) => Ok(s),
+        }
     }
 
     /// A `TBytes` argument.
@@ -1951,6 +2255,15 @@ impl<'a> CallCtx<'a> {
         self.vm.abandon_token()
     }
 
+    /// How many calls of the host the running task has left behind (`[AbandonBlocking]`; a call
+    /// that cancels as `detach` counts too), wrapping. For the standard library; not part of the
+    /// extension API.
+    #[cfg(not(feature = "shared"))]
+    #[doc(hidden)]
+    pub fn abandoned_calls(&self) -> u32 {
+        self.vm.isolate_ref().abandoned_calls()
+    }
+
     /// What the call's wait works on (a path, a host name), shown by the warning of a long host
     /// operation (W0029; `docs/spec/tasks.md` 10.1) after the function's name. Without it the
     /// warning names the function only.
@@ -1981,6 +2294,23 @@ impl<'a> CallCtx<'a> {
     /// ends with that the future never gave out is warned of (W0030).
     pub fn spawn_detached<S>(&mut self, f: &PasFn<S>, args: Vec<Value>) -> TaskCall {
         self.vm.spawn_call(&f.handle, args, true)
+    }
+
+    /// What starts tasks from the future this call returns, for one that starts the next task when
+    /// it has the result of the one before. They count as started by this call: a task the future
+    /// waits for is one the calling task waits for (`docs/spec/extensions.md` 5.7).
+    pub fn tasks(&self) -> Tasks {
+        Tasks {
+            queue: self.vm.queue(),
+        }
+    }
+
+    /// The files of the program, for the function and the future it returns
+    /// (`docs/spec/extensions.md` 5.11): the file system the program installed
+    /// (`TFileSystem.Install`), or else the host's. The module says that it uses them:
+    /// `#[pascal_module(unit = "…", files)]`.
+    pub fn files(&self) -> Files {
+        Files::new(self.vm.queue())
     }
 }
 
@@ -2028,6 +2358,12 @@ impl CallCtx<'_> {
     #[doc(hidden)]
     pub fn call_reference(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError> {
         self.vm.call(f, args)
+    }
+
+    /// Where what is let go of without the VM waits for it.
+    #[doc(hidden)]
+    pub fn release_queue(&self) -> Rc<ReleaseQueue> {
+        self.vm.queue()
     }
 
     /// The reference count of the instance `r`, 0 for a value of another kind.
@@ -2085,6 +2421,19 @@ impl CallCtx<'_> {
     /// passed over, as they work for their callers. 0 (the program's package) when none does.
     pub fn caller_package(&self) -> u32 {
         self.vm.isolate_ref().caller_package()
+    }
+
+    /// Whether the program is traced (`docs/spec/trace.md`) with the records of `kind`: ask before
+    /// making one. For the standard library.
+    #[doc(hidden)]
+    pub fn trace_enabled(&mut self, kind: TraceKind) -> bool {
+        self.vm.isolate().trace_enabled(kind)
+    }
+
+    /// Writes a record to the trace, if its kind is traced.
+    #[doc(hidden)]
+    pub fn trace(&mut self, record: TraceRecord) {
+        self.vm.isolate().trace(record);
     }
 
     /// Resets the current isolate's peak to its usage at this call.
@@ -2162,6 +2511,12 @@ pub mod __private {
         fn from_arg(ctx: &mut CallCtx<'_>, i: usize) -> Result<Self, PasError>;
     }
 
+    impl FromArg for BytesArg {
+        fn from_arg(_ctx: &mut CallCtx<'_>, i: usize) -> Result<BytesArg, PasError> {
+            Ok(BytesArg(i))
+        }
+    }
+
     macro_rules! int_arg {
         ($($t:ty),*) => {$(
             impl FromArg for $t {
@@ -2229,7 +2584,7 @@ pub mod __private {
 
     impl FromArg for PasString {
         fn from_arg(ctx: &mut CallCtx<'_>, i: usize) -> Result<PasString, PasError> {
-            Ok(ctx.str(i)?.to_pas_string())
+            ctx.str(i)?.try_to_pas_string()
         }
     }
 
@@ -2249,7 +2604,7 @@ pub mod __private {
             Value::Str(_) | Value::PasString(_) => "a string",
             Value::Bytes(_) => "a TBytes",
             Value::Record(_) => "a record",
-            Value::Array(_) => "a dynamic array",
+            Value::Array(_) | Value::Numbers(_) => "a dynamic array",
             Value::Object(_) | Value::Ref(_) => "an instance",
             Value::Nil => "nil",
         }
@@ -2275,15 +2630,44 @@ pub mod __private {
         /// A `Vec` of this type from a dynamic array.
         fn vec_from_value(v: Value) -> Result<Vec<Self>, PasError> {
             match v {
-                Value::Array(items) => items.into_iter().map(Self::from_value).collect(),
+                Value::Array(items) => copy::converted_values(items, Self::from_value),
+                Value::Numbers(n) => {
+                    copy::converted(n.to_values().into_iter().map(Self::from_value))
+                }
                 Value::Nil => Ok(Vec::new()),
                 v => Err(value_mismatch(&v, "a dynamic array")),
             }
         }
 
         /// A `Vec` of this type from argument `i`.
-        fn vec_from_arg(ctx: &mut CallCtx<'_>, i: usize) -> Result<Vec<Self>, PasError> {
+        fn vec_from_arg(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<Self>, PasError> {
             Self::vec_from_value(ctx.value(i)?)
+        }
+
+        /// The elements of argument `i`, in place where the VM holds them as this type does.
+        fn slice_from_arg<'a>(
+            ctx: &'a CallCtx<'_>,
+            i: usize,
+        ) -> Result<SliceArg<'a, Self>, PasError> {
+            Self::vec_from_arg(ctx, i).map(SliceArg::Owned)
+        }
+    }
+
+    /// The elements of an argument `&[T]`.
+    pub enum SliceArg<'a, T> {
+        /// Those of the array itself, which nothing changes while the `CallCtx` is borrowed.
+        Borrowed(&'a [T]),
+        Owned(Vec<T>),
+    }
+
+    impl<T> std::ops::Deref for SliceArg<'_, T> {
+        type Target = [T];
+
+        fn deref(&self) -> &[T] {
+            match self {
+                SliceArg::Borrowed(s) => s,
+                SliceArg::Owned(v) => v,
+            }
         }
     }
 
@@ -2307,6 +2691,30 @@ pub mod __private {
         }
     }
 
+    /// Argument `i` as a `Vec` of numbers, read as a whole where the VM shows it so.
+    fn numbers_arg<T: FromValue + Number>(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<T>, PasError> {
+        let whole = match ctx.vm.arg_numbers(i)? {
+            Some(s) => T::from_slice(s)?,
+            None => None,
+        };
+        match whole {
+            Some(v) => Ok(v),
+            // Element by element, which also tells what is wrong with one
+            None => T::vec_from_value(ctx.value(i)?),
+        }
+    }
+
+    /// Argument `i` as a slice of numbers: in place, or [`numbers_arg`].
+    fn numbers_slice<'a, T: FromValue + Number>(
+        ctx: &'a CallCtx<'_>,
+        i: usize,
+    ) -> Result<SliceArg<'a, T>, PasError> {
+        match ctx.vm.arg_numbers(i)?.and_then(T::borrow) {
+            Some(s) => Ok(SliceArg::Borrowed(s)),
+            None => numbers_arg(ctx, i).map(SliceArg::Owned),
+        }
+    }
+
     macro_rules! int_conv {
         ($($t:ty),*) => {$(
             impl FromValue for $t {
@@ -2314,14 +2722,38 @@ pub mod __private {
                     let i = int_value(v)?;
                     <$t>::try_from(i).map_err(|_| PasError::range_error(format!("{i} is out of range")))
                 }
+
+                fn vec_from_arg(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<$t>, PasError> {
+                    numbers_arg(ctx, i)
+                }
+
+                fn slice_from_arg<'a>(
+                    ctx: &'a CallCtx<'_>,
+                    i: usize,
+                ) -> Result<SliceArg<'a, $t>, PasError> {
+                    numbers_slice(ctx, i)
+                }
             }
+            into_numbers!($t);
+        )*};
+    }
+    /// A `Vec` of numbers is given to the VM as a whole.
+    macro_rules! into_numbers {
+        ($t:ty) => {
             impl IntoValue for $t {
                 fn into_value(self) -> Value {
                     self.into()
                 }
+
+                fn vec_into_value(v: Vec<$t>) -> Value {
+                    Value::Numbers(Box::new(Number::into_numbers(v)))
+                }
             }
-        )*};
+        };
     }
+    into_numbers!(u64);
+    into_numbers!(f32);
+    into_numbers!(f64);
     int_conv!(i8, i16, i32, i64, u16, u32);
 
     /// `TBytes` is one byte per element: read and made without converting each element.
@@ -2339,8 +2771,11 @@ pub mod __private {
             }
         }
 
-        fn vec_from_arg(ctx: &mut CallCtx<'_>, i: usize) -> Result<Vec<u8>, PasError> {
-            Ok(ctx.bytes(i)?.into_owned())
+        fn vec_from_arg(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<u8>, PasError> {
+            match ctx.bytes(i)? {
+                Cow::Borrowed(b) => crate::copy::copied_slice(b),
+                Cow::Owned(b) => Ok(b),
+            }
         }
     }
 
@@ -2359,6 +2794,17 @@ pub mod __private {
         fn from_value(v: Value) -> Result<u64, PasError> {
             Ok(int_value(v)? as u64)
         }
+
+        fn vec_from_arg(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<u64>, PasError> {
+            numbers_arg(ctx, i)
+        }
+
+        fn slice_from_arg<'a>(
+            ctx: &'a CallCtx<'_>,
+            i: usize,
+        ) -> Result<SliceArg<'a, u64>, PasError> {
+            numbers_slice(ctx, i)
+        }
     }
 
     impl FromValue for bool {
@@ -2374,11 +2820,33 @@ pub mod __private {
                 v => Err(value_mismatch(&v, "a real")),
             }
         }
+
+        fn vec_from_arg(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<f64>, PasError> {
+            numbers_arg(ctx, i)
+        }
+
+        fn slice_from_arg<'a>(
+            ctx: &'a CallCtx<'_>,
+            i: usize,
+        ) -> Result<SliceArg<'a, f64>, PasError> {
+            numbers_slice(ctx, i)
+        }
     }
 
     impl FromValue for f32 {
         fn from_value(v: Value) -> Result<f32, PasError> {
             f64::from_value(v).map(|f| f as f32)
+        }
+
+        fn vec_from_arg(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<f32>, PasError> {
+            numbers_arg(ctx, i)
+        }
+
+        fn slice_from_arg<'a>(
+            ctx: &'a CallCtx<'_>,
+            i: usize,
+        ) -> Result<SliceArg<'a, f32>, PasError> {
+            numbers_slice(ctx, i)
         }
     }
 
@@ -2402,7 +2870,11 @@ pub mod __private {
     impl FromValue for String {
         fn from_value(v: Value) -> Result<String, PasError> {
             match v {
-                Value::Str(_) | Value::PasString(_) => Ok(v.into_string().expect("a string value")),
+                Value::Str(s) => Ok(s),
+                Value::PasString(s) => match s.into_parts() {
+                    Ok(s) => Ok(s),
+                    Err(units) => copy::utf8(PasStr::Utf16(&units)),
+                },
                 v => Err(value_mismatch(&v, "a string")),
             }
         }
@@ -2433,9 +2905,7 @@ pub mod __private {
             }
         )*};
     }
-    into_value!(
-        u64, bool, f64, f32, char, PasChar, String, Utf8String, PasString
-    );
+    into_value!(bool, char, PasChar, String, Utf8String, PasString);
 
     impl<T: FromValue> FromValue for Vec<T> {
         fn from_value(v: Value) -> Result<Vec<T>, PasError> {
@@ -2493,9 +2963,18 @@ pub mod __private {
         T::from_value(ctx.value(i)?)
     }
 
-    /// An argument `&[T]`, copied into the `Vec` it borrows.
-    pub fn slice_arg<T: FromValue>(ctx: &mut CallCtx<'_>, i: usize) -> Result<Vec<T>, PasError> {
+    /// An argument `&[T]` of a function that calls back or goes on after the call: copied into the
+    /// `Vec` it borrows.
+    pub fn slice_copy<T: FromValue>(ctx: &CallCtx<'_>, i: usize) -> Result<Vec<T>, PasError> {
         T::vec_from_arg(ctx, i)
+    }
+
+    /// An argument `&[T]` of any other function: the numbers in place, anything else copied.
+    pub fn slice_arg<'a, T: FromValue>(
+        ctx: &'a CallCtx<'_>,
+        i: usize,
+    ) -> Result<SliceArg<'a, T>, PasError> {
+        T::slice_from_arg(ctx, i)
     }
 
     impl<T: 'static> FromArg for PasObj<T> {
@@ -2793,6 +3272,28 @@ mod tests {
             matches!(e, PasError::Raise { ref class, extra: ErrorExtra::Host { code: 28, kind: 8 }, .. }
             if class == "EInOutError")
         );
+        let e = PasError::host(&HostError::out_of_memory(), "cannot write file 'a'");
+        assert!(
+            matches!(e, PasError::Raise { ref class, ref message, extra: ErrorExtra::None }
+            if class == "EOutOfMemory" && message == "out of memory")
+        );
+    }
+
+    // Every value of TIOErrorKind but ekNone is told by host_kind, as the kind it is named after.
+    #[test]
+    fn host_kind_tells_every_io_error_kind() {
+        for (n, name) in IO_ERROR_KINDS.iter().enumerate().skip(1) {
+            let e = PasError::Raise {
+                class: "EInOutError".into(),
+                message: String::new(),
+                extra: ErrorExtra::Host {
+                    code: 0,
+                    kind: n as i64,
+                },
+            };
+            let kind = e.host_kind().unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(format!("ek{kind:?}"), *name);
+        }
     }
 
     // Every kind of host error has its own value of `TIOErrorKind`, named after it.
@@ -2819,6 +3320,7 @@ mod tests {
             (K::HostNotFound, "ekHostNotFound"),
             (K::NetworkUnreachable, "ekNetworkUnreachable"),
             (K::HostUnreachable, "ekHostUnreachable"),
+            (K::PathEscapes, "ekPathEscapes"),
         ] {
             assert_eq!(
                 IO_ERROR_KINDS[io_error_kind(kind) as usize],

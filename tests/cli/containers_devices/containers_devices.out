@@ -1,0 +1,6 @@
+/disk block special file 660 7:12c
+/null character special file 666 1:3
+/own character special file 400 1:5
+null: ""
+EInOutError: cannot create the device `/dev/null`: already exists
+EInOutError: cannot create the device `/none/null`: file not found

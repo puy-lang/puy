@@ -9,10 +9,13 @@
 //! library, its fragments included, and `examples/`; `docs/design/formatter.md` 8.4) are.
 //!
 //! The fuzzing test changes the spaces and line breaks between the tokens of the formatter's
-//! cases and the examples, with a seeded generator, and checks the same of each result
-//! (`PUY_FMT_FUZZ_RUNS`, default 1000, and `PUY_FMT_FUZZ_SEED`).
+//! cases and the examples, and adds block comments between them, with a seeded generator, and
+//! checks the same of each result (`PUY_FMT_FUZZ_RUNS`, default 1000, and `PUY_FMT_FUZZ_SEED`).
+
+use std::borrow::Cow;
 
 use puy_core::diagnostics::DiagnosticSink;
+use puy_core::lexer::Token;
 use puy_core::source::{SourceFile, SourceMap};
 use puy_core::syntax::SyntaxKind;
 use puy_fmt::{FormatOptions, UnformattedReason, check_meaning, format};
@@ -27,7 +30,7 @@ const UNSUPPORTED: &str = include_str!("../../../tests/fmt/unsupported.txt");
 /// (`*` for any: a case of `puy fix`).
 struct Source {
     path: String,
-    text: &'static [u8],
+    text: Cow<'static, [u8]>,
     expected: &'static [&'static str],
 }
 
@@ -38,7 +41,7 @@ fn all_sources() -> Vec<Source> {
         .iter()
         .map(|&(path, text, expected)| Source {
             path: path.to_string(),
-            text,
+            text: text.into(),
             expected,
         })
         .collect();
@@ -46,7 +49,7 @@ fn all_sources() -> Vec<Source> {
         let file = &unit.files[0];
         sources.push(Source {
             path: format!("crates/puy-stdlib/units/{}", file.path),
-            text: file.text().as_bytes(),
+            text: file.documented_text().into_bytes().into(),
             expected: &[],
         });
     }
@@ -119,7 +122,7 @@ fn all_sources_keep_their_meaning_and_format_idempotently() {
     let mut failures = Vec::new();
     let mut unsupported = Vec::new();
     for s in all_sources() {
-        failures.extend(check_source(&s.path, s.text, s.expected, &mut unsupported));
+        failures.extend(check_source(&s.path, &s.text, s.expected, &mut unsupported));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     let mut actual = unsupported.join("\n");
@@ -144,17 +147,17 @@ fn all_sources_keep_their_meaning_and_format_idempotently() {
 // formatted already (`docs/design/formatter.md` 8.4), so that they show the one style.
 #[test]
 fn stdlib_and_examples_are_formatted() {
-    let mut files: Vec<(String, &[u8])> = Vec::new();
+    let mut files: Vec<(String, Cow<'static, [u8]>)> = Vec::new();
     for unit in puy_stdlib::UNITS {
         for file in unit.files {
             let path = format!("{STDLIB_UNITS}/{}", file.path);
-            files.push((path, file.text().as_bytes()));
+            files.push((path, file.documented_text().into_bytes().into()));
         }
     }
     let stdlib = files.len();
     for &(path, text, _) in ALL_SOURCES {
         if is_kept(path) {
-            files.push((path.to_string(), text));
+            files.push((path.to_string(), text.into()));
         }
     }
     assert!(files.len() > stdlib, "the examples are among the sources");
@@ -203,9 +206,130 @@ const BREAKS: &[&str] = &[
 ];
 const SPACES: &[&str] = &[" ", "  ", "\t", "        "];
 
+/// The block comments added between two tokens: short ones, and one long enough to break most
+/// lines it is on. What follows each is a space or a line break of the lists above.
+const COMMENTS: &[&str] = &[
+    "{ c }",
+    "(* c *)",
+    "{ a } { b }",
+    "{ a comment long enough that the line it is on does not fit any more }",
+];
+
+/// Whether a block comment between the significant tokens `before` and `after` can be moved by
+/// formatting again: where the line breaks before it, it is put at the start of the line, and
+/// formatting that puts it on a line of its own. After a binary operator it stays
+/// (`docs/spec/fmt.md` 2.6); these places are still to be decided
+/// (`docs/todo/found/M7-225-fmt-comment-before-break.md`), so no comment is added there:
+///
+/// - before a binary operator (a sign counts as one: only the parser tells them apart);
+/// - after `:=`, and after the `=` of a constant or variable (any `=`, as above);
+/// - before a directive of a routine, after the `;` of its heading or of another directive;
+/// - before an `else` on the line of the statement before it.
+fn comment_moves(before: &Token, after: &Token, source: &[u8]) -> bool {
+    use SyntaxKind::*;
+    let directive = || {
+        const DIRECTIVES: &[&str] = &[
+            "abstract",
+            "assembler",
+            "cdecl",
+            "deprecated",
+            "dispid",
+            "dynamic",
+            "experimental",
+            "export",
+            "external",
+            "far",
+            "final",
+            "forward",
+            "inline",
+            "library",
+            "local",
+            "message",
+            "native",
+            "near",
+            "overload",
+            "override",
+            "pascal",
+            "platform",
+            "register",
+            "reintroduce",
+            "safecall",
+            "static",
+            "stdcall",
+            "varargs",
+            "virtual",
+            "winapi",
+        ];
+        let text = &source[after.start() as usize..after.end() as usize];
+        DIRECTIVES
+            .iter()
+            .any(|d| text.eq_ignore_ascii_case(d.as_bytes()))
+    };
+    matches!(before.kind, ASSIGN | EQ)
+        || matches!(
+            after.kind,
+            EQ | NE
+                | LT
+                | GT
+                | LE
+                | GE
+                | IN_KW
+                | IS_KW
+                | PLUS
+                | MINUS
+                | OR_KW
+                | XOR_KW
+                | STAR
+                | SLASH
+                | DIV_KW
+                | MOD_KW
+                | AND_KW
+                | SHL_KW
+                | SHR_KW
+                | AS_KW
+                | ELSE_KW
+        )
+        || (before.kind == SEMICOLON && directive())
+}
+
+/// For each of `tokens`, whether a block comment can be added before it: not where
+/// [`comment_moves`], nor before an item of a `uses` clause, where two comments on one line after
+/// a blank line are split (`docs/todo/found/M7-225-fmt-uses-comments-after-blank.md`). Nowhere
+/// when the source has a comment where [`comment_moves`] already: a comment added elsewhere on
+/// its line can make it move.
+fn comment_places(tokens: &[Token], source: &[u8]) -> Vec<bool> {
+    let mut places = vec![false; tokens.len()];
+    let mut before: Option<&Token> = None;
+    // The first token after `before`
+    let mut gap = 0;
+    let mut in_uses = false;
+    for (i, t) in tokens.iter().enumerate() {
+        if t.kind.is_trivia() {
+            continue;
+        }
+        if let Some(before) = before {
+            let uses_item =
+                in_uses && matches!(before.kind, SyntaxKind::USES_KW | SyntaxKind::COMMA);
+            if !comment_moves(before, t, source) {
+                places[gap..=i].fill(!uses_item);
+            } else if tokens[gap..i]
+                .iter()
+                .any(|t| t.kind == SyntaxKind::BLOCK_COMMENT)
+            {
+                return vec![false; tokens.len()];
+            }
+        }
+        in_uses = t.kind == SyntaxKind::USES_KW || in_uses && t.kind != SyntaxKind::SEMICOLON;
+        before = Some(t);
+        gap = i + 1;
+    }
+    places
+}
+
 /// `source` with some of the runs of spaces and line breaks between its tokens changed: each
 /// stays at least one character, and keeps a line break where one ends a line comment or
-/// starts the file's first line after a `#!` line. The runs before the first token stay.
+/// starts the file's first line after a `#!` line. The runs before the first token stay. Half of
+/// the results also have block comments added between their tokens ([`comment_places`]).
 fn mutate(rng: &mut Rng, source: &[u8]) -> Vec<u8> {
     let mut sources = SourceMap::new();
     let id = sources.add(SourceFile::new("<fuzz>", source.to_vec()));
@@ -214,12 +338,23 @@ fn mutate(rng: &mut Rng, source: &[u8]) -> Vec<u8> {
     let space = |k: SyntaxKind| matches!(k, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE);
     // How often a run changes: from every run to one in eight
     let odds = 1 + rng.index(8);
+    // How often a comment is added before a token: from one in four to one in 64
+    let comment_odds = (rng.index(2) == 0).then(|| 4 << rng.index(5));
+    let places = comment_places(&tokens, source);
     let mut out = Vec::with_capacity(source.len() + 64);
     let mut i = 0;
     let mut seen_token = false;
     while i < tokens.len() {
         let t = &tokens[i];
         if !space(t.kind) {
+            if let Some(odds) = comment_odds
+                && places[i]
+                && rng.index(odds) == 0
+            {
+                out.extend_from_slice(COMMENTS[rng.index(COMMENTS.len())].as_bytes());
+                let after = [SPACES, BREAKS][rng.index(2)];
+                out.extend_from_slice(after[rng.index(after.len())].as_bytes());
+            }
             out.extend_from_slice(&source[t.start() as usize..t.end() as usize]);
             seen_token |= t.kind != SyntaxKind::BOM;
             i += 1;
@@ -257,8 +392,9 @@ fn setting<T: std::str::FromStr>(name: &str, default: T) -> T {
     }
 }
 
-// Changing the spaces and line breaks between the tokens of a source the formatter accepts
-// leaves one it accepts, and its formatted text keeps the program and is formatted already.
+// Changing the spaces and line breaks between the tokens of a source the formatter accepts, and
+// adding comments between them, leaves one it accepts, and its formatted text keeps the program
+// and is formatted already.
 #[test]
 fn fuzzed_spacing_keeps_meaning_and_formats_idempotently() {
     let options = FormatOptions::default();
@@ -286,7 +422,7 @@ fn fuzzed_spacing_keeps_meaning_and_formats_idempotently() {
         let input = mutate(&mut rng, text);
         let name = format!("{path} (seed {seed}, iteration {iteration})");
         let mut unsupported = Vec::new();
-        // Spaces and line breaks never make an error, so no error is expected
+        // Spaces, line breaks and comments never make an error, so no error is expected
         let failures = check_source(&name, &input, &[], &mut unsupported);
         assert!(
             failures.is_empty(),

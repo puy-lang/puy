@@ -1,6 +1,6 @@
 // The examples the Playground offers (docs/spec/playground.md 6.2): programs of `examples/` that
-// run in the browser (no child processes; the sockets of the network inside the page only), in
-// groups by what they show. An example is one program (`file`, the path under `examples/`), or a
+// run in the browser (at most 4 child processes; the sockets of the network inside the page only),
+// in groups by what they show. An example is one program (`file`, the path under `examples/`), or a
 // package (`folder`) whose `files` are listed (the page cannot list a folder it fetches): its
 // `main.pas` and the files under its `src/`, `web/` and `data/`. An example that `serves` runs
 // until it is stopped: its server is opened in the preview (6.10), and the tests do not wait for
@@ -41,6 +41,7 @@ export const EXAMPLE_GROUPS = [
     name: "Library",
     examples: [
       { file: "parallel.pas", title: "Tasks" },
+      { file: "web/share_work.pas", title: "Child processes" },
       { file: "file_workspace.pas", title: "Files" },
       { file: "task_store.pas", title: "SQLite" },
       { file: "greetings_i18n.pas", title: "Translations" },
@@ -60,6 +61,7 @@ export const EXAMPLE_GROUPS = [
     name: "Servers",
     examples: [
       { file: "web/guestbook.pas", title: "Guestbook (HTTP server)", serves: true },
+      { file: "prefork_server.pas", title: "Pre-forked HTTP server (child processes)" },
       {
         folder: "web/text_stats",
         title: "Text statistics (Web app)",

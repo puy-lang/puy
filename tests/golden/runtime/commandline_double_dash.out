@@ -1,0 +1,79 @@
+[] -> [] [] FALSE force=FALSE
+[main] -> [main] [] FALSE force=FALSE
+[main|--] -> [main] [] TRUE force=FALSE
+[main|--|file] -> [main] [file] TRUE force=FALSE
+[--|file] -> [] [file] TRUE force=FALSE
+[a|b|-f|--|-f|--|--help] -> [a|b] [-f|--|--help] TRUE force=TRUE
+[a|b] -> [a|b] FALSE
+[a|--|-b] -> [a|-b] TRUE
+[a|--|1|-2] -> a 1 -2
+[a|b|--numbers|--|1|x] -> 
+  : unexpected argument 'b'
+  --numbers: unknown option '--numbers'
+  <N>: invalid value for '-- <N>...': expected an integer but found 'x'
+[a|--] -> 
+  <N>: the argument '-- <N>...' is required
+[a|--|b|-c] -> a [b|-c]
+[--] -> [a|b]
+[--|c] -> [c]
+[x] -> x FALSE
+[x|--] -> x TRUE
+[--] -> FALSE [] TRUE
+[run|x|--|a] -> TRUE [a] TRUE
+[run|x] -> TRUE [] FALSE
+[checkout|main|--|a|b] -> checkout main [a|b] TRUE quiet=FALSE
+[checkout|main|-q|--] -> checkout main [] TRUE quiet=TRUE
+[checkout|main] -> checkout main [] FALSE quiet=FALSE
+[status|--|a] -> status [a]
+[--|checkout|a] -> checkout  [a] TRUE quiet=FALSE
+[--help] -> Usage: commandline_double_dash [OPTIONS] [REVS]... [-- <FILES>...]
+
+Arguments:
+  [REVS]...
+  [-- <FILES>...]  Files to restore.
+
+Options:
+  -f, --force
+  -h, --help   Print help.
+[--help] -> Usage: commandline_double_dash [OPTIONS] [-- <FILES>...]
+
+Arguments:
+  [-- <FILES>...]  [default: a, b]
+
+Options:
+  -h, --help  Print help.
+[checkout|--help] -> Usage: commandline_double_dash checkout [OPTIONS] [REV] [-- <FILES>...]
+
+Arguments:
+  [REV]
+  [-- <FILES>...]
+
+Options:
+  -q, --quiet
+  -h, --help   Print help.
+[--help] -> Usage: commandline_double_dash [OPTIONS] <COMMAND>
+
+Commands:
+  checkout
+  status
+
+Options:
+  -q, --quiet
+  -h, --help   Print help.
+Usage: commandline_double_dash [OPTIONS] [NAME] -- <N>...
+
+Arguments:
+  [NAME]
+  -- <N>...
+
+Options:
+  -h, --help  Print help.
+
+Usage: commandline_double_dash [OPTIONS] [NAMES]...
+
+Arguments:
+  [NAMES]...
+
+Options:
+  -h, --help  Print help.
+

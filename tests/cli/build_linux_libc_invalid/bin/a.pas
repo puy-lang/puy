@@ -1,0 +1,3 @@
+program A;
+begin
+end.

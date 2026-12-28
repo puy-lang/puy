@@ -33,10 +33,10 @@ pub const RTTI_ATTRS: u8 = 16;
 /// The flags of a type entry for the typed conversion through RTTI (`docs/spec/rtti.md` 7.6):
 /// `TDateTime` or a distinct type made from it, a class without a public constructor `Create`
 /// without parameters (its nearest ancestor declaring `Create` declares none), the function
-/// telling whether a value is the default value written (after the type arguments).
+/// called with a value of the type written (after the type arguments).
 pub const RTTI_DATETIME: u8 = 32;
 pub const RTTI_NO_CTOR: u8 = 64;
-pub const RTTI_DEFAULT_FUNC: u8 = 128;
+pub const RTTI_VALUE_FUNC: u8 = 128;
 
 /// The shape of an ordinal type entry: 0 to 7 the integer widths (`ShortInt` to `UInt64`,
 /// `docs/spec/bytecode.md` 2.2), then `Char` and the enumerations (`Boolean` included).
@@ -100,9 +100,10 @@ pub struct RttiTypeEntry {
     pub ext: RttiExt,
     /// An instantiation's definition (its fully qualified name) and type arguments.
     pub generic: Option<(u32, Vec<u32>)>,
-    /// The function telling whether a `TValue` of the type holds its default value
-    /// ([`RTTI_DEFAULT_FUNC`]; [`NONE_INDEX`] without one).
-    pub default_func: u32,
+    /// The function the typed conversion through RTTI calls with a `TValue` of the type: whether
+    /// it holds the default value (a record or static array), its elements as an array (a class)
+    /// ([`RTTI_VALUE_FUNC`]; [`NONE_INDEX`] without one).
+    pub value_func: u32,
 }
 
 /// The part of a type entry that depends on its kind.
@@ -185,7 +186,8 @@ pub(crate) fn format_bridge_name(shape: std::fmt::Arguments<'_>) -> String {
     format!("{BRIDGE_PREFIX}{shape}{BRIDGE_SUFFIX}")
 }
 
-fn is_bridge_name(name: &str) -> bool {
+/// Whether `name` is of a function the compiler made for RTTI to call a method through.
+pub(crate) fn is_bridge_name(name: &str) -> bool {
     name.starts_with(BRIDGE_PREFIX) && name.ends_with(BRIDGE_SUFFIX)
 }
 
@@ -397,8 +399,8 @@ impl RttiSection {
                     w.u32(*a);
                 }
             }
-            if t.flags & RTTI_DEFAULT_FUNC != 0 {
-                w.u32(t.default_func);
+            if t.flags & RTTI_VALUE_FUNC != 0 {
+                w.u32(t.value_func);
             }
         }
         w.u32(self.fields.len() as u32);
@@ -554,7 +556,7 @@ impl RttiSection {
             } else {
                 None
             };
-            let default_func = if flags & RTTI_DEFAULT_FUNC != 0 {
+            let value_func = if flags & RTTI_VALUE_FUNC != 0 {
                 r.u32()?
             } else {
                 NONE_INDEX
@@ -567,7 +569,7 @@ impl RttiSection {
                 type_index,
                 ext,
                 generic,
-                default_func,
+                value_func,
             });
         }
         let n = r.count("type information field")?;
@@ -802,10 +804,10 @@ impl Module {
             {
                 return bad(format!("{what} has a malformed instantiation"));
             }
-            if (t.flags & RTTI_DEFAULT_FUNC != 0) != (t.default_func != NONE_INDEX)
-                || (t.default_func != NONE_INDEX && t.default_func as usize >= self.funcs.len())
+            if (t.flags & RTTI_VALUE_FUNC != 0) != (t.value_func != NONE_INDEX)
+                || (t.value_func != NONE_INDEX && t.value_func as usize >= self.funcs.len())
             {
-                return bad(format!("{what} has a bad default value function"));
+                return bad(format!("{what} has a bad function of its values"));
             }
         }
         // The size of the virtual method table of the class whose methods and properties the
@@ -959,8 +961,13 @@ pub(super) fn disassemble(s: &RttiSection, out: &mut String) {
         if t.flags & RTTI_NO_CTOR != 0 {
             line.push_str(" noctor");
         }
-        if t.default_func != NONE_INDEX {
-            line.push_str(&format!(" default=f{}", t.default_func));
+        if t.value_func != NONE_INDEX {
+            let what = if t.kind == TK_CLASS {
+                "items"
+            } else {
+                "default"
+            };
+            line.push_str(&format!(" {what}=f{}", t.value_func));
         }
         match &t.ext {
             RttiExt::Ordinal {

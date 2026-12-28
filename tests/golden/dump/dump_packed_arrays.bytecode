@@ -1,0 +1,164 @@
+; puyc format 0
+.const
+  0: int 4000000000
+  1: float 1.5
+  2: float 2
+  3: str " "
+  4: str "\n"
+.type
+  64: dynarray array of Integer int32 slots=0 elem=val
+  65: dynarray array of Cardinal uint32 slots=0 elem=val
+  66: dynarray array of Single uint32 slots=0 elem=val
+  67: dynarray array of DumpPackedArrays.TOffset int32 slots=0 elem=val
+  68: dynarray array of Word slots=0 elem=val
+.global
+  0: ref A
+  1: ref B
+  2: ref C
+  3: ref D
+  4: ref E
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpPackedArrays file="dump_packed_arrays.pas" init=- fini=- entry=0
+.func 0 DumpPackedArrays.<main> params=0 regs=22
+  .line 27
+  0000  LoadInt      r15, 3
+  0001  LoadGlobal   r16, g0
+  0002  Move         r17, r16
+  0003  Move         r18, r15
+  0004  SetLen       r17, ty64
+  0005  Move         r16, r17
+  0006  StoreGlobal  r16, g0
+  .line 28
+  0007  LoadZero     r15
+  0008  LoadInt      r16, 200
+  0009  LoadGlobal   r17, g0
+  000a  BytesSet     r17, r15, r16
+  .line 29
+  000b  LoadConst    r15, k0
+  000c  LoadInt      r16, 1
+  000d  NewArr       r16, ty65
+  000e  LoadZero     r17
+  000f  BytesSet     r16, r17, r15
+  0010  MoveRef      r0, r16
+  0011  StoreGlobalRef r0, g1
+  0012  Release      r0
+  .line 30
+  0013  LoadZero     r15
+  0014  LoadGlobal   r17, g1
+  0015  LoadZero     r18
+  0016  BytesGet     r16, r17, r18
+  0017  AddIntI      r16, r16, -1
+  0018  NarrowOvf    r16, r16, 5
+  0019  LoadGlobal   r17, g1
+  001a  BytesSet     r17, r15, r16
+  .line 31
+  001b  LoadConst    r15, k1
+  001c  F64ToF32     r15, r15
+  001d  LoadInt      r16, 1
+  001e  NewArr       r16, ty66
+  001f  LoadZero     r17
+  0020  BytesSet     r16, r17, r15
+  0021  MoveRef      r1, r16
+  0022  StoreGlobalRef r1, g2
+  0023  Release      r1
+  .line 32
+  0024  LoadZero     r15
+  0025  LoadGlobal   r17, g2
+  0026  LoadZero     r18
+  0027  BytesGet     r16, r17, r18
+  0028  LoadConst    r17, k2
+  0029  F64ToF32     r17, r17
+  002a  MulF32       r16, r16, r17
+  002b  LoadGlobal   r17, g2
+  002c  BytesSet     r17, r15, r16
+  .line 33
+  002d  LoadInt      r15, -5
+  002e  LoadInt      r16, 1
+  002f  NewArr       r16, ty67
+  0030  LoadZero     r17
+  0031  BytesSet     r16, r17, r15
+  0032  MoveRef      r2, r16
+  0033  StoreGlobalRef r2, g3
+  0034  Release      r2
+  .line 34
+  0035  LoadInt      r15, 1
+  0036  LoadInt      r16, 1
+  0037  NewArr       r16, ty68
+  0038  LoadZero     r17
+  0039  DynSet       r16, r17, r15
+  003a  MoveRef      r3, r16
+  003b  StoreGlobalRef r3, g4
+  003c  Release      r3
+  .line 35
+  003d  LoadZero     r15
+  003e  LoadGlobal   r17, g4
+  003f  LoadZero     r18
+  0040  DynGet       r16, r17, r18
+  0041  AddIntI      r16, r16, 1
+  0042  NarrowOvf    r16, r16, 4
+  0043  NarrowRng    r16, r16, 3
+  0044  LoadGlobal   r17, g4
+  0045  DynSet       r17, r15, r16
+  .line 36
+  0046  LoadGlobalRef r5, g0
+  0047  Move         r16, r5
+  0048  Call         r16, f1
+  0049  Move         r15, r16
+  004a  IntToStr     r4, r15
+  004b  LoadConst    r6, k3
+  004c  ConcatStr    r4, r4, r6
+  004d  LoadGlobal   r17, g1
+  004e  LoadZero     r18
+  004f  BytesGet     r16, r17, r18
+  0050  IntToStr     r7, r16
+  0051  ConcatStr    r4, r4, r7
+  0052  LoadConst    r8, k3
+  0053  ConcatStr    r4, r4, r8
+  0054  LoadGlobal   r18, g2
+  0055  LoadZero     r19
+  0056  BytesGet     r17, r18, r19
+  0057  F32ToStr     r9, r17
+  0058  ConcatStr    r4, r4, r9
+  0059  LoadConst    r10, k3
+  005a  ConcatStr    r4, r4, r10
+  005b  LoadGlobal   r19, g3
+  005c  LoadZero     r20
+  005d  BytesGet     r18, r19, r20
+  005e  IntToStr     r11, r18
+  005f  ConcatStr    r4, r4, r11
+  0060  LoadConst    r12, k3
+  0061  ConcatStr    r4, r4, r12
+  0062  LoadGlobal   r20, g4
+  0063  LoadZero     r21
+  0064  DynGet       r19, r20, r21
+  0065  IntToStr     r13, r19
+  0066  ConcatStr    r4, r4, r13
+  0067  LoadConst    r14, k4
+  0068  ConcatStr    r4, r4, r14
+  0069  CallHost     r4, h0
+  006a  Release      r5
+  .line 37
+  006b  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14
+.func 1 DumpPackedArrays.Total params=1 regs=7
+  .local r0 A
+  .local r1 Result
+  .local r2 X
+  .line 15
+  0000  LoadZero     r1
+  .line 16
+  0001  AssignRef    r3, r0
+  0002  ArrLen       r5, r3
+  0003  LoadZero     r4
+  0004  JmpIfLeInt   r5, r4, -> 000a
+  0005  BytesGet     r2, r3, r4
+  .line 17
+  0006  AddInt       r1, r1, r2
+  0007  NarrowOvf    r1, r1, 4
+  .line 16
+  0008  AddIntI      r4, r4, 1
+  0009  Jmp          -> 0004
+  .line 18
+  000a  Ret          r1
+.finally r3

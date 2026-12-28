@@ -1,0 +1,103 @@
+; puyc format 0
+.const
+  0: str "abc"
+  1: str "de"
+  2: str " "
+  3: str "f"
+  4: str "\n"
+.type
+  64: class DumpBorrowedReadLines.TNode slots=1 refs=0 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  65: dynarray TArray<string> slots=0 elem=ref
+.global
+  0: ref Text
+  1: int Node
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpBorrowedReadLines file="dump_borrowed_read_lines.pas" init=- fini=- entry=0
+.func 0 DumpBorrowedReadLines.<main> params=0 regs=18
+  .line 39
+  0000  LoadConst    r0, k0
+  0001  StoreGlobalRef r0, g0
+  .line 40
+  0002  LoadZero     r10
+  0003  New          r10, ty64
+  0004  StoreGlobal  r10, g1
+  .line 41
+  0005  LoadConst    r1, k1
+  0006  ObjSetRef    r10, 0, r1
+  .inline f1 DumpBorrowedReadLines.OfGlobal line=42
+  .line 20
+  0007  LoadGlobal   r12, g0
+  .line 19
+  0008  StrLen       r10, r12
+  .endinline
+  .line 42
+  0009  IntToStr     r2, r10
+  000a  LoadConst    r3, k2
+  000b  ConcatStr    r2, r2, r3
+  .inline f2 DumpBorrowedReadLines.OfField line=42
+  .line 27
+  000c  LoadGlobal   r14, g1
+  000d  ObjGet       r13, r14, 0
+  .line 26
+  000e  StrLen       r11, r13
+  .endinline
+  .line 42
+  000f  IntToStr     r4, r11
+  0010  ConcatStr    r2, r2, r4
+  0011  LoadConst    r5, k2
+  0012  ConcatStr    r2, r2, r5
+  0013  LoadConst    r8, k3
+  0014  LoadInt      r15, 1
+  0015  NewArr       r15, ty65
+  0016  LoadZero     r16
+  0017  DynSetRef    r15, r16, r8
+  0018  MoveRef      r7, r15
+  0019  Move         r13, r7
+  001a  LoadZero     r14
+  .inline f3 DumpBorrowedReadLines.OfElement line=42
+  .line 34
+  001b  DynGet       r16, r13, r14
+  .line 33
+  001c  StrLen       r12, r16
+  .endinline
+  .line 42
+  001d  IntToStr     r6, r12
+  001e  ConcatStr    r2, r2, r6
+  001f  LoadConst    r9, k4
+  0020  ConcatStr    r2, r2, r9
+  0021  CallHost     r2, h0
+  0022  Release      r7
+  .line 43
+  0023  LoadGlobal   r10, g1
+  0024  Free         r10
+  .line 44
+  0025  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9
+.func 1 DumpBorrowedReadLines.OfGlobal params=0 regs=2
+  .local r0 Result
+  .line 20
+  0000  LoadGlobal   r1, g0
+  .line 19
+  0001  StrLen       r0, r1
+  .line 21
+  0002  Ret          r0
+.func 2 DumpBorrowedReadLines.OfField params=0 regs=3
+  .local r0 Result
+  .line 27
+  0000  LoadGlobal   r2, g1
+  0001  ObjGet       r1, r2, 0
+  .line 26
+  0002  StrLen       r0, r1
+  .line 28
+  0003  Ret          r0
+.func 3 DumpBorrowedReadLines.OfElement params=2 regs=5
+  .local r0 Names
+  .local r1 I
+  .local r2 Result
+  .line 34
+  0000  DynGet       r3, r0, r1
+  .line 33
+  0001  StrLen       r2, r3
+  .line 36
+  0002  Ret          r2

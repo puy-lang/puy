@@ -1,0 +1,19 @@
+parent: eager
+parent: port 49152
+parent: pipe:parent at /tmp/puy-pipe-parent
+parent: pipe ekNotFound
+parent: near
+child: 7000 ekAddrInUse
+child: pipe ekAddrInUse
+child: 200000 back
+child: port 49153
+child: peer 127.0.0.1
+parent: over tcp
+parent: over the pipe
+parent: last
+parent: child signal SIGKILL
+parent: rest "" ""
+parent: write ekBrokenPipe
+parent: connect ekConnectionRefused
+parent: again TRUE
+parent: again pipe:child

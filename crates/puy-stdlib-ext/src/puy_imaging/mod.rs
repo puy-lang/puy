@@ -3,10 +3,10 @@
 
 #[cfg(test)]
 pub mod broken;
+pub mod dct;
 pub mod exif;
 pub mod jpeg_read;
 pub mod jpeg_write;
-pub mod memory;
 pub mod pixels;
 pub mod png;
 pub mod resize;
@@ -26,4 +26,17 @@ impl From<PasError> for Failure {
     fn from(error: PasError) -> Failure {
         Failure::Raise(error)
     }
+}
+
+/// What the reader of a format tells of an image without reading its pixels.
+pub struct Info {
+    /// As stored.
+    pub width: i32,
+    pub height: i32,
+    /// 1 to 8, as in Exif.
+    pub orientation: i32,
+    /// The most bytes that reading the pixels holds at one time, the pixels among them.
+    pub memory: u64,
+    /// Fails if reading the pixels is sure to fail, before anything large is allocated.
+    pub readable: Result<(), Failure>,
 }

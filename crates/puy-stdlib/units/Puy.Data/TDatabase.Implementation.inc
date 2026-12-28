@@ -696,15 +696,13 @@ end;
 
 procedure TDbRowReader.Invalid(const Call: string);
 begin
-  raise ESerializationError.Create(
-    [
-      TSerialError.Create(
-        Path,
-        TSerialErrorKind.sekInvalidValue,
-        'invalid reader call: ' + Call
-      )
-    ]
-  );
+  raise ESerializationError.Create([
+    TSerialError.Create(
+      Path,
+      TSerialErrorKind.sekInvalidValue,
+      'invalid reader call: ' + Call
+    )
+  ]);
 end;
 
 function TDbRowReader.AtValue(const Call: string): TDbValue;

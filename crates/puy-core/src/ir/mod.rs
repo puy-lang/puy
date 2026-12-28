@@ -6,6 +6,7 @@
 //! an instruction maps to one bytecode instruction except for calls (whose arguments codegen lays out)
 //! and the block terminators (whose fall-through jumps codegen drops).
 
+mod devirt;
 mod dump;
 mod expand;
 pub mod inline;
@@ -44,6 +45,10 @@ pub enum Reg {
 pub enum TempKind {
     /// The value of an expression (`temp`).
     Value,
+    /// A variable of an inlined routine (`inlined`; `inline`): as [`TempKind::Value`],
+    /// but only the inlined copy (and the caller's code computing an argument) names it, so no
+    /// handler of the caller reads it. `lower` makes none, so no dump shows it.
+    Inlined,
     /// A reference slot made for a `var` / `out` argument (`ref`).
     Ref,
     /// The value of a field or element lent to a call (`lent`; `Lend`, `docs/design/lifetime.md`
@@ -93,6 +98,18 @@ pub struct VarReg {
     /// A local record expanded into one register per field, or one of those registers
     /// (`docs/design/records.md` 3.9).
     pub expand: VarExpand,
+    /// Where the variable can be seen (without the end), when that is not the whole routine: an
+    /// inline variable, `E` of `on E`. Only under [`Module::variable_dump`]; empty when its
+    /// declaration was not lowered.
+    pub scope: Option<(Position, Position)>,
+}
+
+/// A place between the instructions of a function, in layout order: before the instruction
+/// `inst` of the block `block`, or before its terminator past the last instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Position {
+    pub block: BlockId,
+    pub inst: u32,
 }
 
 /// Whether a named variable takes part in the expansion of a local record
@@ -444,6 +461,9 @@ pub struct Function {
     /// Of a unit measured for coverage (`docs/spec/test.md` 16): it holds the markers of its
     /// statements (`Nop`), and codegen neither inlines (it or into it) nor optimizes it.
     pub measured: bool,
+    /// The types of the values the function makes a `TValue` of (`ValueWrap`), the instances'
+    /// static types: what [`reach`] tells the values a log can be given from.
+    pub wraps: Vec<Ty>,
     /// The calls inlined into the function ([`inline`]; empty in what `lower` makes), outer
     /// entries before the entries inside them.
     pub inlines: Vec<InlineSite>,
@@ -582,9 +602,10 @@ pub struct RttiType {
     /// The typed conversion through RTTI is reached (`ValueMake`): the flags it reads are
     /// written (`docs/spec/rtti.md` 7.6).
     pub serial: bool,
-    /// The function telling whether a value of the type is its default value (a record's or a
-    /// static array's, when the typed conversion through RTTI is reached).
-    pub default_func: Option<u32>,
+    /// The function of the type's values (`docs/spec/rtti.md` 7.6), when the typed conversion
+    /// through RTTI is reached: whether one is the default value (a record or static array), its
+    /// elements as an array (a container).
+    pub value_func: Option<u32>,
 }
 
 /// An attribute: its class, and the function making its instance (`docs/spec/rtti.md` 7.4;

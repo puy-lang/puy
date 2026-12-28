@@ -10,19 +10,19 @@
 .host
   0: Console.Write params=1 ret=0
 .unit DumpCase file="dump_case.pas" init=- fini=- entry=0
-.func 0 DumpCase.<main> params=0 regs=9
+.func 0 DumpCase.<main> params=0 regs=8
   .line 11
-  0000  LoadInt      r6, 4
-  0001  StoreGlobal  r6, g0
+  0000  LoadInt      r5, 4
+  0001  StoreGlobal  r5, g0
   .line 12
-  0002  AddIntI      r6, r6, 1
-  0003  NarrowOvf    r6, r6, 4
+  0002  AddIntI      r5, r5, 1
+  0003  NarrowOvf    r5, r5, 4
   .line 13
-  0004  JmpIfEqIntI  r6, 1, -> 000b
-  0005  JmpIfLtIntI  r6, 3, -> 0007
-  0006  JmpIfLeIntI  r6, 5, -> 000b
+  0004  JmpIfEqIntI  r5, 1, -> 000b
+  0005  JmpIfLtIntI  r5, 3, -> 0007
+  0006  JmpIfLeIntI  r5, 5, -> 000b
   .line 14
-  0007  JmpIfEqIntI  r6, 2, -> 000d
+  0007  JmpIfEqIntI  r5, 2, -> 000d
   .line 16
   0008  LoadConst    r0, k0
   0009  CallHost     r0, h0
@@ -35,17 +35,15 @@
   000d  LoadConst    r2, k2
   000e  StoreGlobalRef r2, g1
   .line 19
-  000f  LoadGlobalRef r3, g1
+  000f  LoadGlobal   r5, g1
   .line 20
-  0010  LoadConst    r4, k2
-  0011  JmpIfEqStr   r3, r4, -> 0013
+  0010  LoadConst    r3, k2
+  0011  JmpIfEqStr   r5, r3, -> 0013
   .line 19
   0012  Jmp          -> 0015
   .line 20
-  0013  LoadConst    r5, k3
-  0014  CallHost     r5, h0
-  .line 19
-  0015  Release      r3
+  0013  LoadConst    r4, k3
+  0014  CallHost     r4, h0
   .line 22
-  0016  RetVoid
-.finally r0, r1, r2, r3, r4, r5
+  0015  RetVoid
+.finally r0, r1, r2, r3, r4

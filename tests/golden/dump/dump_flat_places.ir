@@ -202,7 +202,7 @@ bb0:
   LoadRef      t2, v0
   UniqueVal    t2
   StoreRef     v0, t2
-  DynSet       t2, t0, t1
+  BytesSet     t2, t0, t1
   .line 37
   RetVoid
 .finally

@@ -376,6 +376,28 @@ begin
   Result := TFileKind(Kind - 1);
 end;
 
+function PermissionsOfBits(Bits: Integer): TFilePermissions;
+begin
+  Result := [];
+  for var P := Low(TFilePermission) to High(TFilePermission) do
+    if Bits and (1 shl Ord(P)) <> 0 then
+      Include(Result, P);
+end;
+
+class function TFileSystem.NativeOfPermissions(const Permissions: TFilePermissions): Integer;
+begin
+  Result := 0;
+  for var P in Permissions do
+    Result := Result or (1 shl Ord(P));
+end;
+
+class procedure TFileSystem.CheckOwnerId(const Id: Int64);
+begin
+  // $FFFFFFFF is how the OS is told to leave an owner as it is, so no user has it
+  if (Id < -1) or (Id >= $FFFFFFFF) then
+    raise EArgumentException.Create('the owner ' + IntToStr(Id) + ' is out of range');
+end;
+
 type
   // Shared by the host adapter and THandleStream.
   THostFile = class(TRefObject, IFileHandle)
@@ -433,6 +455,32 @@ begin
   FHandle.Close;
 end;
 
+class procedure TFileSystem.CheckScopeName(
+  const Name: string;
+  ForEntry: Boolean;
+  AnySeparator: Boolean
+);
+begin
+  if Name = '' then
+    raise EArgumentException.Create('the name is empty');
+  if Pos(#0, Name) > 0 then
+    raise EArgumentException.Create('the name contains a NUL character');
+  if not ForEntry then
+    Exit;
+  // The last part, without the separators after it
+  var Last := Length(Name);
+  while (Last > 0) and (IsDelim(Name[Last]) or (AnySeparator and (Name[Last] = '\'))) do
+    Dec(Last);
+  var First := Last;
+  while (First > 0) and not (IsDelim(Name[First]) or (AnySeparator and (Name[First] = '\'))) do
+    Dec(First);
+  var Part := Copy(Name, First + 1, Last - First);
+  if (Part = '.') or (Part = '..') then
+    raise EArgumentException.Create(
+      'the name ''' + Name + ''' does not end in the name of an entry'
+    );
+end;
+
 class function TFileSystem.WrapHostFile(const Handle: TFileHandle): IFileHandle;
 begin
   Result := THostFile.Create(Handle);
@@ -440,7 +488,14 @@ end;
 
 type
   // Explicit access to the host, even inside an installed file system.
-  THostFileSystem = class(TRefObject, IFileSystem)
+  THostFileSystem = class(
+    TRefObject,
+    IFileSystem,
+    IFileSystemPermissions,
+    IFileSystemLinks,
+    IFileSystemScopes,
+    IFileSystemLocks
+  )
   public
     function OpenFile(const Path: string; Mode: TFileOpenMode): IFileHandle;
     function GetInfo(const Path: string; FollowLink: Boolean): TFileSystemInfo;
@@ -453,11 +508,67 @@ type
     procedure SetTime(const Path: string; Kind: TFileTimeKind; const Nanos: Int64);
     procedure SetReadOnly(const Path: string; ReadOnly: Boolean);
     function Canonicalize(const Path: string): string;
+    procedure SetPermissions(const Path: string; const Permissions: TFilePermissions);
+    procedure SetOwner(const Path: string; const UserId, GroupId: Int64; FollowLink: Boolean);
+    function CreateNewFile(
+      const Path: string;
+      const Permissions: TFilePermissions
+    ): IFileHandle;
+    procedure CreateNewDirectory(const Path: string; const Permissions: TFilePermissions);
+    procedure CreateSymLink(const Path, Target: string);
+    function ReadLink(const Path: string): string;
+    procedure CreateHardLink(const Path, Target: string);
+    function OpenScope(const Path: string; Links: TScopeLinks): IDirectoryScope;
+    function TryLock(const Path: string; Shared: Boolean): IFileLock;
   end;
+
+  // The lock of a file of the host.
+  THostLock = class(TRefObject, IFileLock)
+  private
+    FHandle: TLockHandle;
+  public
+    constructor Create(const AHandle: TLockHandle);
+    procedure Release;
+  end;
+
+  // A directory that the host holds open.
+  THostScope = class(TRefObject, IDirectoryScope)
+  private
+    FHandle: TScopeHandle;
+  public
+    constructor Create(const AHandle: TScopeHandle);
+    function OpenFile(const Name: string; Mode: TFileOpenMode): IFileHandle;
+    function CreateNewFile(
+      const Name: string;
+      const Permissions: TFilePermissions
+    ): IFileHandle;
+    function OpenScope(const Name: string): IDirectoryScope;
+    function GetInfo(const Name: string; FollowLink: Boolean): TFileSystemInfo;
+    function ListDirectory(const Name: string): TArray<TFileSystemEntry>;
+    procedure CreateDirectory(const Name: string; Recursive: Boolean);
+    procedure CreateNewDirectory(const Name: string; const Permissions: TFilePermissions);
+    procedure RemoveDirectory(const Name: string);
+    procedure RemoveFile(const Name: string);
+    procedure Rename(const OldName, NewName: string);
+    procedure SetTime(const Name: string; Kind: TFileTimeKind; const Nanos: Int64);
+    procedure SetPermissions(const Name: string; const Permissions: TFilePermissions);
+    procedure SetOwner(const Name: string; const UserId, GroupId: Int64; FollowLink: Boolean);
+    procedure CreateSymLink(const Name, Target: string);
+    function ReadLink(const Name: string): string;
+    procedure CreateHardLink(const Name, Target: string);
+    function IsRaceFree: Boolean;
+    procedure Close;
+  end;
+
+var
+  // The host's, made at the first use: it has no state, so one serves every call.
+  HostFS: IFileSystem;
 
 class function TFileSystem.Host: IFileSystem;
 begin
-  Result := THostFileSystem.Create;
+  if HostFS = nil then
+    HostFS := THostFileSystem.Create;
+  Result := HostFS;
 end;
 
 function THostFileSystem.OpenFile(const Path: string; Mode: TFileOpenMode): IFileHandle;
@@ -465,9 +576,8 @@ begin
   Result := TFileSystem.WrapHostFile(System.Classes.Native.OpenFile(Path, Ord(Mode)));
 end;
 
-function THostFileSystem.GetInfo(const Path: string; FollowLink: Boolean): TFileSystemInfo;
+function InfoOfNative(const Info: TNativeFileInfo): TFileSystemInfo;
 begin
-  var Info := System.IOUtils.Native.FileInfo(Path, FollowLink);
   Result := Default(TFileSystemInfo);
   Result.Kind := FileKindOfNative(Info.Kind);
   Result.Size := Info.Size;
@@ -478,17 +588,37 @@ begin
   Result.Accessed := Info.Accessed;
   Result.HasCreated := Info.HasCreated;
   Result.Created := Info.Created;
+  Result.HasPermissions := Info.HasPermissions;
+  Result.Permissions := PermissionsOfBits(Info.Permissions);
+  Result.HasStatusChanged := Info.HasStatusChanged;
+  Result.StatusChanged := Info.StatusChanged;
+  Result.HasIdentity := Info.HasIdentity;
+  Result.Device := Info.Device;
+  Result.Inode := Info.Inode;
+  Result.LinkCount := Info.LinkCount;
+  Result.HasOwner := Info.HasOwner;
+  Result.UserId := Info.UserId;
+  Result.GroupId := Info.GroupId;
 end;
 
-function THostFileSystem.ListDirectory(const Path: string): TArray<TFileSystemEntry>;
+function EntriesOfNative(const Entries: TArray<TNativeDirEntry>): TArray<TFileSystemEntry>;
 begin
-  var Entries := System.IOUtils.Native.ListDir(Path);
   SetLength(Result, Length(Entries));
   for var I := 0 to High(Entries) do
   begin
     Result[I].Name := Entries[I].Name;
     Result[I].Kind := FileKindOfNative(Entries[I].Kind);
   end;
+end;
+
+function THostFileSystem.GetInfo(const Path: string; FollowLink: Boolean): TFileSystemInfo;
+begin
+  Result := InfoOfNative(System.IOUtils.Native.FileInfo(Path, FollowLink));
+end;
+
+function THostFileSystem.ListDirectory(const Path: string): TArray<TFileSystemEntry>;
+begin
+  Result := EntriesOfNative(System.IOUtils.Native.ListDir(Path));
 end;
 
 procedure THostFileSystem.CreateDirectory(const Path: string; Recursive: Boolean);
@@ -529,4 +659,210 @@ end;
 function THostFileSystem.Canonicalize(const Path: string): string;
 begin
   Result := System.FileSystem.Native.CanonicalPath(Path);
+end;
+
+procedure THostFileSystem.SetPermissions(const Path: string; const Permissions: TFilePermissions);
+begin
+  System.IOUtils.Native.SetPermissions(Path, TFileSystem.NativeOfPermissions(Permissions));
+end;
+
+procedure THostFileSystem.SetOwner(
+  const Path: string;
+  const UserId, GroupId: Int64;
+  FollowLink: Boolean
+);
+begin
+  TFileSystem.CheckOwnerId(UserId);
+  TFileSystem.CheckOwnerId(GroupId);
+  System.IOUtils.Native.SetOwner(Path, UserId, GroupId, FollowLink);
+end;
+
+function THostFileSystem.CreateNewFile(
+  const Path: string;
+  const Permissions: TFilePermissions
+): IFileHandle;
+begin
+  var Bits := TFileSystem.NativeOfPermissions(Permissions);
+  Result := TFileSystem.WrapHostFile(
+    System.Classes.Native.CreateFileWithPermissions(Path, Bits)
+  );
+end;
+
+procedure THostFileSystem.CreateNewDirectory(
+  const Path: string;
+  const Permissions: TFilePermissions
+);
+begin
+  var Bits := TFileSystem.NativeOfPermissions(Permissions);
+  System.IOUtils.Native.MakeDirWithPermissions(Path, Bits);
+end;
+
+procedure THostFileSystem.CreateSymLink(const Path, Target: string);
+begin
+  System.IOUtils.Native.CreateSymLink(Path, Target);
+end;
+
+function THostFileSystem.ReadLink(const Path: string): string;
+begin
+  Result := System.IOUtils.Native.ReadLink(Path);
+end;
+
+procedure THostFileSystem.CreateHardLink(const Path, Target: string);
+begin
+  System.IOUtils.Native.CreateHardLink(Path, Target);
+end;
+
+function THostFileSystem.OpenScope(const Path: string; Links: TScopeLinks): IDirectoryScope;
+begin
+  Result := THostScope.Create(System.IOUtils.Native.OpenScope(Path, Ord(Links)));
+end;
+
+function THostFileSystem.TryLock(const Path: string; Shared: Boolean): IFileLock;
+begin
+  var Handle := System.IOUtils.Native.TryLock(Path, Shared);
+  if Handle = nil then
+    Exit(nil);
+  Result := THostLock.Create(Handle);
+end;
+
+constructor THostLock.Create(const AHandle: TLockHandle);
+begin
+  inherited Create;
+  FHandle := AHandle;
+end;
+
+procedure THostLock.Release;
+begin
+  FHandle.Release;
+end;
+
+class function TFileSystem.HostScopeHandle(const Scope: IDirectoryScope): TScopeHandle;
+begin
+  Result := nil;
+  if Scope is THostScope then
+    Result := (Scope as THostScope).FHandle;
+end;
+
+constructor THostScope.Create(const AHandle: TScopeHandle);
+begin
+  inherited Create;
+  FHandle := AHandle;
+end;
+
+function THostScope.OpenFile(const Name: string; Mode: TFileOpenMode): IFileHandle;
+begin
+  TFileSystem.CheckScopeName(Name);
+  Result := TFileSystem.WrapHostFile(FHandle.OpenFile(Name, Ord(Mode)));
+end;
+
+function THostScope.CreateNewFile(
+  const Name: string;
+  const Permissions: TFilePermissions
+): IFileHandle;
+begin
+  TFileSystem.CheckScopeName(Name);
+  var Bits := TFileSystem.NativeOfPermissions(Permissions);
+  Result := TFileSystem.WrapHostFile(FHandle.CreateFileWithPermissions(Name, Bits));
+end;
+
+function THostScope.OpenScope(const Name: string): IDirectoryScope;
+begin
+  TFileSystem.CheckScopeName(Name);
+  Result := THostScope.Create(FHandle.OpenScope(Name));
+end;
+
+function THostScope.GetInfo(const Name: string; FollowLink: Boolean): TFileSystemInfo;
+begin
+  TFileSystem.CheckScopeName(Name);
+  Result := InfoOfNative(FHandle.Info(Name, FollowLink));
+end;
+
+function THostScope.ListDirectory(const Name: string): TArray<TFileSystemEntry>;
+begin
+  TFileSystem.CheckScopeName(Name);
+  Result := EntriesOfNative(FHandle.ListDir(Name));
+end;
+
+procedure THostScope.CreateDirectory(const Name: string; Recursive: Boolean);
+begin
+  TFileSystem.CheckScopeName(Name);
+  FHandle.MakeDir(Name, Recursive);
+end;
+
+procedure THostScope.CreateNewDirectory(const Name: string; const Permissions: TFilePermissions);
+begin
+  TFileSystem.CheckScopeName(Name);
+  FHandle.MakeDirWithPermissions(Name, TFileSystem.NativeOfPermissions(Permissions));
+end;
+
+procedure THostScope.RemoveDirectory(const Name: string);
+begin
+  TFileSystem.CheckScopeName(Name, True);
+  FHandle.DeleteDir(Name);
+end;
+
+procedure THostScope.RemoveFile(const Name: string);
+begin
+  TFileSystem.CheckScopeName(Name, True);
+  FHandle.EraseFile(Name);
+end;
+
+procedure THostScope.Rename(const OldName, NewName: string);
+begin
+  TFileSystem.CheckScopeName(OldName, True);
+  TFileSystem.CheckScopeName(NewName, True);
+  FHandle.MovePath(OldName, NewName);
+end;
+
+procedure THostScope.SetTime(const Name: string; Kind: TFileTimeKind; const Nanos: Int64);
+begin
+  TFileSystem.CheckScopeName(Name);
+  FHandle.SetTime(Name, Ord(Kind), Nanos);
+end;
+
+procedure THostScope.SetPermissions(const Name: string; const Permissions: TFilePermissions);
+begin
+  TFileSystem.CheckScopeName(Name);
+  FHandle.SetPermissions(Name, TFileSystem.NativeOfPermissions(Permissions));
+end;
+
+procedure THostScope.SetOwner(
+  const Name: string;
+  const UserId, GroupId: Int64;
+  FollowLink: Boolean
+);
+begin
+  TFileSystem.CheckScopeName(Name);
+  TFileSystem.CheckOwnerId(UserId);
+  TFileSystem.CheckOwnerId(GroupId);
+  FHandle.SetOwner(Name, UserId, GroupId, FollowLink);
+end;
+
+procedure THostScope.CreateSymLink(const Name, Target: string);
+begin
+  TFileSystem.CheckScopeName(Name);
+  FHandle.CreateSymLink(Name, Target);
+end;
+
+function THostScope.ReadLink(const Name: string): string;
+begin
+  TFileSystem.CheckScopeName(Name);
+  Result := FHandle.ReadLink(Name);
+end;
+
+procedure THostScope.CreateHardLink(const Name, Target: string);
+begin
+  TFileSystem.CheckScopeName(Name, True);
+  TFileSystem.CheckScopeName(Target, True);
+  FHandle.CreateHardLink(Name, Target);
+end;
+
+function THostScope.IsRaceFree: Boolean;
+begin
+  Result := FHandle.RaceFree;
+end;
+
+procedure THostScope.Close;
+begin
+  FHandle.Close;
 end;

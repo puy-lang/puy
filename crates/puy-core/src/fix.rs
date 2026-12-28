@@ -439,6 +439,23 @@ mod tests {
     }
 
     #[test]
+    fn frees_of_counted_objects_compile_after_the_fixes() {
+        // The edits of the nested `try..finally` overlap, so they are applied in several rounds;
+        // the result compiles (`docs/spec/objects.md` 3.2)
+        let r = run_fix(
+            "uses System.Classes;\nprocedure P;\nbegin\n  var F := TStringStream.Create('a');\n  try\n    var R := TStreamReader.Create(F);\n    try\n      WriteLn(R.ReadLine);\n    finally\n      R.Free;\n    end;\n  finally\n    F.Free;\n  end;\nend;\nvar G := TMemoryStream.Create;\nG.Free;\nP;\n",
+        );
+        let text = String::from_utf8(r.fixed("t.pas").unwrap().to_vec()).unwrap();
+        assert_eq!(
+            text,
+            "uses System.Classes;\nprocedure P;\nbegin\n  var F := TStringStream.Create('a');\n  var R := TStreamReader.Create(F);\n  WriteLn(R.ReadLine);\nend;\nvar G := TMemoryStream.Create;\nG := nil;\nP;\n"
+        );
+        assert!(r.converged);
+        assert!(r.rounds > 2, "{}", r.rounds);
+        assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
     fn assigns_all_unassigned_variables_in_one_round() {
         // The E2000 fixes of a routine insert at the same place, so each assigns all the variables
         // in the order of declaration and one round applies them

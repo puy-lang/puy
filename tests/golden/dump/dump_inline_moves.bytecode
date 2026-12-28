@@ -1,0 +1,160 @@
+; puyc format 0
+.const
+  0: int 65535
+  1: str "\n"
+  2: int 98765
+.global
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpInlineMoves file="dump_inline_moves.pas" init=- fini=- entry=0
+.func 0 DumpInlineMoves.<main> params=0 regs=19
+  .try 0015..002b finally 002b..0039 r2
+  .line 36
+  0000  LoadInt      r11, 1000
+  .inline f1 DumpInlineMoves.Compute line=36
+  .line 13
+  0001  LoadZero     r10
+  .line 14
+  0002  LoadInt      r14, 1
+  .line 15
+  0003  LoadInt      r13, 1
+  0004  JmpIfLtInt   r11, r13, -> 0011
+  0005  LoadConst    r8, k0
+  .line 17
+  0006  MulInt32I    r14, r14, 75
+  0007  AddInt32I    r14, r14, 74
+  0008  AndInt       r14, r14, r8
+  .line 18
+  0009  AndIntI      r16, r14, 1
+  000a  JmpIfTrue    r16, -> 000e
+  .line 19
+  000b  ModIntI      r17, r14, 100
+  000c  AddInt32     r10, r10, r17
+  .line 18
+  000d  Jmp          -> 0010
+  .line 21
+  000e  ModIntI      r17, r13, 7
+  000f  SubInt32     r10, r10, r17
+  .line 15
+  0010  ForLoopUp    r13, r11, -> 0006
+  .endinline
+  .line 36
+  0011  IntToStr     r0, r10
+  0012  LoadConst    r1, k1
+  0013  ConcatStr    r0, r0, r1
+  0014  CallHost     r0, h0
+  .line 38
+  0015  LoadInt      r11, 10
+  .inline f1 DumpInlineMoves.Compute line=38
+  .line 13
+  0016  LoadZero     r10
+  .line 14
+  0017  LoadInt      r14, 1
+  .line 15
+  0018  LoadInt      r13, 1
+  0019  JmpIfLtInt   r11, r13, -> 0026
+  001a  LoadConst    r9, k0
+  .line 17
+  001b  MulInt32I    r14, r14, 75
+  001c  AddInt32I    r14, r14, 74
+  001d  AndInt       r14, r14, r9
+  .line 18
+  001e  AndIntI      r16, r14, 1
+  001f  JmpIfTrue    r16, -> 0023
+  .line 19
+  0020  ModIntI      r17, r14, 100
+  0021  AddInt32     r10, r10, r17
+  .line 18
+  0022  Jmp          -> 0025
+  .line 21
+  0023  ModIntI      r17, r13, 7
+  0024  SubInt32     r10, r10, r17
+  .line 15
+  0025  ForLoopUp    r13, r11, -> 001b
+  .endinline
+  .line 38
+  0026  IntToStr     r4, r10
+  0027  LoadConst    r5, k1
+  0028  ConcatStr    r4, r4, r5
+  0029  CallHost     r4, h0
+  .line 37
+  002a  LoadZero     r2
+  .line 40
+  002b  LoadConst    r11, k2
+  .inline f2 DumpInlineMoves.Digits line=40
+  .line 27
+  002c  LoadZero     r10
+  .line 28
+  002d  JmpIfLeIntI  r11, 0, -> 0035
+  .line 30
+  002e  ModIntI      r14, r11, 10
+  002f  MulInt32I    r14, r14, 3
+  0030  AddInt32     r10, r10, r14
+  .line 31
+  0031  AddInt32I    r11, r11, -1
+  0032  DivIntI      r11, r11, 10
+  0033  Narrow       r11, r11, 4
+  .line 28
+  0034  Jmp          -> 002d
+  .endinline
+  .line 40
+  0035  IntToStr     r6, r10
+  0036  LoadConst    r7, k1
+  0037  ConcatStr    r6, r6, r7
+  0038  CallHost     r6, h0
+  .line 37
+  0039  EndFinally   r2, 0
+  .line 42
+  003a  RetVoid
+.finally r0, r1, r3, r4, r5, r6, r7
+.func 1 DumpInlineMoves.Compute params=1 regs=9
+  .local r0 N
+  .local r1 Result
+  .local r2 I
+  .local r3 X
+  .line 13
+  0000  LoadZero     r1
+  .line 14
+  0001  LoadInt      r3, 1
+  .line 15
+  0002  LoadInt      r2, 1
+  0003  JmpIfLtInt   r0, r2, -> 0010
+  0004  LoadConst    r4, k0
+  .line 17
+  0005  MulInt32I    r3, r3, 75
+  0006  AddInt32I    r3, r3, 74
+  0007  AndInt       r3, r3, r4
+  .line 18
+  0008  AndIntI      r6, r3, 1
+  0009  JmpIfTrue    r6, -> 000d
+  .line 19
+  000a  ModIntI      r7, r3, 100
+  000b  AddInt32     r1, r1, r7
+  .line 18
+  000c  Jmp          -> 000f
+  .line 21
+  000d  ModIntI      r7, r2, 7
+  000e  SubInt32     r1, r1, r7
+  .line 15
+  000f  ForLoopUp    r2, r0, -> 0005
+  .line 23
+  0010  Ret          r1
+.func 2 DumpInlineMoves.Digits params=1 regs=5
+  .local r0 N
+  .local r1 Result
+  .line 27
+  0000  LoadZero     r1
+  .line 28
+  0001  JmpIfLeIntI  r0, 0, -> 0009
+  .line 30
+  0002  ModIntI      r3, r0, 10
+  0003  MulInt32I    r3, r3, 3
+  0004  AddInt32     r1, r1, r3
+  .line 31
+  0005  AddInt32I    r0, r0, -1
+  0006  DivIntI      r0, r0, 10
+  0007  Narrow       r0, r0, 4
+  .line 28
+  0008  Jmp          -> 0001
+  .line 33
+  0009  Ret          r1

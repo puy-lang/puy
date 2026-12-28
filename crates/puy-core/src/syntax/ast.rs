@@ -1504,8 +1504,9 @@ impl ExprStmt {
 }
 
 impl InlineVarDecl {
-    pub fn name(&self) -> Option<SyntaxToken> {
-        token(&self.0, IDENT)
+    /// The declared names, in source order (`var A, B: Integer`).
+    pub fn names(&self) -> Vec<SyntaxToken> {
+        tokens(&self.0, IDENT).collect()
     }
     pub fn type_ref(&self) -> Option<TypeSpec> {
         self.0.children().find_map(TypeSpec::cast)

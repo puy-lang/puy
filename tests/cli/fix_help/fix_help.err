@@ -10,3 +10,4 @@ error[E0400]: expected `;`, found `WriteLn`
 
 error: aborting due to 1 error
 help: 1 fix can be applied with `puy fix`
+help: for more information about E0400, try `puy explain E0400`

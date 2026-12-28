@@ -1,0 +1,9 @@
+# Double.ToBits
+
+`Double` is a type built into the compiler. Write the member as `X.ToBits`, for a value `X` of the type.
+
+# System.TDoubleHelper.ToBits
+
+```pascal
+function ToBits: UInt64;
+```

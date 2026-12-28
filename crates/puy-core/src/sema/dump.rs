@@ -945,6 +945,32 @@ impl<'a> Dumper<'a> {
                 self.expr(index, depth + 1);
                 self.expr(count, depth + 1);
             }
+            StmtKind::ArrayCopyRange {
+                target,
+                to,
+                source,
+                from,
+                count,
+            } => {
+                self.line(depth, &format!("array-copy-range {at}"));
+                self.place(target, depth + 1);
+                self.expr(to, depth + 1);
+                self.expr(source, depth + 1);
+                self.expr(from, depth + 1);
+                self.expr(count, depth + 1);
+            }
+            StmtKind::ArrayFillRange {
+                target,
+                index,
+                count,
+                value,
+            } => {
+                self.line(depth, &format!("array-fill-range {at}"));
+                self.place(target, depth + 1);
+                self.expr(index, depth + 1);
+                self.expr(count, depth + 1);
+                self.expr(value, depth + 1);
+            }
             StmtKind::HashRelink {
                 buckets,
                 hashes,
@@ -989,7 +1015,7 @@ impl<'a> Dumper<'a> {
                 let name = self.var_name(*v);
                 self.line(depth, &format!("var v{} {name}", v.0));
             }
-            Place::Global(g) => {
+            Place::Global(g, _) => {
                 let name = self.program.global(*g).name.clone();
                 self.line(depth, &format!("global g{} {name}", g.0));
             }
@@ -1600,6 +1626,7 @@ fn builtin_text(b: Builtin) -> &'static str {
         Builtin::ChannelOp => "ChannelOp",
         Builtin::ChannelSend => "ChannelSend",
         Builtin::ChannelTake => "ChannelTake",
+        Builtin::ChannelHeld => "ChannelHeld",
         Builtin::PoolSubmit => "PoolSubmit",
         Builtin::PoolAwait => "PoolAwait",
         Builtin::PoolOp => "PoolOp",

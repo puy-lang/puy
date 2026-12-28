@@ -7,6 +7,8 @@ type
     FNode: TMemoryFileSystem.TNode;
     FPath: string;
     FMode: TFileOpenMode;
+    // From CreateNewFile: no permissions bind this handle, not even those set later.
+    FCreated: Boolean;
     FPosition: Int64;
     procedure CheckOpen;
     procedure CheckWrite;
@@ -21,6 +23,37 @@ type
     procedure Close;
   end;
 
+  // The lock of a file. As a handle, it keeps the node alive.
+  TMemoryLock = class(TRefObject, IFileLock)
+  private
+    FNode: TMemoryFileSystem.TNode;
+    FShared: Boolean;
+  public
+    constructor Create(Node: TMemoryFileSystem.TNode; Shared: Boolean);
+    destructor Destroy; override;
+    procedure Release;
+  end;
+
+const
+  // Without any of these a file is read-only, as on Unix.
+  AllWrite = [
+    TFilePermission.fpOwnerWrite,
+    TFilePermission.fpGroupWrite,
+    TFilePermission.fpOtherWrite
+  ];
+
+type
+  // Uses TFileSystem's protected check.
+  TMemoryOwners = class(TFileSystem)
+  public
+    class procedure Check(const Id: Int64); static;
+  end;
+
+class procedure TMemoryOwners.Check(const Id: Int64);
+begin
+  CheckOwnerId(Id);
+end;
+
 function MemoryFileError(const Reason, Path: string; Kind: TIOErrorKind): EInOutError;
 begin
   Result := EInOutError.Create('memory file system: ' + Reason + ' (' + QuotedStr(Path) + ')');
@@ -32,13 +65,33 @@ begin
   Result := TInstant.Now.ToUnixNanos;
 end;
 
-constructor TMemoryFileSystem.TNode.Create(AKind: TFileKind);
+constructor TMemoryFileSystem.TNode.Create(AKind: TFileKind; const AInode: UInt64);
 begin
   inherited Create;
   Kind := AKind;
+  Inode := AInode;
+  LinkCount := 1;
+  Permissions := [
+    TFilePermission.fpOwnerRead,
+    TFilePermission.fpOwnerWrite,
+    TFilePermission.fpGroupRead,
+    TFilePermission.fpOtherRead
+  ];
+  if Kind = TFileKind.fkDirectory then
+    Permissions := Permissions +
+        [
+          TFilePermission.fpOwnerExecute,
+          TFilePermission.fpGroupExecute,
+          TFilePermission.fpOtherExecute
+        ];
+  if Kind = TFileKind.fkSymLink then
+    // As Linux, whose links have every permission
+    for var P := TFilePermission.fpOtherExecute to TFilePermission.fpOwnerRead do
+      Include(Permissions, P);
   Created := MemoryFileNow;
   Accessed := Created;
   Modified := Created;
+  StatusChanged := Created;
   if Kind = TFileKind.fkDirectory then
     Children := TDictionary<string, TNode>.Create;
 end;
@@ -47,6 +100,17 @@ destructor TMemoryFileSystem.TNode.Destroy;
 begin
   Children.Free;
   inherited Destroy;
+end;
+
+function TMemoryFileSystem.TNode.ReadOnly: Boolean;
+begin
+  Result := Permissions * AllWrite = [];
+end;
+
+procedure TMemoryFileSystem.TNode.Touch(const AtTime: Int64);
+begin
+  Modified := AtTime;
+  StatusChanged := AtTime;
 end;
 
 procedure TMemoryFileSystem.TNode.CheckWritable(const Path: string);
@@ -64,7 +128,7 @@ end;
 procedure TMemoryFileSystem.TNode.AddChild(const Name: string; Node: TNode; const AtTime: Int64);
 begin
   Children.Add(Name, Node);
-  Modified := AtTime;
+  Touch(AtTime);
 end;
 
 constructor TMemoryFile.Create(
@@ -90,7 +154,8 @@ begin
   CheckOpen;
   if FMode = TFileOpenMode.omRead then
     raise MemoryFileError('file was opened for reading', FPath, TIOErrorKind.ekPermissionDenied);
-  FNode.CheckWritable(FPath);
+  if not FCreated then
+    FNode.CheckWritable(FPath);
 end;
 
 function TMemoryFile.Read(Count: Integer): TArray<Byte>;
@@ -127,7 +192,7 @@ begin
   for var I := 0 to Count - 1 do
     FNode.Bytes[FPosition + I] := Bytes[Offset + I];
   FPosition := EndPosition;
-  FNode.Modified := AtTime;
+  FNode.Touch(AtTime);
 end;
 
 function TMemoryFile.Seek(const Offset: Int64; Origin: TFileSeekOrigin): Int64;
@@ -159,7 +224,7 @@ begin
   begin
     var AtTime := MemoryFileNow;
     SetLength(FNode.Bytes, Size);
-    FNode.Modified := AtTime;
+    FNode.Touch(AtTime);
   end;
 end;
 
@@ -178,31 +243,102 @@ begin
   Result := (Path <> '') and ((Path[1] = '/') or (Path[1] = '\'));
 end;
 
-function TMemoryFileSystem.PathParts(const Path: string): TArray<string>;
+function TMemoryFileSystem.NewNode(Kind: TFileKind): TNode;
+begin
+  Inc(FInodes.Last);
+  Result := TNode.Create(Kind, FInodes.Last);
+end;
+
+// Puts the names of Path on the stack Names (Count of them), its first name on top.
+procedure PushNames(const Path: string; var Names: TArray<string>; var Count: Integer);
+begin
+  var Parts := Path.Split(['/', '\']);
+  if Length(Names) < Count + Length(Parts) then
+    SetLength(Names, Count + Length(Parts));
+  for var I := High(Parts) downto 0 do
+    if (Parts[I] <> '') and (Parts[I] <> '.') then
+    begin
+      Names[Count] := Parts[I];
+      Inc(Count);
+    end;
+end;
+
+function TMemoryFileSystem.Walk(
+  const Path: string;
+  FollowLink: Boolean;
+  out Parts: TArray<string>
+): Boolean;
+const
+  // As many as Linux follows for one path
+  MaxLinks = 40;
 begin
   if (Path = '') or (Pos(#0, Path) <> 0) then
     raise MemoryFileError('invalid path', Path, TIOErrorKind.ekOther);
-  var FullPath := Path;
+  // The names still to walk, the next one last
+  var Names: TArray<string> := nil;
+  var Left := 0;
+  PushNames(Path, Names, Left);
   if not MemoryPathIsAbsolute(Path) then
-    FullPath := FWorkingDirectory + '/' + Path;
-  Result := FullPath.Split(['/', '\']);
-  // Compact the path in place, keeping the count of components accepted so far.
+    PushNames(FWorkingDirectory, Names, Left);
+  // The nodes of Parts, nil for what is missing; Count of both are in use
+  var Nodes: TArray<TNode> := nil;
+  Parts := nil;
   var Count := 0;
-  for var I := 0 to High(Result) do
+  var Links := 0;
+  // While Left is at least this, the names come from a link
+  var LinkEnd := MaxInt;
+  // How many names of Parts come before the first missing one that a link led to
+  var Missing := MaxInt;
+  while Left > 0 do
   begin
-    var Part := Result[I];
-    if Part = '..' then
+    Dec(Left);
+    var Name := Names[Left];
+    if Left < LinkEnd then
+      LinkEnd := MaxInt;
+    if Name = '..' then
     begin
       if Count > 0 then
         Dec(Count);
-    end
-    else if (Part <> '') and (Part <> '.') then
-    begin
-      Result[Count] := Part;
-      Inc(Count);
+      if Count <= Missing then
+        Missing := MaxInt;
+      Continue;
     end;
+    var Parent := FRoot;
+    if Count > 0 then
+      Parent := Nodes[Count - 1];
+    var Node: TNode := nil;
+    if (Parent <> nil) and (Parent.Kind = TFileKind.fkDirectory) then
+      Node := Parent.FindChild(Name);
+    if (Node <> nil) and (Node.Kind = TFileKind.fkSymLink) and (FollowLink or (Left > 0)) then
+    begin
+      Inc(Links);
+      if Links > MaxLinks then
+        raise MemoryFileError('too many symbolic links', Path, TIOErrorKind.ekOther);
+      if LinkEnd = MaxInt then
+        LinkEnd := Left;
+      if MemoryPathIsAbsolute(Node.Target) then
+        Count := 0;
+      PushNames(Node.Target, Names, Left);
+      Continue;
+    end;
+    if (Node = nil) and (LinkEnd <> MaxInt) and (Missing = MaxInt) then
+      Missing := Count;
+    if Count = Length(Parts) then
+    begin
+      SetLength(Parts, Count * 2 + 8);
+      SetLength(Nodes, Length(Parts));
+    end;
+    Parts[Count] := Name;
+    Nodes[Count] := Node;
+    Inc(Count);
   end;
-  SetLength(Result, Count);
+  SetLength(Parts, Count);
+  Result := Missing <> MaxInt;
+end;
+
+function TMemoryFileSystem.PathParts(const Path: string; FollowLink: Boolean): TArray<string>;
+begin
+  Walk(Path, FollowLink, Result);
 end;
 
 function TMemoryFileSystem.DirectoryAt(
@@ -220,7 +356,7 @@ begin
     begin
       if not CreateMissing then
         raise MemoryFileError('directory not found', Path, TIOErrorKind.ekNotFound);
-      Child := TNode.Create(TFileKind.fkDirectory);
+      Child := NewNode(TFileKind.fkDirectory);
       Result.AddChild(Parts[I], Child, Child.Created);
     end;
     if Child.Kind <> TFileKind.fkDirectory then
@@ -253,8 +389,9 @@ procedure TMemoryFileSystem.Init(const WorkingDirectory: string);
 begin
   if not MemoryPathIsAbsolute(WorkingDirectory) then
     raise EArgumentException.Create('the working directory must be an absolute path');
+  FInodes := TCounter.Create;
+  FRoot := NewNode(TFileKind.fkDirectory);
   var Parts := PathParts(WorkingDirectory);
-  FRoot := TNode.Create(TFileKind.fkDirectory);
   DirectoryAt(Parts, Length(Parts), WorkingDirectory, True);
   FWorkingDirectory := '/' + TStringHelper.Join('/', Parts);
 end;
@@ -271,9 +408,35 @@ begin
   Init(WorkingDirectory);
 end;
 
+constructor TMemoryFileSystem.CreateAt(const Owner: TMemoryFileSystem; Root: TNode);
+begin
+  inherited Create;
+  FInodes := Owner.FInodes;
+  FOwner := Owner;
+  if Owner.FOwner <> nil then
+    FOwner := Owner.FOwner;
+  FRoot := Root;
+  FWorkingDirectory := '/';
+end;
+
+function TMemoryFileSystem.HoldsWorkingDirectory(Node: TNode): Boolean;
+begin
+  if FOwner = nil then
+    Exit(False);
+  var Reached := FOwner.FRoot;
+  for var Name in FOwner.PathParts(FOwner.FWorkingDirectory) do
+  begin
+    if (Reached = nil) or (Reached = Node) then
+      Exit(Reached <> nil);
+    Reached := Reached.FindChild(Name);
+  end;
+  Result := Reached = Node;
+end;
+
 function TMemoryFileSystem.OpenFile(const Path: string; Mode: TFileOpenMode): IFileHandle;
 begin
-  var Parts := PathParts(Path);
+  // A link is something already there for omCreateNew, even if it points to nothing
+  var Parts := PathParts(Path, Mode <> TFileOpenMode.omCreateNew);
   if Length(Parts) = 0 then
     raise MemoryFileError('cannot open a directory', Path, TIOErrorKind.ekIsDirectory);
   var Parent := DirectoryAt(Parts, High(Parts), Path);
@@ -281,32 +444,80 @@ begin
   var Node := Parent.FindChild(Name);
   if Node = nil then
   begin
-    if Mode <> TFileOpenMode.omCreate then
+    if Mode < TFileOpenMode.omCreate then
       raise MemoryFileError('file not found', Path, TIOErrorKind.ekNotFound);
-    Node := TNode.Create(TFileKind.fkFile);
+    Node := NewNode(TFileKind.fkFile);
     Parent.AddChild(Name, Node, Node.Created);
   end
   else
   begin
-    if Node.Kind <> TFileKind.fkFile then
+    if Node.Kind = TFileKind.fkDirectory then
       raise MemoryFileError('cannot open a directory', Path, TIOErrorKind.ekIsDirectory);
+    if Mode = TFileOpenMode.omCreateNew then
+      raise MemoryFileError('file already exists', Path, TIOErrorKind.ekAlreadyExists);
     if Mode <> TFileOpenMode.omRead then
       Node.CheckWritable(Path);
     if Mode = TFileOpenMode.omCreate then
     begin
-      Node.Modified := MemoryFileNow;
+      Node.Touch(MemoryFileNow);
       Node.Bytes := nil;
     end;
   end;
   Result := TMemoryFile.Create(Node, Path, Mode);
 end;
 
+function TMemoryFileSystem.TryLock(const Path: string; Shared: Boolean): IFileLock;
+begin
+  var Parts := PathParts(Path);
+  // One who shares the lock need not be able to write to a file that exists
+  var Mode := TFileOpenMode.omOpenOrCreate;
+  if Shared and (Length(Parts) > 0) then
+    if DirectoryAt(Parts, High(Parts), Path).FindChild(Parts[High(Parts)]) <> nil then
+      Mode := TFileOpenMode.omRead;
+  OpenFile(Path, Mode).Close;
+  var Node := NodeAt(Parts, Path);
+  if Node.LockedAlone or (not Shared and (Node.LockShares > 0)) then
+    Exit(nil);
+  Result := TMemoryLock.Create(Node, Shared);
+end;
+
+constructor TMemoryLock.Create(Node: TMemoryFileSystem.TNode; Shared: Boolean);
+begin
+  inherited Create;
+  FNode := Node;
+  FShared := Shared;
+  if Shared then
+    Inc(Node.LockShares)
+  else
+    Node.LockedAlone := True;
+end;
+
+destructor TMemoryLock.Destroy;
+begin
+  Release;
+  inherited Destroy;
+end;
+
+procedure TMemoryLock.Release;
+begin
+  if FNode = nil then
+    Exit;
+  if FShared then
+    Dec(FNode.LockShares)
+  else
+    FNode.LockedAlone := False;
+  FNode := nil;
+end;
+
 function TMemoryFileSystem.GetInfo(const Path: string; FollowLink: Boolean): TFileSystemInfo;
 begin
-  var Node := NodeAt(PathParts(Path), Path);
+  var Node := NodeAt(PathParts(Path, FollowLink), Path);
   Result := Default(TFileSystemInfo);
   Result.Kind := Node.Kind;
-  Result.Size := Length(Node.Bytes);
+  if Node.Kind = TFileKind.fkSymLink then
+    Result.Size := TEncoding.UTF8.GetByteCount(Node.Target)
+  else
+    Result.Size := Length(Node.Bytes);
   Result.ReadOnly := Node.ReadOnly;
   Result.HasCreated := True;
   Result.Created := Node.Created;
@@ -314,6 +525,17 @@ begin
   Result.Accessed := Node.Accessed;
   Result.HasModified := True;
   Result.Modified := Node.Modified;
+  Result.HasPermissions := True;
+  Result.Permissions := Node.Permissions;
+  Result.HasStatusChanged := True;
+  Result.StatusChanged := Node.StatusChanged;
+  Result.HasIdentity := True;
+  Result.Device := 1;
+  Result.Inode := Node.Inode;
+  Result.LinkCount := Node.LinkCount;
+  Result.HasOwner := True;
+  Result.UserId := Node.UserId;
+  Result.GroupId := Node.GroupId;
 end;
 
 function TMemoryFileSystem.ListDirectory(const Path: string): TArray<TFileSystemEntry>;
@@ -332,9 +554,13 @@ end;
 
 procedure TMemoryFileSystem.CreateDirectory(const Path: string; Recursive: Boolean);
 begin
-  var Parts := PathParts(Path);
+  var Parts: TArray<string>;
+  var IntoMissing := Walk(Path, Recursive, Parts);
   if Recursive then
   begin
+    // Nothing is created through a link that points to nothing, as in the OS
+    if IntoMissing then
+      raise MemoryFileError('path already exists', Path, TIOErrorKind.ekAlreadyExists);
     DirectoryAt(Parts, Length(Parts), Path, True);
     Exit;
   end;
@@ -344,13 +570,13 @@ begin
   var Name := Parts[High(Parts)];
   if Parent.FindChild(Name) <> nil then
     raise MemoryFileError('path already exists', Path, TIOErrorKind.ekAlreadyExists);
-  var Node := TNode.Create(TFileKind.fkDirectory);
+  var Node := NewNode(TFileKind.fkDirectory);
   Parent.AddChild(Name, Node, Node.Created);
 end;
 
 procedure TMemoryFileSystem.RemoveDirectory(const Path: string);
 begin
-  var Parts := PathParts(Path);
+  var Parts := PathParts(Path, False);
   if IsWithin(PathParts(FWorkingDirectory), Parts) then
     raise MemoryFileError(
       'cannot remove the working directory or an ancestor',
@@ -364,16 +590,22 @@ begin
     raise MemoryFileError('directory not found', Path, TIOErrorKind.ekNotFound);
   if Node.Kind <> TFileKind.fkDirectory then
     raise MemoryFileError('expected a directory', Path, TIOErrorKind.ekOther);
+  if HoldsWorkingDirectory(Node) then
+    raise MemoryFileError(
+      'cannot remove the working directory or an ancestor',
+      Path,
+      TIOErrorKind.ekPermissionDenied
+    );
   if Node.Children.Count <> 0 then
     raise MemoryFileError('directory is not empty', Path, TIOErrorKind.ekOther);
   var AtTime := MemoryFileNow;
   Parent.Children.Remove(Name);
-  Parent.Modified := AtTime;
+  Parent.Touch(AtTime);
 end;
 
 procedure TMemoryFileSystem.RemoveFile(const Path: string);
 begin
-  var Parts := PathParts(Path);
+  var Parts := PathParts(Path, False);
   if Length(Parts) = 0 then
     raise MemoryFileError('cannot remove a directory as a file', Path, TIOErrorKind.ekIsDirectory);
   var Parent := DirectoryAt(Parts, High(Parts), Path);
@@ -381,17 +613,20 @@ begin
   var Node := Parent.FindChild(Name);
   if Node = nil then
     raise MemoryFileError('file not found', Path, TIOErrorKind.ekNotFound);
-  if Node.Kind <> TFileKind.fkFile then
+  if Node.Kind = TFileKind.fkDirectory then
     raise MemoryFileError('cannot remove a directory as a file', Path, TIOErrorKind.ekIsDirectory);
   var AtTime := MemoryFileNow;
   Parent.Children.Remove(Name);
-  Parent.Modified := AtTime;
+  Parent.Touch(AtTime);
+  // Seen under its other names
+  Dec(Node.LinkCount);
+  Node.StatusChanged := AtTime;
 end;
 
 procedure TMemoryFileSystem.Rename(const OldPath, NewPath: string);
 begin
-  var OldParts := PathParts(OldPath);
-  var NewParts := PathParts(NewPath);
+  var OldParts := PathParts(OldPath, False);
+  var NewParts := PathParts(NewPath, False);
   if IsWithin(PathParts(FWorkingDirectory), OldParts) then
     raise MemoryFileError(
       'cannot move the working directory or an ancestor',
@@ -403,6 +638,12 @@ begin
   var Node := OldParent.FindChild(OldName);
   if Node = nil then
     raise MemoryFileError('path not found', OldPath, TIOErrorKind.ekNotFound);
+  if HoldsWorkingDirectory(Node) then
+    raise MemoryFileError(
+      'cannot move the working directory or an ancestor',
+      OldPath,
+      TIOErrorKind.ekPermissionDenied
+    );
   if IsWithin(NewParts, OldParts) then
   begin
     if Length(NewParts) = Length(OldParts) then
@@ -418,7 +659,8 @@ begin
   var AtTime := MemoryFileNow;
   NewParent.AddChild(NewName, Node, AtTime);
   OldParent.Children.Remove(OldName);
-  OldParent.Modified := AtTime;
+  OldParent.Touch(AtTime);
+  Node.StatusChanged := AtTime;
 end;
 
 procedure TMemoryFileSystem.CopyFile(const Source, Dest: string);
@@ -433,10 +675,14 @@ begin
   var Name := Parts[High(Parts)];
   var Target := Parent.FindChild(Name);
   if Target = Src then
-    Exit;
+    raise MemoryFileError(
+      'the source and the destination are the same file',
+      Dest,
+      TIOErrorKind.ekOther
+    );
   if Target = nil then
   begin
-    Target := TNode.Create(TFileKind.fkFile);
+    Target := NewNode(TFileKind.fkFile);
     Target.Bytes := System.Copy(Src.Bytes);
     Parent.AddChild(Name, Target, Target.Created);
   end
@@ -447,13 +693,14 @@ begin
     Target.CheckWritable(Dest);
     var AtTime := MemoryFileNow;
     Target.Bytes := System.Copy(Src.Bytes);
-    Target.Modified := AtTime;
+    Target.Touch(AtTime);
   end;
 end;
 
 procedure TMemoryFileSystem.SetTime(const Path: string; Kind: TFileTimeKind; const Nanos: Int64);
 begin
   var Node := NodeAt(PathParts(Path), Path);
+  Node.StatusChanged := MemoryFileNow;
   case Kind of
     TFileTimeKind.ftCreation: Node.Created := Nanos;
     TFileTimeKind.ftLastAccess: Node.Accessed := Nanos;
@@ -463,7 +710,12 @@ end;
 
 procedure TMemoryFileSystem.SetReadOnly(const Path: string; ReadOnly: Boolean);
 begin
-  NodeAt(PathParts(Path), Path).ReadOnly := ReadOnly;
+  var Node := NodeAt(PathParts(Path), Path);
+  Node.StatusChanged := MemoryFileNow;
+  if ReadOnly then
+    Node.Permissions := Node.Permissions - AllWrite
+  else
+    Include(Node.Permissions, TFilePermission.fpOwnerWrite);
 end;
 
 function TMemoryFileSystem.Canonicalize(const Path: string): string;
@@ -471,4 +723,162 @@ begin
   var Parts := PathParts(Path);
   NodeAt(Parts, Path);
   Result := '/' + TStringHelper.Join('/', Parts);
+end;
+
+procedure TMemoryFileSystem.SetPermissions(
+  const Path: string;
+  const Permissions: TFilePermissions
+);
+begin
+  var Node := NodeAt(PathParts(Path), Path);
+  Node.StatusChanged := MemoryFileNow;
+  Node.Permissions := Permissions;
+end;
+
+procedure TMemoryFileSystem.SetOwner(
+  const Path: string;
+  const UserId, GroupId: Int64;
+  FollowLink: Boolean
+);
+begin
+  TMemoryOwners.Check(UserId);
+  TMemoryOwners.Check(GroupId);
+  var Node := NodeAt(PathParts(Path, FollowLink), Path);
+  Node.StatusChanged := MemoryFileNow;
+  if UserId >= 0 then
+    Node.UserId := Cardinal(UserId);
+  if GroupId >= 0 then
+    Node.GroupId := Cardinal(GroupId);
+end;
+
+// The time of the change is that of the creation, as nothing waits in between.
+function TMemoryFileSystem.CreateNewFile(
+  const Path: string;
+  const Permissions: TFilePermissions
+): IFileHandle;
+begin
+  Result := OpenFile(Path, TFileOpenMode.omCreateNew);
+  var F := Result as TMemoryFile;
+  F.FCreated := True;
+  F.FNode.Permissions := Permissions;
+end;
+
+procedure TMemoryFileSystem.CreateNewDirectory(
+  const Path: string;
+  const Permissions: TFilePermissions
+);
+begin
+  CreateDirectory(Path, False);
+  NodeAt(PathParts(Path, False), Path).Permissions := Permissions;
+end;
+
+procedure TMemoryFileSystem.CreateSymLink(const Path, Target: string);
+begin
+  if (Target = '') or (Pos(#0, Target) <> 0) then
+    raise MemoryFileError('invalid target of a link', Target, TIOErrorKind.ekOther);
+  var Parts := PathParts(Path, False);
+  if Length(Parts) = 0 then
+    raise MemoryFileError('path already exists', Path, TIOErrorKind.ekAlreadyExists);
+  var Parent := DirectoryAt(Parts, High(Parts), Path);
+  var Name := Parts[High(Parts)];
+  if Parent.FindChild(Name) <> nil then
+    raise MemoryFileError('path already exists', Path, TIOErrorKind.ekAlreadyExists);
+  var Node := NewNode(TFileKind.fkSymLink);
+  Node.Target := Target;
+  Parent.AddChild(Name, Node, Node.Created);
+end;
+
+function TMemoryFileSystem.ReadLink(const Path: string): string;
+begin
+  var Node := NodeAt(PathParts(Path, False), Path);
+  if Node.Kind <> TFileKind.fkSymLink then
+    raise MemoryFileError('not a symbolic link', Path, TIOErrorKind.ekOther);
+  Result := Node.Target;
+end;
+
+procedure TMemoryFileSystem.CreateHardLink(const Path, Target: string);
+begin
+  var Node := NodeAt(PathParts(Target, False), Target);
+  var Parts := PathParts(Path, False);
+  if Length(Parts) = 0 then
+    raise MemoryFileError('path already exists', Path, TIOErrorKind.ekAlreadyExists);
+  var Parent := DirectoryAt(Parts, High(Parts), Path);
+  var Name := Parts[High(Parts)];
+  if Parent.FindChild(Name) <> nil then
+    raise MemoryFileError('path already exists', Path, TIOErrorKind.ekAlreadyExists);
+  if Node.Kind = TFileKind.fkDirectory then
+    raise MemoryFileError('cannot link to a directory', Target, TIOErrorKind.ekIsDirectory);
+  var AtTime := MemoryFileNow;
+  Parent.AddChild(Name, Node, AtTime);
+  Inc(Node.LinkCount);
+  Node.StatusChanged := AtTime;
+end;
+
+type
+  // The names checked on a file system whose root is the directory held open (Tree). Nothing
+  // waits between the check and the operation, so no other task comes in between. Under
+  // FollowOutside, on the whole file system by the path of the directory (Tree is nil).
+  TMemoryScope = class(TCheckedScope)
+  private
+    FTree: TMemoryFileSystem;
+  protected
+    function Below(const Path: string): IDirectoryScope; override;
+    function WithLinks(ALinks: TScopeLinks): IDirectoryScope; override;
+    function ReasonOf(const E: EInOutError): string; override;
+  public
+    constructor Create(const Tree: TMemoryFileSystem; Links: TScopeLinks);
+    constructor CreateOutside(const FS: TMemoryFileSystem; const Path: string);
+    function IsRaceFree: Boolean; override;
+  end;
+
+constructor TMemoryScope.Create(const Tree: TMemoryFileSystem; Links: TScopeLinks);
+begin
+  inherited Create(Tree, '/', Links);
+  FTree := Tree;
+end;
+
+constructor TMemoryScope.CreateOutside(const FS: TMemoryFileSystem; const Path: string);
+begin
+  inherited Create(FS, Path, TScopeLinks.FollowOutside);
+end;
+
+function TMemoryScope.Below(const Path: string): IDirectoryScope;
+begin
+  if FTree = nil then
+    Result := inherited Below(Path)
+  else
+    Result := FTree.OpenScope(Path, Links);
+end;
+
+function TMemoryScope.WithLinks(ALinks: TScopeLinks): IDirectoryScope;
+begin
+  if FTree = nil then
+    Result := inherited WithLinks(ALinks)
+  else
+    Result := FTree.OpenScope('/', ALinks);
+end;
+
+// The reason in a MemoryFileError.
+function TMemoryScope.ReasonOf(const E: EInOutError): string;
+begin
+  Result := E.Message;
+  var PathStart := Pos(' (''', Result);
+  if PathStart > 0 then
+    SetLength(Result, PathStart - 1);
+end;
+
+function TMemoryScope.IsRaceFree: Boolean;
+begin
+  Result := FTree <> nil;
+end;
+
+function TMemoryFileSystem.OpenScope(const Path: string; Links: TScopeLinks): IDirectoryScope;
+begin
+  var Node := NodeAt(PathParts(Path), Path);
+  if Node.Kind <> TFileKind.fkDirectory then
+    raise MemoryFileError('expected a directory', Path, TIOErrorKind.ekOther);
+  if Links = TScopeLinks.FollowOutside then
+    Result := TMemoryScope.CreateOutside(Self, Canonicalize(Path))
+  else
+    Result := TMemoryScope.Create(TMemoryFileSystem.CreateAt(Self, Node), Links);
 end;

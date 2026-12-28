@@ -1,0 +1,189 @@
+; puyc format 0
+.const
+  0: str "x"
+  1: str "b"
+  2: str " "
+  3: str "\n"
+  4: str "a"
+  5: str "c"
+  6: str "d"
+  7: utf8 "e"
+  8: str "f"
+  9: str "g"
+.type
+  64: class DumpStringConstant.TNode slots=2 refs=0,1 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
+  65: dynarray TArray<string> slots=0 elem=ref
+.global
+  0: ref G
+  1: int Node
+  2: ref T
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpStringConstant file="dump_string_constant.pas" init=- fini=- entry=0
+.func 0 DumpStringConstant.<main> params=0 regs=19
+  .line 63
+  0000  LoadZero     r10
+  0001  New          r10, ty64
+  0002  StoreGlobal  r10, g1
+  .line 64
+  0003  LoadConst    r0, k0
+  0004  StoreGlobalRef r0, g2
+  .line 65
+  0005  LoadGlobal   r11, g1
+  0006  Release      r3
+  0007  LoadConst    r4, k1
+  0008  LoadInt      r14, 2
+  0009  NewArr       r14, ty65
+  000a  LoadZero     r15
+  000b  DynSetRef    r14, r15, r3
+  000c  LoadInt      r15, 1
+  000d  DynSetRef    r14, r15, r4
+  000e  MoveRef      r2, r14
+  000f  Move         r12, r2
+  0010  MakeGlobalRef r13, g2
+  0011  CallMethod   r11, f1
+  0012  Move         r10, r11
+  0013  IntToStr     r1, r10
+  0014  LoadConst    r5, k2
+  0015  ConcatStr    r1, r1, r5
+  0016  LoadGlobal   r12, g1
+  0017  CallMethod   r12, f2
+  0018  Move         r11, r12
+  0019  IntToStr     r6, r11
+  001a  ConcatStr    r1, r1, r6
+  001b  LoadConst    r7, k2
+  001c  ConcatStr    r1, r1, r7
+  001d  LoadGlobal   r13, g1
+  001e  LoadGlobal   r14, g1
+  001f  ClassType    r18, r13
+  .inline f3 DumpStringConstant.TNode.Same line=65
+  .line 56
+  0020  LoadZero     r15
+  0021  ObjGet       r16, r13, 0
+  0022  ObjGet       r17, r14, 0
+  0023  EqStr        r15, r16, r17
+  .line 57
+  0024  Move         r12, r15
+  .endinline
+  .line 65
+  0025  BoolToStr    r8, r12
+  0026  ConcatStr    r1, r1, r8
+  0027  LoadConst    r9, k3
+  0028  ConcatStr    r1, r1, r9
+  0029  CallHost     r1, h0
+  002a  Release      r2
+  .line 66
+  002b  LoadGlobal   r10, g1
+  002c  Free         r10
+  .line 67
+  002d  RetVoid
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9
+.func 1 DumpStringConstant.TNode.Check params=3 regs=15
+  .local r0 Self
+  .local r1 Items
+  .local r2 Text
+  .local r3 Result
+  .local r4 B
+  .line 24
+  0000  LoadZero     r3
+  .line 25
+  0001  ObjGet       r12, r0, 0
+  0002  LoadConst    r5, k4
+  0003  JmpIfNeStr   r12, r5, -> 0006
+  .line 26
+  0004  AddIntI      r3, r3, 1
+  0005  NarrowOvf    r3, r3, 4
+  .line 27
+  0006  LoadConst    r6, k1
+  0007  LoadZero     r13
+  0008  DynGet       r12, r1, r13
+  0009  JmpIfEqStr   r6, r12, -> 000c
+  .line 28
+  000a  AddIntI      r3, r3, 1
+  000b  NarrowOvf    r3, r3, 4
+  .line 29
+  000c  LoadGlobal   r12, g0
+  000d  LoadConst    r7, k5
+  000e  JmpIfNeStr   r12, r7, -> 0011
+  .line 30
+  000f  AddIntI      r3, r3, 1
+  0010  NarrowOvf    r3, r3, 4
+  .line 31
+  0011  LoadRef      r12, r2
+  0012  LoadConst    r8, k6
+  0013  CmpStr       r13, r12, r8
+  0014  JmpIfGeIntI  r13, 0, -> 0017
+  .line 32
+  0015  AddIntI      r3, r3, 1
+  0016  NarrowOvf    r3, r3, 4
+  .line 33
+  0017  ObjGet       r12, r0, 1
+  0018  LoadConst    r9, k7
+  0019  CmpU8        r13, r12, r9
+  001a  JmpIfLtIntI  r13, 0, -> 001d
+  .line 34
+  001b  AddIntI      r3, r3, 1
+  001c  NarrowOvf    r3, r3, 4
+  .line 35
+  001d  ObjGet       r12, r0, 0
+  001e  LoadConst    r10, k8
+  001f  EqStr        r4, r12, r10
+  0020  NotBool      r4, r4
+  .line 36
+  0021  JmpIfFalse   r4, -> 0024
+  .line 37
+  0022  AddIntI      r3, r3, 1
+  0023  NarrowOvf    r3, r3, 4
+  .line 38
+  0024  LoadConst    r11, k9
+  .line 39
+  0025  LoadInt      r13, 1
+  0026  DynGet       r12, r1, r13
+  .line 38
+  0027  CmpStr       r4, r11, r12
+  0028  LoadZero     r14
+  0029  LeInt        r4, r4, r14
+  .line 40
+  002a  JmpIfFalse   r4, -> 002d
+  .line 41
+  002b  AddIntI      r3, r3, 1
+  002c  NarrowOvf    r3, r3, 4
+  .line 42
+  002d  Ret          r3
+.finally r5, r6, r7, r8, r9, r10, r11
+.func 2 DumpStringConstant.TNode.Kind params=1 regs=6
+  .local r0 Self
+  .local r1 Result
+  .line 46
+  0000  ObjGet       r5, r0, 0
+  .line 47
+  0001  LoadConst    r2, k4
+  0002  JmpIfEqStr   r5, r2, -> 0009
+  .line 48
+  0003  LoadConst    r3, k1
+  0004  JmpIfEqStr   r5, r3, -> 000b
+  0005  LoadConst    r4, k5
+  0006  JmpIfEqStr   r5, r4, -> 000b
+  .line 50
+  0007  LoadInt      r1, 3
+  .line 46
+  0008  Jmp          -> 000c
+  .line 47
+  0009  LoadInt      r1, 1
+  .line 46
+  000a  Jmp          -> 000c
+  .line 48
+  000b  LoadInt      r1, 2
+  .line 52
+  000c  Ret          r1
+.finally r2, r3, r4
+.func 3 DumpStringConstant.TNode.Same params=2 regs=5
+  .local r0 Self
+  .local r1 Other
+  .local r2 Result
+  .line 56
+  0000  ObjGet       r3, r0, 0
+  0001  ObjGet       r4, r1, 0
+  0002  EqStr        r2, r3, r4
+  .line 57
+  0003  Ret          r2

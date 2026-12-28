@@ -148,8 +148,8 @@ begin
   C.Free;
 end;
 
-// Keys and values laid out flat (records, static arrays), records in boxes and keys of bytes,
-// which HashAppend leaves to the Pascal body, are removed by HashRemove. Each step is a routine of
+// Keys and values laid out flat (records, static arrays), which HashAppend leaves to the Pascal
+// body, records in boxes and keys of bytes are removed by HashRemove. Each step is a routine of
 // its own, so that the temporaries it makes go at its end.
 var
   F: TDictionary<TName, TFlat>;

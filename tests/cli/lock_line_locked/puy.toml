@@ -1,0 +1,8 @@
+# `puy.lock` lists a dependency that its puy cannot use: `--locked` does not accept it
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+
+[dependencies]
+"@acme/util" = { path = "util" }

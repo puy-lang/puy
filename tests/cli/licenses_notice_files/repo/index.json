@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "packages": {
+    "@acme/text": [
+      {
+        "version": "1.0.0",
+        "archive": "packages/@acme/text/1.0.0.tar.gz",
+        "sha256": "4163c5cde9a9f4e10e819fd80a2a4ba0018c2539b86707956beecfce03079a4e",
+        "edition": "2027",
+        "dependencies": {},
+        "yanked": false,
+        "published": "2025-12-09T00:00:00Z"
+      }
+    ]
+  }
+}

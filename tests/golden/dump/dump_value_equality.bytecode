@@ -29,11 +29,11 @@
   0000  Move         r13, r1
   0001  IsClass      r13, ty64
   0002  Move         r2, r13
-  0003  JmpIfFalse   r2, -> 0050
+  0003  JmpIfFalse   r2, -> 0052
   0004  ClassType    r13, r1
   0005  ClassType    r14, r0
   0006  EqInt        r2, r13, r14
-  0007  JmpIfFalse   r2, -> 0050
+  0007  JmpIfFalse   r2, -> 0052
   0008  AssignObj    r4, r1
   0009  AsClass      r4, ty64
   000a  Move         r3, r4
@@ -41,70 +41,72 @@
   000c  Move         r16, r0
   000d  AggLoad      r5, r15, ty65
   000f  Move         r13, r5
-  0010  LoadZero     r15
-  0011  Move         r16, r3
-  0012  AggLoad      r6, r15, ty65
-  0014  Move         r14, r6
-  0015  Call         r13, f3
-  0016  Move         r2, r13
-  0017  JmpIfFalse   r2, -> 003b
-  0018  ObjGetRef    r7, r0, 3
-  0019  Move         r13, r7
-  001a  ObjGetRef    r8, r3, 3
-  001b  Move         r14, r8
-  001c  Call         r13, f4
-  001d  Move         r2, r13
-  001e  JmpIfFalse   r2, -> 003b
-  001f  LoadInt      r15, 4
-  0020  Move         r16, r0
-  0021  AggLoad      r9, r15, ty66
-  0023  Move         r13, r9
-  0024  LoadInt      r15, 4
-  0025  Move         r16, r3
-  0026  AggLoad      r10, r15, ty66
-  0028  Move         r14, r10
+  0010  ClassType    r15, r3
+  0011  LoadZero     r16
+  0012  Move         r17, r3
+  0013  AggLoad      r6, r16, ty65
+  0015  Move         r14, r6
+  0016  Call         r13, f3
+  0017  Move         r2, r13
+  0018  JmpIfFalse   r2, -> 003d
+  0019  ObjGetRef    r7, r0, 3
+  001a  Move         r13, r7
+  001b  ObjGetRef    r8, r3, 3
+  001c  Move         r14, r8
+  001d  Call         r13, f4
+  001e  Move         r2, r13
+  001f  JmpIfFalse   r2, -> 003d
+  0020  LoadInt      r15, 4
+  0021  Move         r16, r0
+  0022  AggLoad      r9, r15, ty66
+  0024  Move         r13, r9
+  0025  ClassType    r15, r3
+  0026  LoadInt      r16, 4
+  0027  Move         r17, r3
+  0028  AggLoad      r10, r16, ty66
+  002a  Move         r14, r10
   .inline f5 <eq:DumpValueEquality.TDigits> line=22
-  0029  LoadZero     r15
-  002a  LoadZero     r16
-  002b  LoadInt      r17, 2
-  002c  JmpIfLtInt   r17, r16, -> 0039
-  002d  Move         r20, r16
-  002e  LoadInt      r21, 3
-  002f  ChkIndex     r20, r21, k0
-  0030  ValGet       r19, r13, r20
-  0031  Move         r21, r16
-  0032  LoadInt      r22, 3
-  0033  ChkIndex     r21, r22, k0
-  0034  ValGet       r20, r14, r21
-  0035  JmpIfEqInt   r19, r20, -> 0038
-  0036  Move         r2, r15
-  0037  Jmp          -> 003b
-  0038  ForLoopUp    r16, r17, -> 002d
-  0039  LoadInt      r15, 1
-  003a  Move         r2, r15
+  002b  LoadZero     r15
+  002c  LoadZero     r16
+  002d  LoadInt      r17, 2
+  002e  JmpIfLtInt   r17, r16, -> 003b
+  002f  Move         r20, r16
+  0030  LoadInt      r21, 3
+  0031  ChkIndex     r20, r21, k0
+  0032  ValGet       r19, r13, r20
+  0033  Move         r21, r16
+  0034  LoadInt      r22, 3
+  0035  ChkIndex     r21, r22, k0
+  0036  ValGet       r20, r14, r21
+  0037  JmpIfEqInt   r19, r20, -> 003a
+  0038  Move         r2, r15
+  0039  Jmp          -> 003d
+  003a  ForLoopUp    r16, r17, -> 002f
+  003b  LoadInt      r15, 1
+  003c  Move         r2, r15
   .endinline
-  003b  JmpIfFalse   r2, -> 004a
-  003c  ObjGet       r13, r0, 7
-  003d  AssignObj    r11, r13
-  003e  ObjGet       r13, r3, 7
-  003f  AssignObj    r12, r13
-  0040  EqInt        r2, r11, r12
-  0041  JmpIfTrue    r2, -> 004a
-  0042  ObjAlive     r13, r11
-  0043  JmpIfFalse   r13, -> 004a
-  0044  ObjAlive     r13, r12
-  0045  JmpIfFalse   r13, -> 004a
-  0046  Move         r14, r11
-  0047  Move         r15, r12
-  0048  CallVirtual  r14, 4
-  0049  Move         r2, r14
-  004a  Release      r10
-  004b  Release      r9
-  004c  Release      r8
-  004d  Release      r7
-  004e  Release      r6
-  004f  Release      r5
-  0050  Ret          r2
+  003d  JmpIfFalse   r2, -> 004c
+  003e  ObjGet       r13, r0, 7
+  003f  AssignObj    r11, r13
+  0040  ObjGet       r13, r3, 7
+  0041  AssignObj    r12, r13
+  0042  EqInt        r2, r11, r12
+  0043  JmpIfTrue    r2, -> 004c
+  0044  ObjAlive     r13, r11
+  0045  JmpIfFalse   r13, -> 004c
+  0046  ObjAlive     r13, r12
+  0047  JmpIfFalse   r13, -> 004c
+  0048  Move         r14, r11
+  0049  Move         r15, r12
+  004a  CallVirtual  r14, 4
+  004b  Move         r2, r14
+  004c  Release      r10
+  004d  Release      r9
+  004e  Release      r8
+  004f  Release      r7
+  0050  Release      r6
+  0051  Release      r5
+  0052  Ret          r2
 .finally r4:obj, r5, r6, r7, r8, r9, r10, r11:obj, r12:obj
 .func 2 DumpValueEquality.TShape.GetHashCode params=1 regs=18
   .local r0 Self
@@ -133,29 +135,28 @@
   0015  HashInt      r9, r11
   0016  LoadZero     r10
   0017  LoadInt      r11, 2
-  0018  JmpIfLtInt   r11, r10, -> 0021
+  0018  JmpIfLtInt   r11, r10, -> 0020
   0019  Move         r15, r10
   001a  LoadInt      r16, 3
   001b  ChkIndex     r15, r16, k0
   001c  ValGet       r14, r8, r15
   001d  HashInt      r13, r14
-  001e  HashMix      r12, r9, r13
-  001f  Move         r9, r12
-  0020  ForLoopUp    r10, r11, -> 0019
+  001e  HashMix      r9, r9, r13
+  001f  ForLoopUp    r10, r11, -> 0019
   .endinline
-  0021  HashMix      r1, r1, r9
-  0022  Release      r4
-  0023  ObjGet       r8, r0, 7
-  0024  AssignObj    r5, r8
-  0025  ObjAlive     r8, r5
-  0026  JmpIfFalse   r8, -> 002b
-  0027  Move         r9, r5
-  0028  CallVirtual  r9, 5
-  0029  Move         r7, r9
-  002a  Jmp          -> 002c
-  002b  HashInt      r7, r5
-  002c  HashMix      r1, r1, r7
-  002d  Ret          r1
+  0020  HashMix      r1, r1, r9
+  0021  Release      r4
+  0022  ObjGet       r8, r0, 7
+  0023  AssignObj    r5, r8
+  0024  ObjAlive     r8, r5
+  0025  JmpIfFalse   r8, -> 002a
+  0026  Move         r9, r5
+  0027  CallVirtual  r9, 5
+  0028  Move         r7, r9
+  0029  Jmp          -> 002b
+  002a  HashInt      r7, r5
+  002b  HashMix      r1, r1, r7
+  002c  Ret          r1
 .finally r2, r3, r4, r5:obj
 .func 3 <eq:DumpValueEquality.TPoint> params=2 regs=9
   .local r0 A

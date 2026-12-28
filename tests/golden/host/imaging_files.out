@@ -8,7 +8,9 @@ no extension: EArgumentException: TPixelImage.SaveToFile: no image format has th
 unknown extension: EArgumentException: TPixelImage.SaveToFile: no image format has the extension of 'c.gif'
 empty: EInvalidOperation: TPixelImage.SaveToFile: the image is empty
 unknown before empty: EArgumentException: TPixelImage.SaveToFile: no image format has the extension of 'c.gif'
-not writable yet: ENotSupportedException: writing JPEG is not supported yet
+TRUE
+2
+too large: EImageTooLargeError: TPixelImage.EncodeJpeg: a JPEG cannot hold an image of 65536 x 1 (65535 a side)
 FALSE FALSE FALSE FALSE
 2
 FALSE

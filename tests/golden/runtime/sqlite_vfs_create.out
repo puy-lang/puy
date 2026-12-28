@@ -1,0 +1,27 @@
+create
+  (open seed.db omReadWrite)
+  (open seed.db omOpenOrCreate)
+  (open seed.db-journal omReadWrite)
+  (open seed.db-journal omOpenOrCreate)
+missing
+  (open new.db omReadWrite)
+  (open new.db omOpenOrCreate)
+  an empty database
+created by another program in the meantime
+  (open x.db omReadWrite)
+  (open x.db omOpenOrCreate)
+  the table kept
+missing, on a file system that does not know the mode
+  (open old.db omReadWrite)
+  (open old.db omOpenOrCreate)
+  ENotSupportedException: this file system cannot create a file that way
+  created: FALSE
+existing, on a file system that does not know the mode
+  (open seed.db omReadWrite)
+  the table kept
+  (open seed.db omReadWrite)
+  (open seed.db-journal omReadWrite)
+  (open seed.db-journal omOpenOrCreate)
+  ENotSupportedException: this file system cannot create a file that way
+  (open seed.db omReadWrite)
+  written with the journal in memory

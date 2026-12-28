@@ -14,6 +14,7 @@ use puy_core::ir::lower::declared_extensions;
 use puy_core::package::EDITIONS;
 use puy_core::source::MemorySourceProvider;
 
+use super::link::Linking;
 use super::{
     DESCRIBE_COMMAND, DESCRIPTION, EXTENSION, Files, Library, MAX_BYTES, Package, Unit, e2517,
     hex64, is_package, unit_file,
@@ -124,7 +125,7 @@ fn pack_inputs(args: &PackArgs, opts: &Options) -> Result<Packed, Stop> {
             let (package, files, _) = super::read(Path::new(input), input)?;
             (package, files)
         } else {
-            from_library(input, args)?
+            from_library(input, args, opts)?
         };
         package.sort();
         joined = Some(match joined.take() {
@@ -240,19 +241,45 @@ fn join(
     Ok(())
 }
 
-/// The target of the libraries this computer loads.
-fn library_target() -> Option<String> {
-    let host = crate::build::host_target()?;
-    Some(match host.strip_prefix("linux-") {
-        // Only glibc loads libraries (`docs/spec/c-abi.md` 3.4)
-        Some(_) => format!("{host}-gnu"),
-        None => host.to_string(),
-    })
+/// How the `puy` that loads the library `input` (`bytes`) is linked, by the libc the library needs,
+/// and the target of the library.
+fn loader_of(input: &str, bytes: &[u8]) -> Result<(Option<Linking>, String), Stop> {
+    let host = crate::build::host_target()
+        .ok_or_else(|| format!("cannot pack `{input}`: this computer has no target"))?;
+    let Some(own) = Linking::of_this_puy() else {
+        return Ok((None, host.to_string()));
+    };
+    let needed = puy_exe::elf::needed_libraries(bytes).map_err(|why| {
+        format!("cannot load the extension `{input}`: not a shared library of this system: {why}")
+    })?;
+    // glibc numbers its library, and musl does not
+    let linking = if needed.iter().any(|n| n.starts_with("libc.so.")) {
+        Linking::Gnu
+    } else if needed
+        .iter()
+        .any(|n| n == "libc.so" || n.starts_with("libc.musl-"))
+    {
+        Linking::Musl
+    } else if own == Linking::Static {
+        // It needs neither
+        Linking::Gnu
+    } else {
+        own
+    };
+    Ok((Some(linking), linking.toolchain(host)))
 }
 
 /// The package of the shared library `input`, for this computer's target.
-fn from_library(input: &str, args: &PackArgs) -> Result<(Package, Files), Stop> {
-    let described = load_in_child(input)?;
+fn from_library(input: &str, args: &PackArgs, opts: &Options) -> Result<(Package, Files), Stop> {
+    let bytes = std::fs::read(input).map_err(|e| {
+        let why = match e.kind() {
+            std::io::ErrorKind::NotFound => "file not found".to_string(),
+            _ => puy_host::HostError::from_io(&e).fixed_text().to_string(),
+        };
+        format!("cannot load the extension `{input}`: {why}")
+    })?;
+    let (linking, target) = loader_of(input, &bytes)?;
+    let described = load_in_child(input, linking, opts)?;
     let broken = || format!("cannot load the extension `{input}`: its description is not valid");
     let list = |json: &Json, key: &str| match json.get(key) {
         Some(Json::Array(items)) => Some(items.clone()),
@@ -307,9 +334,6 @@ fn from_library(input: &str, args: &PackArgs) -> Result<(Package, Files), Stop> 
         }
         files.insert(unit_file(&u.name), u.source.clone().into_bytes());
     }
-    let bytes = std::fs::read(input).map_err(|e| super::cannot_read(input, &e))?;
-    let target = library_target()
-        .ok_or_else(|| format!("cannot pack `{input}`: this computer has no target"))?;
     let glibc = match target.ends_with("-gnu") {
         true => puy_exe::elf::needed_glibc(&bytes)
             .map_err(|why| format!("cannot pack `{input}`: {why}"))?,
@@ -375,6 +399,13 @@ fn declarations(input: &str, u: &Unit, args: &PackArgs) -> Result<String, Stop> 
         .map_err(|_| format!("the declarations `{path}` are not valid UTF-8"))?;
     let found = fingerprint(&source);
     if found != u.fingerprint {
+        // Git may have checked out LF declarations with CRLF on Windows.
+        if source.contains("\r\n") {
+            let lf = source.replace("\r\n", "\n");
+            if fingerprint(&lf) == u.fingerprint {
+                return Ok(lf);
+            }
+        }
         return noted(
             format!("the declarations `{path}` are not those `{input}` was built with"),
             format!(
@@ -387,16 +418,23 @@ fn declarations(input: &str, u: &Unit, args: &PackArgs) -> Result<String, Stop> 
     Ok(source)
 }
 
-/// Loads the library `input` in a child process and returns what it registers.
-fn load_in_child(input: &str) -> Result<Json, Stop> {
+/// Loads the library `input` in a child process, of the `puy` that is linked as `linking`, and
+/// returns what it registers.
+fn load_in_child(input: &str, linking: Option<Linking>, opts: &Options) -> Result<Json, Stop> {
     let cannot = |e: std::io::Error| {
         format!(
             "cannot run puy to load `{input}`: {}",
             puy_host::HostError::from_io(&e).fixed_text()
         )
     };
-    let exe = std::env::current_exe().map_err(cannot)?;
-    let out = std::process::Command::new(exe)
+    let mut puy = match linking {
+        Some(linking) => {
+            let offline = opts.offline || crate::config::offline_by_environment();
+            super::start::puy(linking, offline).map_err(Stop::Error)?.0
+        }
+        None => std::process::Command::new(crate::own_executable().map_err(cannot)?),
+    };
+    let out = puy
         .args([DESCRIBE_COMMAND, input])
         .stdin(std::process::Stdio::null())
         .output()

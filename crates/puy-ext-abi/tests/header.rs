@@ -176,6 +176,8 @@ fn structs() -> Vec<Layout> {
             mem_alloc,
             mem_realloc,
             mem_free,
+            mem_try_alloc,
+            mem_try_realloc,
             retain,
             release,
             ref_count,
@@ -197,6 +199,47 @@ fn structs() -> Vec<Layout> {
             log,
             fatal
         }),
+        layout!(PuyJob {
+            size,
+            reserved,
+            data,
+            run,
+            drop
+        }),
+        layout!(PuyTask {
+            size,
+            revision,
+            spawn,
+            set_wait_target,
+            offload,
+            lane_new,
+            lane_run,
+            lane_free
+        }),
+        layout!(PuyFiles {
+            size,
+            revision,
+            open,
+            read,
+            write,
+            seek,
+            file_size,
+            set_size,
+            flush,
+            close,
+            read_all,
+            write_all,
+            info,
+            list,
+            create_dir,
+            remove_dir,
+            remove_file,
+            rename,
+            copy,
+            set_time,
+            set_read_only,
+            canonicalize
+        }),
     ]
 }
 
@@ -213,7 +256,12 @@ fn unions() -> Vec<(&'static str, Layout)> {
                 bytes,
                 items,
                 object,
-                r#ref
+                r#ref,
+                int32s,
+                uint32s,
+                int64s,
+                singles,
+                doubles
             }),
         ),
         (
@@ -258,6 +306,11 @@ fn constants() -> Vec<(&'static str, i64)> {
         PUY_OBJECT,
         PUY_NEW_OBJECT,
         PUY_REF,
+        PUY_INT32S,
+        PUY_UINT32S,
+        PUY_INT64S,
+        PUY_SINGLES,
+        PUY_DOUBLES,
         PUY_EXTRA_NONE,
         PUY_EXTRA_CODE,
         PUY_EXTRA_VALUE,
@@ -282,6 +335,23 @@ fn constants() -> Vec<(&'static str, i64)> {
         PUY_FIELD_TEXT,
         PUY_FIELD_GROUP,
         PUY_CORE_REVISION,
+        PUY_TASK_REVISION,
+        PUY_SPAWN_DETACHED,
+        PUY_FILE_REVISION,
+        PUY_FILE_READ,
+        PUY_FILE_WRITE,
+        PUY_FILE_READ_WRITE,
+        PUY_FILE_CREATE,
+        PUY_SEEK_START,
+        PUY_SEEK_CURRENT,
+        PUY_SEEK_END,
+        PUY_KIND_FILE,
+        PUY_KIND_DIRECTORY,
+        PUY_KIND_SYMLINK,
+        PUY_KIND_OTHER,
+        PUY_TIME_CREATED,
+        PUY_TIME_ACCESSED,
+        PUY_TIME_MODIFIED,
     ]
 }
 
@@ -322,6 +392,7 @@ fn c_type(rust: &str, byte: &str) -> String {
         "u64" => "uint64_t".into(),
         "i32" => "int32_t".into(),
         "i64" => "int64_t".into(),
+        "f32" => "float".into(),
         "f64" => "double".into(),
         "!" | "core::ffi::c_void" => "void".into(),
         _ => match rust.strip_prefix("puy_ext_abi::") {
@@ -570,8 +641,8 @@ fn header_and_rust_have_the_same_names() {
         .lines()
         .filter_map(|l| l.strip_prefix("pub struct "))
         .filter_map(|l| l.strip_suffix(" {"))
-        // Its contents are the runtime's
-        .filter(|n| *n != "PuyResult")
+        // Their contents are the runtime's
+        .filter(|n| !["PuyResult", "PuyLane"].contains(n))
         .collect();
     assert_eq!(in_rust, listed);
 
@@ -580,6 +651,8 @@ fn header_and_rust_have_the_same_names() {
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
     constants.push(("PUY_CORE_NAME".into(), format!("\"{PUY_CORE_NAME}\"")));
+    constants.push(("PUY_TASK_NAME".into(), format!("\"{PUY_TASK_NAME}\"")));
+    constants.push(("PUY_FILE_NAME".into(), format!("\"{PUY_FILE_NAME}\"")));
     constants.sort();
     let mut macros = header_macros();
     macros.sort();

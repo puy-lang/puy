@@ -1,6 +1,7 @@
 // puy-test: variable-dump, skip-web
 // The variable information section: the types, reference slots and unassigned ranges of the
-// variables, and what the handlers catch. Nothing is inlined or expanded.
+// variables (an argument a closure captures starts as a value), and what the handlers catch.
+// Nothing is inlined or expanded.
 program dump_vars;
 
 uses
@@ -14,6 +15,14 @@ type
 function Twice(N: Integer): Integer;
 begin
   Result := N * 2;
+end;
+
+function Adder(N: Integer): TFunc<Integer>;
+begin
+  Result := function: Integer
+    begin
+      Result := N;
+    end;
 end;
 
 procedure Shift(var P: TPoint; By: Integer);
@@ -33,5 +42,5 @@ end;
 
 begin
   var P := Default(TPoint);
-  Shift(P, 1);
+  Shift(P, Adder(1)());
 end.

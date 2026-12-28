@@ -8,7 +8,11 @@ pub mod native {
     use std::rc::Rc;
 
     use puy_ext::prelude::*;
-    use puy_ext::{ByteStream, HostError, HostErrorKind, NamedPipeListener, PipeNamespace};
+    use puy_ext::{
+        ByteStream, BytesArg, HostError, HostErrorKind, NamedPipeListener, PipeNamespace,
+    };
+
+    use crate::stream_write::write_part;
 
     #[pascal_class(name = "TPollSource", unit = "Puy.IO.Native")]
     pub type PollSource = crate::puy_io::native::PollSource;
@@ -182,14 +186,18 @@ pub mod native {
         closed: Rc<Cell<bool>>,
     }
 
-    /// Creates the named pipe at `path` and listens on it.
-    #[pascal_function]
+    /// Creates the named pipe at `path` and listens on it. Abandoning the call gives the name up.
+    #[pascal_function(cancel = "drop")]
     pub fn listen_named_pipe(
         ctx: &mut CallCtx<'_>, path: &str, name: &str,
-    ) -> Result<NamedPipeListenerHandle, PasError> {
-        let listener = ctx.host().process()?.named_pipe_listen(path)
-            .map_err(|err| failed_named(&err, &format!("listen on pipe '{name}'")))?;
-        Ok(NamedPipeListenerHandle { listener: Some(listener), closed: Rc::default() })
+    ) -> impl Future<Output = Result<NamedPipeListenerHandle, PasError>> + 'static {
+        let call = ctx.host().process().map(|process| process.named_pipe_listen(path));
+        let name = name.to_owned();
+        async move {
+            let listener = call?.await
+                .map_err(|err| failed_named(&err, &format!("listen on pipe '{name}'")))?;
+            Ok(NamedPipeListenerHandle { listener: Some(listener), closed: Rc::default() })
+        }
     }
 
     #[pascal_methods]
@@ -292,19 +300,11 @@ pub mod native {
         }
 
         #[pascal_function(cancel = "drop")]
-        pub fn write(&mut self, bytes: &[u8], offset: i32, count: i32)
+        pub fn write(&mut self, ctx: &mut CallCtx<'_>, bytes: BytesArg, offset: i32, count: i32)
             -> impl Future<Output = Result<(), PasError>> + 'static
         {
-            let part = usize::try_from(offset)
-                .ok()
-                .zip(usize::try_from(count).ok())
-                .and_then(|(o, n)| bytes.get(o..o.checked_add(n)?));
-            let part = part.ok_or_else(|| PasError::range_error(format!(
-                "bytes {offset}..+{count} out of {} bytes", bytes.len()
-            )));
-            let call = part.and_then(|part| {
-                self.stream.as_mut().map(|s| s.write(part)).ok_or_else(closed)
-            });
+            let stream = self.stream.as_mut().map(|s| &mut **s as &mut dyn ByteStream);
+            let call = write_part(ctx, stream.ok_or_else(closed), bytes, offset, count);
             let is_closed = Rc::clone(&self.closed);
             async move {
                 let result = call?.await;

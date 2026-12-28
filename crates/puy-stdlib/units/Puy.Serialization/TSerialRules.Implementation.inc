@@ -227,6 +227,31 @@ begin
   Result := True;
 end;
 
+class function TSerialRules.SingleToDouble(V: Single): Double;
+begin
+  if IsNan(V) or IsInfinite(V) then
+    Result := V
+  else
+    Result := StrToFloat(FloatToStr(V));
+end;
+
+// A Double distinguishes all four-decimal values only below 2^39 in magnitude.
+// The writer reports the same error whether or not D is in range.
+{$WARN unused-variable OFF}
+class function TSerialRules.TryCurrencyToFloat(V: Currency; out D: Double): Boolean;
+begin
+  D := V;
+  var Back: Currency := 0;
+  var InRange: Boolean;
+  Result := TryFloatToCurrency(D, Back, InRange) and (Back = V);
+end;
+{$WARN unused-variable DEFAULT}
+
+class function TSerialRules.IsDepthMessage(const Message: string): Boolean;
+begin
+  Result := Pos('maximum nesting depth of ', Message) = 1;
+end;
+
 // N in decimal with zeros before it up to Width digits (N >= 0).
 function SerialPad(N: Int64; Width: Integer): string;
 begin

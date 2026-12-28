@@ -72,7 +72,7 @@ bb0:
   LoadGlobal   t12, g2
   AssignObj    t11, t12
   Move         t10, t11
-  CallVirtual  t8, CastObjectParamTemp.TCircle.Equals[4](t9, t10)
+  CallMethod   t8, f1(t9, t10)
   BoolToStr    t7, t8
   LoadConst    t13, " "
   ConcatStr    t7, t7, t13
@@ -80,7 +80,7 @@ bb0:
   LoadGlobal   t19, g0
   AssignObj    t18, t19
   Move         t17, t18
-  CallVirtual  t15, CastObjectParamTemp.TCircle.Equals[4](t16, t17)
+  CallMethod   t15, f1(t16, t17)
   BoolToStr    t14, t15
   ConcatStr    t7, t7, t14
   LoadConst    t20, "\n"
@@ -95,7 +95,7 @@ bb0:
   LoadGlobal   t28, g2
   AssignObj    t27, t28
   Move         t26, t27
-  CallVirtual  t24, CastObjectParamTemp.TCircle.Equals[4](t25, t26)
+  CallMethod   t24, f1(t25, t26)
   BoolToStr    t23, t24
   LoadConst    t29, "\n"
   ConcatStr    t23, t23, t29

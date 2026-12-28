@@ -1,0 +1,8 @@
+# Each pattern names a Markdown file, or the examples would not be checked without a word
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[test]
+markdown = ["README.md", "guides/*.txt", "guide", "src/Demo/Numbers.pas", "missing/**"]

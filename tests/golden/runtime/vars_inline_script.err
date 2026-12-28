@@ -1,0 +1,5 @@
+error: uncaught exception EInvalidOperation: stop
+  at vars_inline_script.Fail (vars_inline_script.pas:10)
+  at vars_inline_script.<main> (vars_inline_script.pas:20)
+      First = 1
+      Second = <not assigned>

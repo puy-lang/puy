@@ -1,0 +1,3 @@
+# The members of a workspace are looked in, other dependencies are not
+[workspace]
+members = ["core", "app"]

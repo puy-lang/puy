@@ -5,6 +5,9 @@ use super::huffman::{
 };
 use super::{CODE_LENGTH_ORDER, MAX_MATCH};
 
+/// The room a call starts with for its output when the input is small.
+const LEAST_OUTPUT: usize = 1024;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InflateError {
     MoreInput,
@@ -209,6 +212,9 @@ struct Match {
 
 /// The last bytes of the output of the earlier calls, as a ring of the size of the window.
 struct History {
+    window: usize,
+    /// Empty until a call leaves output for a later one: a stream that ends in its first call, as
+    /// most small ones do, never needs it.
     ring: Vec<u8>,
     next: usize,
     available: usize,
@@ -216,7 +222,11 @@ struct History {
 
 impl History {
     fn remember(&mut self, output: &[u8]) {
-        let size = self.ring.len();
+        if output.is_empty() {
+            return;
+        }
+        let size = self.window;
+        self.ring.resize(size, 0);
         self.available = (self.available + output.len()).min(size);
         let recent = &output[output.len().saturating_sub(size)..];
         let (before, after) = recent.split_at(recent.len().min(size - self.next));
@@ -228,7 +238,7 @@ impl History {
     /// Whether a byte exists `distance` before the position `at` of the output, in the window.
     #[inline(always)]
     fn reaches(&self, at: usize, distance: usize) -> bool {
-        distance <= self.ring.len() && distance <= self.available + at
+        distance <= self.window && distance <= self.available + at
     }
 
     /// Copies `length` bytes to `at` from `distance` before it, which `reaches` has allowed.
@@ -243,7 +253,7 @@ impl History {
 
     #[inline(never)]
     fn copy_from_ring(&self, output: &mut [u8], at: usize, distance: usize, length: usize) {
-        let size = self.ring.len();
+        let size = self.window;
         let before = distance - at;
         let mut source = (self.next + size - before) & (size - 1);
         let from_ring = before.min(length);
@@ -325,7 +335,7 @@ impl Inflater {
             last: false,
             dynamic: Codes::default(),
             pending_match: None,
-            history: History { ring: vec![0; window], next: 0, available: 0 },
+            history: History { window, ring: Vec::new(), next: 0, available: 0 },
         }
     }
 
@@ -336,9 +346,13 @@ impl Inflater {
     // A short result means either the final block ended or more input is needed.
     pub(crate) fn pull(&mut self, input: &[u8], limit: usize) -> Result<Output, InflateError> {
         let mut reader = BitReader::new(input, self.bits);
-        let mut bytes = vec![0; limit];
+        // Clearing all of a large limit would take longer than decoding a few bytes.
+        let mut bytes = vec![0; limit.min(input.len().saturating_mul(4).max(LEAST_OUTPUT))];
         let mut filled = 0;
         while filled < limit && !self.is_done() {
+            if filled == bytes.len() {
+                bytes.resize(limit.min(2 * filled), 0);
+            }
             // A header or token that the input ends in is left unread, so the caller can keep
             // the unread suffix and retry with more bytes.
             match self.step(&mut reader, &mut bytes, &mut filled) {
@@ -349,7 +363,9 @@ impl Inflater {
         }
         self.bits = reader.unread();
         bytes.truncate(filled);
-        self.history.remember(&bytes);
+        if !self.is_done() {
+            self.history.remember(&bytes);
+        }
         Ok(Output { consumed: reader.offset, bytes })
     }
 

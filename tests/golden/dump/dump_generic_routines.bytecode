@@ -6,7 +6,7 @@
   3: str "\n"
 .type
   64: class DumpGenericRoutines.TBox<string> slots=1 refs=0 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4
-  65: dynarray TArray<Integer> slots=0 elem=val
+  65: dynarray TArray<Integer> int32 slots=0 elem=val
 .global
   0: int B
 .host
@@ -128,9 +128,9 @@
   0002  LoadInt      r4, 2
   0003  NewArr       r4, ty65
   0004  LoadZero     r5
-  0005  DynSet       r4, r5, r2
+  0005  BytesSet     r4, r5, r2
   0006  LoadInt      r5, 1
-  0007  DynSet       r4, r5, r3
+  0007  BytesSet     r4, r5, r3
   0008  MoveRef      r1, r4
   .line 24
   0009  Ret          r1

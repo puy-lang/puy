@@ -1,0 +1,6 @@
+[/] [/dev/sda1] [ext4] [/] [rw | relatime | errors=remount-ro] TRUE
+[/mnt/x	y\z] [none] [tmpfs] [/a b] [ro | nosuid | size=1k] TRUE
+[/merged] [box] [overlay] [/] [rw | lowerdir=/s\:1\,1:/b] TRUE
+[/empty] [] [tmpfs] [/] [ro] TRUE
+[/日本] [é] [tmpfs] [/] [rw] TRUE
+[/é\377é\343\201] [none] [tmpfs] [/] [rw] FALSE

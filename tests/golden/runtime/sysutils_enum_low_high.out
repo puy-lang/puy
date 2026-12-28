@@ -2,11 +2,11 @@ mA mC
 rfReplaceAll rfIgnoreCase
 cmSimple cmFull
 cfLower cfUpper
-ekNone ekHostUnreachable
-0 19
+ekNone ekPathEscapes
+0 20
 TRUE TRUE
-cmSimple ekHostUnreachable
+cmSimple ekPathEscapes
 ekNone rfReplaceAll
-0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 
+0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 
 rfReplaceAll rfIgnoreCase 
 sX sZ

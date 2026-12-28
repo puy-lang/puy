@@ -1,0 +1,9 @@
+# UTF8String.Length
+
+`UTF8String` is a type built into the compiler. Write the member as `X.Length`, for a value `X` of the type.
+
+# System.TUTF8StringHelper.Length
+
+```pascal
+property Length: Integer read GetLength;
+```

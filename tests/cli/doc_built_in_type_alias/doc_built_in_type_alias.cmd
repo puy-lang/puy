@@ -1,0 +1,1 @@
+doc NativeInt.MaxValue

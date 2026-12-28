@@ -18,13 +18,15 @@
 //! 3. [`sources`]: `Move t, x` followed by the next write of `t` that reads it (`AddInt t, t, y`)
 //!    reads `x` there instead (`AddInt t, x, y`), and the `Move` goes.
 //! 4. [`destinations`]: a temporary computed and then moved into a variable (`AddIntI t, v, 1`,
-//!    `Narrow t, t, 4`, `Move v, t`) is computed in the variable itself.
+//!    `Narrow t, t, 4`, `Move v, t`) is computed in the variable itself, also when the variable
+//!    is one of an inlined routine (a temporary; [`Ctx::inlined`]).
 //! 5. A `Move` of a register to itself goes.
 //! 6. [`for_loops`]: the end of a `for` loop's iteration (`JmpIfEqInt counter, limit` to the exit,
 //!    then a block of `AddIntI counter, counter, ±1` jumping back) becomes one `ForLoopUp` /
 //!    `ForLoopDown` (`Term::ForLoop`).
 //! 7. [`copies`]: `Move t, x` where nothing else writes `t`: its readers read `x` (`Move t, I` /
-//!    `DynGet e, A, t`: `DynGet e, A, I`).
+//!    `DynGet e, A, t`: `DynGet e, A, I`). An operand an instruction reads without naming it
+//!    stays ([`unnamed_reads`]).
 //! 8. [`call_results`]: a call's result read once is read where the call leaves it, the first
 //!    register of its frame (no `Move` after the call).
 //! 9. [`returns`]: `Move v, x` / `Ret v` becomes `Ret x`.
@@ -43,8 +45,11 @@
 //! 16. [`uniques`]: a `Unique v` of a variable already made unique earlier in the block, with only
 //!     writes and reads of its fields and instructions that cannot share its block in between
 //!     (`Result.A := …; Result.B := …`), goes.
+//! 17. [`fields`]: a field of an instance read again (`FItems[I] * FItems[I]`), with nothing in
+//!     between that may write it or destroy an instance, is read once.
 
 mod checks;
+mod fields;
 mod flow;
 
 use crate::bytecode::op;
@@ -86,7 +91,7 @@ pub fn optimize(
             (plain || v.kind == VarKind::SelfParam && !types.managed(v.ty)) && !v.shared
         })
         .collect();
-    let made_refs = made_refs(&f);
+    let (made_refs, temp_refs) = made_refs(&f);
     for (v, made_ref) in made_refs.iter().enumerate() {
         stable[v] &= !made_ref;
     }
@@ -107,6 +112,18 @@ pub fn optimize(
                 && !made_ref
         })
         .collect();
+    let temps: Vec<bool> = f
+        .temps
+        .iter()
+        .map(|t| {
+            matches!(t.kind, TempKind::Value | TempKind::Inlined)
+                && t.slot.is_some()
+                && t.ty.is_some_and(|ty| !types.managed(ty))
+        })
+        .collect();
+    let inlined = (0..f.temps.len())
+        .map(|t| temps[t] && f.temps[t].kind == TempKind::Inlined && !temp_refs[t])
+        .collect();
     let mut ctx = Ctx {
         types,
         globals,
@@ -114,15 +131,8 @@ pub fn optimize(
         vars,
         owned,
         stable,
-        temps: f
-            .temps
-            .iter()
-            .map(|t| {
-                t.kind == TempKind::Value
-                    && t.slot.is_some()
-                    && t.ty.is_some_and(|ty| !types.managed(ty))
-            })
-            .collect(),
+        temps,
+        inlined,
         first_hoisted: f.temps.len() as u32,
         hoisted: Vec::new(),
         outside_try: (0..f.blocks.len() as BlockId)
@@ -148,8 +158,9 @@ pub fn optimize(
     }
     hoist(&mut f, &mut ctx);
     let counts = temp_counts(&f);
+    let unnamed = unnamed_reads(&f, &ctx);
     for b in &mut f.blocks {
-        copies(&ctx, &counts, &mut b.insts, &mut b.term);
+        copies(&ctx, &counts, &unnamed, &mut b.insts, &mut b.term);
     }
     let counts = temp_counts(&f);
     for (bi, b) in f.blocks.iter_mut().enumerate() {
@@ -164,6 +175,7 @@ pub fn optimize(
     // `ctx.outside_try` is per block: rule 14 may have taken blocks out, and rules 11 and 12 do
     // not look at it
     checks::self_checks(&mut f, &ctx);
+    fields::repeated_reads(&mut f, &ctx);
     f
 }
 
@@ -184,6 +196,11 @@ struct Ctx<'a> {
     /// Per temporary: whether it holds the value of an expression (a stack temporary) of a type
     /// that is not managed.
     temps: Vec<bool>,
+    /// Per temporary (of those before `first_hoisted`): whether it holds a variable of an inlined
+    /// routine ([`TempKind::Inlined`]) of a type that is not managed, to which no reference is
+    /// made: only the instructions naming it read it, and no handler does. (The references are a
+    /// safeguard: rule 4 also stops at the `MakeRef` itself, which [`operand_use`] does not know.)
+    inlined: Vec<bool>,
     /// The temporaries from this one on hold constants loaded before a loop ([`hoist`]). They get
     /// registers of their own below the stack temporaries, which `phys` does not know of.
     first_hoisted: u32,
@@ -237,6 +254,11 @@ impl Ctx<'_> {
 
     fn plain_temp(&self, r: Reg) -> bool {
         matches!(r, Reg::Temp(t) if self.temps[t as usize])
+    }
+
+    /// Whether `r` is a variable of an inlined routine ([`Ctx::inlined`]).
+    fn inlined_var(&self, r: Reg) -> bool {
+        matches!(r, Reg::Temp(t) if self.inlined.get(t as usize) == Some(&true))
     }
 
     /// Whether only the instructions naming the register of `r` write it, also across a call: a
@@ -377,6 +399,59 @@ fn only_reads(inst: &Inst, r: Reg) -> Option<bool> {
         (InstKind::Plain(_), Some(Use::Reads)) => true,
         _ => false,
     })
+}
+
+/// The registers some instruction of `f` may read without naming them ([`unnamed_after`]),
+/// sorted, each once.
+fn unnamed_reads(f: &Function, ctx: &Ctx) -> Vec<u32> {
+    let mut unnamed = Vec::new();
+    for b in &f.blocks {
+        for i in &b.insts {
+            if let Some((r, n)) = unnamed_after(i) {
+                let r = ctx.reg(r);
+                unnamed.extend((1..=n).map(|k| r.wrapping_add(k)));
+            }
+        }
+    }
+    unnamed.sort_unstable();
+    unnamed.dedup();
+    unnamed
+}
+
+/// The operand whose following registers an instruction may read though `lower` does not list
+/// them all, and how many of them: `(r, n)` for `r + 1` to `r + n`. An instruction that `lower`
+/// gives only the first register of a row belongs here, or the rules take the writes of the
+/// others for unread.
+///
+/// - The array instructions with a type operand: those after `rA` (`ArrInsert` reads `r(A+1)`
+///   and `r(A+2)`; `lower`'s `array_edit`; `docs/spec/bytecode.md` 2.8, 2.15).
+/// - The intrinsics `SliceRange` (`rB` to `r(B+2)`), `SupportsGuid` (`rB` to `r(B+3)`) and
+///   `ClosureWith` (`rB`, `r(B+1)`).
+fn unnamed_after(inst: &Inst) -> Option<(Reg, u32)> {
+    let InstKind::Plain(ops) = &inst.kind else {
+        return None;
+    };
+    match (inst.op, &ops[..]) {
+        (
+            op::SET_LEN
+            | op::ARR_COPY
+            | op::ARR_CONCAT
+            | op::ARR_INSERT
+            | op::ARR_INSERT_ARR
+            | op::ARR_DELETE,
+            [Operand::Reg(a), ..],
+        ) => Some((*a, 2)),
+        (op::INTRINSIC, [_, Operand::Reg(b), .., Operand::Imm(id)]) => {
+            let n = match u8::try_from(*id).ok()? {
+                op::intr::SLICE_RANGE => 2,
+                op::intr::SUPPORTS_GUID => 3,
+                op::intr::CLOSURE_WITH => 1,
+                _ => return None,
+            };
+            Some((*b, n))
+        }
+        _ => None,
+    }
 }
 
 /// Whether the terminator names `r` only where it reads it (a condition, a returned value, a
@@ -601,19 +676,23 @@ fn for_loops(f: &mut Function) {
     }
 }
 
-/// Per named variable: whether a reference to it is made (`MakeRef`, for a `var` argument).
-fn made_refs(f: &Function) -> Vec<bool> {
-    let mut made = vec![false; f.vars.len()];
+/// Per named variable and per temporary: whether a reference to it is made (`MakeRef`, for a
+/// `var` argument).
+fn made_refs(f: &Function) -> (Vec<bool>, Vec<bool>) {
+    let mut vars = vec![false; f.vars.len()];
+    let mut temps = vec![false; f.temps.len()];
     for b in &f.blocks {
         for i in &b.insts {
-            if let (op::MAKE_REF, InstKind::Plain(ops)) = (i.op, &i.kind)
-                && let Some(Operand::Reg(Reg::Var(v))) = ops.get(1)
-            {
-                made[*v as usize] = true;
+            if let (op::MAKE_REF, InstKind::Plain(ops)) = (i.op, &i.kind) {
+                match ops.get(1) {
+                    Some(Operand::Reg(Reg::Var(v))) => vars[*v as usize] = true,
+                    Some(Operand::Reg(Reg::Temp(t))) => temps[*t as usize] = true,
+                    _ => {}
+                }
             }
         }
     }
-    made
+    (vars, temps)
 }
 
 /// Rule 16: `Unique v, ty` … `Unique v, ty` → the second goes, when `v` is [`Ctx::owned`] and
@@ -970,8 +1049,14 @@ fn sources(ctx: &Ctx, outside_try: bool, insts: &mut Vec<Inst>) {
 /// Rule 7: `Move t, x`, where `t` is a temporary that no other instruction writes, and `x` keeps
 /// its value up to the last instruction reading `t` in the block ([`Ctx::stable`]: also across
 /// calls). Those read `x` instead, and the `Move` goes (`Move t, I` / `DynGet e, A, t`:
-/// `DynGet e, A, I`).
-fn copies(ctx: &Ctx, counts: &[u32], insts: &mut Vec<Inst>, term: &mut Term) {
+/// `DynGet e, A, I`). A `t` that nothing else names stays when its register is one an instruction
+/// may read without naming it (`unnamed`; [`unnamed_reads`]): the `Move` puts an operand there
+/// (`Move b, At` / `ArrDelete a, ty`, which reads `b` as `r(A+1)`). The register alone does not
+/// tell, since other temporaries share it. This relies on `lower` never naming such an operand
+/// between its `Move` and the instruction: those readers would read `x`, and the `Move` would go.
+/// (One named after the instruction keeps its `Move`: the search stops at the instruction, whose
+/// writes [`Ctx::writes`] does not know.)
+fn copies(ctx: &Ctx, counts: &[u32], unnamed: &[u32], insts: &mut Vec<Inst>, term: &mut Term) {
     let mut i = 0;
     while i < insts.len() {
         let Some((t @ Reg::Temp(n), x)) = as_move(&insts[i]) else {
@@ -983,6 +1068,10 @@ fn copies(ctx: &Ctx, counts: &[u32], insts: &mut Vec<Inst>, term: &mut Term) {
             continue;
         }
         let total = counts[n as usize];
+        if total == 1 && unnamed.binary_search(&ctx.reg(t)).is_ok() {
+            i += 1;
+            continue;
+        }
         let mut found = 1; // the `Move`
         let mut readers = Vec::new();
         let mut in_term = false;
@@ -1125,6 +1214,10 @@ fn returns(ctx: &Ctx, insts: &mut Vec<Inst>, term: &mut Term) {
 /// nor use `v`. Outside the handler table's ranges (`outside_try`), for a [`Ctx::stable`] `v`,
 /// they may raise, and calls and the instructions of [`operand_use`] that do not name `t` may be
 /// among them (`Sum := (Sum + O.V + Length(O.S)) and M`).
+///
+/// `v` may also be a variable of an inlined routine ([`Ctx::inlined`]). No handler reads it, so
+/// the same goes for it inside the handler table's ranges too. Its register is on the stack of
+/// temporaries, so a call among those instructions must have its frame above it.
 fn destinations(ctx: &Ctx, outside_try: bool, counts: &[u32], insts: &mut Vec<Inst>) {
     let mut m = 0;
     while m < insts.len() {
@@ -1132,12 +1225,19 @@ fn destinations(ctx: &Ctx, outside_try: bool, counts: &[u32], insts: &mut Vec<In
             m += 1;
             continue;
         };
-        if !ctx.plain_var(v) || !ctx.plain_temp(t) {
+        let inlined = ctx.inlined_var(v);
+        if !(inlined || ctx.plain_var(v)) || !ctx.plain_temp(t) {
             m += 1;
             continue;
         }
         // Nothing reads `v` after an exception here, and only the instructions naming it write it
-        let free = outside_try && ctx.stable(v);
+        let free = inlined || outside_try && ctx.stable(v);
+        // Whether a call's frame covers the register of `v` (a safeguard: `lower` allocates `t`,
+        // which lives across the call, above `v`)
+        let covered = |i: &Inst| match i.kind {
+            InstKind::Call { frame, .. } => inlined && ctx.reg(frame) <= ctx.reg(v),
+            InstKind::Plain(_) => false,
+        };
         // The first instruction of the computation
         let mut start = None;
         let mut uses = 1; // the `Move`
@@ -1164,9 +1264,9 @@ fn destinations(ctx: &Ctx, outside_try: bool, counts: &[u32], insts: &mut Vec<In
         }
         let ok = start.is_some_and(|s| {
             counts[n as usize] == uses
-                && insts[s + 1..m]
-                    .iter()
-                    .all(|i| (free || ctx.purity(i) == Some(Pure::Safe)) && !ctx.touches(i, v))
+                && insts[s + 1..m].iter().all(|i| {
+                    (free || ctx.purity(i) == Some(Pure::Safe)) && !ctx.touches(i, v) && !covered(i)
+                })
         });
         let Some(s) = start.filter(|_| ok) else {
             m += 1;
@@ -1343,10 +1443,11 @@ fn hoist(f: &mut Function, ctx: &mut Ctx) {
         }
     }
     let counts = temp_counts(f);
+    let unnamed = unnamed_reads(f, ctx);
     // `copies` first: a division by a constant that is not 0 no longer raises once it reads the
     // constant's register (`Ctx::purity`), which `sources` may then need
     for (bi, b) in f.blocks.iter_mut().enumerate() {
-        copies(ctx, &counts, &mut b.insts, &mut b.term);
+        copies(ctx, &counts, &unnamed, &mut b.insts, &mut b.term);
         sources(ctx, ctx.outside_try[bi], &mut b.insts);
     }
     // A `Move` from a constant's register left: the load goes back

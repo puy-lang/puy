@@ -1,0 +1,26 @@
+bytes: 0 200 200 200 0
+all: 7 7 7 7 7
+nothing: 7 7 7 7 7
+0
+integers: 1 2 -5
+int64: -9223372036854775808 -9223372036854775808 0
+0.50 0.50
+0 2 2
+strings: b2 b2 b2
+static: p z z s
+its copy: p q r s
+9
+ [v1 1] [v1 2] [own 1] [ 0]
+ [v1 2] [v1 2] [v1 2] [v1 2]
+ [v1 2] [ 0] [ 0] [v1 2]
+77 77
+[] [text1] [text1] [text1]
+[]
+10 10
+5 5
+destroy 10
+destroy 1
+destroy 2
+filled 3 3 3
+cleared
+destroy 3

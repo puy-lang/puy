@@ -6,8 +6,8 @@ unit System.Zip;
 // the totals of its entries are checked against MaxTotalSize and MaxFileCount then, and
 // an entry is never inflated past the size the central directory gives. The writer puts each
 // entry with its sizes in the local header (no data descriptor) and the central directory at
-// Close; it writes no Zip64 records. Extracting to files checks the names of the entries first:
-// none is written outside the directory given.
+// Close; it writes no Zip64 records. Extracting to files checks the names of the entries first and
+// writes through the directory held open: nothing is written outside it, by a name or by a link.
 
 interface
 
@@ -62,7 +62,15 @@ type
     FileComment: TBytes;
   end;
 
-  EZipException = class(Exception);
+  /// What is wrong with an archive, or with what was asked of it. ErrorKind (Puy only) is
+  /// ekPathEscapes when an entry was refused because a link leads it out of the directory to
+  /// extract to, and ekNone otherwise.
+  EZipException = class(Exception)
+  private
+    FErrorKind: TIOErrorKind;
+  public
+    property ErrorKind: TIOErrorKind read FErrorKind write FErrorKind;
+  end;
 
   TZipFile = class
   private
@@ -129,11 +137,13 @@ type
     // The name of an entry to extract, as a relative path with `/` and without the `/` that ends
     // the name of a directory (EZipException for a name that could reach outside, 7).
     function ExtractPath(Index: Integer): string;
-    // Writes the entry whose name ExtractPath checked under Path.
+    // Writes the entry whose name ExtractPath checked under Path, which Scope holds open: opened
+    // here if it is nil, once there is something to write.
     procedure ExtractEntry(
       Index: Integer;
       const RelPath, Path: string;
-      CreateSubdirs: Boolean
+      CreateSubdirs: Boolean;
+      var Scope: IDirectoryScope
     );
     function GetFileCount: Integer;
     function GetFileNames: TArray<string>;
@@ -511,16 +521,6 @@ function IsAscii(const S: string): Boolean;
 begin
   for var C in S do
     if Ord(C) > $7F then
-      Exit(False);
-  Result := True;
-end;
-
-function SameBytes(const A, B: TBytes): Boolean;
-begin
-  if Length(A) <> Length(B) then
-    Exit(False);
-  for var I := 0 to High(A) do
-    if A[I] <> B[I] then
       Exit(False);
   Result := True;
 end;
@@ -1515,7 +1515,7 @@ begin
   );
   L.FileName := Copy(Names, 0, L.FileNameLength);
   L.ExtraField := Copy(Names, L.FileNameLength, L.ExtraFieldLength);
-  if not SameBytes(L.FileName, H.FileName) or (L.CompressionMethod <> H.CompressionMethod) then
+  if not KeyEquals(L.FileName, H.FileName) or (L.CompressionMethod <> H.CompressionMethod) then
     Invalid('the local header does not match the central directory');
 
   if (H.Flag and FlagDescriptor) = 0 then
@@ -1627,19 +1627,42 @@ begin
     Result := A = B;
 end;
 
-// Whether a part of a path names a device on Windows (CON, PRN, AUX, NUL, COM1..COM9,
-// LPT1..LPT9, with any extension and in any case).
-function IsDeviceName(const Part: string): Boolean;
+type
+  // Uses TFileStream's protected functions.
+  TExtractStream = class(TFileStream)
+  public
+    // Creates the file Name in Scope, or cuts it to 0 bytes, with the exceptions of TFileStream.
+    class function CreateIn(const Scope: IDirectoryScope; const Name: string): TStream; static;
+  end;
+
+// The directory Path held open, made if it is missing.
+function OpenExtractRoot(const Path: string): IDirectoryScope;
 begin
-  var Base := Part;
-  var Dot := Pos('.', Base);
-  if Dot > 0 then
-    Base := Copy(Base, 1, Dot - 1);
-  Base := UpperCase(Base.TrimRight);
-  if (Base = 'CON') or (Base = 'PRN') or (Base = 'AUX') or (Base = 'NUL') then
-    Exit(True);
-  Result := (Length(Base) = 4) and (Base.StartsWith('COM') or Base.StartsWith('LPT')) and
-      (Base[4] >= '1') and (Base[4] <= '9');
+  var Dir := Path;
+  if Dir = '' then
+    Dir := '.';
+  TDirectory.CreateDirectory(Dir);
+  Result := TCheckedScope.OpenInUse(Dir, TScopeLinks.InsideOnly);
+end;
+
+class function TExtractStream.CreateIn(
+  const Scope: IDirectoryScope;
+  const Name: string
+): TStream;
+begin
+  try
+    Result := CreateOver(Scope.OpenFile(Name, TFileOpenMode.omCreate), Name);
+  except
+    on E: EInOutError do
+    begin
+      if E.ErrorKind = TIOErrorKind.ekPathEscapes then
+        raise;
+      var Failure := EFCreateError.Create(E.Message);
+      Failure.ErrorKind := E.ErrorKind;
+      Failure.ErrorCode := E.ErrorCode;
+      raise Failure;
+    end;
+  end;
 end;
 
 // Why the name of an entry cannot be extracted (7), or '' when it can.
@@ -1649,10 +1672,6 @@ begin
     Exit('the name is empty');
   if Name[1] = '/' then
     Exit('the name is an absolute path');
-  if Pos(':', Name) > 0 then
-    Exit('the name contains ":"');
-  if Pos('\', Name) > 0 then
-    Exit('the name contains "\"');
   if Pos(#0, Name) > 0 then
     Exit('the name contains a NUL character');
   // The `/` that ends the name of a directory is not an empty part
@@ -1660,18 +1679,20 @@ begin
   if IsDirectoryName(Rel) then
     Rel := Copy(Rel, 1, Length(Rel) - 1);
   for var Part in Rel.Split(['/']) do
+  begin
     if (Part = '') or (Part = '.') or (Part = '..') then
       Exit('the name contains an empty, "." or ".." part');
-  // The names Windows changes, refused on every target so that an archive extracts the same
-  // everywhere: a part that ends with "." or a space, and a device name
-  for var Part in Rel.Split(['/']) do
-  begin
-    if Part.EndsWith('.') or Part.EndsWith(' ') then
-      Exit('the name contains a part that ends with "." or a space');
-    if IsDeviceName(Part) then
-      Exit('the name contains a device name of Windows');
+    // Refused on every target, so that an archive extracts the same everywhere
+    var Odd := TCheckedScope.OddOnWindows(Part);
+    if Odd <> '' then
+      Exit('the name ' + Odd);
   end;
   Result := '';
+end;
+
+function CannotExtract(const Name, Reason: string): EZipException;
+begin
+  Result := EZipException.Create('cannot extract the entry "' + Name + '": ' + Reason);
 end;
 
 function TZipFile.ExtractPath(Index: Integer): string;
@@ -1679,7 +1700,7 @@ begin
   var Name := FEntries[CheckIndex(Index)].Name;
   var Reason := UnsafeReason(Name);
   if Reason <> '' then
-    raise EZipException.Create('cannot extract the entry "' + Name + '": ' + Reason);
+    raise CannotExtract(Name, Reason);
   Result := Name;
   if IsDirectoryName(Result) then
     Result := Copy(Result, 1, Length(Result) - 1);
@@ -1688,46 +1709,61 @@ end;
 procedure TZipFile.ExtractEntry(
   Index: Integer;
   const RelPath, Path: string;
-  CreateSubdirs: Boolean
+  CreateSubdirs: Boolean;
+  var Scope: IDirectoryScope
 );
 begin
-  var IsDirectory := IsDirectoryName(FEntries[Index].Name);
-  var Rel := RelPath;
-  if not CreateSubdirs then
-    Rel := Copy(Rel, LastDelimiter('/', Rel) + 1, MaxInt);
-  var Target := TPath.Combine(
-    Path,
-    StringReplace(Rel, '/', PathDelim, [TReplaceFlag.rfReplaceAll])
-  );
-  // Without the subdirectories a directory has nothing to make (as XE4)
-  if IsDirectory then
-  begin
-    // An extraction stops the streams Read returned before it, even when it reads nothing
-    Inc(FSource.Generation);
-    if CreateSubdirs then
-      TDirectory.CreateDirectory(Target);
-    Exit;
-  end;
-  // The entry is checked before its file is made
-  var Source := OpenEntry(Index);
+  var Name := FEntries[Index].Name;
   try
-    var Dir := ExtractFileDir(Target);
-    if Dir <> '' then
-      TDirectory.CreateDirectory(Dir);
-    var Dest := TFileStream.Create(Target, fmCreate);
-    try
-      var Buffer: TBytes;
-      SetLength(Buffer, ChunkSize);
-      repeat
-        var N := Source.Read(Buffer, 0, ChunkSize);
-        if N > 0 then
-          Dest.WriteBuffer(Buffer, 0, N);
-      until N = 0;
-    finally
-      Dest.Close;
+    // Without the subdirectories a directory has nothing to make (as XE4)
+    if IsDirectoryName(Name) then
+    begin
+      // An extraction stops the streams Read returned before it, even when it reads nothing
+      Inc(FSource.Generation);
+      if CreateSubdirs then
+      begin
+        if Scope = nil then
+          Scope := OpenExtractRoot(Path);
+        Scope.CreateDirectory(RelPath, True);
+      end;
+      Exit;
     end;
-  finally
-    Source.Close;
+    // The entry is checked before its file is made
+    var Source := OpenEntry(Index);
+    try
+      if Scope = nil then
+        Scope := OpenExtractRoot(Path);
+      var Target := RelPath;
+      var DirEnd := LastDelimiter('/', RelPath);
+      if not CreateSubdirs then
+        Target := Copy(RelPath, DirEnd + 1, MaxInt)
+      else if DirEnd > 0 then
+        Scope.CreateDirectory(Copy(RelPath, 1, DirEnd - 1), True);
+      var Dest := TExtractStream.CreateIn(Scope, Target);
+      try
+        var Buffer: TBytes;
+        SetLength(Buffer, ChunkSize);
+        repeat
+          var N := Source.Read(Buffer, 0, ChunkSize);
+          if N > 0 then
+            Dest.WriteBuffer(Buffer, 0, N);
+        until N = 0;
+      finally
+        Dest.Close;
+      end;
+    finally
+      Source.Close;
+    end;
+  except
+    // A link in Path that leads out of it is refused as a name that does
+    on E: EInOutError do
+    begin
+      if E.ErrorKind <> TIOErrorKind.ekPathEscapes then
+        raise;
+      var Failure := CannotExtract(Name, TCheckedScope.EscapeReason(E));
+      Failure.ErrorKind := E.ErrorKind;
+      raise Failure;
+    end;
   end;
 end;
 
@@ -1738,7 +1774,13 @@ end;
 
 procedure TZipFile.Extract(Index: Integer; const Path: string; CreateSubdirs: Boolean);
 begin
-  ExtractEntry(Index, ExtractPath(Index), Path, CreateSubdirs);
+  var Scope: IDirectoryScope := nil;
+  try
+    ExtractEntry(Index, ExtractPath(Index), Path, CreateSubdirs, Scope);
+  finally
+    if Scope <> nil then
+      Scope.Close;
+  end;
 end;
 
 procedure TZipFile.ExtractAll(const Path: string);
@@ -1748,8 +1790,14 @@ begin
   SetLength(Paths, Length(FEntries));
   for var I := 0 to High(FEntries) do
     Paths[I] := ExtractPath(I);
-  for var I := 0 to High(FEntries) do
-    ExtractEntry(I, Paths[I], Path, True);
+  var Scope: IDirectoryScope := nil;
+  try
+    for var I := 0 to High(FEntries) do
+      ExtractEntry(I, Paths[I], Path, True, Scope);
+  finally
+    if Scope <> nil then
+      Scope.Close;
+  end;
 end;
 
 class procedure TZipFile.ExtractZipFile(const ZipFileName: string; const Path: string);

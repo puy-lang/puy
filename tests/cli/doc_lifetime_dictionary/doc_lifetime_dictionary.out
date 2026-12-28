@@ -1,0 +1,58 @@
+# System.Generics.Collections.TDictionary
+
+```pascal
+type TDictionary<K, V> = class(TEnumerable<TPair<K, V>>) // not reference counted: call Free
+  type TPairEnumerator = record
+    function MoveNext: Boolean;
+    property Current: TPair<K, V> read GetCurrent;
+  end;
+  type TKeyEnumerator = record
+    function MoveNext: Boolean;
+    property Current: K read GetCurrent;
+  end;
+  type TValueEnumerator = record
+    function MoveNext: Boolean;
+    property Current: V read GetCurrent;
+  end;
+  type TKeyCollection = class(TEnumerable<K>) // not reference counted: call Free
+    destructor Destroy; override;
+    function ToArray: TArray<K>; override;
+    function GetEnumerator: TKeyEnumerator;
+    property Count: Integer read GetCount;
+  end;
+  type TValueCollection = class(TEnumerable<V>) // not reference counted: call Free
+    destructor Destroy; override;
+    function ToArray: TArray<V>; override;
+    function GetEnumerator: TValueEnumerator;
+    property Count: Integer read GetCount;
+  end;
+protected
+  procedure KeyNotify(const Key: K; Action: TCollectionNotification); virtual;
+  procedure ValueNotify(const Value: V; Action: TCollectionNotification); virtual;
+public
+  constructor Create; overload;
+  constructor Create(ACapacity: Integer); overload;
+  constructor Create(const AComparer: IEqualityComparer<K>); overload;
+  constructor Create(ACapacity: Integer; const AComparer: IEqualityComparer<K>); overload;
+  constructor Create(const Values: array of TPair<K, V>); overload;
+  constructor Create(const Source: TEnumerable<TPair<K, V>>); overload;
+  destructor Destroy; override;
+  procedure Add(const Key: K; const Value: V);
+  function TryAdd(const Key: K; const Value: V): Boolean;
+  procedure AddOrSetValue(const Key: K; const Value: V);
+  procedure Remove(const Key: K);
+  function ExtractPair(const Key: K): TPair<K, V>;
+  procedure Clear;
+  function TryGetValue(const Key: K; out Value: V): Boolean;
+  function ContainsKey(const Key: K): Boolean;
+  function ContainsValue(const Value: V): Boolean;
+  procedure TrimExcess;
+  function ToArray: TArray<TPair<K, V>>; override;
+  function GetEnumerator: TPairEnumerator;
+  property Items[const Key: K]: V read GetItem write SetItem; default;
+  property Count: Integer read FCount;
+  property Capacity: Integer read GetCapacity write SetCapacity;
+  property Keys: TKeyCollection read GetKeys;
+  property Values: TValueCollection read GetValues;
+end;
+```

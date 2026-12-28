@@ -443,6 +443,20 @@ pub mod setbits {
         })
     }
 
+    /// The runs of consecutive ordinals `(first, last)`, in ascending order and as long as they
+    /// can be (no two are adjacent).
+    pub fn ranges(w: &[u64]) -> impl Iterator<Item = (i128, i128)> + '_ {
+        let mut rest = elements(w).peekable();
+        std::iter::from_fn(move || {
+            let first = rest.next()?;
+            let mut last = first;
+            while rest.next_if_eq(&(last + 1)).is_some() {
+                last += 1;
+            }
+            Some((first, last))
+        })
+    }
+
     /// Whether every element of `a` is in `b`.
     pub fn is_subset(a: &[u64], b: &[u64]) -> bool {
         zip(a, b, |x, y| x & !y).is_empty()
@@ -999,6 +1013,9 @@ pub struct TypeTable {
     /// on and their descendants until one overrides both `Equals` and `GetHashCode` or declares
     /// its own `Equal`. An instantiation is treated as its definition.
     pub value_equality: std::collections::HashSet<TypeId>,
+    /// The extension classes ([`TypeTable::is_extension_class`]), added once the methods of
+    /// each are declared.
+    pub extension_classes: std::collections::HashSet<TypeId>,
     /// The fields marked `[EqualityMember]` (`docs/spec/equality.md` 3.4): (the class declaring
     /// it, its slot). An instantiation's are its definition's.
     pub equality_members: std::collections::HashSet<(TypeId, u32)>,
@@ -1522,6 +1539,7 @@ impl TypeTable {
             instance_index: Default::default(),
             subst_cache: std::collections::HashMap::new(),
             value_equality: Default::default(),
+            extension_classes: Default::default(),
             equality_members: Default::default(),
             anon_record_files: Default::default(),
             distinct_roots: Default::default(),
@@ -1968,12 +1986,17 @@ impl TypeTable {
     /// `id` with (`docs/spec/stdlib/Puy.Serialization/README.md` 8.4): the public `Create`
     /// without parameters of the nearest class declaring a constructor `Create` (`Ok(None)` for
     /// the built-in `TObject.Create`, when no class declares one), `Err` when that class
-    /// declares none. The generated code and the type information (for the path through RTTI)
+    /// declares none, or for an extension class without a `native` one (its instance would hold
+    /// no Rust value). The generated code and the type information (for the path through RTTI)
     /// both ask this.
     pub fn plain_ctor(&self, id: TypeId) -> Result<Option<&ClassMethod>, NoPlainCtor> {
         for c in self.class_chain(id) {
             if c == TOBJECT || c == TREFOBJECT {
-                return Ok(None);
+                return if self.is_extension_class(id) {
+                    Err(NoPlainCtor)
+                } else {
+                    Ok(None)
+                };
             }
             let mut ctors = self.class_methods(c).iter().filter(|m| {
                 m.kind == MethodKind::Constructor
@@ -1990,6 +2013,12 @@ impl TypeTable {
                 .ok_or(NoPlainCtor);
         }
         Ok(None)
+    }
+
+    /// Whether `id` is an extension class, whose instances hold a Rust value
+    /// (`docs/spec/extensions.md` 2.2).
+    pub fn is_extension_class(&self, id: TypeId) -> bool {
+        self.extension_classes.contains(&id)
     }
 
     pub fn class_is_abstract(&self, id: TypeId) -> bool {
@@ -2301,12 +2330,33 @@ impl TypeTable {
         }
     }
 
-    /// Whether `ty` is a dynamic or open array of `Byte`, whose elements the VM holds one byte
-    /// each (a dynamic array of bytes: requirements §5.5, `docs/spec/types.md` 9): the type entry
-    /// of a dynamic array of bytes and the instructions reading and writing its elements
-    /// (`BytesGet` / `BytesSet`) both follow this.
-    pub fn is_bytes_array(&self, ty: Ty) -> bool {
-        self.dyn_elem(ty) == Some(Ty::Byte)
+    /// How the VM holds the elements of the dynamic or open array `ty` (`bytecode::DYN_BYTES` ...;
+    /// 0 for slots, and for any other type; requirements §5.5, `docs/spec/types.md` 9): the type
+    /// entry of a dynamic array and the instructions reading and writing its elements
+    /// (`BytesGet` / `BytesSet` of packed ones) both follow this. A subrange is held at the size of
+    /// its base type, not of its range, which a value may be out of under `{$R-}`; a distinct type
+    /// as its root (one of `Byte` in slots), also once it is erased into a subrange (`sema::erase`).
+    pub fn packing(&self, ty: Ty) -> u32 {
+        use crate::bytecode::{DYN_BYTES, DYN_INT32, DYN_UINT32};
+        match self.dyn_elem(ty) {
+            Some(Ty::Byte) => DYN_BYTES,
+            Some(elem) => {
+                let held = match elem {
+                    Ty::Distinct(_) => self.root(elem),
+                    Ty::Subrange(id) => match self.distinct_roots.get(&id) {
+                        Some(root) => *root,
+                        None => self.base(elem),
+                    },
+                    t => t,
+                };
+                match held {
+                    Ty::Integer => DYN_INT32,
+                    Ty::Cardinal | Ty::Single => DYN_UINT32,
+                    _ => 0,
+                }
+            }
+            None => 0,
+        }
     }
 
     /// The element type of any array (static, dynamic, open).

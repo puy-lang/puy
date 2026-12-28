@@ -44,3 +44,4 @@ error[E0700]: undeclared identifier `Count`
 
 error: aborting due to 5 errors
 help: 1 fix can be applied with `puy fix`
+help: for more information about E0700, try `puy explain E0700`

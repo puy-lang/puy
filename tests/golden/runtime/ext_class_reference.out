@@ -1,0 +1,13 @@
+TOpen made
+TShut made
+class `TTicket` has no `native` constructor that can be called through a class reference
+class `TToken` has no `native` constructor that can be called through a class reference
+class `TCounter` has no `native` constructor that can be called through a class reference
+class `TGauge` has no `native` constructor that can be called through a class reference
+TShut made
+EInvalidCast: class `TTicket` has no `native` constructor that can be called through a class reference
+EInvalidCast: class `TToken` has no `native` constructor that can be called through a class reference
+TGauge made
+TCounter made
+5 5
+live 0

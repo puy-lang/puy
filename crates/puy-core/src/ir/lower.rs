@@ -16,6 +16,8 @@
 mod frozen;
 mod tvalue;
 
+use std::borrow::Cow;
+
 use super::*;
 use crate::bytecode::vars::Then;
 use crate::bytecode::{self, op, random_op};
@@ -24,19 +26,38 @@ use crate::sema::hir::*;
 use crate::sema::types::{
     Const, EXCEPTION, KeyKind, OrderKind, TypeId, TypeTable, bound_text, setbits,
 };
-use crate::source::{FileId, SourceMap, Span};
+use crate::source::{FileId, SourceMap, Span, TextSize};
+use crate::syntax::SyntaxKind;
 use crate::syntax::ast::ParamMode;
 
 /// The most operands one `ConcatStrN` joins (`FuncLower::concat_n`): `C` stays a narrow operand.
 const CONCAT_N_MAX: usize = 255;
+/// A `case` of an ordinal type with more tests than this (a range has two) is a binary search;
+/// others compare the labels in order, which is faster for few of them
+/// (`docs/notes/benchmark-m7c/M7-129.md`).
+const CASE_LINEAR_TESTS: usize = 16;
+/// The binary search of a `case` compares this many ranges or fewer one by one.
+const CASE_LEAF_RANGES: usize = 3;
+/// An `in` with a constant set of this many ranges or fewer compares the value with them one by
+/// one (at most 16 tests, as a `case`); more are looked up in the set, since the comparisons get
+/// longer and slower (`docs/notes/benchmark-m7c/M7-186.md`).
+const SET_IN_RANGES: usize = 8;
 
-/// Lowers the program. Expects a program without errors. `files` are the directives and the
-/// source file of each unit of `p.units` (same order), `paths` the source paths of the unit
-/// section (`docs/spec/units.md` 6.3). The positions of a unit joined from several files are
-/// mapped back to those files through `sources` (`docs/spec/collections.md` 1.2).
+/// The source of a unit, as the lowering needs it.
+pub struct UnitSource<'a> {
+    pub dir: &'a DirectiveOutput,
+    pub file: FileId,
+    /// The positions of the binary operators, in ascending order.
+    pub operators: &'a [TextSize],
+}
+
+/// Lowers the program. Expects a program without errors. `files` are the sources of the units of
+/// `p.units` (same order), `paths` the source paths of the unit section (`docs/spec/units.md` 6.3).
+/// The positions of a unit joined from several files are mapped back to those files through
+/// `sources` (`docs/spec/collections.md` 1.2).
 pub fn lower(
     p: &Program,
-    files: &[(&DirectiveOutput, FileId)],
+    files: &[UnitSource<'_>],
     sources: &SourceMap,
     paths: &[String],
     variable_dump: bool,
@@ -118,7 +139,7 @@ pub fn lower(
             );
         }
     }
-    let func_names = p
+    let func_names: Vec<String> = p
         .routines
         .iter()
         .map(|r| {
@@ -139,7 +160,7 @@ pub fn lower(
     let included: Vec<String> = files
         .iter()
         .zip(paths)
-        .flat_map(|((_, f), path)| sources.joined_files(*f, path))
+        .flat_map(|(f, path)| sources.joined_files(f.file, path))
         .map(|f| sources.get(f).path.clone())
         .collect();
     let (ext_units, ext_unit_of) = ext_units(p);
@@ -149,12 +170,14 @@ pub fn lower(
         paths,
         included,
         variable_dump,
+        wrapped_parens: p.units.iter().map(|u| &u.wrapped_parens[..]).collect(),
         unit: 0,
         hosts: Vec::new(),
         exts: Vec::new(),
         ext_unit_of,
         unit_names: p.units.iter().map(|u| u.name.clone()).collect(),
         func_index,
+        send_owned: frozen::send_owned_routines(&func_names),
         func_names,
         ctors: (0..p.types.defs.len() as u32)
             .flat_map(|t| p.types.class_methods(crate::sema::types::TypeId(t)))
@@ -277,9 +300,7 @@ fn ext_units(p: &Program) -> (Vec<super::ExtUnit>, Vec<Option<u32>>) {
         for t in 0..p.types.defs.len() as u32 {
             let id = crate::sema::types::TypeId(t);
             let crate::sema::types::TypeKind::Class {
-                unit: Some(unit),
-                methods,
-                ..
+                unit: Some(unit), ..
             } = &p.types.get(id).kind
             else {
                 continue;
@@ -287,11 +308,7 @@ fn ext_units(p: &Program) -> (Vec<super::ExtUnit>, Vec<Option<u32>>) {
             if *unit as usize != k {
                 continue;
             }
-            let native = methods
-                .iter()
-                .filter_map(|m| m.routine)
-                .any(|r| p.routines[r.0 as usize].native);
-            if native {
+            if p.types.is_extension_class(id) {
                 let name = p.types.get(id).name.clone().unwrap_or_default();
                 classes.push((name, Ty::Class(id)));
             } else if p.types.is_exception_class(id) {
@@ -316,7 +333,7 @@ pub struct DeclaredExtension {
     pub unit: String,
     /// The `native` routines, by the names they are bound by (`Crc32`, `TArchive.Count`)
     pub functions: Vec<String>,
-    /// The classes with `native` methods
+    /// The extension classes (`docs/spec/extensions.md` 2.2)
     pub classes: Vec<String>,
 }
 
@@ -341,8 +358,8 @@ pub fn declared_extensions(p: &Program) -> Vec<DeclaredExtension> {
 }
 
 struct ModuleLower<'a> {
-    /// Directives and source file of each unit.
-    files: &'a [(&'a DirectiveOutput, FileId)],
+    /// The source of each unit.
+    files: &'a [UnitSource<'a>],
     sources: &'a SourceMap,
     /// The source path of each unit.
     paths: &'a [String],
@@ -350,6 +367,8 @@ struct ModuleLower<'a> {
     included: Vec<String>,
     /// `Module::variable_dump`.
     variable_dump: bool,
+    /// `UnitHir::wrapped_parens` of each unit.
+    wrapped_parens: Vec<&'a [(TextSize, TextSize)]>,
     /// The unit of the function being lowered.
     unit: usize,
     hosts: Vec<HostEntry>,
@@ -362,6 +381,8 @@ struct ModuleLower<'a> {
     func_index: Vec<u32>,
     /// The full name of each routine (`Hello.TShape.Area`; the `ir` dump of `CallVirtual`).
     func_names: Vec<String>,
+    /// [`frozen::send_owned_routines`].
+    send_owned: std::collections::HashMap<RoutineId, RoutineId>,
     /// The constructors (never inlined; `docs/design/inlining.md` 3.3).
     ctors: std::collections::HashSet<RoutineId>,
 }
@@ -444,12 +465,34 @@ impl ModuleLower<'_> {
     /// The span in the file it came from (a unit joined from several files).
     fn resolve(&self, span: TextRange) -> Span {
         self.sources
-            .resolve(Span::new(self.files[self.unit].1, span))
+            .resolve(Span::new(self.files[self.unit].file, span))
     }
 
     fn line_of(&self, span: TextRange) -> u32 {
         let s = self.resolve(span);
         self.sources.get(s.file).line_col(s.range.start()).line
+    }
+
+    /// The line of the instructions of an expression or a place that starts at `span`: that of
+    /// its first token after any `(` it starts with (`docs/spec/bytecode.md` 3.2).
+    fn expr_line(&self, span: TextRange) -> u32 {
+        let parens = self.wrapped_parens[self.unit];
+        match parens.binary_search_by_key(&span.start(), |p| p.0) {
+            Ok(i) => self.line_of(TextRange::empty(parens[i].1)),
+            Err(_) => self.line_of(span),
+        }
+    }
+
+    /// The line of the instructions of a binary operator (`is`, `as` or an overloaded one) of the
+    /// expression at `whole` whose left operand is at `lhs`: that of the operator, the first one
+    /// after the operand (`docs/spec/bytecode.md` 3.2). An expression the compiler made has no
+    /// operator there: the line it starts at.
+    fn operator_line(&self, lhs: TextRange, whole: TextRange) -> u32 {
+        let operators = self.files[self.unit].operators;
+        match operators.get(operators.partition_point(|&p| p < lhs.end())) {
+            Some(&p) if p < whole.end() => self.line_of(TextRange::empty(p)),
+            _ => self.expr_line(whole),
+        }
     }
 
     /// The source file of a function whose name is at `span` (`Function::file`): the unit's,
@@ -463,7 +506,7 @@ impl ModuleLower<'_> {
     }
 
     fn dir(&self) -> &DirectiveOutput {
-        self.files[self.unit].0
+        self.files[self.unit].dir
     }
 }
 
@@ -519,6 +562,8 @@ struct FuncLower<'m, 'a> {
     guarded: u32,
     /// The routine is of a unit measured for coverage (`ir::Function::measured`).
     measured: bool,
+    /// The types of the values made a `TValue` ([`Function::wraps`]).
+    wraps: Vec<Ty>,
     /// Some statement has its marker ([`FuncLower::mark_line`]).
     marked: bool,
     /// The `on` clauses being lowered, outermost first: what each does with the exception
@@ -539,6 +584,13 @@ struct FuncLower<'m, 'a> {
     probe_written: Vec<VarId>,
     probe_regs: Vec<Reg>,
     probe_marks: Vec<Reg>,
+    /// Under [`ModuleLower::variable_dump`]: for each variable, where it can be seen, when that
+    /// is not the whole routine ([`super::VarReg::scope`]; its end is set when the scope ends).
+    scopes: Vec<Option<(Position, Position)>>,
+    /// The variables of `scopes` that can be seen here, outermost first.
+    in_scope: Vec<VarId>,
+    /// The first variable [`Self::open_script_vars`] has not looked at.
+    next_script_var: usize,
 }
 
 impl<'m, 'a> FuncLower<'m, 'a> {
@@ -560,6 +612,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         // Where the variables are shown, the report reads them after an exception, as the
         // handler of a `try` around the whole routine would
         let guarded = u32::from(ml.variable_dump);
+        let scoped = ml.variable_dump;
         FuncLower {
             ml,
             r,
@@ -578,6 +631,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             tries: Vec::new(),
             guarded,
             measured: program.units[r.unit as usize].measured,
+            wraps: Vec::new(),
             marked: false,
             clauses: Vec::new(),
             current_overflow: false,
@@ -586,6 +640,13 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             probe_written: Vec::new(),
             probe_regs: Vec::new(),
             probe_marks: Vec::new(),
+            scopes: r
+                .vars
+                .iter()
+                .map(|v| (scoped && has_scope(v, id.is_none())).then(Default::default))
+                .collect(),
+            in_scope: Vec::new(),
+            next_script_var: 0,
         }
     }
 
@@ -613,8 +674,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.release(m);
         }
         for s in &self.r.body {
+            self.open_script_vars(s.span.start());
             self.stmt(s);
         }
+        self.open_script_vars(self.r.end_span.end());
         // Final Ret / RetVoid
         self.line = self.ml.line_of(self.r.end_span);
         // A body without statements is seen by its `end`
@@ -622,6 +685,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.mark_line();
         }
         self.emit_return();
+        self.close_scopes(0);
         let index: Vec<Option<BlockId>> = {
             let mut index = vec![None; self.blocks.len()];
             for (i, b) in self.order.iter().enumerate() {
@@ -675,6 +739,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     is_for_var: v.is_for_var,
                     shared: v.captured || v.cell,
                     expand: self.var_expand(i as u32),
+                    scope: self.scopes[i],
                 })
                 .chain(self.cells.iter().map(|c| {
                     let v = &self.r.vars[c.0 as usize];
@@ -688,6 +753,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                         is_for_var: false,
                         shared: true,
                         expand: VarExpand::No,
+                        scope: None,
                     }
                 }))
                 .collect(),
@@ -698,6 +764,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             lifecycle: self.r.dtor_of.is_some()
                 || self.id.is_some_and(|id| self.ml.ctors.contains(&id)),
             measured: self.measured,
+            wraps: self.wraps,
             inlines: Vec::new(),
         }
     }
@@ -778,6 +845,84 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 b
             }
         }
+    }
+
+    /// Where the next instruction (or the terminator of the open block) goes.
+    fn position(&self) -> Position {
+        match self.cur {
+            Some(b) => Position {
+                block: self.next_position() - 1,
+                inst: self.blocks[b as usize].insts.len() as u32,
+            },
+            None => Position {
+                block: self.next_position(),
+                inst: 0,
+            },
+        }
+    }
+
+    /// The scope of `v` starts here, unless it can be seen in the whole routine
+    /// (`docs/spec/semantics.md` 4.1).
+    fn open_scope(&mut self, v: VarId) {
+        // The element of `for..in` is assigned like an initial value, inside the scope
+        if self.scopes[v.0 as usize].is_none() || self.in_scope.contains(&v) {
+            return;
+        }
+        let at = self.position();
+        self.scopes[v.0 as usize] = Some((at, at));
+        self.in_scope.push(v);
+    }
+
+    /// The scopes opened since there were `outer` of them end here.
+    fn close_scopes(&mut self, outer: usize) {
+        let at = self.position();
+        for v in self.in_scope.drain(outer..) {
+            if let Some((_, end)) = &mut self.scopes[v.0 as usize] {
+                *end = at;
+            }
+        }
+    }
+
+    /// The scopes of the variables a script declares in `var` blocks before `pos`: one without
+    /// an initial value has no statement.
+    fn open_script_vars(&mut self, pos: TextSize) {
+        if !self.ml.variable_dump || self.id.is_some() {
+            return;
+        }
+        // The variables are in the order of their declarations
+        while let Some(v) = self.r.vars.get(self.next_script_var) {
+            if decl_kind(v) == Some(SyntaxKind::VAR_DECL) {
+                if v.span.start() >= pos {
+                    break;
+                }
+                self.open_scope(VarId(self.next_script_var as u32));
+            }
+            self.next_script_var += 1;
+        }
+    }
+
+    /// The scope of the loop variable of a `for var` starts here; gives the number of scopes
+    /// around it.
+    fn open_loop_var(&mut self, var: ForVar) -> usize {
+        let outer = self.in_scope.len();
+        if let ForVar::Local(v) = var {
+            self.open_scope(v);
+        }
+        outer
+    }
+
+    /// A statement that is a scope of its own (the body of `then`, `do`, a `case` arm or `on`).
+    fn body(&mut self, s: &Stmt) {
+        self.block(std::slice::from_ref(s));
+    }
+
+    /// The statements of a block: the variables declared in them can be seen up to its end.
+    fn block(&mut self, list: &[Stmt]) {
+        let outer = self.in_scope.len();
+        for s in list {
+            self.stmt(s);
+        }
+        self.close_scopes(outer);
     }
 
     fn terminate(&mut self, term: Term) {
@@ -1123,7 +1268,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     }
 
     /// Lets go of the owning temporaries created since `self.owned` had `first` entries
-    /// (`Release`, which also clears them), and returns them. On a path where one was not written,
+    /// (`Release` or `ReleaseObj`, which also clears them), and returns them. On a path where one was not written,
     /// it holds 0 or a value of an earlier pass that it still owns, so releasing it is always
     /// right. Nothing is emitted where the code is unreachable (the end of the routine releases
     /// them there).
@@ -1133,11 +1278,12 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         regs
     }
 
-    /// `Release` of each of `regs`, newest first, where the code is reachable.
+    /// `Release` (`ReleaseObj`) of each of `regs`, newest first, where the code is reachable.
     fn emit_releases(&mut self, regs: &[Reg]) {
         if self.cur.is_some() {
             for &r in regs.iter().rev() {
-                self.op1(op::RELEASE, r);
+                let ty = self.reg_type(r).expect("an owning temporary has a type");
+                self.clear_value(ty, r);
             }
         }
     }
@@ -1146,10 +1292,28 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.next_slot = mark;
     }
 
+    /// Goes to the line of the expression that starts at `span` and returns the line before.
     fn set_line(&mut self, span: TextRange) -> u32 {
-        let old = self.line;
-        self.line = self.ml.line_of(span);
-        old
+        let line = self.ml.expr_line(span);
+        std::mem::replace(&mut self.line, line)
+    }
+
+    /// Runs `f`, which reads or writes `place`, on the line of the place (`docs/spec/bytecode.md`
+    /// 3.2) and comes back to the caller's line. A place that is not written in the source stays
+    /// on the caller's line.
+    fn on_place_line<T>(&mut self, place: &Place, f: impl FnOnce(&mut Self) -> T) -> T {
+        let line = place
+            .start_span()
+            .map_or(self.line, |span| self.ml.expr_line(span));
+        self.on_line(line, f)
+    }
+
+    /// Runs `f` on `line` and comes back to the caller's line.
+    fn on_line<T>(&mut self, line: u32, f: impl FnOnce(&mut Self) -> T) -> T {
+        let old = std::mem::replace(&mut self.line, line);
+        let r = f(self);
+        self.line = old;
+        r
     }
 
     fn reg_of(&self, v: VarId) -> Reg {
@@ -1240,6 +1404,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             return;
         }
+        let old = self.set_line(value.span);
         match &value.kind {
             ExprKind::Builtin {
                 func: Builtin::Default,
@@ -1253,6 +1418,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             _ if let Some(p) = frozen::frozen_path(value) => self.frozen_spread(&p, &dst),
             _ => self.read_field_with(value, |this, h, c| this.hop_spread(h, c, &dst)),
         }
+        self.line = old;
     }
 
     /// An assignment of an expanded record (or a record field of one) whole to a flat place:
@@ -1261,9 +1427,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let src = self.field_regs(first, ty);
         match target {
             Place::ObjField { base, slot, ty, .. } => {
-                let b = self.obj_handle(base, false);
-                let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty);
-                self.hop_gather(&h, b, &src);
+                let b = self.obj_handle(base, Runs::Nothing);
+                let h = self.obj_hop(base, *slot, *ty);
+                self.on_place_line(target, |this| this.hop_gather(&h, b, &src));
             }
             Place::Field { .. } | Place::Elem { .. } => {
                 let part = self.eval_part(target);
@@ -1645,7 +1811,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     // ---- Statements ----
 
     fn stmt(&mut self, s: &Stmt) {
-        let old = self.set_line(s.span);
+        // A statement is on the line it starts at, also when that is a `(` (`docs/spec/test.md`
+        // 16.2)
+        let line = self.ml.line_of(s.span);
+        let old = std::mem::replace(&mut self.line, line);
         let mark = self.mark();
         let first_owned = self.owned.len();
         let saved_overflow = self.current_overflow;
@@ -1661,16 +1830,18 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 ..
             } => {
                 if *is_init && let Place::Var(v, _) = target {
+                    self.open_scope(*v);
                     self.renew_cell(*v);
                 }
                 self.assign(target, value)
             }
-            StmtKind::Declare(v) => self.renew_cell(*v),
-            StmtKind::Block(list) => {
-                for x in list {
-                    self.stmt(x);
+            StmtKind::Declare(vars) => {
+                for &v in vars {
+                    self.open_scope(v);
+                    self.renew_cell(v);
                 }
             }
+            StmtKind::Block(list) => self.block(list),
             StmtKind::Expr(e) => match &e.kind {
                 ExprKind::InheritedBuiltin { msg: None, .. } => {}
                 ExprKind::InheritedBuiltin { .. } => {
@@ -1684,7 +1855,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     args,
                     dispatch,
                 } if self.program.routines[routine.0 as usize].ret.is_none() => {
-                    self.call_routine(*routine, args, *dispatch, None)
+                    match self.send_owned_call(*routine, args) {
+                        Some((owned, args)) => self.call_routine(owned, &args, *dispatch, None),
+                        None => self.call_routine(*routine, args, *dispatch, None),
+                    }
                 }
                 // Nor does a function whose unmanaged result is dropped: the result stays in the
                 // frame, and the arguments start where a procedure call's would (so that they
@@ -1742,7 +1916,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     match self.fixed_cond(cond) {
                         Some(false) => continue,
                         Some(true) => {
-                            self.stmt(body);
+                            self.body(body);
                             chosen = true;
                             break;
                         }
@@ -1755,7 +1929,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     self.release(m);
                     // The condition's temporaries are let go on both paths before the bodies run
                     let cond_regs = self.release_owned(first);
-                    self.stmt(body);
+                    self.body(body);
                     self.jump(end);
                     self.bind(next);
                     self.emit_releases(&cond_regs);
@@ -1763,7 +1937,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 if let Some(e) = else_body
                     && !chosen
                 {
-                    self.stmt(e);
+                    self.body(e);
                 }
                 self.bind(end);
             }
@@ -1784,7 +1958,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let cond_regs = self.release_owned(first);
                 self.loops.push((end, top, self.cleanup.len()));
                 self.mark_line();
-                self.stmt(body);
+                self.body(body);
                 self.loops.pop();
                 self.jump(top);
                 self.bind(end);
@@ -1797,6 +1971,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.bind(top);
                 self.loops.push((end, cont, self.cleanup.len()));
                 self.mark_line();
+                // The variables of the body can be seen in the condition
+                let outer = self.in_scope.len();
                 for x in body {
                     self.stmt(x);
                 }
@@ -1807,6 +1983,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let first = self.owned.len();
                 let back = self.new_block();
                 self.cond(cond, back, false);
+                self.close_scopes(outer);
                 self.release(m);
                 // The condition's temporaries are let go after the loop and before the next
                 // iteration (`docs/design/lifetime.md` 3.4)
@@ -1830,7 +2007,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 body,
                 counter,
                 ..
-            } => self.for_stmt(*var, *counter, from, to, *downto, body),
+            } => {
+                let outer = self.open_loop_var(*var);
+                self.for_stmt(*var, *counter, from, to, *downto, body);
+                self.close_scopes(outer);
+            }
             StmtKind::ForIn {
                 var,
                 coll,
@@ -1839,7 +2020,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 body,
                 enumerator: Some(en),
                 ..
-            } => self.for_in_enum(*var, *coll_var, *idx_var, coll, en, body),
+            } => {
+                let outer = self.open_loop_var(*var);
+                self.for_in_enum(*var, *coll_var, *idx_var, coll, en, body);
+                self.close_scopes(outer);
+            }
             StmtKind::ForIn {
                 var,
                 coll,
@@ -1849,18 +2034,19 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 conv,
                 body,
                 ..
-            } => self.for_in(
-                &ForIn {
+            } => {
+                let outer = self.open_loop_var(*var);
+                let f = ForIn {
                     var: *var,
                     coll_var: *coll_var,
                     idx_var: *idx_var,
                     coll_ty: coll.ty,
                     elem: *elem,
                     conv: *conv,
-                },
-                coll,
-                body,
-            ),
+                };
+                self.for_in(&f, coll, body);
+                self.close_scopes(outer);
+            }
             StmtKind::Break => {
                 if let Some(i) = self.loops.len().checked_sub(1) {
                     self.leave(Leave::Break(i));
@@ -1949,6 +2135,23 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 index,
                 count,
             } => self.array_sort_range(target, index, count),
+            StmtKind::ArrayCopyRange {
+                target,
+                to,
+                source,
+                from,
+                count,
+            } => self.array_write_range(
+                op::intr::ARRAY_COPY_RANGE,
+                target,
+                &[to, source, from, count],
+            ),
+            StmtKind::ArrayFillRange {
+                target,
+                index,
+                count,
+                value,
+            } => self.array_write_range(op::intr::ARRAY_FILL_RANGE, target, &[index, count, value]),
             StmtKind::HashRelink {
                 buckets,
                 hashes,
@@ -1980,7 +2183,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // failure (the marks start cleared)
                 self.probe_written = probe_vars(cond)
                     .into_iter()
-                    .filter(|v| expr_writes_var(cond, *v))
+                    .filter(|v| self.may_write_local(cond, *v))
                     .collect();
                 self.probe_regs = probes.iter().map(|p| self.alloc(p.ty)).collect();
                 self.probe_marks = (0..*marks).map(|_| self.alloc(Ty::Boolean)).collect();
@@ -2055,18 +2258,52 @@ impl<'m, 'a> FuncLower<'m, 'a> {
 
     // ---- `try` (`docs/spec/exceptions.md` 6.2, 6.3) ----
 
-    /// The exception of the lexically innermost `except` block.
     /// `case` (`docs/spec/semantics.md` 4.10): the selector is evaluated once, then compared with
-    /// the labels in order; a match jumps to its arm, and no match goes on to the `else` part.
+    /// the labels in order, or by a binary search if an ordinal `case` has many of them; a match
+    /// jumps to its arm, and no match goes on to the `else` part.
     fn case_stmt(&mut self, selector: &Expr, arms: &[CaseArm], else_body: Option<&[Stmt]>) {
         let end = self.new_block();
-        let s = self.expr_any(selector);
         let ty = selector.ty;
+        // The labels of a string `case` are constants, and the selector is not read after the jump
+        let s = if ty == Ty::String {
+            self.text_read_now(selector)
+        } else {
+            self.expr_any(selector)
+        };
+        let targets: Vec<BlockId> = arms.iter().map(|_| self.new_block()).collect();
+        if ty != Ty::String && case_tests(arms) > CASE_LINEAR_TESTS {
+            let ranges = case_ranges(arms, &targets);
+            let no_match = self.new_block();
+            // The whole range of the type of the register, not of the selector's type: a value
+            // out of the latter (a cast without checks) matches no label
+            let known = if ty == Ty::UInt64 {
+                (0, i128::from(u64::MAX))
+            } else {
+                (i128::from(i64::MIN), i128::from(i64::MAX))
+            };
+            self.case_search(s, ty, &ranges, known, no_match);
+            self.bind(no_match);
+        } else {
+            self.case_in_order(s, ty, arms, &targets);
+        }
+        if let Some(list) = else_body {
+            self.block(list);
+        }
+        self.jump(end);
+        for (arm, target) in arms.iter().zip(targets) {
+            self.bind(target);
+            if let Some(b) = &arm.body {
+                self.body(b);
+            }
+            self.jump(end);
+        }
+        self.bind(end);
+    }
+
+    /// Compares the selector `s` of a `case` with the labels in the order they are written.
+    fn case_in_order(&mut self, s: Reg, ty: Ty, arms: &[CaseArm], targets: &[BlockId]) {
         let unsigned = ty == Ty::UInt64;
-        let mut targets = Vec::new();
-        for arm in arms {
-            let target = self.new_block();
-            targets.push(target);
+        for (arm, &target) in arms.iter().zip(targets) {
             for l in &arm.labels {
                 let old = self.set_line(l.low.span);
                 let mark = self.mark();
@@ -2091,20 +2328,139 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.line = old;
             }
         }
-        if let Some(list) = else_body {
-            for x in list {
-                self.stmt(x);
+    }
+
+    /// Jumps to the target of the one of `ranges` (sorted, apart from each other) that has the
+    /// selector `s`, known to be in `known` (both ends included), or to `no_match`: halves the
+    /// ranges until few are left, and compares these from the lowest. A bound that `known`
+    /// already tells is not compared. Leaves no open block.
+    fn case_search(
+        &mut self,
+        s: Reg,
+        ty: Ty,
+        ranges: &[CaseRange],
+        known: (i128, i128),
+        no_match: BlockId,
+    ) {
+        if ranges.len() > CASE_LEAF_RANGES {
+            let (low, high) = ranges.split_at(ranges.len() / 2);
+            let pivot = high[0].low;
+            let upper = self.new_block();
+            self.case_compare(BinOp::Ge, s, ty, pivot, upper);
+            self.case_search(s, ty, low, (known.0, pivot - 1), no_match);
+            self.bind(upper);
+            self.case_search(s, ty, high, (pivot, known.1), no_match);
+            return;
+        }
+        let (mut from, to) = known;
+        for r in ranges {
+            match (r.low <= from, r.high >= to) {
+                // Nothing else is left, so the ranges after it are none
+                (true, true) => {
+                    self.jump(r.target);
+                    return;
+                }
+                _ if r.low == r.high => self.case_compare(BinOp::Eq, s, ty, r.low, r.target),
+                (true, false) => self.case_compare(BinOp::Le, s, ty, r.high, r.target),
+                (false, true) => {
+                    // The last range of the leaf: what is left is lower than it
+                    self.case_compare(BinOp::Ge, s, ty, r.low, r.target);
+                    break;
+                }
+                (false, false) => {
+                    // The ranges after it are higher
+                    self.case_compare(BinOp::Lt, s, ty, r.low, no_match);
+                    self.case_compare(BinOp::Le, s, ty, r.high, r.target);
+                }
+            }
+            // One value compared with `=` tells nothing of the values below it
+            if r.low <= from || r.low < r.high {
+                from = r.high + 1;
             }
         }
-        self.jump(end);
-        for (arm, target) in arms.iter().zip(targets) {
-            self.bind(target);
-            if let Some(b) = &arm.body {
-                self.stmt(b);
+        self.jump(no_match);
+    }
+
+    /// Whether the value in `x` is in the constant set of `ranges` (sorted, apart from each
+    /// other), into `dst`, which may be `x`.
+    fn in_ranges(&mut self, dst: Reg, x: Reg, ranges: &[(i128, i128)]) {
+        match ranges {
+            [] => self.op1(op::LOAD_ZERO, dst),
+            [(low, high)] if low == high => {
+                let mark = self.mark();
+                let v = self.alloc(Ty::Int64);
+                self.load_const(v, &Const::Int(*low), Ty::Int64);
+                self.compare_int(BinOp::Eq, dst, x, v, false);
+                self.release(mark);
             }
-            self.jump(end);
+            _ => {
+                let outside = self.new_block();
+                let end = self.new_block();
+                self.in_ranges_jump(x, ranges, outside, false);
+                self.load_const(dst, &Const::Bool(true), Ty::Boolean);
+                self.jump(end);
+                self.bind(outside);
+                self.op1(op::LOAD_ZERO, dst);
+                self.jump(end);
+                self.bind(end);
+            }
         }
-        self.bind(end);
+    }
+
+    /// Jumps to `target` if whether the value in `x` is in the constant set of `ranges` equals
+    /// `jump_if`; otherwise execution continues in a new block.
+    fn in_ranges_jump(&mut self, x: Reg, ranges: &[(i128, i128)], target: BlockId, jump_if: bool) {
+        let next = self.new_block();
+        let (inside, outside) = if jump_if {
+            (target, next)
+        } else {
+            (next, target)
+        };
+        // The registers hold `i64`s, and a `UInt64` above them reads as a negative number, which
+        // is in no set either
+        let ty = Ty::Int64;
+        if let Some((&(last_low, last_high), before)) = ranges.split_last() {
+            for &(low, high) in before {
+                if low == high {
+                    self.case_compare(BinOp::Eq, x, ty, low, inside);
+                } else {
+                    // The ranges after it are higher
+                    self.case_compare(BinOp::Lt, x, ty, low, outside);
+                    self.case_compare(BinOp::Le, x, ty, high, inside);
+                }
+            }
+            if last_low == last_high {
+                self.case_compare(BinOp::Ne, x, ty, last_low, outside);
+            } else {
+                self.case_compare(BinOp::Lt, x, ty, last_low, outside);
+                self.case_compare(BinOp::Gt, x, ty, last_high, outside);
+            }
+            self.jump(inside);
+        } else {
+            self.jump(outside);
+        }
+        self.bind(next);
+    }
+
+    /// The value on the left of a step: `first` with the steps `before` it applied.
+    fn left_operand(&mut self, first: &Expr, before: &[BinStep]) -> Reg {
+        let Some(last) = before.last() else {
+            return self.expr_any(first);
+        };
+        let t = self.alloc(last.ty);
+        let p = self.binary_lazy(first, before, t);
+        self.settle(t, p);
+        t
+    }
+
+    /// Jumps to `target` if the value in `s` (the selector of a `case`, or the left of an `in`)
+    /// compares so with the ordinal `value`.
+    fn case_compare(&mut self, bop: BinOp, s: Reg, ty: Ty, value: i128, target: BlockId) {
+        let mark = self.mark();
+        let v = self.alloc(ty);
+        self.load_const(v, &Const::Int(value), ty);
+        self.fused_compare(bop, s, v, ty == Ty::UInt64, target, true);
+        self.release(mark);
     }
 
     /// Loads the constant of a `case` label as a value of the selector's type `ty`.
@@ -2123,6 +2479,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.guarded > 0
     }
 
+    /// The exception of the lexically innermost `except` block.
     fn current_exception(&self) -> Reg {
         self.cleanup
             .iter()
@@ -2155,9 +2512,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let start = self.new_block();
         self.bind(start);
         self.guarded += 1;
-        for s in body {
-            self.stmt(s);
-        }
+        self.block(body);
         self.guarded -= 1;
         self.jump(after);
         let handler_first = self.next_position();
@@ -2175,7 +2530,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.op_table(op::IS_CLASS, t, Operand::Type(h.class));
             self.branch(op::JMP_IF_FALSE, t, None, next);
             self.release(m);
+            let outer = self.in_scope.len();
             if let Some(v) = h.var {
+                self.open_scope(v);
                 // `E` borrows the exception the block holds
                 self.op2(op::MOVE, self.reg_of(v), exc);
                 if self.r.vars[v.0 as usize].cell {
@@ -2185,8 +2542,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.line = old;
             self.clauses.push(Then::Keeps);
             if let Some(b) = &h.body {
-                self.stmt(b);
+                self.body(b);
             }
+            self.close_scopes(outer);
             clauses.push(self.end_clause(Some(h.class)));
             self.op1(op::RELEASE, exc);
             self.jump(after);
@@ -2195,9 +2553,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         match else_body {
             Some(list) => {
                 self.clauses.push(Then::Keeps);
-                for s in list {
-                    self.stmt(s);
-                }
+                self.block(list);
                 clauses.push(self.end_clause(None));
                 self.op1(op::RELEASE, exc);
                 self.jump(after);
@@ -2233,17 +2589,13 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             conts: Vec::new(),
         });
         self.guarded += 1;
-        for s in body {
-            self.stmt(s);
-        }
+        self.block(body);
         self.guarded -= 1;
         let Some(Cleanup::Finally { conts, .. }) = self.cleanup.pop() else {
             unreachable!("pushed above")
         };
         let handler_first = self.finally_handler(&scope);
-        for s in fin {
-            self.stmt(s);
-        }
+        self.block(fin);
         self.finally_end(&scope, handler_first, conts.iter().map(|c| c.0).collect());
         // The jumps that went through the block go on from here
         for (cont, leave) in conts {
@@ -2481,7 +2833,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     fn place_type(&self, p: &Place) -> Ty {
         match p {
             Place::Var(v, _) => self.r.vars[v.0 as usize].ty,
-            Place::Global(g) => self.program.globals[g.0 as usize].ty,
+            Place::Global(g, _) => self.program.globals[g.0 as usize].ty,
             Place::StrIndex { .. } => Ty::Char,
             Place::Field { ty, .. } | Place::Elem { ty, .. } => *ty,
             Place::ObjField { ty, .. } => *ty,
@@ -2506,8 +2858,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         if let Some((steps, kind)) = append_steps(target, self.place_type(target), value) {
             return self.append(target, value, steps, kind);
         }
+        if let Some(steps) = array_append_steps(target, self.place_type(target), value) {
+            return self.append_array(target, value, steps);
+        }
         match target {
-            Place::Var(..) | Place::Global(_) => {
+            Place::Var(..) | Place::Global(..) => {
                 // A `[weak]` variable does not take the value's reference: the value is written
                 // uncounted, from the register of a variable or a container read without
                 // counting, or from a temporary that keeps a new value (`docs/spec/objects.md`
@@ -2546,7 +2901,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // The string is changed in place through its place read without counting, so
                 // that the place's own reference is the only one and the write needs no copy
                 // (`docs/spec/types.md` 9.1)
-                let old = self.set_line(*span);
+                let old = self.set_line(target.start_span().unwrap_or(*span));
                 let f = |this: &mut Self, t: Reg| this.op3(op::STR_SET_INDEX, t, i, v);
                 if let Some(part) = part {
                     self.part_check(&part);
@@ -2577,18 +2932,22 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             Place::ObjField { base, slot, ty, .. } => {
                 // The instance, then the right-hand side (`docs/spec/objects.md` 2.6), then the
-                // write. A call on the right could change the variable holding the handle, so
+                // write. Code run by the right could change the variable holding the handle, so
                 // the handle is then copied first
-                let b =
-                    self.obj_handle(base, expr_has_call(value) && !self.stable_var(base, value));
-                let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty);
+                let code = if self.stable_var(base, value) {
+                    Runs::Nothing
+                } else {
+                    self.code_run_by(value)
+                };
+                let b = self.obj_handle(base, code);
+                let h = self.obj_hop(base, *slot, *ty);
                 if self.copies_flat_place(target, value) {
                     let src = self.flat_cursor(value);
-                    self.hop_copy(&h, b, src);
+                    self.on_place_line(target, |this| this.hop_copy(&h, b, src));
                     return;
                 }
                 let v = self.weak_aware_value(target, value);
-                self.hop_store(&h, b, v);
+                self.on_place_line(target, |this| this.hop_store(&h, b, v));
             }
         }
     }
@@ -2616,9 +2975,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     fn flat_cursor(&mut self, value: &Expr) -> Reg {
         let old = self.set_line(value.span);
         let mut cur = None;
-        self.read_field_with(value, |this, h, c| {
-            cur = Some(this.hop_cursor(h, c, true).0)
-        });
+        self.read_field_with(value, |this, h, c| cur = Some(this.copy_cursor(h, c)));
         self.line = old;
         cur.expect("the last hop of a flat place gives its cursor")
     }
@@ -2658,8 +3015,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// is no longer its value and the instruction makes a new string from the copy, as the
     /// left-to-right order of `T + X1` asks (`docs/spec/semantics.md` 3.1). For an instance's
     /// field, the handle is read once, before the operands (`docs/spec/objects.md` 2.2), and the
-    /// slot is changed through it. When no operand calls code (`expr_has_call`), nothing can
-    /// change the place before the instruction, so no copy is taken and the instruction is
+    /// slot is changed through it. When no operand runs code ([`FuncLower::code_run_by`]), nothing
+    /// can change the place before the instruction, so no copy is taken and the instruction is
     /// `AppendStr T, T, X` (`docs/spec/bytecode.md` 2.4); an element or a field of a record in a
     /// variable always takes the copy.
     fn append(&mut self, target: &Place, value: &Expr, steps: &[BinStep], kind: AppendKind) {
@@ -2669,22 +3026,25 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.part_check(&part);
             part
         });
+        let code = self.code_run_by_steps(steps);
         let obj = match target {
             Place::ObjField { base, slot, .. } => {
                 debug_assert!(!self.is_flat(ty), "a string field is a single slot");
-                let copy = expr_has_call(value) && !self.stable_var(base, value);
-                let b = self.obj_handle(base, copy);
+                let stable = self.stable_var(base, value);
+                let b = self.obj_handle(base, if stable { Runs::Nothing } else { code });
                 Some((b, self.obj_slot(base.ty, *slot)))
             }
             _ => None,
         };
-        // Operands that call no code cannot change the place, so its value is read only by the
+        // Operands that run no code cannot change the place, so its value is read only by the
         // instruction (`AppendStr A A C`); otherwise a counted copy is taken first
-        let snap = (part.is_some() || steps.iter().any(|s| expr_has_call(&s.rhs))).then(|| {
+        let snap = (part.is_some() || code != Runs::Nothing).then(|| {
             let snap = self.alloc(ty);
             match (&part, obj) {
                 (Some(part), _) => self.part_load(part, snap),
-                (None, Some((b, s))) => self.obj_get(snap, b, s, ty, true),
+                (None, Some((b, s))) => {
+                    self.on_place_line(target, |this| this.obj_get(snap, b, s, ty, true))
+                }
                 (None, None) => self.load_place(target, snap),
             }
             snap
@@ -2740,9 +3100,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // The slot read without counting and written back without counting, like a
                 // variable's in `modify_root`
                 let t = self.alloc_borrow(ty);
-                self.obj_get(t, b, s, ty, false);
+                self.on_place_line(target, |this| this.obj_get(t, b, s, ty, false));
                 f(self, t);
-                self.obj_set(b, s, t, ty, false);
+                self.on_place_line(target, |this| this.obj_set(b, s, t, ty, false));
             }
             (None, None) => {
                 self.modify_root(target, f);
@@ -2755,6 +3115,280 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.op1(op::RELEASE, snap);
         }
         self.line = old;
+    }
+
+    /// `A := A + X1 + … + Xn` for a dynamic array place `A` ([`array_append_steps`];
+    /// `docs/spec/types.md` 9.1): the operands, joined into one array when there are several, are
+    /// put at the end of the place's own array (`ArrInsertArr`, or `ArrInsert` for `[X]`), which
+    /// grows in place when nothing else refers to it. Otherwise a new array takes its place, so
+    /// the arrays that shared it do not change.
+    ///
+    /// As in [`FuncLower::append`], operands that run code may change the place, whose value is
+    /// then copied (counted) before them. The copy also tells whether they did: when the place
+    /// still holds it, it is let go before the elements are added; otherwise the new array is made
+    /// from the copy, as `A + X1` is (`ArrConcat`).
+    fn append_array(&mut self, target: &Place, value: &Expr, steps: &[BinStep]) {
+        let ty = self.place_type(target);
+        let part = is_part(target).then(|| {
+            let part = self.eval_part(target);
+            self.part_check(&part);
+            part
+        });
+        // One element is added as it is, without an array of its own
+        let one = match steps {
+            [step] if step.rhs.value.is_none() => match &step.rhs.kind {
+                ExprKind::ArrayCtor(elems) if elems.len() == 1 => Some(&elems[0]),
+                _ => None,
+            },
+            _ => None,
+        };
+        let code = match one {
+            Some(elem) => self.code_run_by(elem),
+            None => self.code_run_by_steps(steps),
+        };
+        let obj = match target {
+            Place::ObjField { base, slot, .. } => {
+                let stable = self.stable_var(base, value);
+                let b = self.obj_handle(base, if stable { Runs::Nothing } else { code });
+                Some((b, self.obj_slot(base.ty, *slot)))
+            }
+            _ => None,
+        };
+        let may_change = code != Runs::Nothing
+            && match target {
+                Place::Var(v, _) => {
+                    self.is_ref_param(*v)
+                        || self.r.vars[v.0 as usize].captured
+                        || expr_writes_var(value, *v)
+                }
+                _ => true,
+            };
+        // A field or element is read before the operands even when they cannot change it, so that
+        // its error comes first
+        let snap = (part.is_some() || may_change).then(|| {
+            let snap = self.alloc(ty);
+            match (&part, obj) {
+                (Some(part), _) => self.part_load(part, snap),
+                (None, Some((b, s))) => {
+                    self.on_place_line(target, |this| this.obj_get(snap, b, s, ty, true))
+                }
+                (None, None) => self.load_place(target, snap),
+            }
+            snap
+        });
+        let line = self.set_line(steps[0].span);
+        let (x, x_ty) = match (one, steps) {
+            (Some(elem), _) => (self.expr_any(elem), elem.ty),
+            (None, [step]) => (self.expr_any(&step.rhs), step.rhs.ty),
+            (None, steps) => {
+                let x = self.alloc(ty);
+                for (k, step) in steps.iter().enumerate() {
+                    self.set_line(step.span);
+                    if k == 0 {
+                        self.expr(&step.rhs, x);
+                    } else {
+                        let r = self.expr_any(&step.rhs);
+                        self.concat_arrays(x, x, (r, step.rhs.ty), ty);
+                    }
+                }
+                self.set_line(steps[0].span);
+                (x, ty)
+            }
+        };
+        // The path where the operands changed the place, taken from the copy
+        let changed = snap.filter(|_| may_change).map(|snap| {
+            let slow = self.new_block();
+            let now = match (&part, obj) {
+                (Some(part), _) => {
+                    let t = self.alloc_borrow(ty);
+                    self.part_access(part, false, |this, h, c| this.hop_load(h, c, t, false));
+                    t
+                }
+                (None, Some((b, s))) => {
+                    let t = self.alloc_borrow(ty);
+                    self.on_place_line(target, |this| this.obj_get(t, b, s, ty, false));
+                    t
+                }
+                (None, None) => self.root_borrowed(target),
+            };
+            let same = self.alloc_borrow(Ty::Boolean);
+            self.op3(op::EQ_INT, same, now, snap);
+            self.branch(op::JMP_IF_FALSE, same, None, slow);
+            (slow, snap)
+        });
+        if let Some(snap) = snap {
+            self.op1(op::RELEASE, snap);
+        }
+        let f = |this: &mut Self, t: Reg| {
+            let len = this.alloc_borrow(Ty::Int64);
+            this.op2(op::ARR_LEN, len, t);
+            let args = [(x, x_ty), (len, Ty::Int64)];
+            if one.is_some() {
+                this.array_edit(op::ARR_INSERT, ty, t, args);
+            } else {
+                this.array_edit(op::ARR_INSERT_ARR, ty, t, args);
+                // Adding an empty array changes nothing, but `A + X` is a new array: one that is
+                // shared is copied (`docs/spec/types.md` 8.6)
+                this.op_table(op::UNIQUE, t, Operand::Type(ty));
+            }
+        };
+        match (&part, obj) {
+            (Some(part), _) => self.modify_part(part, f),
+            (None, Some((b, s))) => {
+                let t = self.alloc_borrow(ty);
+                self.on_place_line(target, |this| this.obj_get(t, b, s, ty, false));
+                f(self, t);
+                self.on_place_line(target, |this| this.obj_set(b, s, t, ty, false));
+            }
+            (None, None) => {
+                self.modify_root(target, f);
+            }
+        }
+        if let Some((slow, snap)) = changed {
+            let end = self.new_block();
+            self.jump(end);
+            self.bind(slow);
+            if one.is_some() {
+                let len = self.alloc_borrow(Ty::Int64);
+                self.op2(op::ARR_LEN, len, snap);
+                self.array_edit(op::ARR_INSERT, ty, snap, [(x, x_ty), (len, Ty::Int64)]);
+            } else {
+                self.concat_arrays(snap, snap, (x, x_ty), ty);
+            }
+            match (&part, obj) {
+                (Some(part), _) => self.part_store(part, snap),
+                (None, Some((b, s))) => {
+                    self.on_place_line(target, |this| this.obj_set(b, s, snap, ty, true))
+                }
+                (None, None) => self.store_place(target, snap),
+            }
+            self.op1(op::RELEASE, snap);
+            self.bind(end);
+        }
+        self.line = line;
+    }
+
+    /// The code of the program evaluating `e` may run, which could change any variable that is not
+    /// a local one of this routine alone. What is read before `e` and used after it is then copied
+    /// (counted) first ([`FuncLower::copy_before`]).
+    fn code_run_by(&self, e: &Expr) -> Runs {
+        // The index or operand of most expressions: neither makes a value
+        if e.value.is_some() || matches!(&e.kind, ExprKind::Var(v) if !self.is_ref_param(*v)) {
+            Runs::Nothing
+        } else if expr_has_call(e) {
+            Runs::Call
+        } else if self.may_free_object(e) {
+            Runs::Destructor
+        } else {
+            Runs::Nothing
+        }
+    }
+
+    /// The code the right operands of `steps` may run ([`FuncLower::code_run_by`]).
+    fn code_run_by_steps(&self, steps: &[BinStep]) -> Runs {
+        let code = steps.iter().map(|s| self.code_run_by(&s.rhs));
+        code.max().unwrap_or(Runs::Nothing)
+    }
+
+    /// The code the index of the element read `s` may run ([`FuncLower::code_run_by`]); a field
+    /// read runs none.
+    fn code_run_by_index(&self, s: &Expr) -> Runs {
+        match &s.kind {
+            ExprKind::Elem { index, .. } => self.code_run_by(index),
+            _ => Runs::Nothing,
+        }
+    }
+
+    /// Whether evaluating `e` may let go of an instance, and so run a destructor, though it calls
+    /// nothing: a temporary that can hold one is written over (it still has the value of the last
+    /// time round a loop), and `Supports` writes over its third argument. A local variable is read
+    /// from its own register, and an operand that is only looked at ([`only_looks_at`]) without
+    /// counting.
+    fn may_free_object(&self, e: &Expr) -> bool {
+        struct Find<'f, 'm, 'a> {
+            lower: &'f FuncLower<'m, 'a>,
+            /// The next expression, the operand of the one just visited, is read without counting.
+            borrowed: bool,
+            frees: bool,
+        }
+        impl crate::sema::hirwalk::HirVisit for Find<'_, '_, '_> {
+            fn ty(&mut self, _t: &mut Ty) {}
+            fn expr(&mut self, e: &mut Expr) {
+                let borrowed = std::mem::take(&mut self.borrowed);
+                let holds = |x: &Expr| self.lower.program.types.holds_object(x.ty);
+                self.frees |= match &e.kind {
+                    // With a GUID, the operand is copied to a temporary (`supports_guid`)
+                    ExprKind::Supports {
+                        operand,
+                        target,
+                        guid,
+                        ..
+                    } => target.is_some() || (guid.is_some() && holds(operand)),
+                    // So is the operand of a cast (`class_check`), though its result may be of a
+                    // class managed by hand: a failed cast leaves the copy there
+                    ExprKind::ClassCheck { operand, op, .. }
+                        if *op != ClassCheckOp::Is && holds(operand) =>
+                    {
+                        true
+                    }
+                    ExprKind::Var(v) if !self.lower.is_ref_param(*v) => false,
+                    _ => !borrowed && self.lower.makes_object(e),
+                };
+                // The operand is the first expression visited after this one
+                self.borrowed = only_looks_at(e).is_some_and(|x| self.lower.reads_uncounted(e, x));
+            }
+        }
+        let mut find = Find {
+            lower: self,
+            borrowed: false,
+            frees: false,
+        };
+        crate::sema::hirwalk::walk_expr(&mut e.clone(), &mut find);
+        find.frees
+    }
+
+    /// Whether `x`, the operand `e` only looks at, is a place read without a counted copy of it.
+    fn reads_uncounted(&self, e: &Expr, x: &Expr) -> bool {
+        let path = matches!(e.kind, ExprKind::Field { .. } | ExprKind::Elem { .. });
+        match &x.kind {
+            // A reference to a flat place is read whole and counted ([`FuncLower::root_borrowed`]),
+            // unless the first hop ends at a field (`RefFieldGet`; `read_chain_with`)
+            ExprKind::Var(v) if self.place_ref(*v) => {
+                matches!(e.kind, ExprKind::Field { .. }) && !self.is_flat(e.ty)
+            }
+            _ => is_place_read(x) && (path || !self.is_flat(x.ty)),
+        }
+    }
+
+    /// Whether the value `e` gives can hold an object. The type decides, except for the arguments
+    /// of an `array of const`: a `TValue` made of a value that holds none (`Format('%d', [I])`)
+    /// holds none either.
+    fn makes_object(&self, e: &Expr) -> bool {
+        if e.value.is_some() {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Builtin { args, .. } if self.is_new_wrap(e) => {
+                self.program.types.holds_object(args[0].ty)
+            }
+            // Not a dynamic array: one is shared, so others may have put objects in it
+            ExprKind::ArrayCtor(elems) if matches!(e.ty, Ty::OpenArray(_)) => {
+                elems.iter().any(|x| self.makes_object(x))
+            }
+            _ => self.program.types.holds_object(e.ty),
+        }
+    }
+
+    /// `dst := left + right` of dynamic arrays (a new array of type `ty`): `ArrConcat` takes the
+    /// operands in consecutive registers and writes the new array over the borrowed left one;
+    /// `dst` (which may be `left`) lets go of its old value.
+    fn concat_arrays(&mut self, dst: Reg, left: Reg, right: (Reg, Ty), ty: Ty) {
+        let a = self.alloc_arg(Some(ty));
+        let b = self.alloc_arg(Some(right.1));
+        self.op2(op::MOVE, a, left);
+        self.op2(op::MOVE, b, right.0);
+        self.op_table(op::ARR_CONCAT, a, Operand::Type(ty));
+        self.op2(op::MOVE_REF, dst, a);
     }
 
     /// Puts an expression into a variable's register. The value is made in a temporary and then
@@ -2796,7 +3430,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// Whether evaluating the expression may read or write the variable `reg` before it ends, so
     /// that the value cannot be made in the variable's register: the expression reads it, or it
     /// is used by a nested routine (`docs/spec/semantics.md` 4.9) and the expression calls code,
-    /// which may reach that routine (`Z := (X + 1) + Peek` with `Peek` reading `Z`).
+    /// which may reach that routine (`Z := (X + 1) + Peek` with `Peek` reading `Z`). A destructor
+    /// the expression runs without calling anything cannot: a nested routine it could reach is a
+    /// value, and the variables such a routine uses are in cells, not in a register
+    /// (`docs/spec/objects.md` 9.7).
     fn expr_sees_var(&self, e: &Expr, reg: Reg) -> bool {
         let nested = match reg {
             Reg::Var(v) => self.r.vars.get(v as usize).is_some_and(|v| v.captured),
@@ -3075,6 +3712,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// Reads the value of a place into `dst` (`Move` for a variable). A managed value is counted
     /// (`AssignRef` and the `…Ref` loads; `docs/design/lifetime.md` 3.5).
     fn load_place(&mut self, p: &Place, dst: Reg) {
+        self.on_place_line(p, |this| this.load_place_on_line(p, dst))
+    }
+
+    fn load_place_on_line(&mut self, p: &Place, dst: Reg) {
         let ty = self.place_type(p);
         match p {
             Place::Var(v, _) => {
@@ -3086,7 +3727,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     self.copy_value(ty, dst, r);
                 }
             }
-            Place::Global(g) => {
+            Place::Global(g, _) => {
                 let ops = (op::LOAD_GLOBAL, op::LOAD_GLOBAL_REF);
                 self.get_value(ty, true, ops, dst, vec![Operand::Global(g.0)]);
             }
@@ -3106,8 +3747,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.part_load(&part, dst);
             }
             Place::ObjField { base, slot, ty, .. } => {
-                let b = self.obj_handle(base, false);
-                let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty);
+                let b = self.obj_handle(base, Runs::Nothing);
+                let h = self.obj_hop(base, *slot, *ty);
                 self.hop_load(&h, b, dst, true);
             }
         }
@@ -3115,6 +3756,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
 
     /// Writes the value of `src` to a place. A managed value is counted (`src` keeps its reference).
     fn store_place(&mut self, p: &Place, src: Reg) {
+        self.on_place_line(p, |this| this.store_place_on_line(p, src))
+    }
+
+    fn store_place_on_line(&mut self, p: &Place, src: Reg) {
         let ty = self.place_type(p);
         match p {
             Place::Var(v, _) => {
@@ -3132,7 +3777,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     self.copy_value(ty, r, src);
                 }
             }
-            Place::Global(g) => self.set_value(
+            Place::Global(g, _) => self.set_value(
                 ty,
                 true,
                 (op::STORE_GLOBAL, op::STORE_GLOBAL_REF),
@@ -3144,8 +3789,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 unreachable!("string elements are not stored this way")
             }
             Place::ObjField { base, slot, ty, .. } => {
-                let b = self.obj_handle(base, false);
-                let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty);
+                let b = self.obj_handle(base, Runs::Nothing);
+                let h = self.obj_hop(base, *slot, *ty);
                 self.hop_store(&h, b, src);
             }
             Place::Field { .. } | Place::Elem { .. } => {
@@ -3162,11 +3807,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// Evaluates the indices of a field or element place, outer first, into temporaries
     /// (0-based; the range checks come later with `part_check`).
     fn eval_part<'p>(&mut self, p: &'p Place) -> Part<'p> {
+        self.on_place_line(p, |this| this.eval_part_on_line(p))
+    }
+
+    fn eval_part_on_line<'p>(&mut self, p: &'p Place) -> Part<'p> {
         match p {
             Place::Field {
                 base, index, ty, ..
             } => {
-                let mut part = self.eval_part(base);
+                let mut part = self.eval_part_on_line(base);
                 part.steps.push(PartStep {
                     slot: SlotRef::Field(*index),
                     ty: *ty,
@@ -3180,14 +3829,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 span,
             } => {
                 let container = self.place_type(base);
-                let mut part = self.eval_part(base);
+                let mut part = self.eval_part_on_line(base);
                 let slot = if container.is_dyn_indexed() {
                     // The VM checks the index of a dynamic or open array when it uses it
                     let reg = self.alloc_borrow(Ty::Int64);
                     self.expr(index, reg);
                     SlotRef::Dyn(reg)
                 } else {
-                    let (index, check) = self.elem_idx(container, index, *span);
+                    let (index, check) =
+                        self.elem_idx(container, index, p.start_span().unwrap_or(*span));
                     SlotRef::Elem { index, check }
                 };
                 part.steps.push(PartStep { slot, ty: *ty });
@@ -3327,6 +3977,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// The value of the root of a place, read without counting. A reference parameter whose value
     /// is laid out flat is read whole into an owning temporary (it may be a lent flat place).
     fn root_borrowed(&mut self, root: &Place) -> Reg {
+        self.on_place_line(root, |this| this.root_borrowed_on_line(root))
+    }
+
+    fn root_borrowed_on_line(&mut self, root: &Place) -> Reg {
         match root {
             Place::Var(v, _) if !self.is_ref_param(*v) => self.reg_of(*v),
             Place::Var(v, _) if self.place_ref(*v) => {
@@ -3344,16 +3998,16 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.op2(op::LOAD_REF, t, r);
                 t
             }
-            Place::Global(g) => {
+            Place::Global(g, _) => {
                 let t = self.alloc_borrow(self.program.globals[g.0 as usize].ty);
                 self.op_table(op::LOAD_GLOBAL, t, Operand::Global(g.0));
                 t
             }
             Place::ObjField { base, slot, ty, .. } => {
-                let b = self.obj_handle(base, false);
+                let b = self.obj_handle(base, Runs::Nothing);
                 if self.is_flat(*ty) {
                     let t = self.alloc(*ty);
-                    let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty);
+                    let h = self.obj_hop(base, *slot, *ty);
                     self.hop_load(&h, b, t, true);
                     if !self.program.types.holds_object(*ty) {
                         self.owned.push(t);
@@ -3381,15 +4035,41 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     }
 
     /// The handle of the instance whose field is used: borrowed (the variable's register, or a
-    /// field read without counting) unless `copy`, when it goes to a temporary first. A handle of
-    /// a class managed by hand is not counted (`docs/spec/objects.md` 4.1).
-    fn obj_handle(&mut self, base: &Expr, copy: bool) -> Reg {
-        if copy {
-            let t = self.alloc(base.ty);
-            self.expr(base, t);
-            t
-        } else {
+    /// field read without counting) unless code that runs before it is used could change where it
+    /// is read from (`code`), when it goes to a temporary first. A handle of a class managed by
+    /// hand is not counted (`docs/spec/objects.md` 4.1).
+    fn obj_handle(&mut self, base: &Expr, code: Runs) -> Reg {
+        if code == Runs::Nothing {
             self.borrowed_value(base)
+        } else {
+            self.copy_before(base, code)
+        }
+    }
+
+    /// A counted copy of `e` in a temporary, taken before `code` runs, which may change the place
+    /// `e` is read from. Kept to the end of the routine when the code is called, as any temporary
+    /// (`docs/design/lifetime.md` 3.4). When only a destructor may run, which few such expressions
+    /// do in fact, the copy of a place is let go of when the statement ends: it would otherwise put
+    /// off the end of an instance the program lets go of in a later statement (`G.Next := H;
+    /// G := nil`). A value made here (a call's result) stays, as it does without such code.
+    fn copy_before(&mut self, e: &Expr, code: Runs) -> Reg {
+        let t = self.alloc(e.ty);
+        self.expr(e, t);
+        let read = match &e.kind {
+            ExprKind::Builtin { args, .. } if self.is_new_wrap(e) => &args[0],
+            _ => e,
+        };
+        if is_place_read(read) {
+            self.let_go_after(t, e.ty, code);
+        }
+        t
+    }
+
+    /// Has the copy in the temporary `t` (of type `ty`) taken before `code` let go of when the
+    /// statement ends, if only a destructor may run ([`FuncLower::copy_before`]).
+    fn let_go_after(&mut self, t: Reg, ty: Ty, code: Runs) {
+        if code == Runs::Destructor && self.managed(ty) && !self.owned.contains(&t) {
+            self.owned.push(t);
         }
     }
 
@@ -3457,7 +4137,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let mut hops: Vec<Hop> = Vec::new();
         let mut cur = match (part.root, part.handle, part.root_reg) {
             (Place::ObjField { base, slot, ty, .. }, Some(_), None) if self.is_flat(*ty) => {
-                Some(Hop::obj(base.ty, self.obj_slot(base.ty, *slot), *ty))
+                Some(self.obj_hop(base, *slot, *ty))
             }
             _ => None,
         };
@@ -3484,6 +4164,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     terms: Vec::new(),
                     start: k,
                     val: ty,
+                    instance_checked: false,
                 };
                 match &step.slot {
                     SlotRef::Field(i) => h.off = types.field_offset(ty, *i),
@@ -3629,11 +4310,60 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
     }
 
+    /// The hop to the field `slot` (of type `val`) of the instance `base`.
+    fn obj_hop(&self, base: &Expr, slot: u32, val: Ty) -> Hop {
+        Hop {
+            instance_checked: self.is_method_self(base),
+            ..Hop::obj(base.ty, self.obj_slot(base.ty, slot), val)
+        }
+    }
+
+    /// Whether `e` is `Self` of a method of a class (also in a routine nested in it): never
+    /// `nil`, as every call of a method checks it (`docs/spec/objects.md` 14.3).
+    fn is_method_self(&self, e: &Expr) -> bool {
+        e.value.is_none()
+            && matches!(e.ty, Ty::Class(_))
+            && matches!(e.kind, ExprKind::Var(v) if self.origin(v).kind == VarKind::SelfParam)
+    }
+
+    /// Checks the instance `c` a hop goes into, before a cursor is made: `SlotGet`, `AggLoad`
+    /// and the like take the container 0 for a default value, so they do not see that it is
+    /// `nil` (`docs/spec/bytecode.md` 1.5). At an address known when compiling, it is an `ObjGet`
+    /// of the first slot, whose result is not used (cheaper than `ClassType`): the access that
+    /// follows touches that slot too, and a loan refuses both alike.
+    fn check_instance(&mut self, h: &Hop, c: Reg) {
+        if !h.is_static() {
+            return self.check_instance_alone(h, c);
+        }
+        if h.kind == HopKind::Obj && !h.instance_checked {
+            let t = self.alloc_borrow(Ty::Int64);
+            self.obj_get(t, c, h.off, Ty::Int64, false);
+        }
+    }
+
+    /// [`FuncLower::check_instance`] that touches no slot, for an access that may leave the first
+    /// one alone (at an index) or that a loan refuses with another message (a copy of the flat
+    /// place whole; `docs/spec/semantics.md` 7.1): a `ClassType` whose result is not used, as
+    /// before an inlined method (`super::inline`).
+    fn check_instance_alone(&mut self, h: &Hop, c: Reg) {
+        if h.kind == HopKind::Obj && !h.instance_checked {
+            let t = self.alloc_borrow(Ty::Integer);
+            self.intrinsic(op::intr::CLASS_TYPE, &[t, c]);
+        }
+    }
+
+    /// The cursor of a flat place that is copied from whole (`AggLoad`, `AggCopy`).
+    fn copy_cursor(&mut self, h: &Hop, c: Reg) -> Reg {
+        self.check_instance_alone(h, c);
+        self.hop_cursor(&h.after_check(), c, true).0
+    }
+
     /// A cursor (`docs/spec/bytecode.md` 1.5) at the address of the hop `h` in the container `c`,
     /// and the slot number to add to it in `SlotGet` / `SlotSet` (with `fold`, it is added to the
     /// cursor, and 0 is returned): `ElemAt` for an element of an array whose elements are flat,
     /// otherwise the slot number and the container.
     fn hop_cursor(&mut self, h: &Hop, c: Reg, fold: bool) -> (Reg, u32) {
+        self.check_instance(h, c);
         let cur = self.alloc_borrow(Ty::Int64);
         let cur1 = self.alloc_borrow(h.ty);
         if h.kind == HopKind::Dyn {
@@ -3679,7 +4409,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let Some(Idx::Reg(i)) = h.elem else {
                     unreachable!("an element of a dynamic array has its index in a register")
                 };
-                if self.program.types.is_bytes_array(h.ty) {
+                if self.program.types.packing(h.ty) != 0 {
                     self.op3(op::BYTES_GET, dst, c, i);
                 } else {
                     self.get_slot(dst, c, &At::Dyn(i), ty, counted);
@@ -3694,7 +4424,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             HopKind::Obj => match self.hop_slot(h) {
                 At::Field(s) => self.obj_get(dst, c, s, ty, counted),
                 At::Val(s) => {
-                    let (cur, k) = self.cursor_of(s, c, h.ty);
+                    let (cur, k) = self.cursor_of(h, s, c);
                     self.cursor_get(dst, cur, k, ty, counted);
                 }
                 At::Dyn(_) => unreachable!("hop_slot gives a slot number"),
@@ -3720,7 +4450,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let Some(Idx::Reg(i)) = h.elem else {
                     unreachable!("an element of a dynamic array has its index in a register")
                 };
-                if self.program.types.is_bytes_array(h.ty) {
+                if self.program.types.packing(h.ty) != 0 {
                     self.op3(op::BYTES_SET, c, i, src);
                 } else {
                     self.set_slot(c, &At::Dyn(i), src, ty, counted);
@@ -3736,7 +4466,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             HopKind::Obj => match self.hop_slot(h) {
                 At::Field(s) => self.obj_set(c, s, src, ty, counted),
                 At::Val(s) => {
-                    let (cur, k) = self.cursor_of(s, c, h.ty);
+                    let (cur, k) = self.cursor_of(h, s, c);
                     self.cursor_set(cur, k, src, ty, counted);
                 }
                 At::Dyn(_) => unreachable!("hop_slot gives a slot number"),
@@ -3748,10 +4478,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
     }
 
-    /// A cursor at slot `s` (a register) of the container `c` of type `ty`.
-    fn cursor_of(&mut self, s: Reg, c: Reg, ty: Ty) -> (Reg, u32) {
+    /// A cursor at slot `s` (a register) of the container `c` of the hop `h`.
+    fn cursor_of(&mut self, h: &Hop, s: Reg, c: Reg) -> (Reg, u32) {
+        self.check_instance(h, c);
         let cur = self.alloc_borrow(Ty::Int64);
-        let cur1 = self.alloc_borrow(ty);
+        let cur1 = self.alloc_borrow(h.ty);
         self.op2(op::MOVE, cur, s);
         self.op2(op::MOVE, cur1, c);
         (cur, 0)
@@ -3793,7 +4524,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         if !self.is_flat(h.val) {
             return self.hop_get(h, c, dst, counted);
         }
-        let (cur, _) = self.hop_cursor(h, c, true);
+        let cur = self.copy_cursor(h, c);
         self.plain(
             op::AGG_LOAD,
             vec![
@@ -3856,9 +4587,19 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// counting, or opened for writing when `write` ([`FuncLower::open_hops`]). A root that is a
     /// reference parameter laid out flat is copied first ([`FuncLower::with_ref_copy`]).
     fn part_access(&mut self, part: &Part<'_>, write: bool, f: impl FnOnce(&mut Self, &Hop, Reg)) {
+        self.on_place_line(part.root, |this| this.part_access_on_line(part, write, f))
+    }
+
+    fn part_access_on_line(
+        &mut self,
+        part: &Part<'_>,
+        write: bool,
+        f: impl FnOnce(&mut Self, &Hop, Reg),
+    ) {
         let hops = self.hop_list(part);
         if self.needs_ref_copy(part, &hops) {
-            return self.with_ref_copy(part, write, |this, p| this.part_access(p, write, f));
+            return self
+                .with_ref_copy(part, write, |this, p| this.part_access_on_line(p, write, f));
         }
         let n = hops.len() - 1;
         let c = if write {
@@ -3972,7 +4713,14 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// instance's field, or what a reference parameter may lend) is copied whole into an owning
     /// temporary and written back whole (`f` then gets the copy, and the register returned no
     /// longer holds it).
+    /// The value is read and written on the line of the place, and `f` runs on the current one.
     fn modify_root(&mut self, root: &Place, f: impl FnOnce(&mut Self, Reg)) -> Reg {
+        let line = self.line;
+        let f = |this: &mut Self, t: Reg| this.on_line(line, |this| f(this, t));
+        self.on_place_line(root, |this| this.modify_root_on_line(root, f))
+    }
+
+    fn modify_root_on_line(&mut self, root: &Place, f: impl FnOnce(&mut Self, Reg)) -> Reg {
         let ty = self.place_type(root);
         match root {
             Place::Var(v, _) if !self.is_ref_param(*v) => {
@@ -3997,7 +4745,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.op2(op::STORE_REF, r, t);
                 t
             }
-            Place::Global(g) => {
+            Place::Global(g, _) => {
                 let t = self.alloc_borrow(ty);
                 self.op_table(op::LOAD_GLOBAL, t, Operand::Global(g.0));
                 f(self, t);
@@ -4006,14 +4754,14 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
             Place::ObjField { base, slot, .. } => {
                 // The instance's slot, like a global's
-                let b = self.obj_handle(base, false);
+                let b = self.obj_handle(base, Runs::Nothing);
                 let s = self.obj_slot(base.ty, *slot);
                 if self.is_flat(ty) {
-                    let h = Hop::obj(base.ty, s, ty);
+                    let h = self.obj_hop(base, *slot, ty);
                     let t = self.alloc(ty);
                     self.hop_load(&h, b, t, true);
                     f(self, t);
-                    self.hop_store(&h, b, t);
+                    self.hop_store(&h.after_check(), b, t);
                     self.op1(op::RELEASE, t);
                     return t;
                 }
@@ -4070,7 +4818,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.hop_get(h, c, t, false);
                 self.op_table(op::UNIQUE, t, Operand::Type(ty));
                 // The container's slot takes over the reference of the copy (if one was made)
-                self.hop_set(h, c, t, false);
+                self.hop_set(&h.after_check(), c, t, false);
                 t
             };
         }
@@ -4120,9 +4868,15 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// (like `modify_root` for a variable or global). A flat place is copied whole into an
     /// owning temporary and written back whole.
     fn modify_part(&mut self, part: &Part<'_>, f: impl FnOnce(&mut Self, Reg)) {
+        let line = self.line;
+        let f = |this: &mut Self, t: Reg| this.on_line(line, |this| f(this, t));
+        self.on_place_line(part.root, |this| this.modify_part_on_line(part, f))
+    }
+
+    fn modify_part_on_line(&mut self, part: &Part<'_>, f: impl FnOnce(&mut Self, Reg)) {
         let hops = self.hop_list(part);
         if self.needs_ref_copy(part, &hops) {
-            return self.with_ref_copy(part, true, |this, p| this.modify_part(p, f));
+            return self.with_ref_copy(part, true, |this, p| this.modify_part_on_line(p, f));
         }
         let c = self.open_hops(part, &hops).inner;
         let last = hops.last().expect("a place has a hop");
@@ -4131,7 +4885,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             let t = self.alloc(ty);
             self.hop_load(last, c, t, true);
             f(self, t);
-            self.hop_store(last, c, t);
+            self.hop_store(&last.after_check(), c, t);
             self.op1(op::RELEASE, t);
         } else if last.kind == HopKind::Ref {
             let At::Field(s) = self.hop_slot(last) else {
@@ -4143,7 +4897,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             let t = self.alloc_borrow(ty);
             self.hop_get(last, c, t, false);
             f(self, t);
-            self.hop_set(last, c, t, false);
+            self.hop_set(&last.after_check(), c, t, false);
         }
     }
 
@@ -4217,21 +4971,23 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         });
         let use_ref =
             ref_var.is_some() && first_static && !(groups.len() == 1 && self.is_flat(e.ty));
-        let has_call = |g: &[&Expr]| {
-            g.iter()
-                .any(|s| matches!(&s.kind, ExprKind::Elem { index, .. } if expr_has_call(index)))
+        // The code the index of each step of each hop may run
+        let code: Vec<Vec<Runs>> = groups
+            .iter()
+            .map(|(_, _, g)| g.iter().map(|s| self.code_run_by_index(s)).collect())
+            .collect();
+        let code_from = |k: usize| {
+            let steps = code[k..].iter().flatten();
+            steps.copied().max().unwrap_or(Runs::Nothing)
         };
-        let calls_after = |k: usize| groups[k..].iter().any(|(_, _, g)| has_call(g));
         let mut c = if let Some((base, _)) = obj_root {
-            self.obj_handle(base, calls_after(0))
+            self.obj_handle(base, code_from(0))
         } else if use_ref {
             self.reg_of(ref_var.expect("a reference parameter"))
         } else if groups.is_empty() {
             unreachable!("read_chain reads a field, an element or an instance's field")
-        } else if calls_after(0) {
-            let t = self.alloc(root.ty);
-            self.expr(root, t);
-            t
+        } else if code_from(0) != Runs::Nothing {
+            self.copy_before(root, code_from(0))
         } else {
             self.borrowed_value(root)
         };
@@ -4252,10 +5008,21 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 terms: Vec::new(),
                 start: 0,
                 val: *cty,
+                instance_checked: false,
             };
             let mut sty = *cty;
             if let Some((base, slot)) = obj_root.filter(|_| k == 0) {
-                h = Hop::obj(base.ty, self.obj_slot(base.ty, slot), root.ty);
+                h = self.obj_hop(base, slot, root.ty);
+                // The instance is checked before the indices are evaluated, as the read of a
+                // slot holding a container is
+                let indexed = |s: &&Expr| match &s.kind {
+                    ExprKind::Elem { index, .. } => index.value.is_none(),
+                    _ => false,
+                };
+                if g.iter().any(indexed) {
+                    self.check_instance_alone(&h, c);
+                    h.instance_checked = true;
+                }
                 sty = root.ty;
             }
             for (j, s) in g.iter().enumerate() {
@@ -4267,7 +5034,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                         h.elem = Some(Idx::Reg(r));
                         // A later index of the hop may run code: this index is checked first,
                         // as a read checks it right after it is evaluated
-                        if has_call(&g[j + 1..]) {
+                        if code[k][j + 1..].iter().any(|c| *c != Runs::Nothing) {
                             let probe = Hop {
                                 terms: Vec::new(),
                                 ..h.clone()
@@ -4299,9 +5066,11 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let f = f.take().expect("the last hop is read once");
                 f(self, &h, c);
             } else {
-                let t = if calls_after(k + 1) {
+                let rest = code_from(k + 1);
+                let t = if rest != Runs::Nothing {
                     let t = self.alloc(sty);
                     self.hop_get(&h, c, t, true);
+                    self.let_go_after(t, sty, rest);
                     t
                 } else {
                     let t = self.alloc_borrow(sty);
@@ -4313,10 +5082,87 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
     }
 
+    /// The length of the text `e` (a `string` or a `UTF8String`), which is read without counting,
+    /// on the line of `e`.
+    fn text_length(&mut self, e: &Expr) -> Reg {
+        let old = self.set_line(e.span);
+        let s = self.borrowed_value(e);
+        let len = self.alloc_borrow(Ty::Int64);
+        self.op2(length_op(e.ty), len, s);
+        self.line = old;
+        len
+    }
+
+    /// The registers with the operands of the comparison `first step`, evaluated from left to
+    /// right (`docs/spec/semantics.md` 3.1), and how it is computed.
+    ///
+    /// Texts are read without counting while nothing of the program runs between the read and
+    /// the comparison (`docs/spec/bytecode.md` 2.4): the right one always, the left one when the
+    /// right one runs no code. A `UTF8String` is compared with a constant as a `UTF8String`. A
+    /// local variable on the left that the right operand writes is copied first.
+    fn compared_operands(&mut self, first: &Expr, step: &BinStep) -> (Reg, Reg, Calc) {
+        if let Some((left, right)) = compared_as_utf8(first, step) {
+            let a = self.text_read_now(&left);
+            let b = self.text_read_now(&right);
+            return (a, b, Calc::U8);
+        }
+        let rhs = &step.rhs;
+        let text = matches!(step.calc, Calc::Str | Calc::U8);
+        let written = first.value.is_none()
+            && matches!(&first.kind, ExprKind::Var(v)
+                if !self.is_ref_param(*v) && self.may_write_local(rhs, *v));
+        let a = if written {
+            let t = self.alloc(first.ty);
+            self.expr(first, t);
+            // Only the comparison reads the copy, so one that holds an object does not put off
+            // its end to that of the routine
+            self.let_go_after(t, first.ty, Runs::Destructor);
+            t
+        } else if text && self.code_run_by(rhs) == Runs::Nothing {
+            self.text_read_now(first)
+        } else {
+            self.expr_any(first)
+        };
+        let b = if text {
+            self.text_read_now(rhs)
+        } else {
+            self.expr_any(rhs)
+        };
+        (a, b, step.calc)
+    }
+
+    /// Whether evaluating `e` can write the register of the local variable `v`: as a `var` /
+    /// `out` argument and the like ([`expr_writes_var`]), or in a nested routine it calls
+    /// (`docs/spec/semantics.md` 4.9).
+    fn may_write_local(&self, e: &Expr, v: VarId) -> bool {
+        expr_writes_var(e, v) || (self.r.vars[v.0 as usize].captured && expr_has_call(e))
+    }
+
+    /// A register with the text `e` (a `string` or a `UTF8String`), which is only compared
+    /// before anything of the program runs: a place is read without counting
+    /// ([`FuncLower::borrowed_value`]), except in a frozen value, whose read makes a text that is
+    /// let go of when the statement ends.
+    fn text_read_now(&mut self, e: &Expr) -> Reg {
+        if self.copy_of_place_let_go(e) && frozen::frozen_path(e).is_none() {
+            self.borrowed_value(e)
+        } else {
+            self.expr_any(e)
+        }
+    }
+
     /// A register with the value of an expression that is only read right away: a variable's
     /// register, or a container read without counting (`docs/design/lifetime.md` 3.6). Anything
-    /// that makes a value goes to an owning temporary, a flat place read whole among them.
+    /// that makes a value goes to an owning temporary, a flat place read whole among them. The
+    /// read is on the line of `e` (`docs/spec/bytecode.md` 3.2), and the caller's line is kept.
     fn borrowed_value(&mut self, e: &Expr) -> Reg {
+        let old = self.set_line(e.span);
+        let r = self.borrowed_value_on_line(e);
+        self.line = old;
+        r
+    }
+
+    /// [`FuncLower::borrowed_value`] on the current line, which is that of `e`.
+    fn borrowed_value_on_line(&mut self, e: &Expr) -> Reg {
         if e.value.is_none() {
             match &e.kind {
                 // `docs/spec/semantics.md` 5.4: the register keeping the probe's value is read
@@ -4324,7 +5170,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 ExprKind::Var(v) => {
                     return self.root_borrowed(&Place::Var(*v, e.span));
                 }
-                ExprKind::Global(g) => return self.root_borrowed(&Place::Global(*g)),
+                ExprKind::Global(g) => return self.root_borrowed(&Place::Global(*g, e.span)),
                 ExprKind::Field { .. } | ExprKind::Elem { .. }
                     if frozen::frozen_path(e).is_some() =>
                 {
@@ -4383,7 +5229,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         match &e.kind {
             ExprKind::ObjField { base, slot, .. } => {
                 let b = self.borrowed_value(base);
-                let h = Hop::obj(base.ty, self.obj_slot(base.ty, *slot), e.ty);
+                let h = self.obj_hop(base, *slot, e.ty);
                 f(self, &h, b);
             }
             _ => self.read_chain_with(e, f),
@@ -4455,7 +5301,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         }
         self.loops.push((brk, cont, self.cleanup.len()));
         self.mark_line();
-        self.stmt(body);
+        self.body(body);
         self.loops.pop();
         self.bind(cont);
         self.branch(op::JMP_IF_EQ_INT, counter, Some(limit), brk);
@@ -4532,7 +5378,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.load_loop_elem(f);
         self.loops.push((brk, cont, self.cleanup.len()));
         self.mark_line();
-        self.stmt(body);
+        self.body(body);
         self.loops.pop();
         self.bind(cont);
         self.op_imm(op::ADD_INT_I, i, i, 1);
@@ -4622,17 +5468,17 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         });
         self.measured = measured;
         if let (Some(g), Some((_, r))) = (global, last) {
-            self.store_place(&Place::Global(g), r);
+            self.store_place(&Place::Global(g, TextRange::default()), r);
         }
         self.loops.push((end, cont, self.cleanup.len()));
         self.mark_line();
-        self.stmt(body);
+        self.body(body);
         self.loops.pop();
         self.bind(cont);
         self.jump(top);
         self.bind(end);
         if let (Some(g), Some((_, r))) = (global, last) {
-            self.store_place(&Place::Global(g), r);
+            self.store_place(&Place::Global(g, TextRange::default()), r);
         }
         let Some(Cleanup::Finally { conts, .. }) = self.cleanup.pop() else {
             unreachable!("pushed above")
@@ -4715,7 +5561,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.load_loop_elem(f);
         self.loops.push((brk, cont, self.cleanup.len()));
         self.mark_line();
-        self.stmt(body);
+        self.body(body);
         self.loops.pop();
         self.bind(cont);
         self.jump(top);
@@ -4774,6 +5620,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 terms: Vec::new(),
                 start: 0,
                 val: f.elem,
+                instance_checked: false,
             };
             // A `[weak]` loop variable does not count the element (`docs/spec/objects.md` 4.4)
             let counted = !matches!(self.reg_type(raw), Some(Ty::Weak(_)));
@@ -4783,7 +5630,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.convert(kind, f.elem, dst, raw);
         }
         if let ForVar::Global(g) = f.var {
-            self.store_place(&Place::Global(g), dst);
+            self.store_place(&Place::Global(g, TextRange::default()), dst);
         }
         if let Some(v) = cell {
             self.renew_cell(v);
@@ -5221,6 +6068,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 terms: Vec::new(),
                 start: 0,
                 val: elem,
+                instance_checked: false,
             };
             // A flat element is swapped whole, through blocks of its own
             let (x, y) = if flat {
@@ -5310,6 +6158,39 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.edit_place(target, part, f);
     }
 
+    /// `ArrayCopyRange` / `ArrayFillRange` (`id`; `docs/spec/bytecode.md` 2.22): the open array
+    /// parameter opened for writing as for a write of an element (so a static array is made
+    /// unique and written back first), then the other arguments, read without counting, in the
+    /// consecutive registers from `B`. The elements are written in place. A value to fill with
+    /// whose type is laid out flat in one slot is that slot, as the elements are; the block it
+    /// comes from is held by the caller's argument.
+    fn array_write_range(&mut self, id: u8, target: &Place, args: &[&Expr]) {
+        let a = self.open_open_array(target);
+        let mut regs = vec![a];
+        regs.extend(args.iter().map(|e| self.alloc_arg(Some(e.ty))));
+        for (e, r) in args.iter().zip(&regs[1..]) {
+            self.borrowed_into(e, *r);
+            if self.is_one_slot(e.ty) {
+                self.only_slot(*r, *r);
+            }
+        }
+        self.intrinsic(id, &regs);
+    }
+
+    /// Whether a value of `ty` is a block whose only slot is what an array of `ty` holds as an
+    /// element: a record or static array laid out flat in one slot.
+    fn is_one_slot(&self, ty: Ty) -> bool {
+        self.program.types.flat_width(ty) == Some(1)
+    }
+
+    /// The element for the value of a type of [`FuncLower::is_one_slot`] in `block`, read without
+    /// counting: an instruction that takes an element of a one-slot array takes the slot, as it
+    /// cannot tell the block from the value of a plain element (`docs/spec/bytecode.md` 2.8).
+    fn only_slot(&mut self, dst: Reg, block: Reg) {
+        let slot = vec![Operand::Reg(dst), Operand::Reg(block), Operand::Imm(0)];
+        self.plain(op::FIELD_GET, slot);
+    }
+
     /// How `ArraySortRange` (`I96`) compares the elements of `ty` (`docs/spec/bytecode.md`
     /// 2.22), from the same kind as the expansion of `KeyCompare` (`docs/spec/collections.md`
     /// 10.2); `None` when the order is not a built-in comparison. `IsPlainOrder` is whether it is
@@ -5350,7 +6231,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// the statement ends.
     fn place_borrowed(&mut self, p: &Place) -> Reg {
         match p {
-            Place::Var(..) | Place::Global(_) | Place::ObjField { .. } => self.root_borrowed(p),
+            Place::Var(..) | Place::Global(..) | Place::ObjField { .. } => self.root_borrowed(p),
             _ => {
                 let t = self.alloc(self.place_type(p));
                 self.load_place(p, t);
@@ -5384,13 +6265,18 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     }
 
     /// An array instruction `opc A Bx` on the array in `t` (an owning value read without counting;
-    /// `A+1`, `A+2` are `args`), written back to `t`.
+    /// `A+1`, `A+2` are `args`), written back to `t`. The element `ArrInsert` puts in is given as
+    /// the array holds it ([`FuncLower::only_slot`]); its block outlives the instruction.
     fn array_edit(&mut self, opc: u16, ty: Ty, t: Reg, args: [(Reg, Ty); 2]) {
         let a = self.alloc_arg(Some(ty));
         let b = self.alloc_arg(Some(args[0].1));
         let c = self.alloc_arg(Some(args[1].1));
         self.op2(op::MOVE, a, t);
-        self.op2(op::MOVE, b, args[0].0);
+        if opc == op::ARR_INSERT && self.is_one_slot(args[0].1) {
+            self.only_slot(b, args[0].0);
+        } else {
+            self.op2(op::MOVE, b, args[0].0);
+        }
         self.op2(op::MOVE, c, args[1].0);
         self.op_table(opc, a, Operand::Type(ty));
         self.op2(op::MOVE, t, a);
@@ -5452,41 +6338,61 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         // element where it is: only its value is taken here, and its slots are written into the
         // new array (no block of its own to copy and let go of)
         //
-        // The value is taken as it is now: when a later element has a call (which may change the
+        // The value is taken as it is now: when a later element runs code (which may change the
         // variable it is read from), it is copied to a temporary. An object (a class instance or
         // an interface) then keeps its box: its class and whether it is counted are read when the
-        // element is evaluated, before a later call can free the instance. Without a later call,
-        // nothing evaluated after it can change the variable, so it is read where it is.
+        // element is evaluated, before that code can free the instance. A local variable a later
+        // element writes itself, running no code (`TryStrToInt`), is copied too. Otherwise nothing
+        // evaluated after it can change the variable, so it is read where it is.
         let flat_tvalue = self.is_flat(elem) && self.program.types.is_tvalue(elem);
+        // The code the elements after each one may run
+        let mut after = vec![Runs::Nothing; elems.len()];
+        if flat_tvalue {
+            for i in (1..elems.len()).rev() {
+                after[i - 1] = after[i].max(self.code_run_by(&elems[i]));
+            }
+        }
         let in_place: Vec<bool> = elems
             .iter()
             .enumerate()
             .map(|(i, x)| match &x.kind {
                 ExprKind::Builtin { args, .. } if flat_tvalue && self.is_new_wrap(x) => {
-                    !elems[i + 1..].iter().any(expr_has_call)
+                    after[i] == Runs::Nothing
                         || self.program.types.slot_kind(args[0].ty) != bytecode::SLOT_OBJ
                 }
                 _ => false,
             })
             .collect();
+        let r = self.r;
+        let local = |x: &Expr| match &x.kind {
+            ExprKind::Var(v) if !holds_ref(&r.vars[v.0 as usize]) => Some(*v),
+            _ => None,
+        };
+        // A local variable is copied before a destructor too: `Supports`, which counts as one, writes
+        // its third argument, and the instance of a class managed by hand may be freed. The copy
+        // made before a later element that writes the variable is let go of in the same way, when
+        // the statement ends: neither calls anything
         let vals: Vec<Reg> = elems
             .iter()
             .enumerate()
             .map(|(i, x)| match &x.kind {
-                ExprKind::Builtin { args, .. } if in_place[i] => {
-                    if elems[i + 1..].iter().any(expr_has_call) {
-                        let t = self.alloc(args[0].ty);
-                        self.expr(&args[0], t);
-                        t
-                    } else {
-                        self.expr_any(&args[0])
+                ExprKind::Builtin { args, .. } if in_place[i] => match after[i] {
+                    Runs::Call => self.copy_before(&args[0], Runs::Call),
+                    code if local(&args[0])
+                        .is_some_and(|v| code == Runs::Destructor || elems[i + 1..].writes(v)) =>
+                    {
+                        self.copy_before(&args[0], Runs::Destructor)
                     }
+                    // Anything but a local variable goes to a temporary here too
+                    _ => self.expr_any(&args[0]),
+                },
+                // Only the box of a local variable is there for the later code alone
+                ExprKind::Builtin { args, .. }
+                    if self.is_new_wrap(x) && local(&args[0]).is_some() =>
+                {
+                    self.copy_before(x, after[i])
                 }
-                _ => {
-                    let t = self.alloc(x.ty);
-                    self.expr(x, t);
-                    t
-                }
+                _ => self.copy_before(x, Runs::Call),
             })
             .collect();
         let a = self.alloc_borrow(ty);
@@ -5510,6 +6416,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             terms: Vec::new(),
             start: 0,
             val: elem,
+            instance_checked: false,
         };
         for (i, (v, x)) in vals.into_iter().zip(elems).enumerate() {
             h.elem = Some(if dynamic {
@@ -5911,7 +6818,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 },
             ),
             ExprKind::Var(v) => self.load_place(&Place::Var(*v, e.span), dst),
-            ExprKind::Global(g) => self.load_place(&Place::Global(*g), dst),
+            ExprKind::Global(g) => self.load_place(&Place::Global(*g, e.span), dst),
             ExprKind::Binary { first, steps } => pending = self.binary_lazy(first, steps, dst),
             ExprKind::Unary {
                 op: uop,
@@ -5959,7 +6866,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // When the index runs no code, nothing can change the string before `StrIndex`
                 // reads it, so it is read without counting (as `Length`); a counted copy would
                 // cost a `Release` in a loop over `G[I]` (`docs/design/lifetime.md` 3.5)
-                let b = if expr_has_call(index) {
+                let b = if self.code_run_by(index) != Runs::Nothing {
                     self.expr_any(base)
                 } else {
                     self.borrowed_value(base)
@@ -5989,7 +6896,16 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 routine,
                 args,
                 dispatch,
-            } => self.call_routine(*routine, args, *dispatch, Some(dst)),
+            } => {
+                // A binary `class operator`; the operand of a unary one or a conversion does not
+                // come before an operator
+                if let [CallArg::Value(lhs), _] = &args[..]
+                    && self.program.routines[routine.0 as usize].operator
+                {
+                    self.line = self.ml.operator_line(lhs.span, e.span);
+                }
+                self.call_routine(*routine, args, *dispatch, Some(dst))
+            }
             // `docs/spec/objects.md` 14.9
             ExprKind::RoutineRef(r) => {
                 let f = self.ml.func_index[r.0 as usize];
@@ -6120,6 +7036,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.op2(op::LOAD_WEAK, dst, h);
             }
             ExprKind::ClassCheck { operand, class, op } => {
+                if matches!(op, ClassCheckOp::Is | ClassCheckOp::As) {
+                    self.line = self.ml.operator_line(operand.span, e.span);
+                }
                 self.class_check(operand, *class, *op, e.ty, dst)
             }
             ExprKind::Supports {
@@ -6229,6 +7148,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             let s = &steps[k];
             (matches!(s.calc, Calc::Str | Calc::U8) && s.op.is_comparison())
                 || matches!(s.calc, Calc::Ref | Calc::Callable)
+                || few_ranges(s).is_some()
                 || big_cmp(k)
         }) {
             let rest = &steps[k + 1..];
@@ -6238,17 +7158,42 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 dst
             };
             let lhs_ty = if k == 0 { first.ty } else { steps[k - 1].ty };
-            let lhs = if k == 0 {
-                self.expr_any(first)
-            } else {
-                let t = self.alloc(lhs_ty);
-                let p = self.binary_lazy(first, &steps[..k], t);
-                self.settle(t, p);
-                t
-            };
+            if k == 0
+                && let Some(text) = compared_with_empty(first, &steps[0])
+            {
+                let len = self.text_length(text);
+                let old = self.set_line(steps[0].span);
+                let z = self.alloc(Ty::Integer);
+                self.op1(op::LOAD_ZERO, z);
+                self.compare_int(steps[0].op, acc, len, z, false);
+                self.line = old;
+                let p = self.fold_steps(acc, rest, None);
+                self.settle(acc, p);
+                if acc != dst {
+                    self.op2(op::MOVE, dst, acc);
+                }
+                return None;
+            }
             let step = &steps[k];
+            if let Some(ranges) = few_ranges(step) {
+                let x = self.left_operand(first, &steps[..k]);
+                let old = self.set_line(step.span);
+                self.in_ranges(acc, x, &ranges);
+                self.line = old;
+                let p = self.fold_steps(acc, rest, None);
+                self.settle(acc, p);
+                if acc != dst {
+                    self.op2(op::MOVE, dst, acc);
+                }
+                return None;
+            }
+            let (lhs, r, calc) = if k == 0 {
+                self.compared_operands(first, step)
+            } else {
+                let lhs = self.left_operand(first, &steps[..k]);
+                (lhs, self.expr_any(&step.rhs), step.calc)
+            };
             let old = self.set_line(step.span);
-            let r = self.expr_any(&step.rhs);
             if step.calc == Calc::Set {
                 // A small set on the left is widened to the big set on the right
                 let lhs = if let Ty::Set(_) = lhs_ty {
@@ -6283,7 +7228,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 return None;
             }
             // A dynamic array and `nil` compare the references (`docs/spec/types.md` 2.3)
-            let (eq, cmp) = match step.calc {
+            let (eq, cmp) = match calc {
                 Calc::Ref => (op::EQ_INT, op::CMP_STR),
                 Calc::U8 => (op::EQ_U8, op::CMP_U8),
                 _ => (op::EQ_STR, op::CMP_STR),
@@ -6451,6 +7396,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                         }
                     }
                 }
+                Calc::SetIn if let Some(ranges) = few_ranges(step) => {
+                    self.in_ranges(acc, acc, &ranges);
+                }
                 Calc::SetIn => {
                     let r = self.expr_any(&step.rhs);
                     let opc = if let Ty::BigSet(_) = step.rhs.ty {
@@ -6469,15 +7417,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     self.op3(op::CONCAT_U8, acc, acc, r);
                 }
                 Calc::Arr => {
-                    // `ArrConcat` takes the operands in consecutive registers and writes the new
-                    // array over the borrowed left one; the accumulator lets go of its old value
                     let r = self.expr_any(&step.rhs);
-                    let a = self.alloc_arg(Some(step.ty));
-                    let b = self.alloc_arg(Some(step.rhs.ty));
-                    self.op2(op::MOVE, a, acc);
-                    self.op2(op::MOVE, b, r);
-                    self.op_table(op::ARR_CONCAT, a, Operand::Type(step.ty));
-                    self.op2(op::MOVE_REF, acc, a);
+                    self.concat_arrays(acc, acc, (r, step.rhs.ty), step.ty);
                 }
                 Calc::Int(calc) => {
                     let unsigned = calc == Ty::UInt64;
@@ -6713,6 +7654,29 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.cond(operand, target, jump_if);
             }
             ExprKind::Binary { first, steps }
+                if let [step] = &steps[..]
+                    && let Some(text) = compared_with_empty(first, step) =>
+            {
+                let len = self.text_length(text);
+                let old2 = self.set_line(step.span);
+                let jop = if (step.op == BinOp::Eq) == jump_if {
+                    op::JMP_IF_FALSE
+                } else {
+                    op::JMP_IF_TRUE
+                };
+                self.branch(jop, len, None, target);
+                self.line = old2;
+            }
+            ExprKind::Binary { first, steps }
+                if let [before @ .., step] = &steps[..]
+                    && let Some(ranges) = few_ranges(step) =>
+            {
+                let x = self.left_operand(first, before);
+                let old2 = self.set_line(step.span);
+                self.in_ranges_jump(x, &ranges, target, jump_if);
+                self.line = old2;
+            }
+            ExprKind::Binary { first, steps }
                 if steps.last().is_some_and(|s| {
                     s.op.is_comparison()
                         && !matches!(s.calc, Calc::Set | Calc::Real(_) | Calc::Callable)
@@ -6721,8 +7685,8 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // If the last step is a comparison, compute its left side (`X and 1` in `X and 1 = 0`) first
                 // so that the comparison and branch become one instruction
                 let step = steps.last().expect("checked by the guard");
-                let a = if steps.len() == 1 {
-                    self.expr_any(first)
+                let (a, b, calc) = if steps.len() == 1 {
+                    self.compared_operands(first, step)
                 } else {
                     let prefix = &steps[..steps.len() - 1];
                     let last = prefix.last().expect("at least two steps");
@@ -6735,11 +7699,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                         value: None,
                         span: TextRange::new(first.span.start(), last.rhs.span.end()),
                     };
-                    self.expr_any(&lhs)
+                    (self.expr_any(&lhs), self.expr_any(&step.rhs), step.calc)
                 };
-                let b = self.expr_any(&step.rhs);
                 let old2 = self.set_line(step.span);
-                match step.calc {
+                match calc {
                     Calc::Str if matches!(step.op, BinOp::Eq | BinOp::Ne) => {
                         let jop = if (step.op == BinOp::Eq) == jump_if {
                             op::JMP_IF_EQ_STR
@@ -6749,7 +7712,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                         self.branch(jop, a, Some(b), target);
                     }
                     Calc::Str | Calc::U8 => {
-                        let cmp = if step.calc == Calc::U8 {
+                        let cmp = if calc == Calc::U8 {
                             op::CMP_U8
                         } else {
                             op::CMP_STR
@@ -7218,28 +8181,30 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             let (Some(lending), CallArg::Ref { place, is_out }) = (&lends[i], a) else {
                 continue;
             };
-            self.lend(lending);
-            if let Some(b) = lending.boxed {
-                // A flat static array passed to a `var` open array parameter, which reads its
-                // argument as a block, is taken out into one (`docs/spec/bytecode.md` 2.8)
-                self.intrinsic(op::intr::PLACE_BOX, &[b, lending.value]);
-                self.op2(op::MAKE_REF, reg, b);
-            } else if lending.place.is_some() {
-                // The reference to the lent flat place is passed
-                self.op2(op::MOVE, reg, lending.value);
-            } else {
-                // A static array passed to a `var` open array parameter becomes a block (the
-                // callee cannot know the length of a default value, 0)
-                if let Ty::OpenArray(_) = param_tys[i]
-                    && let ty @ Ty::Array(_) = self.place_type(place)
-                {
-                    self.op_table(op::UNIQUE, lending.value, Operand::Type(ty));
+            self.on_place_line(place, |this| {
+                this.lend(lending);
+                if let Some(b) = lending.boxed {
+                    // A flat static array passed to a `var` open array parameter, which reads its
+                    // argument as a block, is taken out into one (`docs/spec/bytecode.md` 2.8)
+                    this.intrinsic(op::intr::PLACE_BOX, &[b, lending.value]);
+                    this.op2(op::MAKE_REF, reg, b);
+                } else if lending.place.is_some() {
+                    // The reference to the lent flat place is passed
+                    this.op2(op::MOVE, reg, lending.value);
+                } else {
+                    // A static array passed to a `var` open array parameter becomes a block (the
+                    // callee cannot know the length of a default value, 0)
+                    if let Ty::OpenArray(_) = param_tys[i]
+                        && let ty @ Ty::Array(_) = this.place_type(place)
+                    {
+                        this.op_table(op::UNIQUE, lending.value, Operand::Type(ty));
+                    }
+                    this.op2(op::MAKE_REF, reg, lending.value);
                 }
-                self.op2(op::MAKE_REF, reg, lending.value);
-            }
-            if *is_out {
-                self.clear_ref(self.place_type(place), reg);
-            }
+                if *is_out {
+                    this.clear_ref(this.place_type(place), reg);
+                }
+            });
         }
         LaidArgs {
             slots,
@@ -7345,7 +8310,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             }
         };
         match target {
-            Place::Var(..) | Place::Global(_) => {
+            Place::Var(..) | Place::Global(..) => {
                 let r = self.root_borrowed(target);
                 self.op2(op::MOVE, t, r);
                 hold(self);
@@ -7355,10 +8320,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let part = self.eval_part(target);
                 let h = part.handle.expect("an instance's field has its handle");
                 let s = self.obj_slot(base.ty, *slot);
-                self.obj_get(t, h, s, ty, false);
+                self.on_place_line(target, |this| this.obj_get(t, h, s, ty, false));
                 hold(self);
                 // The field's own reference (by its contents) is let go of
-                self.obj_set(h, s, z, ty, by_contents);
+                self.on_place_line(target, |this| this.obj_set(h, s, z, ty, by_contents));
             }
             _ => {
                 let part = self.eval_part(target);
@@ -7494,6 +8459,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// computed into the lending path, which `Unlend` follows again after the call, and the static
     /// array indices are checked.
     fn eval_lending(&mut self, place: &Place, lending: &mut Lending) {
+        self.on_place_line(place, |this| this.eval_lending_on_line(place, lending))
+    }
+
+    fn eval_lending_on_line(&mut self, place: &Place, lending: &mut Lending) {
         let part = self.eval_part(place);
         self.part_check(&part);
         let hops = self.hop_list(&part);
@@ -7550,7 +8519,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 let r = self.reg_of(*v);
                 self.op2(op::MAKE_REF, lending.root, r);
             }
-            Place::Global(g) => {
+            Place::Global(g, _) => {
                 self.op_table(op::MAKE_GLOBAL_REF, lending.root, Operand::Global(g.0))
             }
             Place::ObjField { .. } => {}
@@ -7563,6 +8532,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// comes before the innermost dynamic array, that array's index is checked here, so `Lend`
     /// meets a default container only as an empty dynamic array.
     fn open_lending(&mut self, place: &Place, lending: &Lending) {
+        self.on_place_line(place, |this| this.open_lending_on_line(place, lending))
+    }
+
+    fn open_lending_on_line(&mut self, place: &Place, lending: &Lending) {
         let root = part_root(place);
         let hops = &lending.hops;
         let last_dyn = hops.iter().rposition(|h| h.kind == HopKind::Dyn);
@@ -7647,16 +8620,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// routine ends: `e` reads a variable (a global, a field, an element) and its type holds no
     /// object, so letting go of the copy runs no destructor (`docs/design/lifetime.md` 3.3).
     fn copy_of_place_let_go(&self, e: &Expr) -> bool {
-        e.value.is_none()
-            && matches!(
-                e.kind,
-                ExprKind::Var(_)
-                    | ExprKind::Global(_)
-                    | ExprKind::Field { .. }
-                    | ExprKind::Elem { .. }
-                    | ExprKind::ObjField { .. }
-            )
-            && !self.program.types.holds_object(e.ty)
+        is_place_read(e) && !self.program.types.holds_object(e.ty)
     }
 
     /// [`FuncLower::borrow_arg`] of a call argument: a copy of a variable (a global, a field, an
@@ -7711,6 +8675,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// parameter: its value is made a unique block first (the callee cannot know the length of a
     /// default value, 0).
     fn make_ref(&mut self, place: &Place, dst: Reg, materialize: Option<Ty>) {
+        self.on_place_line(place, |this| this.make_ref_on_line(place, dst, materialize))
+    }
+
+    fn make_ref_on_line(&mut self, place: &Place, dst: Reg, materialize: Option<Ty>) {
         if let Some(ty) = materialize {
             self.modify_root(place, |this, t| {
                 this.op_table(op::UNIQUE, t, Operand::Type(ty))
@@ -7726,7 +8694,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     self.op2(op::MAKE_REF, dst, r);
                 }
             }
-            Place::Global(g) => self.op_table(op::MAKE_GLOBAL_REF, dst, Operand::Global(g.0)),
+            Place::Global(g, _) => self.op_table(op::MAKE_GLOBAL_REF, dst, Operand::Global(g.0)),
             Place::StrIndex { .. } | Place::ObjField { .. } => {
                 unreachable!("string elements and object fields cannot be var arguments")
             }
@@ -8012,10 +8980,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     }
 
     /// Whether `HashAppend` writes the keys or values of `ty` itself (`docs/spec/bytecode.md`
-    /// 2.23): a value of one slot, which an element of a dynamic array holds as it is (not a flat
-    /// record or static array, whose register holds a box, nor `Byte`, whose array holds bytes).
+    /// 2.23): a value of one slot (not a flat record or static array, whose register holds a box).
     fn is_slot_elem(&self, ty: Ty) -> bool {
-        !self.is_flat(ty) && ty != Ty::Byte
+        !self.is_flat(ty)
     }
 
     /// `HashAppend` (`docs/spec/bytecode.md` 2.23), whose arguments are the key, the value, the
@@ -8075,7 +9042,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             ExprKind::Field { .. } | ExprKind::Elem { .. } | ExprKind::ObjField { .. }
         );
         if e.value.is_none() && field && !self.is_flat(e.ty) && frozen::frozen_path(e).is_none() {
+            let old = self.set_line(e.span);
             self.read_field(e, dst, false);
+            self.line = old;
         } else if !self.program.types.managed(e.ty) && !matches!(e.kind, ExprKind::Var(_)) {
             self.expr(e, dst);
         } else {
@@ -8251,7 +9220,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     fn builtin(&mut self, func: Builtin, args: &[Expr], ty: Ty, dst: Reg) {
         match func {
             Builtin::Length | Builtin::High if let Some(p) = frozen::frozen_path(&args[0]) => {
-                self.frozen_len(&p, func == Builtin::High, dst)
+                self.frozen_len(&p, args[0].span, func == Builtin::High, dst)
             }
             // `docs/spec/isolates.md` 5.2, 5.3
             Builtin::SharedValue => {
@@ -8267,14 +9236,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 // Read without counting: a counted copy held to the end of the statement would
                 // make `SetLength(A, Length(A) + 1)` copy the array (`docs/spec/types.md` 9.1)
                 let s = self.borrowed_value(&args[0]);
-                let opc = if args[0].ty.is_dyn_indexed() {
-                    op::ARR_LEN
-                } else if args[0].ty == Ty::Utf8String {
-                    op::U8_LEN
-                } else {
-                    op::STR_LEN
-                };
-                self.op2(opc, dst, s);
+                self.op2(length_op(args[0].ty), dst, s);
                 if func == Builtin::High {
                     self.op_imm(op::ADD_INT_I, dst, dst, -1);
                 }
@@ -8697,6 +9659,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                 self.load_int(kind, k);
                 self.intrinsic(op::intr::CHANNEL_TAKE, &[dst, body, kind]);
             }
+            Builtin::ChannelHeld => self.channel_held(&args[0], dst),
             // The chunk's index and kind of value, and the batch (`X` only gives the type)
             Builtin::PoolTake => {
                 let which = self.alloc_arg(Some(Ty::Integer));
@@ -9234,12 +10197,7 @@ impl FuncLower<'_, '_> {
                 self.load_int(len, n);
             }
             None => {
-                let opc = match base.ty {
-                    Ty::String => op::STR_LEN,
-                    Ty::Utf8String => op::U8_LEN,
-                    _ => op::ARR_LEN,
-                };
-                self.op2(opc, len, regs[0]);
+                self.op2(length_op(base.ty), len, regs[0]);
             }
         }
         match low {
@@ -9299,6 +10257,134 @@ impl FuncLower<'_, '_> {
             .position(|d| matches!(d.kind, crate::sema::types::TypeKind::DynArray { elem: e, .. } if e == elem))
             .expect("sema adds the dynamic array of Copy's result");
         Ty::DynArray(crate::sema::types::TypeId(found as u32))
+    }
+}
+
+/// The values `low..=high` of the selector of a `case` that go to the arm at `target`.
+struct CaseRange {
+    low: i128,
+    high: i128,
+    target: BlockId,
+}
+
+/// How many comparisons the labels of an ordinal `case` take one after the other.
+fn case_tests(arms: &[CaseArm]) -> usize {
+    arms.iter()
+        .flat_map(|a| &a.labels)
+        .map(|l| if l.high.is_some() { 2 } else { 1 })
+        .sum()
+}
+
+/// The labels of an ordinal `case` in the order of their values (no two overlap: E0709), with
+/// adjacent ones of the same arm as one range.
+fn case_ranges(arms: &[CaseArm], targets: &[BlockId]) -> Vec<CaseRange> {
+    let value = |e: &Expr| {
+        e.value
+            .as_ref()
+            .and_then(Const::as_int)
+            .expect("a label of an ordinal `case` is an ordinal constant (checked by sema)")
+    };
+    let mut ranges: Vec<CaseRange> = Vec::new();
+    for (arm, &target) in arms.iter().zip(targets) {
+        for l in &arm.labels {
+            let low = value(&l.low);
+            let high = l.high.as_ref().map_or(low, value);
+            ranges.push(CaseRange { low, high, target });
+        }
+    }
+    ranges.sort_unstable_by_key(|r| r.low);
+    ranges.dedup_by(|next, r| {
+        let joined = r.target == next.target && r.high + 1 == next.low;
+        if joined {
+            r.high = next.high;
+        }
+        joined
+    });
+    ranges
+}
+
+/// The ranges of the constant set on the right of `step`, an `in`, in ascending order, if they
+/// are few enough to compare the value with them (`SET_IN_RANGES`).
+fn few_ranges(step: &BinStep) -> Option<Vec<(i128, i128)>> {
+    let Some(Const::Set(words)) = &step.rhs.value else {
+        return None;
+    };
+    if step.calc != Calc::SetIn {
+        return None;
+    }
+    let ranges: Vec<_> = setbits::ranges(words).take(SET_IN_RANGES + 1).collect();
+    (ranges.len() <= SET_IN_RANGES).then_some(ranges)
+}
+
+/// The instruction for the length of a value of `ty`: a string, a `UTF8String` or a dynamic array
+/// (also a frozen one).
+fn length_op(ty: Ty) -> u16 {
+    match ty {
+        Ty::String => op::STR_LEN,
+        Ty::Utf8String => op::U8_LEN,
+        _ => op::ARR_LEN,
+    }
+}
+
+/// The other operand when `first step` is `X = ''` or `X <> ''` of strings or `UTF8String`s, on
+/// either side: such a comparison looks at the length of `X` only, so `X` is read without counting
+/// (`docs/spec/bytecode.md` 2.4). A constant has nothing to evaluate, so the order is the same.
+fn compared_with_empty<'e>(first: &'e Expr, step: &'e BinStep) -> Option<&'e Expr> {
+    let is_empty = |e: &Expr| match &e.value {
+        Some(Const::Str(s)) => s.is_empty(),
+        Some(Const::U8(s)) => s.is_empty(),
+        _ => false,
+    };
+    if !matches!(step.calc, Calc::Str | Calc::U8) || !matches!(step.op, BinOp::Eq | BinOp::Ne) {
+        return None;
+    }
+    let text = if is_empty(&step.rhs) {
+        first
+    } else if is_empty(first) {
+        &step.rhs
+    } else {
+        return None;
+    };
+    // `''` is a `string`, so a `UTF8String` compared with it is converted: just as empty before
+    Some(utf8_converted(text).unwrap_or(text))
+}
+
+/// The `UTF8String` that `e` converts to a `string`.
+fn utf8_converted(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        ExprKind::Convert {
+            operand,
+            kind: Conversion::U8ToStr,
+        } if e.value.is_none() => Some(operand),
+        _ => None,
+    }
+}
+
+/// The operands of `first step` as `UTF8String`s when it compares a `UTF8String` converted to a
+/// `string` with a constant, on either side: the order of the bytes is that of the code points,
+/// so the result is the same (`docs/spec/types.md` 8.5). A constant with an unpaired surrogate
+/// has no `UTF8String` equal to it.
+fn compared_as_utf8<'e>(
+    first: &'e Expr,
+    step: &'e BinStep,
+) -> Option<(Cow<'e, Expr>, Cow<'e, Expr>)> {
+    if step.calc != Calc::Str || !step.op.is_comparison() {
+        return None;
+    }
+    let constant = |e: &Expr| match &e.value {
+        Some(Const::Str(units)) => Some(Expr {
+            ty: Ty::Utf8String,
+            value: Some(Const::U8(String::from_utf16(units).ok()?)),
+            ..e.clone()
+        }),
+        _ => None,
+    };
+    let rhs = &step.rhs;
+    if let Some(text) = utf8_converted(first) {
+        Some((Cow::Borrowed(text), Cow::Owned(constant(rhs)?)))
+    } else {
+        let text = utf8_converted(rhs)?;
+        Some((Cow::Owned(constant(first)?), Cow::Borrowed(text)))
     }
 }
 
@@ -9464,10 +10550,7 @@ fn cell_slot(v: &Var) -> bool {
 /// Whether a variable is declared inline (or by `for var`): it gets a new cell each time its
 /// declaration runs (`docs/spec/objects.md` 9.6).
 fn declared_inline(v: &Var) -> bool {
-    v.is_for_var
-        || v.decl
-            .as_ref()
-            .is_some_and(|d| d.kind() == crate::syntax::SyntaxKind::INLINE_VAR_DECL)
+    v.is_for_var || decl_kind(v) == Some(SyntaxKind::INLINE_VAR_DECL)
 }
 
 /// Whether the routine's function takes a hidden first argument: the static link, or a
@@ -9502,6 +10585,20 @@ fn needs_cell(program: &Program, r: &Routine, v: &Var) -> bool {
             .is_some_and(|o| needs_cell(program, o, &o.vars[var.0 as usize])),
         _ => false,
     }
+}
+
+/// The kind of the declaration of `v`.
+fn decl_kind(v: &Var) -> Option<SyntaxKind> {
+    v.decl.as_ref().map(|d| d.kind())
+}
+
+/// Whether `v` can be seen in a part of its routine only: an inline variable, that of `for var`
+/// or of `on E`, or one of a `var` block of a script (`docs/spec/semantics.md` 1.2, 4.1), which
+/// is a local variable of `<main>`.
+fn has_scope(v: &Var, main: bool) -> bool {
+    declared_inline(v)
+        || v.kind == VarKind::Exception
+        || (main && decl_kind(v) == Some(SyntaxKind::VAR_DECL))
 }
 
 /// The variables of `r` whose cells have registers, in variable order: the registers follow the
@@ -9583,15 +10680,22 @@ impl WritesVar for [&Expr] {
 fn call_arg_writes_var(a: &CallArg, v: VarId) -> bool {
     match a {
         CallArg::Value(e) | CallArg::Temp(e) => expr_writes_var(e, v),
-        CallArg::Ref { place, .. } => place_root(place) == Some(v),
+        CallArg::Ref { place, .. } => written_place_writes_var(place, v),
     }
 }
 
-/// The local variable a place starts from.
-fn place_root(p: &Place) -> Option<VarId> {
-    match p.root() {
-        Place::Var(v, _) => Some(*v),
-        _ => None,
+/// Whether evaluating a place and writing it can write the local variable `v`: the place starts
+/// from it, or an index or the expression giving the instance writes it on the way.
+fn written_place_writes_var(p: &Place, v: VarId) -> bool {
+    match p {
+        Place::Var(root, _) => *root == v,
+        Place::Global(..) => false,
+        Place::StrIndex { base, index, .. } | Place::Elem { base, index, .. } => {
+            written_place_writes_var(base, v) || expr_writes_var(index, v)
+        }
+        Place::Field { base, .. } => written_place_writes_var(base, v),
+        // The instance is written, not the variable that holds its handle
+        Place::ObjField { base, .. } => expr_writes_var(base, v),
     }
 }
 
@@ -9624,8 +10728,8 @@ fn probe_vars(e: &Expr) -> Vec<VarId> {
     f.0
 }
 
-/// Whether evaluating the expression can write the local variable `v` (it is passed to a `var` /
-/// `out` parameter somewhere inside).
+/// Whether evaluating the expression can write the local variable `v` (somewhere inside, it is
+/// passed to a `var` / `out` parameter or is the target of `TryStrToInt` or `Supports`).
 fn expr_writes_var(e: &Expr, v: VarId) -> bool {
     match &e.kind {
         ExprKind::Var(_)
@@ -9680,7 +10784,7 @@ fn expr_writes_var(e: &Expr, v: VarId) -> bool {
         }
         ExprKind::SetCtor(elems) => set_ctor_exprs(elems).any(|a| expr_writes_var(a, v)),
         ExprKind::TryStrToInt { s, target } => {
-            expr_writes_var(s, v) || place_root(target) == Some(v)
+            expr_writes_var(s, v) || written_place_writes_var(target, v)
         }
         ExprKind::Supports {
             operand,
@@ -9690,7 +10794,9 @@ fn expr_writes_var(e: &Expr, v: VarId) -> bool {
         } => {
             expr_writes_var(operand, v)
                 || guid.as_ref().is_some_and(|g| expr_writes_var(g, v))
-                || target.as_ref().is_some_and(|t| place_root(t) == Some(v))
+                || target
+                    .as_ref()
+                    .is_some_and(|t| written_place_writes_var(t, v))
         }
     }
 }
@@ -9797,7 +10903,7 @@ fn expr_reads_reg(e: &Expr, reg: Reg) -> bool {
 fn place_reads_reg(p: &Place, reg: Reg) -> bool {
     match p {
         Place::Var(v, _) => Reg::Var(v.0) == reg,
-        Place::Global(_) => false,
+        Place::Global(..) => false,
         Place::StrIndex { base, index, .. } | Place::Elem { base, index, .. } => {
             place_reads_reg(base, reg) || expr_reads_reg(index, reg)
         }
@@ -9806,8 +10912,63 @@ fn place_reads_reg(p: &Place, reg: Reg) -> bool {
     }
 }
 
+/// The code of the program an expression may run ([`FuncLower::code_run_by`]), in the order of
+/// how much is known to be able to happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Runs {
+    Nothing,
+    /// It calls nothing, but may let go of the last reference to an instance.
+    Destructor,
+    /// It calls a routine or the host ([`expr_has_call`]).
+    Call,
+}
+
+/// Whether `e` reads a place: a variable, a field or an element.
+fn is_place_read(e: &Expr) -> bool {
+    e.value.is_none()
+        && matches!(
+            e.kind,
+            ExprKind::Var(_)
+                | ExprKind::Global(_)
+                | ExprKind::Field { .. }
+                | ExprKind::Elem { .. }
+                | ExprKind::ObjField { .. }
+        )
+}
+
+/// The operand of `e` that `e` only looks at, so that a place there is read without counting
+/// ([`FuncLower::borrowed_value`]): the base of a field or an element, and the operand of
+/// `Length`, `is` and the like.
+fn only_looks_at(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        ExprKind::Field { base, .. }
+        | ExprKind::Elem { base, .. }
+        | ExprKind::ObjField { base, .. }
+        | ExprKind::ClassName { base }
+        | ExprKind::ExcMember { base, .. }
+        | ExprKind::Weak(base)
+        | ExprKind::ClassCheck {
+            operand: base,
+            op: ClassCheckOp::Is,
+            ..
+        }
+        | ExprKind::Supports {
+            operand: base,
+            target: None,
+            guid: None,
+            ..
+        } => Some(base),
+        ExprKind::Builtin {
+            func: Builtin::Length | Builtin::High,
+            args,
+        } => args.first(),
+        ExprKind::ClassInfo { args, .. } if args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
 /// Whether evaluating the expression may run code (a routine or host call), which could change
-/// any variable.
+/// any variable. A destructor can also run without a call: [`FuncLower::code_run_by`] tells.
 fn expr_has_call(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { .. } | ExprKind::Key { .. } => true,
@@ -9943,6 +11104,19 @@ fn append_steps<'e>(
     (!steps.is_empty() && expr_is_place(first, target)).then_some((steps, kind))
 }
 
+/// The steps `+ X1 … + Xn` when `value` is `target + X1 + … + Xn` for a dynamic array place
+/// `target` of type `ty` (`docs/spec/types.md` 9.1), as [`append_steps`] finds for a string.
+fn array_append_steps<'e>(target: &Place, ty: Ty, value: &'e Expr) -> Option<&'e [BinStep]> {
+    if !matches!(ty, Ty::DynArray(_)) || value.ty != ty || value.value.is_some() {
+        return None;
+    }
+    let ExprKind::Binary { first, steps } = &value.kind else {
+        return None;
+    };
+    let concat = |s: &BinStep| s.op == BinOp::Add && s.calc == Calc::Arr;
+    (!steps.is_empty() && steps.iter().all(concat) && expr_is_place(first, target)).then_some(steps)
+}
+
 /// Whether reading `e` reads the place `p` itself: the same variable, global, field, element or
 /// instance's field, with the same index and instance expressions, which run no code (so
 /// evaluating them once for the place gives what evaluating them again would; [`same_pure_expr`]).
@@ -9952,7 +11126,7 @@ fn expr_is_place(e: &Expr, p: &Place) -> bool {
     }
     match (&e.kind, p) {
         (ExprKind::Var(a), Place::Var(b, _)) => a == b,
-        (ExprKind::Global(a), Place::Global(b)) => a == b,
+        (ExprKind::Global(a), Place::Global(b, _)) => a == b,
         (
             ExprKind::Field { base, index, .. },
             Place::Field {
@@ -10049,7 +11223,7 @@ fn same_pure_expr(a: &Expr, b: &Expr) -> bool {
 /// Whether evaluating a place (its indexes and exception values) may run code.
 fn place_has_call(p: &Place) -> bool {
     match p {
-        Place::Var(..) | Place::Global(_) => false,
+        Place::Var(..) | Place::Global(..) => false,
         Place::StrIndex { base, index, .. } | Place::Elem { base, index, .. } => {
             place_has_call(base) || expr_has_call(index)
         }
@@ -10164,6 +11338,8 @@ struct Hop {
     start: usize,
     /// The type of the value at the address.
     val: Ty,
+    /// Whether the instance is known not to be `nil` ([`FuncLower::check_instance`]).
+    instance_checked: bool,
 }
 
 impl Hop {
@@ -10179,6 +11355,15 @@ impl Hop {
             terms: Vec::new(),
             start: 0,
             val,
+            instance_checked: false,
+        }
+    }
+
+    /// The hop after an access through it, which checked its instance.
+    fn after_check(&self) -> Hop {
+        Hop {
+            instance_checked: true,
+            ..self.clone()
         }
     }
 

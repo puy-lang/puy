@@ -1,0 +1,10 @@
+# Char.IsDigit
+
+`Char` is a type built into the compiler. Write the member as `Char.IsDigit` or `X.IsDigit`, for a value `X` of the type.
+
+# System.TCharHelper.IsDigit
+
+```pascal
+class function IsDigit(C: Char): Boolean; overload; static;
+function IsDigit: Boolean; overload;
+```

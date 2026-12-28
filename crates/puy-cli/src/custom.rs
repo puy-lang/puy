@@ -15,6 +15,7 @@ use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage};
 use crate::args::{Command as Cmd, Format, Options, Parsed};
 use crate::extensions::LOCK_FILE;
 use crate::manifest::{ExtensionCrate, ExtensionSource, GitRef};
+use crate::prebuilt::link::split_target;
 
 /// The environment variable that marks a `puy` a custom one started (`docs/spec/build.md` 6.4):
 /// its value is the path of the custom `puy`, which does not hand the command over again. Another
@@ -64,7 +65,7 @@ pub fn delegate(parsed: &Parsed) -> Option<u8> {
             // builds what would not be used
             Some(target)
                 if crate::toolchain::RELEASE_TARGETS.contains(&target)
-                    && crate::build::host_target() != Some(target) =>
+                    && crate::build::host_target() != Some(split_target(target).0) =>
             {
                 let d = error(format!(
                     "cannot build for `{target}`: the custom runtime of `[extensions]` is built only for the target of this computer"
@@ -99,12 +100,12 @@ pub fn delegate(parsed: &Parsed) -> Option<u8> {
 }
 
 /// Whether this `puy` is the custom one that `PUY_DELEGATED` names.
-fn is_delegated() -> bool {
+pub fn is_delegated() -> bool {
     let Some(named) = std::env::var_os(DELEGATED).filter(|v| !v.is_empty()) else {
         return false;
     };
     let canonical = |p: &Path| std::fs::canonicalize(p).ok();
-    match std::env::current_exe() {
+    match crate::current_exe() {
         Ok(exe) => canonical(&exe).is_some_and(|e| Some(e) == canonical(Path::new(&named))),
         Err(_) => false,
     }
@@ -138,9 +139,7 @@ fn io_text(e: &std::io::Error) -> String {
 /// one; its exit code.
 fn hand_over(puy: &Path, opts: &Options) -> u8 {
     let mut command = Command::new(puy);
-    command
-        .args(std::env::args_os().skip(1))
-        .env(DELEGATED, puy);
+    command.args(crate::switch::arguments()).env(DELEGATED, puy);
     let failed = |e: std::io::Error| {
         let d = error(format!(
             "cannot run the custom puy `{}`: {}",
@@ -174,7 +173,7 @@ enum PuySource {
 
 /// Whether this `puy` was built in its repository workspace without the release flag
 /// (`docs/spec/build.md` 6.2): the workspace can differ from the same version on crates.io.
-fn development_build() -> bool {
+pub fn development_build() -> bool {
     env!("PUY_WORKSPACE") == "1" && env!("PUY_PUBLISHED") != "1"
 }
 
@@ -1121,7 +1120,7 @@ fn copy_stub(custom: &Path) -> Result<(), Box<Diagnostic>> {
 /// `to` is not changed under it).
 fn copy_executable(from: &Path, to: &Path) -> std::io::Result<()> {
     // One per process: two `puy` may copy at once
-    let tmp = to.with_extension(format!("{}.tmp", std::process::id()));
+    let tmp = to.with_extension(format!("{}.tmp", crate::temporary::process_number()));
     std::fs::copy(from, &tmp)?;
     std::fs::rename(&tmp, to)
 }

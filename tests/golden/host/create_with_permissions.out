@@ -1,0 +1,32 @@
+host
+file: ENotSupportedException ekUnsupported: cannot create file 'new': not supported
+directory: ENotSupportedException ekUnsupported: cannot create directory 'new': not supported
+file: EArgumentException: the path is empty
+directory: EArgumentException: the path is empty
+FALSEFALSE
+host file: ENotSupportedException ekUnsupported: cannot create file 'new': not supported
+host directory: ENotSupportedException ekUnsupported: cannot create directory 'new': not supported
+memory
+key 0 TRUE
+2 2
+rw------- 3
+write: EFCreateError ekPermissionDenied: memory file system: file is read-only ('frozen')
+r-------- 2
+rwx------ 9
+---------
+something is there
+file: EInOutError ekAlreadyExists: cannot create file 'key': already exists
+directory: EInOutError ekAlreadyExists: cannot create directory 'key': already exists
+file: EInOutError ekAlreadyExists: cannot create file 'dir': already exists
+directory: EInOutError ekAlreadyExists: cannot create directory 'dir': already exists
+file: EInOutError ekAlreadyExists: cannot create file 'dangling': already exists
+directory: EInOutError ekAlreadyExists: cannot create directory 'dangling': already exists
+rw------- 3
+FALSEFALSE
+no parent
+file: EDirectoryNotFoundException ekNotFound: cannot create file 'missing/new': directory not found
+directory: EDirectoryNotFoundException ekNotFound: cannot create directory 'missing/new': directory not found
+without IFileSystemPermissions
+file: ENotSupportedException ekUnsupported: the installed file system cannot set the permissions of 'new'
+directory: ENotSupportedException ekUnsupported: the installed file system cannot set the permissions of 'new'
+FALSEFALSE

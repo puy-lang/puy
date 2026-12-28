@@ -1,0 +1,65 @@
+null
+TRUE
+main
+release/**
+${{ matrix.os }}
+a string "1.10"
+a float 1.9
+Test; github.event_name == 'push' && !cancelled(); TRUE
+for t in a b; do
+  ./run "$t"  # one
+done
+
+echo "ok: $?"
+--
+ConfigMap shop-config
+Deployment shop
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-config
+data:
+  retries: "3"
+  motd: Welcome to the shop.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shop, labels: {app: shop}}
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: server
+          image: registry.example.com:5000/shop:1.4
+          args: [--port, "8080"]
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+          resources:
+            limits: {cpu: 500m, memory: 1Gi}
+--
+x-common:
+  restart: unless-stopped
+  environment:
+    TZ: Asia/Tokyo
+    DEBUG: "false"
+services:
+  web:
+    restart: unless-stopped
+    image: example/web
+    ports:
+      - "80:80"
+      - "127.0.0.1:8080:8080"
+    environment:
+      TZ: Asia/Tokyo
+      DEBUG: "true"
+  worker:
+    environment:
+      TZ: Asia/Tokyo
+      DEBUG: "false"
+    restart: always
+    command: [work, --slow]
+volumes:
+  data: null

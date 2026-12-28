@@ -120,6 +120,21 @@ pub fn runtime_target() -> String {
     }
 }
 
+/// How a runtime of Linux is linked, as its description says (`docs/spec/build.md` 1.3): `gnu`
+/// (glibc), `musl` (the shared library of musl) or `musl-static`. The two linked dynamically load
+/// shared libraries of their libc. `None` on the other systems.
+pub fn runtime_libc() -> Option<&'static str> {
+    if !cfg!(target_os = "linux") {
+        None
+    } else if cfg!(target_env = "gnu") {
+        Some("gnu")
+    } else if cfg!(target_feature = "crt-static") {
+        Some("musl-static")
+    } else {
+        Some("musl")
+    }
+}
+
 /// How the runtime itself was built: `debug` (with debug assertions) or `release`.
 pub fn runtime_build() -> &'static str {
     if cfg!(debug_assertions) {

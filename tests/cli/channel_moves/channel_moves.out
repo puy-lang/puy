@@ -1,0 +1,10 @@
+2
+temporary array: 1.0, 16000000 9
+temporary record: 1.0
+before 0.0
+deadline ETimeoutError: kept part 3 16000000 3
+while it waits 0
+canceled ECanceledError: kept part 3 16000000 3
+after 0.0
+sent TRUE
+variable: 1.0, left 16000000

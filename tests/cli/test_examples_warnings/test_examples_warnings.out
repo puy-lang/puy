@@ -1,0 +1,33 @@
+running 6 tests (seed 1)
+ok    W.P (example) (Nms)
+ok    W.P (example 2) (Nms)
+ERROR W.P (example 3) (Nms)
+ok    W.P (example 4) (Nms)
+FAIL  W.P (example 5) (Nms)
+ERROR W.P (example 6) (Nms)
+
+---- W.P (example 3) ----
+error[E0700]: undeclared identifier `Missing`
+   --> src/W.pas:17:13
+    |
+ 17 |             Missing(1);
+    |             ^^^^^^^
+
+error: aborting due to 1 error
+
+---- W.P (example 5) ----
+error: the exception is not that of `// raises: Other.EConvertError`
+  src/W.pas:25
+error: uncaught exception EConvertError: 'x' is not a valid integer
+  at Example.<main> (src/W.pas:25)
+
+---- W.P (example 6) ----
+error: a `compile-fail` example has no `// error: <code>`
+  src/W.pas:29
+
+test result: FAILED. 3 ok; 1 failed; 2 errors; 0 skipped; 0 filtered out
+
+to run a failed test again:
+  puy test --seed 1 --filter 'W.P (example 3)' --exact
+  puy test --seed 1 --filter 'W.P (example 5)' --exact
+  puy test --seed 1 --filter 'W.P (example 6)' --exact

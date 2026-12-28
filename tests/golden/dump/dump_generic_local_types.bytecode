@@ -160,23 +160,22 @@
   .inline f6 <hash:DumpGenericLocalTypes.TBox<Integer>.Get.TLoc> line=43
   .line 36
   0003  LoadInt      r6, 1
-  0004  HashInt      r5, r6
+  0004  HashInt      r2, r6
   0005  FieldGet     r8, r3, 0
   0006  HashInt      r7, r8
-  0007  HashMix      r6, r5, r7
-  0008  Move         r2, r6
+  0007  HashMix      r2, r2, r7
   .endinline
   .inline f6 <hash:DumpGenericLocalTypes.TBox<Integer>.Get.TLoc> line=43
-  0009  LoadInt      r7, 1
-  000a  HashInt      r6, r7
-  000b  FieldGet     r9, r3, 0
-  000c  HashInt      r8, r9
-  000d  HashMix      r7, r6, r8
+  0008  LoadInt      r7, 1
+  0009  HashInt      r6, r7
+  000a  FieldGet     r9, r3, 0
+  000b  HashInt      r8, r9
+  000c  HashMix      r6, r6, r8
   .endinline
   .line 43
-  000e  EqInt        r2, r2, r7
+  000d  EqInt        r2, r2, r6
   .line 44
-  000f  Ret          r2
+  000e  Ret          r2
 .finally r3
 .func 6 <hash:DumpGenericLocalTypes.TBox<Integer>.Get.TLoc> params=1 regs=5
   .local r0 X

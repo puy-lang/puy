@@ -1,0 +1,132 @@
+error[E0762]: cannot compare a value of type parameter `T`
+   --> array_compare_notes.pas:27:6
+    |
+ 25 | procedure Compare<T>(const A, B: T);
+    |                   - type parameter declared here
+ 26 | begin
+ 27 |   if A = B then begin end;
+    |      ^^^^^
+    |
+    = note: add a `class` or interface constraint to compare references; to compare values, use `KeyEquals`
+
+error[E0703]: operator `=` cannot be applied to `array of Integer` and `array of Integer`
+   --> array_compare_notes.pas:32:8
+    |
+ 32 |   if A = B then begin end;
+    |        ^
+    |
+    = note: compare the contents with `KeyEquals(A, B)`
+
+error[E0703]: operator `<>` cannot be applied to `array of Integer` and `array of Integer`
+   --> array_compare_notes.pas:33:8
+    |
+ 33 |   if A <> B then begin end;
+    |        ^^
+    |
+    = note: compare the contents with `not KeyEquals(A, B)`
+
+error[E0703]: operator `=` cannot be applied to `array of Integer` and `array of Integer`
+   --> array_compare_notes.pas:49:8
+    |
+ 49 |   if A = B then begin end;
+    |        ^
+    |
+    = note: compare the contents with `KeyEquals(A, B)`
+
+error[E0703]: operator `<>` cannot be applied to `array of Integer` and `array of Integer`
+   --> array_compare_notes.pas:50:8
+    |
+ 50 |   if A <> B then begin end;
+    |        ^^
+    |
+    = note: compare the contents with `not KeyEquals(A, B)`
+
+error[E0703]: operator `=` cannot be applied to `TFixed` and `TFixed`
+   --> array_compare_notes.pas:51:8
+    |
+ 51 |   if C = D then begin end;
+    |        ^
+    |
+    = note: compare the contents with `KeyEquals(A, B)`
+
+error[E0703]: operator `<>` cannot be applied to `TFixed` and `TFixed`
+   --> array_compare_notes.pas:52:8
+    |
+ 52 |   if C <> D then begin end;
+    |        ^^
+    |
+    = note: compare the contents with `not KeyEquals(A, B)`
+
+error[E0703]: operator `=` cannot be applied to `TItem` and `TItem`
+   --> array_compare_notes.pas:53:8
+    |
+ 53 |   if E = F then begin end;
+    |        ^
+    |
+    = note: compare the contents with `KeyEquals(A, B)`
+
+error[E0703]: operator `<>` cannot be applied to `TItem` and `TItem`
+   --> array_compare_notes.pas:54:8
+    |
+ 54 |   if E <> F then begin end;
+    |        ^^
+    |
+    = note: compare the contents with `not KeyEquals(A, B)`
+
+error[E0703]: operator `=` cannot be applied to `array of Integer` and `TFixed`
+   --> array_compare_notes.pas:55:8
+    |
+ 55 |   if A = C then begin end;
+    |        ^
+
+error[E0703]: operator `<` cannot be applied to `array of Integer` and `array of Integer`
+   --> array_compare_notes.pas:56:8
+    |
+ 56 |   if A < B then begin end;
+    |        ^
+
+error[E0703]: operator `<>` cannot be applied to `TCustom` and `TCustom`
+   --> array_compare_notes.pas:57:8
+    |
+ 57 |   if G <> H then begin end;
+    |        ^^
+    |
+    = note: `TCustom` declares `Equal` but not `NotEqual`; declare `class operator NotEqual` too
+
+error[E0729]: cannot infer the type of an array constructor
+   --> array_compare_notes.pas:58:10
+    |
+ 58 |   if A = [1, 2] then begin end;
+    |          ^^^^^^
+    |
+    = note: give the array a type, as in `var A: TArray<Integer> := [1, 2]`
+
+error[E0705]: wrong number of arguments: expected 3, found 2
+   --> array_compare_notes.pas:59:3
+    |
+ 59 |   Exchange(A, B);
+    |   ^^^^^^^^^^^^^^
+    |
+    = note: `Exchange` swaps two elements of an array, as in `Exchange(A, I, J)`; to swap two variables, use a temporary variable
+
+error[E0705]: wrong number of arguments: expected 3, found 4
+   --> array_compare_notes.pas:60:3
+    |
+ 60 |   Exchange(A, 0, 1, 2);
+    |   ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `Exchange` swaps two elements of an array, as in `Exchange(A, I, J)`; to swap two variables, use a temporary variable
+
+error[E0703]: operator `=` cannot be applied to `TBox` and `TBox`
+   --> array_compare_notes.pas:62:8
+    |
+ 62 |   if X = Y then begin end;
+    |        ^
+
+error[E0703]: operator `<>` cannot be applied to `TArray<TBox>` and `TArray<TBox>`
+   --> array_compare_notes.pas:63:12
+    |
+ 63 |   if Boxes <> Others then begin end;
+    |            ^^
+
+error: aborting due to 17 errors

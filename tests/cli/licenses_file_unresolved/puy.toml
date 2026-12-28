@@ -1,0 +1,9 @@
+# With a program given, the errors of the dependencies are placed in `puy.toml`
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2027"
+license = "MIT"
+
+[dependencies]
+"@acme/util" = { path = "none" }

@@ -3,3 +3,6 @@
 ```pascal
 type TDuplicates = (dupIgnore, dupAccept, dupError);
 ```
+
+What a sorted `TStringList` does with a string it already has: `dupIgnore` leaves it out,
+`dupAccept` adds it, `dupError` raises `EStringListError`.

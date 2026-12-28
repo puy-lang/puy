@@ -34,14 +34,14 @@ bb0:
   LoadGlobal   t7, g1
   AssignObj    t6, t7
   Move         t5, t6
-  CallVirtual  t3, DumpEqualsHash.TKey.Equals[4](t4, t5)
+  CallMethod   t3, f1(t4, t5)
   BoolToStr    t2, t3
   LoadConst    t8, " "
   ConcatStr    t2, t2, t8
   LoadGlobal   t11, g0
-  CallVirtual  t10, DumpEqualsHash.TKey.GetHashCode[5](t11)
+  CallMethod   t10, f2(t11)
   LoadGlobal   t13, g0
-  CallVirtual  t12, DumpEqualsHash.TKey.GetHashCode[5](t13)
+  CallMethod   t12, f2(t13)
   EqInt        t10, t10, t12
   BoolToStr    t9, t10
   ConcatStr    t2, t2, t9

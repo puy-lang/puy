@@ -1,0 +1,29 @@
+  free a0
+copy: 1=a1/a1 2=a2/a2
+concat: 1=a1/a1 2=a2/a2 0=b0/b0
+  free a1
+  free a2
+  free b0
+insert: 0=c0/c0 0=d0/d0 1=d1/d1 1=c1/c1 0=d0/d0 1=d1/d1 9=e9/e9
+delete: 0=c0/c0 1=c1/c1 0=d0/d0 1=d1/d1 9=e9/e9
+  free c1
+delete: 0=c0/c0 9=e9/e9
+  free c0
+  free d0
+  free d1
+  free e9
+  free f2
+shared, shorter: 0=f0/f0 1=f1/f1
+shared, longer: 0=f0/f0 1=f1/f1 0=nil
+  free f1
+own, shorter: 0=f0/f0
+  free f0
+inside: 0=nil 1=g1/g1
+outside: 0=g0/g0 1=g1/g1
+  free g0
+record: 7=g1/g1
+  free g1
+strings: x2 x3 x1 x2
+interface: t2
+  free t1
+  free t2

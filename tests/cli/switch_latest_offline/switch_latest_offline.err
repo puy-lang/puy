@@ -1,0 +1,3 @@
+error[E2515]: cannot look up the latest puy in `https://example.invalid/releases` (required by `+latest`): the network is not used (`--offline`)
+  = note: `puy +local …` runs the command with this puy (`<version>`)
+  = note: `PUY_TOOLCHAIN_MIRROR` names where puy is fetched from (a URL or a directory)

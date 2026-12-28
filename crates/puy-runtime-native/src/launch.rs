@@ -11,7 +11,7 @@ use puy_core::diagnostics::{Code, Diagnostic, Severity, Stage, json, render};
 use puy_core::source::SourceMap;
 use puy_core::vm::{EndReport, HashSeed, IsolateConfig, IsolateError, VerifiedModule, end_reports};
 
-use crate::{Profiler, RunResult, RuntimeInfoOutput, StartupSettings};
+use crate::{Profiler, RunResult, RuntimeInfoOutput, StartupSettings, Tracer};
 
 /// When to color the text written to standard error (`--color`; `docs/spec/diagnostics.md`
 /// 10.1).
@@ -54,6 +54,12 @@ impl Reporter {
         }
     }
 
+    /// Write one JSON line to stderr without letting a write error change the exit code.
+    pub fn write_json_line(mut line: String) {
+        line.push('\n');
+        let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    }
+
     /// Writes text of the text form to standard error, colored as the diagnostics are.
     pub fn write_text(&self, text: String) {
         if text.is_empty() {
@@ -74,7 +80,7 @@ impl Reporter {
             if to_stdout {
                 println!("{line}");
             } else {
-                eprintln!("{line}");
+                Self::write_json_line(line);
             }
         } else {
             self.write_text(format!("{}\n", render::render_diagnostic(d, &sources)));
@@ -95,7 +101,7 @@ impl Reporter {
     /// A report of the end of a run (an uncaught exception, the leaks, …).
     pub fn end_report(&self, report: &EndReport<'_>) {
         if self.json {
-            eprintln!("{}", report.to_json());
+            Self::write_json_line(report.to_json());
         } else {
             self.write_text(report.render());
         }
@@ -180,6 +186,7 @@ fn bold_message(rest: &str) -> String {
 /// (requirements §9.3, `docs/spec/diagnostics.md` 4.9).
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
+        crate::terminal::restore_at_exit();
         let mut text = String::new();
         let _ = crate::write_fatal(
             &mut text,
@@ -193,16 +200,21 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// Runs `f` on a thread with a large stack (the nesting limit of 256 against the Rust stack;
-/// `docs/design/compiler-pipeline.md` 3.11), and returns its exit code (101 when the thread
-/// cannot start or panics).
+/// The size of the stack of a thread that compiles or runs a program: the nesting limit of 256
+/// against the Rust stack (`docs/design/compiler-pipeline.md` 3.11).
+pub const BIG_STACK: usize = 16 * 1024 * 1024;
+
+/// Runs `f` on a thread with a large stack ([`BIG_STACK`]), and returns its exit code (101 when
+/// the thread cannot start or panics).
 #[cfg(not(target_os = "wasi"))]
 pub fn run_on_big_stack(f: impl FnOnce() -> u8 + Send + 'static) -> u8 {
-    match std::thread::Builder::new()
-        .stack_size(16 * 1024 * 1024)
-        .spawn(f)
-    {
-        Ok(h) => h.join().unwrap_or(101),
+    match std::thread::Builder::new().stack_size(BIG_STACK).spawn(f) {
+        Ok(h) => {
+            // This thread only waits from here: its share of the memory in use is not to be
+            // missing from what the program reads (`TMemory.Used`)
+            puy_host::alloc::settle();
+            h.join().unwrap_or(101)
+        }
         Err(_) => 101,
     }
 }
@@ -330,8 +342,15 @@ fn execute_module(
             Err(code) => return code,
         },
     };
+    let tracer = settings
+        .trace
+        .as_ref()
+        .map(|output| Tracer::start(&module, output, reporter));
     let config = IsolateConfig {
-        probe: profiler.as_ref().map(|(p, _)| p.probe()),
+        probe: profiler
+            .as_ref()
+            .map(|(p, _)| p.probe())
+            .or_else(|| tracer.as_ref().map(|t| t.probe())),
         shutdown_grace: settings.shutdown_grace,
         long_host_operation: settings.long_host_operation,
         stdout_buffering: settings.stdout_buffering,
@@ -387,6 +406,9 @@ fn execute_module(
             // The isolate of the program is gone, so that its probe is in the profile
             if let Some((profiler, output)) = profiler {
                 profiler.finish(output, reporter);
+            }
+            if let Some(tracer) = tracer {
+                tracer.finish(reporter);
             }
             // Interrupted by a signal: the process ends by it (`docs/design/process.md` 7.2)
             #[cfg(not(target_os = "wasi"))]

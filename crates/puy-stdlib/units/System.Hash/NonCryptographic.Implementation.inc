@@ -1,6 +1,7 @@
 // The non-cryptographic hashes (docs/spec/stdlib/System.Hash/README.md 4), written from the
-// published descriptions of the algorithms. They work in wrapping 32-bit arithmetic: the
-// overflow and range checks are off for the rest of the unit.
+// published descriptions of the algorithms, but for CRC-32, which System.ZLib.Native computes.
+// They work in wrapping 32-bit arithmetic: the overflow and range checks are off for the rest of
+// the unit.
 
 {$Q-}
 {$R-}
@@ -240,4 +241,90 @@ class function THashFNV1a32.GetHashValue(const AData: TBytes; ALength: Integer):
 begin
   CheckLength(AData, ALength);
   Result := Integer(Fnv1a32(FnvOffsetBasis, AData, ALength));
+end;
+
+{ THashCRC32 }
+
+class function THashCRC32.Create: THashCRC32;
+begin
+  Result := Default(THashCRC32);
+end;
+
+procedure THashCRC32.Reset(AInitialValue: Cardinal);
+begin
+  FHash := AInitialValue;
+end;
+
+procedure THashCRC32.Update(const AData: TBytes);
+begin
+  FHash := UpdateCrc32(FHash, AData, 0, Length(AData));
+end;
+
+procedure THashCRC32.Update(const AData: TBytes; ALength: Integer);
+begin
+  CheckLength(AData, ALength);
+  FHash := UpdateCrc32(FHash, AData, 0, ALength);
+end;
+
+procedure THashCRC32.Update(const AData: TBytes; AOffset, ALength: Integer);
+begin
+  CheckRange(AData, AOffset, ALength);
+  FHash := UpdateCrc32(FHash, AData, AOffset, ALength);
+end;
+
+procedure THashCRC32.Update(const Input: string);
+begin
+  Update(TEncoding.UTF8.GetBytes(Input));
+end;
+
+function THashCRC32.HashAsBytes: TBytes;
+begin
+  Result := BigEndianBytes(FHash);
+end;
+
+function THashCRC32.HashAsCardinal: Cardinal;
+begin
+  Result := FHash;
+end;
+
+function THashCRC32.HashAsInteger: Integer;
+begin
+  Result := Integer(FHash);
+end;
+
+function THashCRC32.HashAsString: string;
+begin
+  Result := HexOf(HashAsBytes);
+end;
+
+class function THashCRC32.GetHashBytes(const AData: string): TBytes;
+begin
+  Result := BigEndianBytes(GetHashValue(AData));
+end;
+
+class function THashCRC32.GetHashString(const AString: string): string;
+begin
+  Result := HexOf(GetHashBytes(AString));
+end;
+
+class function THashCRC32.GetHashValue(const AData: string): Cardinal;
+begin
+  Result := GetHashValue(TEncoding.UTF8.GetBytes(AData));
+end;
+
+class function THashCRC32.GetHashValue(const AData: TBytes): Cardinal;
+begin
+  Result := UpdateCrc32(0, AData, 0, Length(AData));
+end;
+
+class function THashCRC32.GetHashValue(const AData: TBytes; ALength: Integer): Cardinal;
+begin
+  CheckLength(AData, ALength);
+  Result := UpdateCrc32(0, AData, 0, ALength);
+end;
+
+class function THashCRC32.GetHashValue(const AData: TBytes; AOffset, ALength: Integer): Cardinal;
+begin
+  CheckRange(AData, AOffset, ALength);
+  Result := UpdateCrc32(0, AData, AOffset, ALength);
 end;

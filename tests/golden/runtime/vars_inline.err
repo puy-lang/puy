@@ -1,0 +1,73 @@
+error: uncaught exception EInvalidOperation: stop
+  at vars_inline.Fail (vars_inline.pas:15)
+      N = 2
+      Result = <not assigned>
+  at vars_inline.NextIteration (vars_inline.pas:25)
+      N = 2
+      Before = 20
+      Value = <not assigned>
+  at vars_inline.InDeclaration.Numbers (vars_inline.pas:37)
+      N = 2
+      Result = <not assigned>
+  at vars_inline.InDeclaration.Low (vars_inline.pas:45)
+      N = 2
+      Result = <not assigned>
+      Pass = 2
+      Item = <not assigned>
+  at vars_inline.InDeclaration.High (vars_inline.pas:60)
+      N = 2
+      Result = <not assigned>
+      Pass = 2
+      Plain = <not assigned>
+  at vars_inline.InDeclaration.Value (vars_inline.pas:69)
+      N = 2
+      Result = <not assigned>
+      Pass = 2
+      Plain = 1
+  at vars_inline.InDeclaration.Kept (vars_inline.pas:79)
+      N = 2
+      Result = <not assigned>
+      Pass = 2
+      Taken = <not assigned>
+  at vars_inline.InDeclaration (vars_inline.pas:93)
+      Pass = 2
+      Late = <not assigned>
+  at vars_inline.SameName (vars_inline.pas:115)
+      I = 7
+      Text = 'second'
+  at vars_inline.AfterBlock (vars_inline.pas:129)
+  at vars_inline.Branches (vars_inline.pas:146)
+      Kind = 1
+      B = 2
+      D = <not assigned>
+      Twin = <not assigned>
+  at vars_inline.InCondition.Done (vars_inline.pas:163)
+      Count = 2
+      Result = <not assigned>
+  at vars_inline.InCondition (vars_inline.pas:172)
+      Count = 2
+      Half = 1.0
+  at vars_inline.InFinally (vars_inline.pas:185)
+      Round = 1
+      InBlock = 'finally'
+  at vars_inline.Captured.<anon1> (vars_inline.pas:201)
+      Seen = 200
+      Mine = 201
+      K = 2
+  at vars_inline.Captured (vars_inline.pas:204)
+      K = 2
+      Seen = 200
+      Other = 'not captured'
+      Run = <procedure>
+  at vars_inline.InHandler (vars_inline.pas:229)
+      E = EConvertError@17
+      Handled = True
+  at vars_inline.AfterHandler (vars_inline.pas:244)
+  at vars_inline.Loops (vars_inline.pas:257)
+      List = TList<string>@5
+      Numbers = [5, 6]
+      S = 'one'
+      C = 'a'
+      B = 5
+  at vars_inline.<main> (vars_inline.pas:269)
+      Main = 'main'

@@ -261,6 +261,66 @@ fn file_append_and_create_new() {
     assert_eq!(std::fs::read(&path).unwrap(), b"one\ntwo\n");
 }
 
+// Someone who looks at a file or a directory while it is created never sees a permission bit that
+// was not asked for. (The usual umask lets everyone read, so setting the permissions after
+// creating would show here, though not in every run.)
+#[cfg(unix)]
+#[test]
+fn created_with_permissions_from_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("created_with_permissions_from_the_start");
+    let paths: Vec<String> = (0..500).map(|i| dir.path(&format!("n{i}"))).collect();
+    let watched = paths.clone();
+    let watcher = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        for path in watched {
+            let mode = loop {
+                if let Ok(m) = std::fs::symlink_metadata(&path) {
+                    break m.permissions().mode() & 0o7777;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{path} was not created"
+                );
+            };
+            assert_eq!(mode & !0o700, 0, "{path}: {mode:o}");
+        }
+    });
+    let mut host = host();
+    let fs = host.fs().unwrap();
+    let new = OpenOptions {
+        write: true,
+        create_new: true,
+        permissions: Some(0o600),
+        ..OpenOptions::default()
+    };
+    for (i, path) in paths.iter().enumerate() {
+        if i % 2 == 0 {
+            drop(ok(fs.open(path, new)));
+        } else {
+            ok(fs.create_dir_with_permissions(path, 0o700));
+        }
+    }
+    watcher
+        .join()
+        .expect("no permission that was not asked for");
+}
+
+// The permissions are only for a file that is created, so that they cannot be given in vain.
+#[test]
+fn permissions_need_create_new() {
+    let dir = Scratch::new("permissions_need_create_new");
+    let mut host = host();
+    let fs = host.fs().unwrap();
+    let path = dir.path("f");
+    let options = OpenOptions {
+        permissions: Some(0o600),
+        ..OpenOptions::create()
+    };
+    assert_eq!(kind(fs.open(&path, options)), HostErrorKind::Unsupported);
+    assert!(std::fs::symlink_metadata(&path).is_err());
+}
+
 // Opening a missing file is `NotFound`, and opening a directory is `IsDirectory` on every OS.
 #[test]
 fn open_errors_by_kind() {

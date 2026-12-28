@@ -8,6 +8,10 @@
 //! of a unit are written to `OUT_DIR` one after another, compressed with Zstandard, and the table
 //! embeds that and the range of each file in it.
 //!
+//! The documentation comments (`///`) are taken out of the sources first, leaving empty lines, and
+//! written together, compressed too: the compiler neither unpacks nor reads them, and a program
+//! that never asks for them (the Playground) does not embed them (`docs/spec/doc-comments.md` 4.7).
+//!
 //! The included files that share a name before their section (`TEncoding.Interface.inc`,
 //! `TEncoding.Implementation.inc`) make a part, which the compiler reads only when the program
 //! writes a name the part declares (or the type of a helper it declares); the table lists those
@@ -22,6 +26,9 @@ mod scan;
 
 #[path = "src/date_types.rs"]
 mod date_types;
+
+#[path = "src/docs.rs"]
+mod docs;
 
 /// A piece of the source of a unit: the bytes `start..end` of a file, of the part `part` (an
 /// included file) or of the unit's own file (`None`).
@@ -104,6 +111,9 @@ fn main() {
     );
     // The packed files of each unit, in the order of `units`
     let mut packed = format!("static PACKED: [PackedFiles; {}] = [\n", units.len());
+    // The documentation comments of all files, and the range of each file that has some
+    let mut all_docs = String::new();
+    let mut doc_files = String::new();
     for (n, u) in units.iter().enumerate() {
         let mut joined = String::new();
         writeln!(
@@ -114,7 +124,13 @@ fn main() {
         .unwrap();
         for f in &u.files {
             let start = joined.len();
-            joined.push_str(&read(&dir, f));
+            let (code, docs) = read_split(&dir, f);
+            joined.push_str(&code);
+            if !docs.is_empty() {
+                let start = all_docs.len();
+                all_docs.push_str(&docs);
+                writeln!(doc_files, "    ({f:?}, {start}, {}),", all_docs.len()).unwrap();
+            }
             writeln!(
                 out,
                 "            File {{\n                path: {f:?},\n                text: Text::Packed {{ files: &PACKED[{n}], start: {start}, end: {} }},\n            }},",
@@ -122,15 +138,10 @@ fn main() {
             )
             .unwrap();
         }
-        let zstd = shiguredo_zstd::encoder::encode(joined.as_bytes())
-            .unwrap_or_else(|e| panic!("cannot compress the files of {}: {e:?}", u.name));
-        let zstd_name = format!("{}.zst", u.name);
-        std::fs::write(out_dir.join(&zstd_name), zstd)
-            .unwrap_or_else(|e| panic!("cannot write {zstd_name}: {e}"));
         writeln!(
             packed,
-            "    PackedFiles::new(include_bytes!(concat!(env!(\"OUT_DIR\"), {:?}))),",
-            format!("/{zstd_name}")
+            "    {},",
+            write_packed(&out_dir, &format!("{}.zst", u.name), &joined)
         )
         .unwrap();
         writeln!(out, "        ],\n        pieces: &[").unwrap();
@@ -160,6 +171,14 @@ fn main() {
     out.push_str("];\n");
     packed.push_str("];\n");
     out.push_str(&packed);
+    writeln!(
+        out,
+        "static DOCS: PackedFiles = {};\n\
+         /// The files with documentation comments, and the range of those of each in [`DOCS`].\n\
+         static DOC_FILES: &[(&str, u32, u32)] = &[\n{doc_files}];",
+        write_packed(&out_dir, "docs.zst", &all_docs)
+    )
+    .unwrap();
     write_public_exports(&mut out, &units);
     out.push_str(&unavailable_table(&dir, &units));
     out.push_str(&system_uses_table(&dir, &units));
@@ -222,6 +241,17 @@ fn main() {
     out.push_str(&system_types);
     out.push_str("];\n");
     std::fs::write(out_dir.join("units.rs"), out).expect("cannot write the table of units");
+}
+
+/// Writes `text` compressed to `name` in `OUT_DIR`; the expression that embeds it.
+fn write_packed(out_dir: &Path, name: &str, text: &str) -> String {
+    let zstd = shiguredo_zstd::encoder::encode(text.as_bytes())
+        .unwrap_or_else(|e| panic!("cannot compress {name}: {e:?}"));
+    std::fs::write(out_dir.join(name), zstd).unwrap_or_else(|e| panic!("cannot write {name}: {e}"));
+    format!(
+        "PackedFiles::new(include_bytes!(concat!(env!(\"OUT_DIR\"), {:?})))",
+        format!("/{name}")
+    )
 }
 
 fn write_public_exports(out: &mut String, units: &[Unit]) {
@@ -408,9 +438,17 @@ fn include_arg(line: &str) -> Option<&str> {
     (!arg.is_empty()).then_some(arg)
 }
 
+/// The text of a file without its documentation comments: what the compiler reads, so every range
+/// in the tables is one of this text.
 fn read(dir: &Path, rel: &str) -> String {
-    std::fs::read_to_string(dir.join(rel))
-        .unwrap_or_else(|e| panic!("cannot read units/{rel}: {e}"))
+    read_split(dir, rel).0
+}
+
+/// The text of a file without its documentation comments, and those ([`docs::split`]).
+fn read_split(dir: &Path, rel: &str) -> (String, String) {
+    let text = std::fs::read_to_string(dir.join(rel))
+        .unwrap_or_else(|e| panic!("cannot read units/{rel}: {e}"));
+    docs::split(&text)
 }
 
 fn read_unit(dir: &Path, name: &str, included: &mut Vec<String>) -> Unit {

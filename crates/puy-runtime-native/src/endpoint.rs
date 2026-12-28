@@ -12,7 +12,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::poll_fn;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::ops::Deref;
 use std::rc::{Rc, Weak};
 use std::task::{Context, Poll, Waker, ready};
 
@@ -84,12 +85,12 @@ impl<S: Source> Endpoint<S> {
     }
 
     /// An operation in one direction (`Interest::READABLE` or `Interest::WRITABLE`). `poll` runs
-    /// only during the operation's turn.
+    /// only during the operation's turn, and is dropped, with what it holds, before the operation
+    /// is ready.
     pub(crate) fn operation<T: 'static>(
         &self,
         interest: Interest,
-        mut poll: impl FnMut(&mut Registration<S>, &mut Context<'_>) -> Poll<Result<T, HostError>>
-        + 'static,
+        poll: impl FnMut(&mut Registration<S>, &mut Context<'_>) -> Poll<Result<T, HostError>> + 'static,
     ) -> HostFuture<T>
     where
         S: 'static,
@@ -102,16 +103,20 @@ impl<S: Source> Endpoint<S> {
         // Starting and ending an operation is I/O of the isolate, which may end a wait of
         // another of its tasks soon (`Waiter::last_io_while_waiting`)
         crate::pool::stir();
+        let mut poll = Some(poll);
         Box::pin(poll_fn(move |cx| {
             let result = {
                 let mut registration = operation.shared.registration.borrow_mut();
                 let Some(registration) = registration.as_mut() else {
+                    poll = None;
                     return Poll::Ready(Err(HostError::other("the stream is closed")));
                 };
                 ready!(operation.poll_turn(cx));
+                let poll = poll.as_mut().expect("a future is not polled once ready");
                 poll(registration, cx)
             };
             if result.is_ready() {
+                poll = None;
                 crate::pool::stir();
                 operation.leave();
             }
@@ -375,6 +380,34 @@ where
                 Err(err) => return Poll::Ready(Err(HostError::from_io(&err))),
             }
         }
+    })
+}
+
+/// Writes all of `bytes`, copied or shared, to a socket.
+pub(crate) fn write_all<S: Source + 'static>(
+    endpoint: &Endpoint<S>,
+    bytes: impl Deref<Target = [u8]> + 'static,
+) -> HostFuture<()>
+where
+    for<'a> &'a S: Write,
+{
+    let mut offset = 0;
+    endpoint.operation(Interest::WRITABLE, move |registration, cx| {
+        while offset < bytes.len() {
+            match registration.source().write(&bytes[offset..]) {
+                Ok(0) => {
+                    let err = io::Error::from(io::ErrorKind::WriteZero);
+                    return Poll::Ready(Err(HostError::from_io(&err)));
+                }
+                Ok(count) => offset += count,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    ready!(wait_after_block(registration, cx, Interest::WRITABLE));
+                }
+                Err(err) => return Poll::Ready(Err(HostError::from_io(&err))),
+            }
+        }
+        Poll::Ready(Ok(()))
     })
 }
 

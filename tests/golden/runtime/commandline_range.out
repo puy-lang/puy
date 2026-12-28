@@ -1,0 +1,82 @@
+== 
+ok weeks=0
+== 1 --weeks 1 --most=10 --small 100 --big 10 --big-min 5 --below=-5 --ratio 1 --rough 0.7 --whole 2 --price 99.99 --maybe 1 --items 1 --items 3 -vv --any -7
+ok weeks=1
+== 5 --below=-10 --ratio 0 --price 0.5 --whole 1 --big-min 18446744073709551615 --most=-9223372036854775808
+ok weeks=0
+== 0 --weeks 0 --most=11 --small 101 --big 0 --big-min 4 --below=-11 --ratio 1.01 --rough 0.69 --whole 0.9 --price 0.49 --maybe 0 --items 2 --items 4 --items 0 -vvv --nope --any x
+[--nope] 5 unknown option '--nope'
+[<LEVEL>] 2 invalid value for '[LEVEL]': must be from 1 to 5 but found 0
+[--weeks] 2 invalid value for '--weeks <WEEKS>': must be at least 1 but found 0
+[--most] 2 invalid value for '--most <MOST>': must be at most 10 but found 11
+[--small] 2 invalid value for '--small <SMALL>': must be from 1 to 100 but found 101
+[--big] 2 invalid value for '--big <BIG>': must be from 1 to 10 but found 0
+[--big-min] 2 invalid value for '--big-min <BIG_MIN>': must be at least 5 but found 4
+[--below] 2 invalid value for '--below <BELOW>': must be from -10 to -5 but found -11
+[--ratio] 2 invalid value for '--ratio <RATIO>': must be from 0 to 1 but found 1.01
+[--rough] 2 invalid value for '--rough <ROUGH>': must be at least 0.7 but found 0.69
+[--whole] 2 invalid value for '--whole <WHOLE>': must be from 1 to 2 but found 0.9
+[--price] 2 invalid value for '--price <PRICE>': must be from 0.5 to 99.99 but found 0.49
+[--maybe] 2 invalid value for '--maybe <MAYBE>': must be at least 1 but found 0
+[--items] 2 invalid value for '--items <ITEMS>': must be from 1 to 3 but found 4
+[--items] 2 invalid value for '--items <ITEMS>': must be from 1 to 3 but found 0
+[--verbose] 2 invalid value for '--verbose': must be from 0 to 2 but found 3
+[--any] 1 invalid value for '--any <ANY>': expected an integer but found 'x'
+== 6 --below=-4 --ratio=-0.1 --whole 2.1 --price 100 --big 18446744073709551615
+[<LEVEL>] 2 invalid value for '[LEVEL]': must be from 1 to 5 but found 6
+[--big] 2 invalid value for '--big <BIG>': must be from 1 to 10 but found 18446744073709551615
+[--below] 2 invalid value for '--below <BELOW>': must be from -10 to -5 but found -4
+[--ratio] 2 invalid value for '--ratio <RATIO>': must be from 0 to 1 but found -0.1
+[--whole] 2 invalid value for '--whole <WHOLE>': must be from 1 to 2 but found 2.1
+[--price] 2 invalid value for '--price <PRICE>': must be from 0.5 to 99.99 but found 100
+== --small 70000 --rough -1e39 --weeks 9223372036854775808 --big-min=-1
+[--weeks] 2 invalid value for '--weeks <WEEKS>': 9223372036854775808 is out of range for `Int64`
+[--small] 2 invalid value for '--small <SMALL>': must be from 1 to 100 but found 70000
+[--big-min] 2 invalid value for '--big-min <BIG_MIN>': -1 is out of range for `UInt64`
+[--rough] 2 invalid value for '--rough <ROUGH>': must be at least 0.7 but found -1e39
+Usage: commandline_range [OPTIONS] [LEVEL]
+
+Arguments:
+  [LEVEL]  A positional. [range: 1..5]
+
+Options:
+      --weeks <WEEKS>      At least one. [min: 1]
+      --most <MOST>        [max: 10]
+      --small <SMALL>      [range: 1..100]
+      --big <BIG>          [range: 1..10]
+      --big-min <BIG_MIN>  [min: 5]
+      --below <BELOW>      [range: -10..-5]
+      --ratio <RATIO>      A share. [range: 0..1]
+      --rough <ROUGH>      [min: 0.7]
+      --whole <WHOLE>      [range: 1..2]
+      --price <PRICE>      [range: 0.5..99.99]
+      --maybe <MAYBE>      [min: 1]
+      --items <ITEMS>      [range: 1..3]
+  -v, --verbose...         [range: 0..2]
+      --any <ANY>
+  -h, --help               Print help.
+== --lap 1 --real-most 1.5 --real-least 0.5 --port 1024 --list 1 --unique 2 -cc -- 3
+ok port=1024 count=2
+== --lap 0.9 --real-most 1.6 --real-least 0.4 --port 0 --list 0 --unique 1 -ccc -- 3 2
+[--real-most] 2 invalid value for '--real-most <REAL_MOST>': must be at most 1.5 but found 1.6
+[--real-least] 2 invalid value for '--real-least <REAL_LEAST>': must be at least 0.5 but found 0.4
+[--lap] 2 invalid value for '--lap <LAP>': must be at least 1 but found 0.9
+[--port] 2 invalid value for '--port <PORT>': must be from 1 to 1024 but found 0
+[--list] 2 invalid value for '--list <LIST>': must be at least 1 but found 0
+[--unique] 2 invalid value for '--unique <UNIQUE>': must be at least 2 but found 1
+[--big] 2 invalid value for '--big': must be from 0 to 2 but found 3
+[<REST>] 2 invalid value for '[-- <REST>...]': must be at least 3 but found 2
+Usage: commandline_range [OPTIONS] [-- <REST>...]
+
+Arguments:
+  [-- <REST>...]  [min: 3]
+
+Options:
+      --real-most <REAL_MOST>    [max: 1.5]
+      --real-least <REAL_LEAST>  [min: 0.5]
+      --lap <LAP>                [min: 1]
+      --port <PORT>              [range: 1..1024]
+      --list <LIST>              [min: 1]
+      --unique <UNIQUE>          [min: 2]
+  -c, --big...                   [range: 0..2]
+  -h, --help                     Print help.

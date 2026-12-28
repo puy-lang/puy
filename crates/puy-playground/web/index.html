@@ -152,6 +152,27 @@
   #output-pane.previewing #output { display: none; }
   .tabs { display: flex; align-items: center; gap: 0.375rem; flex-wrap: wrap; min-width: 0; }
   #ports { display: contents; }
+  /* The processes of the program while it has children, under the output or the preview (6.12) */
+  #processes {
+    flex: none; display: flex; flex-direction: column; max-height: 45%; min-height: 0;
+    border-top: 1px solid var(--border); background: var(--panel); font-size: 0.75rem;
+  }
+  #processes[hidden], main.folded #processes { display: none; }
+  .processes-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    padding: 0.25rem 0.875rem; color: var(--muted);
+  }
+  .processes-title span { display: flex; gap: 0.375rem; }
+  .processes-list { overflow: auto; min-height: 0; padding: 0 0.875rem 0.375rem; }
+  #processes table { border-collapse: collapse; width: 100%; font-family: var(--mono); }
+  #processes th { text-align: left; font-weight: 400; color: var(--muted); }
+  #processes th, #processes td { padding: 0.125rem 0.75rem 0.125rem 0; white-space: pre; }
+  #processes th:last-child, #processes td:last-child { width: 100%; padding-right: 0; }
+  #processes tbody tr { cursor: pointer; }
+  #processes tbody tr:hover { background: var(--button-hover); }
+  #processes tbody tr:has(input:checked) { background: var(--selection); }
+  #processes label { font: inherit; color: inherit; cursor: pointer; }
+  #processes input { margin: 0; }
   a.button {
     display: inline-flex; align-items: center; text-decoration: none; color: var(--text); font-weight: 550;
     background: var(--button); border: 1px solid var(--border); border-radius: 6px;
@@ -320,6 +341,17 @@
     </div>
     <pre id="output" aria-live="polite" aria-label="Output"></pre>
     <iframe id="preview" title="Preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" hidden></iframe>
+    <section id="processes" aria-label="Processes" hidden>
+      <div class="processes-title">Processes
+        <span><button id="terminate" class="small" title="Ask the process chosen to end" disabled>SIGTERM</button><button id="kill" class="small" title="End the process chosen at once" disabled>SIGKILL</button></span>
+      </div>
+      <div class="processes-list">
+        <table>
+          <thead><tr><th>PID</th><th>Parent</th><th>State</th><th>Time</th><th>Arguments</th></tr></thead>
+          <tbody id="process-rows"></tbody>
+        </table>
+      </div>
+    </section>
   </section>
 </main>
 <script type="module" src="app.js"></script>

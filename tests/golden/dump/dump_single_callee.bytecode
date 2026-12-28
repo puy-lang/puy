@@ -1,0 +1,134 @@
+; puyc format 0
+.const
+  0: str "animal"
+  1: str "..."
+  2: str "bird"
+  3: str "\n"
+.type
+  64: class DumpSingleCallee.TAnimal slots=1 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4,f1,f2,f3
+  65: class DumpSingleCallee.TBird slots=1 parent=ty64 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4,f1,f4,f3
+  66: class DumpSingleCallee.TSource abstract slots=0 parent=ty19 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4,abstract:TSource.Next
+  67: class DumpSingleCallee.TOne slots=0 parent=ty66 vmt=builtin0,builtin0,builtin0,builtin1,builtin3,builtin4,f5
+.global
+.host
+  0: Console.Write params=1 ret=0
+.unit DumpSingleCallee file="dump_single_callee.pas" init=- fini=- entry=0
+.func 0 DumpSingleCallee.<main> params=0 regs=6
+  .local r0 A
+  .local r1 B
+  .local r2 S
+  .line 80
+  0000  LoadZero     r0
+  0001  New          r0, ty64
+  .line 81
+  0002  LoadZero     r1
+  0003  New          r1, ty65
+  .line 82
+  0004  LoadZero     r2
+  0005  New          r2, ty67
+  .line 83
+  0006  Move         r3, r0
+  0007  Move         r4, r1
+  0008  Move         r5, r2
+  0009  Call         r3, f6
+  .line 84
+  000a  Move         r3, r1
+  000b  Move         r4, r1
+  000c  Move         r5, r2
+  000d  Call         r3, f6
+  .line 85
+  000e  Free         r2
+  .line 86
+  000f  Free         r1
+  .line 87
+  0010  Free         r0
+  .line 88
+  0011  RetVoid
+.func 1 DumpSingleCallee.TAnimal.Legs params=1 regs=2
+  .local r0 Self
+  .local r1 Result
+  .line 42
+  0000  ObjGet       r1, r0, 0
+  .line 43
+  0001  Ret          r1
+.func 2 DumpSingleCallee.TAnimal.Name params=1 regs=2
+  .local r0 Self
+  .local r1 Result
+  .line 47
+  0000  LoadConst    r1, k0
+  .line 48
+  0001  Ret          r1
+.finally r1
+.func 3 DumpSingleCallee.TAnimal.Sound params=1 regs=2
+  .local r0 Self
+  .local r1 Result
+  .line 52
+  0000  LoadConst    r1, k1
+  .line 53
+  0001  Ret          r1
+.finally r1
+.func 4 DumpSingleCallee.TBird.Name params=1 regs=2
+  .local r0 Self
+  .local r1 Result
+  .line 57
+  0000  LoadConst    r1, k2
+  .line 58
+  0001  Ret          r1
+.finally r1
+.func 5 DumpSingleCallee.TOne.Next params=1 regs=2
+  .local r0 Self
+  .local r1 Result
+  .line 67
+  0000  LoadInt      r1, 1
+  .line 68
+  0001  Ret          r1
+.func 6 DumpSingleCallee.Show params=3 regs=17
+  .local r0 A
+  .local r1 B
+  .local r2 S
+  .line 72
+  0000  ClassType    r16, r0
+  .inline f1 DumpSingleCallee.TAnimal.Legs line=72
+  .line 42
+  0001  ObjGet       r13, r0, 0
+  .endinline
+  .line 72
+  0002  IntToStr     r3, r13
+  0003  LoadConst    r4, k3
+  0004  ConcatStr    r3, r3, r4
+  0005  CallHost     r3, h0
+  .line 73
+  0006  Move         r13, r0
+  0007  CallVirtual  r13, 7
+  0008  MoveRef      r5, r13
+  0009  LoadConst    r6, k3
+  000a  ConcatStr    r5, r5, r6
+  000b  CallHost     r5, h0
+  .line 74
+  000c  Move         r13, r1
+  000d  CallMethod   r13, f4
+  000e  MoveRef      r7, r13
+  000f  LoadConst    r8, k3
+  0010  ConcatStr    r7, r7, r8
+  0011  CallHost     r7, h0
+  .line 75
+  0012  Move         r13, r0
+  0013  CallMethod   r13, f3
+  0014  MoveRef      r9, r13
+  0015  LoadConst    r10, k3
+  0016  ConcatStr    r9, r9, r10
+  0017  CallHost     r9, h0
+  .line 76
+  0018  ClassType    r16, r2
+  .inline f5 DumpSingleCallee.TOne.Next line=76
+  .line 67
+  0019  LoadInt      r13, 1
+  .endinline
+  .line 76
+  001a  IntToStr     r11, r13
+  001b  LoadConst    r12, k3
+  001c  ConcatStr    r11, r11, r12
+  001d  CallHost     r11, h0
+  .line 77
+  001e  RetVoid
+.finally r3, r4, r5, r6, r7, r8, r9, r10, r11, r12

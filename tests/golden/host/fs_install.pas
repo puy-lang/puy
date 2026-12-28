@@ -217,6 +217,9 @@ end;
 
 function TMemFS.OpenFile(const Path: string; Mode: TFileOpenMode): IFileHandle;
 begin
+  // Not a way this file system can create a file
+  if Mode > TFileOpenMode.omCreate then
+    raise ENotSupportedException.Create('memfs cannot open a file with ' + Ord(Mode).ToString);
   var Node := Find(Path);
   if Mode = TFileOpenMode.omCreate then
   begin

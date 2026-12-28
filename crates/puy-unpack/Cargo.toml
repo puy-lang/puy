@@ -1,0 +1,27 @@
+[package]
+name = "puy-unpack"
+description = "Unpacks the runtime and the extensions of a Puy executable into memory or the cache"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+# Shared by `puy-stub`, which stays small, and the native runtime (`docs/spec/build.md` 7.3, 7.4)
+[dependencies]
+puy-host.workspace = true
+shiguredo_zstd.workspace = true
+ring.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Environment",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

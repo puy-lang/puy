@@ -29,6 +29,8 @@ mod json;
 mod license;
 mod licenses;
 mod manifest;
+#[cfg(not(target_os = "wasi"))]
+mod notices;
 mod output;
 mod pkg;
 mod prebuilt;
@@ -37,7 +39,10 @@ mod resolve;
 mod resources;
 mod semver;
 #[cfg(not(target_os = "wasi"))]
+mod switch;
+#[cfg(not(target_os = "wasi"))]
 mod task;
+mod temporary;
 mod test;
 mod toolchain;
 
@@ -62,6 +67,8 @@ pub use runtime::NativeCrate;
 
 /// `puy` with the extensions of the standard library: what its `main` does.
 pub fn main() -> ExitCode {
+    #[cfg(not(target_os = "wasi"))]
+    runtime::continue_start();
     run_main(Ok(()))
 }
 
@@ -69,14 +76,27 @@ pub fn main() -> ExitCode {
 /// custom `puy` does (`docs/spec/build.md` 6.3).
 #[cfg(not(target_os = "wasi"))]
 pub fn main_with(crates: Vec<NativeCrate>) -> ExitCode {
+    runtime::continue_start();
     run_main(runtime::install_extensions(crates))
 }
 
 /// `puy` after its extensions were installed (`installed`: the message of the E2515 when they
 /// could not be).
 fn run_main(installed: Result<(), String>) -> ExitCode {
+    #[cfg(not(target_os = "wasi"))]
+    prebuilt::start::take_over();
+    #[cfg(not(target_os = "wasi"))]
+    let argv: Vec<std::ffi::OsString> = switch::arguments().collect();
+    #[cfg(target_os = "wasi")]
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let parsed = match args::parse(&argv) {
+    let parsed = args::parse(&argv);
+    // Before anything is done, and before the usage errors: the option may be of the version the
+    // project is for (`docs/spec/build.md` 8.8)
+    #[cfg(not(target_os = "wasi"))]
+    if let Some(code) = switch::switch(&argv, &parsed) {
+        return ExitCode::from(code);
+    }
+    let parsed = match parsed {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");
@@ -125,33 +145,47 @@ fn runtime_settings(
         json_by_default: opts.format == Format::Json,
     };
     let variable_dump = runtime::VariableDumpArg::Read(opts.variable_dump);
-    // The programs embedded in puy (`puy serve`, the fetching) show no variables and no profile
-    let program =
-        |line_by_default, runtime_info, variable_dump, profile| runtime::SettingsFor::Program {
+    let trace = runtime::TraceArgs {
+        json_by_default: opts.format == Format::Json,
+        ..opts.trace.clone()
+    };
+    // The programs embedded in puy (`puy serve`, the fetching) show no variables, no profile and
+    // no trace
+    let program = |line_by_default, runtime_info, variable_dump, profile, trace| {
+        runtime::SettingsFor::Program {
             stdout_buffering: opts.stdout_buffering,
             line_by_default,
             log: log.clone(),
             runtime_info,
             variable_dump,
             profile,
-        };
+            trace,
+        }
+    };
     let ignored = runtime::VariableDumpArg::Ignored;
     let run = match command {
         // Only `puy run` writes the runtime information, and not on WASI
         // (`docs/spec/stdlib/Puy.Runtime/README.md` 5.6)
         Command::Run { .. } if cfg!(target_os = "wasi") => {
             // Nor the profile: there is no thread for its clock
-            program(false, runtime::RuntimeInfoArg::Ignored, variable_dump, None)
+            program(
+                false,
+                runtime::RuntimeInfoArg::Ignored,
+                variable_dump,
+                None,
+                Some(trace),
+            )
         }
         Command::Run { .. } => program(
             false,
             runtime::RuntimeInfoArg::Read(opts.runtime_info),
             variable_dump,
             Some(opts.profile.clone()),
+            Some(trace),
         ),
         // A server's log is seen line by line (`docs/spec/serve.md` 3)
-        Command::Serve(_) => program(true, runtime::RuntimeInfoArg::Ignored, ignored, None),
-        Command::Fetch(_) => program(false, runtime::RuntimeInfoArg::Ignored, ignored, None),
+        Command::Serve(_) => program(true, runtime::RuntimeInfoArg::Ignored, ignored, None, None),
+        Command::Fetch(_) => program(false, runtime::RuntimeInfoArg::Ignored, ignored, None, None),
         Command::Test(args) => {
             let (seed, from_argument) = match args.seed {
                 Some(seed) => (seed, true),
@@ -178,6 +212,7 @@ fn runtime_settings(
                     variable_dump
                 },
                 profile: opts.profile.clone(),
+                trace,
             }
         }
         _ => return Ok(None),
@@ -288,7 +323,7 @@ fn dispatch(parsed: args::Parsed) -> u8 {
         Command::Publish(args) => publish::publish(&args, &opts),
         Command::Cache(command) => cache::run(command, &opts),
         Command::Toolchain(command) => toolchain::run(&command, &opts),
-        Command::Licenses { with_text } => licenses::licenses(with_text, &opts),
+        Command::Licenses(args) => licenses::licenses(&args, &opts),
         Command::Extensions => extensions::list(&opts),
         #[cfg(not(target_os = "wasi"))]
         Command::ExtensionsPack(args) => prebuilt::pack::pack(&args, &opts),
@@ -405,7 +440,7 @@ fn deps_options(opts: &Options) -> deps::Options {
         fetch: true,
         dependency_warnings: opts.dependency_warnings,
         report: opts.format == Format::Text,
-        record_extensions: false,
+        record: false,
         defer_lock: false,
         refresh: false,
         offline: opts.offline || config::offline_by_environment(),
@@ -650,6 +685,13 @@ fn run(
         loaded,
     } = program;
     let build_info = build_info(source, &loaded, false);
+    let fixed = fixed_libc(&path, &loaded);
+    // The program read from the standard input, for the `puy` the command may be handed over to
+    let stdin = matches!(source, Source::Stdin).then(|| bytes.clone());
+    let progress = || Progress {
+        stdin: stdin.as_deref(),
+        member: None,
+    };
     let Compilation {
         options: mut co,
         mut provider,
@@ -659,18 +701,16 @@ fn run(
         Ok(c) => c,
         Err(u) => return u.emit(&path, &bytes, opts, false),
     };
-    // A program that uses a prebuilt extension does not run (`docs/spec/build.md` 6.9)
-    let refuse = |module: &puy_core::bytecode::Module| {
-        let d = prebuilt::cannot_run(&prebuilt, module, prebuilt::host_target())?;
-        output::emit_standalone_with_notes(&d, opts);
-        Some(1)
+    // The prebuilt extensions the program uses (`docs/spec/build.md` 6.11)
+    let linked = |module: &puy_core::bytecode::Module| {
+        prebuilt::link::linked(&prebuilt, module, prebuilt::host_target(), fixed.as_ref())
     };
     // `puy run` reads the files from the disk (`docs/spec/build.md` 5.3)
     let mut settings = settings;
     settings.resources =
         plan.map(|p| std::sync::Arc::new(p.disk()) as std::sync::Arc<dyn puy_host::Resources>);
     co.run = true;
-    co.variable_dump = settings.variable_dump;
+    co.variable_dump = settings.needs_variables();
     co.build_info = Some(build_info);
     if let Some(args) = self_arguments(source, opts) {
         runtime::set_self_arguments(args);
@@ -692,7 +732,9 @@ fn run(
         })
     };
     if let Some(module) = entry.as_ref().and_then(|e| e.lookup(&mut provider)) {
-        if let Some(code) = refuse(&module) {
+        let linked = linked(&module);
+        let failed = hand_over(&linked, progress(), opts);
+        if let Err(code) = load_prebuilt(linked, failed, opts) {
             return code;
         }
         let module = std::sync::Arc::new(module);
@@ -701,6 +743,21 @@ fn run(
     let mut recorder = compiled::Recorder::new(&mut provider);
     let out = compile(&path, bytes, &mut recorder, &co);
     let has_errors = out.diagnostics.iter().any(|d| d.is_error());
+    // Only a compilation without diagnostics is kept, so that a run shows the same whether the
+    // module came from the cache or not
+    if out.diagnostics.is_empty()
+        && let Some(bytes) = &out.module
+        && let Some(e) = &entry
+        && e.store(recorder, bytes)
+    {
+        cache::clean_automatically();
+    }
+    // Before the diagnostics: the `puy` the command is handed over to compiles and reports them
+    let linked = match &out.stages.module {
+        Some(module) if !has_errors => linked(module),
+        _ => Ok(None),
+    };
+    let failed = hand_over(&linked, progress(), opts);
     if !out.diagnostics.is_empty() {
         output::emit_diagnostics(
             &out.diagnostics,
@@ -714,18 +771,111 @@ fn run(
         return 1;
     }
     let Some(bytes) = out.module else { return 1 };
-    // Only a compilation without diagnostics is kept, so that a run shows the same whether the
-    // module came from the cache or not
-    if out.diagnostics.is_empty()
-        && let Some(e) = &entry
-        && e.store(recorder, &bytes)
-    {
-        cache::clean_automatically();
-    }
-    if let Some(code) = out.stages.module.as_ref().and_then(refuse) {
+    if let Err(code) = load_prebuilt(linked, failed, opts) {
         return code;
     }
     runtime::launch::execute(&bytes, argv, &output::reporter(opts), settings)
+}
+
+#[cfg(not(target_os = "wasi"))]
+use prebuilt::start::Progress;
+
+/// What of a command was done before it is handed over, which it is not on WASI.
+#[cfg(target_os = "wasi")]
+#[derive(Default, Clone, Copy)]
+#[expect(dead_code, reason = "nothing is handed over")]
+struct Progress<'a> {
+    stdin: Option<&'a [u8]>,
+    member: Option<(usize, u8)>,
+}
+
+/// The tests a `puy` handed over ([`prebuilt::start::tests_left`]).
+fn tests_left() -> Option<(usize, u8)> {
+    #[cfg(not(target_os = "wasi"))]
+    return prebuilt::start::tests_left();
+    #[cfg(target_os = "wasi")]
+    None
+}
+
+/// What a program needs of its prebuilt extensions ([`prebuilt::link::linked`]).
+type LinkedResult<'p> = Result<Option<prebuilt::link::Linked<'p>>, Box<Diagnostic>>;
+
+/// The libc `linux-libc` of `[executable]` asks for, for the program `path`.
+#[cfg(not(target_os = "wasi"))]
+fn fixed_libc(path: &str, loaded: &manifest::Loaded) -> Option<prebuilt::link::Fixed> {
+    let (_, program, _) = program_root(path);
+    loaded
+        .manifest
+        .as_ref()?
+        .executable_of(program.as_deref(), &manifest::ExecutableKeys::default())
+        .fixed_libc()
+}
+
+#[cfg(target_os = "wasi")]
+fn fixed_libc(_: &str, _: &manifest::Loaded) -> Option<prebuilt::link::Fixed> {
+    None
+}
+
+/// Hands the command over to the `puy` that loads the libraries of `linked`, when this one does
+/// not (`docs/spec/build.md` 6.11): returns only when there is nothing to hand over, or with why
+/// it cannot be.
+#[cfg(not(target_os = "wasi"))]
+fn hand_over(linked: &LinkedResult, progress: Progress, opts: &Options) -> Option<Box<Diagnostic>> {
+    match linked {
+        Ok(Some(linked)) if !linked.here() => Some(linked.hand_over(progress, opts)),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "wasi")]
+fn hand_over(_: &LinkedResult, _: Progress, _: &Options) -> Option<Box<Diagnostic>> {
+    None
+}
+
+/// Loads the libraries of `linked` into this process, unless there are none, or reports why they
+/// cannot be (or `failed`, why the command could not be handed over): `Err` with the exit code.
+fn load_prebuilt(
+    linked: LinkedResult,
+    failed: Option<Box<Diagnostic>>,
+    opts: &Options,
+) -> Result<(), u8> {
+    prebuilt_loaded(linked, failed).map_err(|(d, code)| {
+        output::emit_standalone_with_notes(&d, opts);
+        code
+    })
+}
+
+/// [`load_prebuilt`] without the report: the diagnostic and the exit code.
+fn prebuilt_loaded(
+    linked: LinkedResult,
+    failed: Option<Box<Diagnostic>>,
+) -> Result<(), (Box<Diagnostic>, u8)> {
+    let linked = linked.map_err(|d| (d, 1))?;
+    match (failed, linked) {
+        (Some(d), _) => Err((d, 1)),
+        #[cfg(not(target_os = "wasi"))]
+        (None, Some(linked)) => linked.load(),
+        // No library is loaded on WASI: `linked` is an error there
+        #[cfg(target_os = "wasi")]
+        (None, Some(_)) => Ok(()),
+        (None, None) => Ok(()),
+    }
+}
+
+/// This `puy` as the user started it, to start it again.
+fn own_executable() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(not(target_os = "wasi"))]
+    return prebuilt::start::executable();
+    #[cfg(target_os = "wasi")]
+    current_exe()
+}
+
+/// The file of this `puy`.
+fn current_exe() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(not(target_os = "wasi"))]
+    return puy_unpack::executable::current_exe();
+    #[cfg(target_os = "wasi")]
+    std::env::current_exe()
 }
 
 /// What follows `puy` to run the program of `puy run` once more (`TRuntime.SelfCommand`;
@@ -1107,7 +1257,7 @@ fn sync_options(command: &str, upgrade: deps::Upgrade, opts: &Options) -> deps::
         fetch: command == "sync",
         dependency_warnings: false,
         report: opts.format == Format::Text,
-        record_extensions: command == "lock",
+        record: command == "lock",
         defer_lock: false,
         refresh: true,
         offline: opts.offline || config::offline_by_environment(),
@@ -1171,7 +1321,7 @@ fn lock_script(path: &str, upgrade: deps::Upgrade, opts: &Options) -> u8 {
         );
         return 2;
     }
-    let mut loaded = manifest::load_for_file(&path, &bytes);
+    let mut loaded = manifest::load_by_metadata(&path, &bytes);
     let mut diagnostics = std::mem::take(&mut loaded.diagnostics);
     let mut result = Err(None);
     if !diagnostics.iter().any(Diagnostic::is_error) {

@@ -1,0 +1,4 @@
+samples: EOutOfMemory: out of memory
+flat: TRUE
+noise: EOutOfMemory: out of memory
+noise with room: TRUE

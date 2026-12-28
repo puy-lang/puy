@@ -22,13 +22,17 @@
 //! write of a register, they make sure that nothing else reads that register before it is
 //! written again ([`read_later`]; rule 5 drops `Move y, t` of two temporaries of one register,
 //! after which `y`'s readers read `t`'s value without naming `t`), and they keep the registers
-//! that array instructions read without naming them ([`Flow::unnamed`]).
+//! that some instructions read without naming them ([`Flow::unnamed`]).
 //!
 //! Each candidate is checked by walking only the blocks around it (forward from a write up to the
 //! next write of the register, back from the readers up to the writes), never the whole function,
 //! so that a long function with many inlined calls stays about as fast to compile as before.
 
-use super::{Ctx, Use, as_const, as_move, fuse_term, only_reads, operand_use, term_reads};
+use super::checks::class_type;
+use super::{
+    Ctx, Use, as_const, as_move, fuse_term, only_reads, operand_use, pure, term_reads,
+    unnamed_reads,
+};
 use crate::bytecode::op;
 use crate::ir::inline::frame_bound;
 use crate::ir::{BlockId, Function, Inst, InstKind, Operand, Reg, Term};
@@ -60,27 +64,25 @@ pub(super) fn copies_and_branches(f: &mut Function, ctx: &Ctx) {
 }
 
 /// What the rules know of a function's temporaries and handler table.
-struct Flow {
+pub(super) struct Flow {
     /// Per temporary: whether it is on the stack of temporaries, where a call's frame may cover it.
     stack: Vec<bool>,
     /// Per temporary: whether a reference to it is made (`MakeRef`), through which a call or
     /// `StoreRef` may write it.
-    referenced: Vec<bool>,
+    pub(super) referenced: Vec<bool>,
     /// Per temporary: whether the handler table or the registers released at the end name it.
-    pinned: Vec<bool>,
+    pub(super) pinned: Vec<bool>,
     /// The registers the VM writes when it enters a handler, and the one after a `finally`'s
     /// state (`EndFinally` reads it).
     reserved: Vec<u32>,
     /// Per block: the first blocks of the handlers an exception raised in it may go to.
-    handlers: Vec<Vec<BlockId>>,
-    /// The registers some instruction may read without naming them: those after `rA` of the array
-    /// instructions with a type operand (`ArrInsert` reads `r(A+1)`, `r(A+2)`; `lower`'s
-    /// `array_edit`; `docs/spec/bytecode.md` 2.8).
+    pub(super) handlers: Vec<Vec<BlockId>>,
+    /// The registers some instruction may read without naming them, sorted ([`unnamed_reads`]).
     unnamed: Vec<u32>,
 }
 
 impl Flow {
-    fn of(f: &Function, ctx: &Ctx) -> Flow {
+    pub(super) fn of(f: &Function, ctx: &Ctx) -> Flow {
         let n = f.temps.len();
         let mut referenced = vec![false; n];
         for b in &f.blocks {
@@ -117,28 +119,8 @@ impl Flow {
                 handlers[b as usize].push(t.handler.0);
             }
         }
-        let mut unnamed = Vec::new();
-        for b in &f.blocks {
-            for i in &b.insts {
-                if let InstKind::Plain(ops) = &i.kind
-                    && matches!(
-                        i.op,
-                        op::SET_LEN
-                            | op::ARR_COPY
-                            | op::ARR_CONCAT
-                            | op::ARR_INSERT
-                            | op::ARR_INSERT_ARR
-                            | op::ARR_DELETE
-                    )
-                    && let Some(Operand::Reg(a)) = ops.first()
-                {
-                    let a = ctx.reg(*a);
-                    unnamed.extend([a.wrapping_add(1), a.wrapping_add(2)]);
-                }
-            }
-        }
         Flow {
-            unnamed,
+            unnamed: unnamed_reads(f, ctx),
             stack: f.temps.iter().map(|t| t.slot.is_some()).collect(),
             referenced,
             pinned,
@@ -164,7 +146,7 @@ impl Flow {
     fn own_temp(&self, ctx: &Ctx, r: Reg) -> bool {
         matches!(r, Reg::Temp(t) if t < ctx.first_hoisted && !self.referenced[t as usize])
             && self.followed(ctx, r)
-            && !self.unnamed.contains(&ctx.reg(r))
+            && self.unnamed.binary_search(&ctx.reg(r)).is_err()
     }
 
     /// Whether `inst` may write the register of `r`: as its result, through a call's frame (which
@@ -1160,13 +1142,13 @@ fn free_while_live(
 }
 
 /// Marks on the blocks for one search at a time (cleared by starting the next one).
-struct Marks {
+pub(super) struct Marks {
     stamp: u32,
     seen: Vec<u32>,
 }
 
 impl Marks {
-    fn new(n: usize) -> Marks {
+    pub(super) fn new(n: usize) -> Marks {
         Marks {
             stamp: 0,
             seen: vec![0; n],
@@ -1206,8 +1188,28 @@ fn writes_register(ctx: &Ctx, inst: &Inst, p: u32) -> bool {
     }
 }
 
+/// Whether an instruction that writes its first operand ([`Use::WritesFirst`]) does so without
+/// reading it first (not `IsClass`, nor the instructions that let go of the old value).
+pub(super) fn writes_without_reading_first(inst: &Inst) -> bool {
+    pure(inst).is_some()
+        || class_type(inst).is_some()
+        || matches!(
+            inst.op,
+            op::DYN_GET
+                | op::BYTES_GET
+                | op::VAL_GET
+                | op::FIELD_GET
+                | op::REF_FIELD_GET
+                | op::OBJ_GET
+                | op::STR_LEN
+                | op::ARR_LEN
+                | op::LOAD_REF
+        )
+}
+
 /// Whether `inst` reads the register `p` through a register other than those of `ignore`: any
-/// register operand but the result it surely writes ([`writes_reg`]).
+/// register operand but the result it surely writes ([`writes_reg`]) without reading it first
+/// ([`writes_without_reading_first`]).
 fn reads_reg(ctx: &Ctx, inst: &Inst, p: u32, ignore: &[Reg]) -> bool {
     let hit = |r: &Reg| ctx.reg(*r) == p && !ignore.contains(r);
     match &inst.kind {
@@ -1218,9 +1220,8 @@ fn reads_reg(ctx: &Ctx, inst: &Inst, p: u32, ignore: &[Reg]) -> bool {
             ..
         } => matches!(callee, Operand::Reg(r) if hit(r)) || args.iter().any(hit) || hit(frame),
         InstKind::Plain(ops) => {
-            let skip = usize::from(
-                operand_use(inst) == Some(Use::WritesFirst) || writes_only_first(inst.op),
-            );
+            let skip =
+                usize::from(writes_without_reading_first(inst) || writes_only_first(inst.op));
             ops.iter()
                 .skip(skip)
                 .any(|o| matches!(o, Operand::Reg(r) if hit(r)))
@@ -1234,7 +1235,7 @@ fn reads_reg(ctx: &Ctx, inst: &Inst, p: u32, ignore: &[Reg]) -> bool {
 /// path to its handlers. The registers read without being named ([`Flow::unnamed`], the
 /// handler table's) count as read.
 #[allow(clippy::too_many_arguments)]
-fn read_later(
+pub(super) fn read_later(
     f: &Function,
     ctx: &Ctx,
     flow: &Flow,
@@ -1245,7 +1246,7 @@ fn read_later(
     ignore: &[Reg],
 ) -> bool {
     let p = ctx.reg(r);
-    if flow.unnamed.contains(&p) || flow.reserved.contains(&p) {
+    if flow.unnamed.binary_search(&p).is_ok() || flow.reserved.contains(&p) {
         return true;
     }
     marks.next();

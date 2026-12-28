@@ -17,6 +17,7 @@ sqlite = ["dep:rusqlite"]
 puy-ext.workspace = true
 puy-markdown.workspace = true
 puy-toml.workspace = true
+puy-yaml.workspace = true
 regex.workspace = true
 # Cryptography for System.Hash and Puy.Crypto, on every target (docs/design/crypto.md 3.2)
 ring.workspace = true
@@ -25,6 +26,8 @@ argon2.workspace = true
 subtle.workspace = true
 # Zstandard for Puy.Zstd, on every target (the crate is also the one of `puy build --compress`)
 shiguredo_zstd.workspace = true
+# The weights of Lanczos in Puy.Imaging, with the same bits on every target
+libm.workspace = true
 rustls = { workspace = true, optional = true }
 puy-tls-roots = { workspace = true, optional = true, features = ["pem"] }
 rusqlite = { workspace = true, optional = true }

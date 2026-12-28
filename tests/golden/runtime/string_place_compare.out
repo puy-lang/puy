@@ -1,0 +1,23 @@
+fields: TRUE FALSE FALSE
+elements: FALSE TRUE
+globals: FALSE TRUE TRUE FALSE
+mixed: TRUE TRUE TRUE
+bytes: TRUE FALSE TRUE
+constant: TRUE FALSE TRUE FALSE TRUE TRUE
+string: TRUE FALSE
+resource: FALSE TRUE
+joined: FALSE TRUE
+frozen: TRUE FALSE TRUE
+var: FALSE TRUE TRUE FALSE TRUE TRUE
+made: FALSE FALSE TRUE
+made: FALSE FALSE FALSE
+code points: TRUE FALSE TRUE FALSE
+replacement: TRUE FALSE
+surrogate: FALSE TRUE FALSE TRUE
+call: TRUE x8x8
+y8y8
+changed 8
+EAccessViolation
+EAccessViolation
+ERangeError
+EAccessViolation

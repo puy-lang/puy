@@ -1,0 +1,4 @@
+error: invalid value for '--size <BYTES>': must be even
+
+Usage: commandline_exit_fail [OPTIONS]
+Try 'commandline_exit_fail --help' for more information.

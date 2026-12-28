@@ -1,0 +1,9 @@
+# The keys of `[test]`: `markdown`, an array of patterns
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2027"
+
+[test]
+markdown = ["../README.md", 1, "/a.md"]
+markdwon = []

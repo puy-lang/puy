@@ -65,3 +65,4 @@ error[E2513]: dependency `@acme/json` needs a source: `[sources]` has no `defaul
     = note: name a local repository or an HTTP index in `[sources]` (`team = { path = "../repo" }` or `team = { url = "https://example.com/puy/" }`) and choose it with `source = "team"` or `default = "team"`
 
 error: aborting due to 9 errors
+help: for more information about E0700, try `puy explain E0700`

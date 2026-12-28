@@ -1,0 +1,9 @@
+string: bcd abc def
+utf8: bcd
+static array: 200 300
+dynamic array: 11 12
+string: bcd abc def
+utf8: bcd
+static array: 200 300
+dynamic array: 11 12
+variables: bcd abcd bcdef

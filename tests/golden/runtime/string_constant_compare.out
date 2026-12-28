@@ -1,0 +1,25 @@
+field: TRUE FALSE FALSE FALSE
+left: TRUE TRUE TRUE FALSE
+order: TRUE TRUE TRUE FALSE
+elements: TRUE TRUE TRUE
+global: TRUE FALSE
+record: TRUE FALSE
+bytes: TRUE TRUE TRUE
+property: TRUE FALSE
+calls: 2
+frozen: TRUE TRUE
+longer: TRUE TRUE TRUE
+var: TRUE TRUE TRUE FALSE
+const: FALSE TRUE
+abc!
+captured: TRUE FALSE TRUE
+onetwo
+thREE
+end
+made: TRUE TRUE TRUE TRUE
+made: a5
+TRUE
+EAccessViolation
+ERangeError
+EAccessViolation after 1
+EAccessViolation

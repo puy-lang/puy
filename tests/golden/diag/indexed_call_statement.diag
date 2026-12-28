@@ -1,0 +1,49 @@
+error[E0700]: undeclared identifier `TMissing`
+   --> indexed_call_statement.pas:24:17
+    |
+ 24 |   Bad: array of TMissing;
+    |                 ^^^^^^^^
+
+error[E0704]: expression is not a procedure or function
+   --> indexed_call_statement.pas:26:3
+    |
+ 26 |   A[0](5);
+    |   ^^^^
+
+error[E0704]: expression is not a procedure or function
+   --> indexed_call_statement.pas:27:3
+    |
+ 27 |   A[0]();
+    |   ^^^^
+
+error[E0704]: expression is not a procedure or function
+   --> indexed_call_statement.pas:28:3
+    |
+ 28 |   A[0](Baz);
+    |   ^^^^
+
+error[E0700]: undeclared identifier `Baz`
+   --> indexed_call_statement.pas:28:8
+    |
+ 28 |   A[0](Baz);
+    |        ^^^
+
+error[E0704]: expression is not a procedure or function
+   --> indexed_call_statement.pas:29:3
+    |
+ 29 |   S[0](5);
+    |   ^^^^
+
+error[E0704]: expression is not a procedure or function
+   --> indexed_call_statement.pas:30:3
+    |
+ 30 |   RA[0].H[0](1);
+    |   ^^^^^^^^^^
+
+error[E0704]: expression is not a procedure or function
+   --> indexed_call_statement.pas:31:3
+    |
+ 31 |   B[0](5);
+    |   ^^^^
+
+error: aborting due to 8 errors

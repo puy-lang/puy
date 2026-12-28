@@ -1,0 +1,6 @@
+gray: EOutOfMemory: out of memory
+gray with room: 1000
+colors: EOutOfMemory: out of memory
+colors with room: 1000
+progressive: EOutOfMemory: out of memory
+progressive with room: 1000

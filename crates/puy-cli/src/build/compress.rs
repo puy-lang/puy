@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use puy_core::diagnostics::Diagnostic;
 
 use super::error;
+use crate::prebuilt::link::Linking;
 
 /// The file name of the stub on this computer.
 pub fn stub_file() -> String {
@@ -15,19 +16,25 @@ pub fn stub_file() -> String {
 /// `puy-stub` next to `puy`, else in `$PUY_HOME/toolchains/<version>/<target>/` (fetched with the
 /// runtime when it is not there), with a matching version and target. A stub of another target
 /// cannot be run: its archive vouches for it (8.6).
-pub fn find_stub(target: &str, offline: bool) -> Result<(PathBuf, Vec<u8>), Box<Diagnostic>> {
-    let super::Located { path, runs_here } =
-        super::locate_tool("puy-stub", target, offline, |file| {
-            error(format!(
-                "cannot find the stub `{file}` next to `puy` or in the toolchains of `PUY_HOME`"
-            ))
-            .with_note(
-                "a release archive of puy has `puy-stub` next to `puy`; \
+///
+/// `wanted` is the runtime it starts on Linux, whose toolchain has it too.
+pub fn find_stub(
+    target: &str,
+    wanted: Option<(Linking, bool)>,
+    offline: bool,
+) -> Result<(PathBuf, Vec<u8>), Box<Diagnostic>> {
+    let (target, located) = super::locate_linked("puy-stub", target, wanted, offline, |file| {
+        error(format!(
+            "cannot find the stub `{file}` next to `puy` or in the toolchains of `PUY_HOME`"
+        ))
+        .with_note(
+            "a release archive of puy has `puy-stub` next to `puy`; \
                  `cargo install puy-stub` installs it next to a `puy` installed with Cargo",
-            )
-        })?;
+        )
+    })?;
+    let super::Located { path, runs_here } = located;
     if runs_here {
-        check_stub(&path, target)?;
+        check_stub(&path, &target)?;
     }
     let bytes = std::fs::read(&path).map_err(|e| {
         Box::new(error(format!(

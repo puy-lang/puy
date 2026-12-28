@@ -16,7 +16,18 @@ uses
   System.SysUtils;
 
 type
-  TSerialFormat = (sfJson, sfToml, sfCsv, sfEnv, sfXml, sfData, sfCommandLine, sfCbor, sfOther);
+  TSerialFormat = (
+    sfJson,
+    sfToml,
+    sfCsv,
+    sfEnv,
+    sfXml,
+    sfData,
+    sfCommandLine,
+    sfCbor,
+    sfYaml,
+    sfOther
+  );
   TSerialShape = (ssNested, ssArray, ssMap, ssNull, ssJsonValue);
   TSerialShapes = set of TSerialShape;
   TSerialNaming = (snAsDeclared, snCamelCase, snSnakeCase, snKebabCase, snUpperSnakeCase);

@@ -137,7 +137,7 @@
   .line 72
   000a  Move         r6, r1
   000b  Move         r7, r2
-  000c  CallVirtual  r6, 4
+  000c  CallMethod   r6, f8
   000d  Move         r5, r6
   000e  BoolToStr    r3, r5
   000f  LoadConst    r4, k1
@@ -178,7 +178,7 @@
   .line 89
   0006  Move         r5, r0
   0007  Move         r6, r1
-  0008  CallVirtual  r5, 4
+  0008  CallMethod   r5, f10
   0009  Move         r4, r5
   000a  BoolToStr    r2, r4
   000b  LoadConst    r3, k1

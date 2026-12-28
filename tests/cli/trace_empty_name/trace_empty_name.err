@@ -1,0 +1,2 @@
+error: `--trace=` needs the name of a unit or a function
+Try `puy run --help` for more information.

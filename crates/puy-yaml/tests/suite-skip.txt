@@ -1,0 +1,41 @@
+# The cases of the YAML test suite that puy-yaml does not follow, by the reason
+# (docs/spec/stdlib/Puy.Yaml/README.md, chapter 4). Only their names are listed here: the cases
+# themselves are not in the repository.
+
+# A sequence or a mapping as a key: an error here
+4FJ6
+6BFJ
+6PBE
+9MMW
+KK5P
+LX3P
+M2N8/00
+M2N8/01
+M5DY
+Q9WF
+RZP5
+SBG9
+V9D5
+X38W
+XW4D
+
+# A tag of an application, or a type that YAML 1.2 left out: an error here
+2XXW
+565N
+5TYM
+6CK3
+6WLZ
+7FWL
+9WXW
+C4HZ
+CC74
+CUP7
+J7PZ
+M5C3
+P76L
+UGM3
+Z67P
+Z9M4
+
+2JQS      # The empty key twice: a duplicate key is an error here
+Y79Y/000  # A line of only a tab after the header of a block scalar: read as an empty line

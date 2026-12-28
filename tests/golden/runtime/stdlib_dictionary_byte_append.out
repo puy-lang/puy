@@ -1,0 +1,11 @@
+byte keys: 256 wrong 0 grown 0:4 4:8 8:16 16:32 32:64 64:128 128:256
+byte values: 1001 wrong 0 200 255 FALSE 255
+both: 100 wrong 0 order 3 7 11 191 195 199 0 4 8 192 196
+EListError: duplicate key in `TDictionary<Byte,Byte>`
+cleared: 1 0 FALSE
+Byte: 5 of 5
+TOctet: 5 of 5
+TSmall: 5 of 5
+ShortInt: 5 of 5
+Boolean: 2 of 2
+Char: 5 of 5

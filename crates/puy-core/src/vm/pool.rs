@@ -3,7 +3,7 @@
 //! An isolate keeps the isolates `TParallel` handed chunks to in its pool ([`PoolLink::members`])
 //! and uses them again (17.4). Each one runs `Puy.Isolates.PoolMain`: it waits outside the isolate
 //! for a chunk (`PoolAwait` with no batch), makes the chunk's runner, function and items again
-//! (`PoolTake`), runs the runner, which copies the results back (`PoolPut`), and waits for the
+//! (`PoolTake`), runs the runner, which hands the results back (`PoolPut`), and waits for the
 //! next chunk; after the idle time with nothing to do it retires and ends. The caller of `Map` /
 //! `For` opens a batch (`PoolOp`), hands chunks to the pool (`PoolSubmit`) and waits outside the
 //! isolate for each chunk to end (`PoolAwait`), reading its results (`PoolTake`).
@@ -25,7 +25,7 @@ use crate::bytecode::{SLOT_REF, exc};
 /// What a chunk ended with, as the caller reads it.
 #[derive(Debug)]
 pub(super) enum ChunkEnd {
-    /// The runner copied its results.
+    /// The runner handed back its results.
     Value(Packet),
     /// The runner raised this exception.
     Failed(Packet),
@@ -388,10 +388,12 @@ impl Isolate {
         others.first().copied().unwrap_or(0)
     }
 
-    /// `PoolSubmit(Batch, Index, Main, Runner, Fn, Items)` (`I204`): copies the chunk `r(B+1)`
+    /// `PoolSubmit(Batch, Index, Main, Runner, Fn, Items)` (`I204`): packs the chunk `r(B+1)`
     /// of the batch `rB` — its runner `r(B+3)`, function `r(B+4)` and items `r(B+5)` — and hands
     /// it to an isolate of the pool that has nothing to do, starting one whose entry is the
-    /// routine `r(B+2)` (`Puy.Isolates.PoolMain`) if there is none (17.2, 17.4). `rA` is 0.
+    /// routine `r(B+2)` (`Puy.Isolates.PoolMain`) if there is none (17.2, 17.4). `rA` is 0. The
+    /// contents of the items move where nothing else refers to them (3.2): `TMapBatch.Submit`
+    /// and `TForBatch.Submit` make the array for this call and do not read it after it.
     pub(super) fn op_pool_submit(&mut self, ra: usize, rb: usize) -> Step {
         let regs = &self.task.regs;
         let (id, index, main, runner, func, items) = (
@@ -409,7 +411,7 @@ impl Isolate {
         let room = self.process_room();
         let packed = transfer::pack_entry(&mut self.heap, runner, room).and_then(|r| {
             let f = transfer::pack_entry(&mut self.heap, func, room)?;
-            let i = transfer::pack(&mut self.heap, items, SLOT_REF, false, room)?;
+            let i = transfer::pack(&mut self.heap, items, SLOT_REF, true, room)?;
             Ok((r, f, i))
         });
         let (runner, func, items) = match packed {
@@ -619,8 +621,9 @@ impl Isolate {
     }
 
     /// `PoolPut(Mode, V)` (`I191`): in an isolate of a pool, its chunk ended: with the results
-    /// `r(B+1)` (`rB` 0), copied; with the exception `r(B+1)` (1); or canceled (2). Once a chunk
-    /// put its end, a later one is not put. `rA` is 0.
+    /// `r(B+1)` (`rB` 0), whose contents move where nothing else refers to them (3.2; the runner
+    /// does not read them after this call), the others copied; with the exception `r(B+1)` (1);
+    /// or canceled (2). Once a chunk put its end, a later one is not put. `rA` is 0.
     pub(super) fn op_pool_put(&mut self, ra: usize, rb: usize) -> Step {
         let (mode, v) = (self.task.regs[rb], self.task.regs[rb + 1]);
         let Some(m) = self.link.pool.member.clone() else {
@@ -634,7 +637,7 @@ impl Isolate {
         let end = match mode {
             PUT_VALUE => {
                 let room = self.process_room();
-                match transfer::pack(&mut self.heap, v, SLOT_REF, false, room) {
+                match transfer::pack(&mut self.heap, v, SLOT_REF, true, room) {
                     Ok(p) => ChunkEnd::Value(p),
                     Err(PackError::OutOfMemory) => {
                         return Step::Error(rt(exc::OUT_OF_MEMORY, "out of memory"));

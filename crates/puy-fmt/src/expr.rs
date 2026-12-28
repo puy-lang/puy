@@ -5,8 +5,9 @@
 //!
 //! Their tokens are put on one line with the spaces of [`space_between`]. Where a line may break
 //! (`docs/design/formatter.md` 3.5): after a binary operator (`+2` levels), inside a bracketed
-//! list (one item to a line, one level in) and after `:=`. A line break the author wrote at one
-//! of those places stays; one written anywhere else is dropped.
+//! list (one item to a line, one level in), after `:=` and before the `.` of a chain of calls
+//! (`+2` levels). A line break the author wrote at one of those places stays; one written
+//! anywhere else is dropped.
 
 use SyntaxKind::*;
 use puy_core::syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -18,6 +19,10 @@ use crate::rules::{Fmt, Sep, Wrap, first_token, first_token_of, parts};
 /// The continuation lines of an expression or declaration: two levels deeper than its first line,
 /// apart from the block bodies one level in (`docs/design/formatter.md` 3.5).
 pub(crate) const CONTINUATION: u16 = 2;
+
+/// How many `.` after the first call make a chain break before them, rather than inside the
+/// brackets of its last calls, when it does not fit on the line (`docs/spec/fmt.md` 3.10).
+const CHAIN_LINKS: usize = 2;
 
 /// `n` laid out on one line, its first token by `sep`, broken where it does not fit. The
 /// attributes before a declaration go on lines of their own before it.
@@ -147,7 +152,8 @@ fn node(f: &mut Fmt<'_>, n: &SyntaxNode, out: &mut Vec<Doc>) -> Option<()> {
         ANON_ROUTINE => anon_routine(f, n, out),
         ARG_LIST | PARAM_LIST | ENUM_TYPE | ARRAY_CONST | RECORD_CONST | ARRAY_CTOR | TYPE_ARGS
         | TYPE_PARAMS | ATTRIBUTE_LIST | CLASS_PARENTS | PROPERTY_PARAMS | GENERIC_TYPE_REF
-        | INDEX_EXPR | ARRAY_TYPE => list(f, &parts(n), out),
+        | ARRAY_TYPE => list(f, &parts(n), out),
+        CALL_EXPR | FIELD_EXPR | INDEX_EXPR | DEREF_EXPR => postfix(f, n, out),
         // A statement or a routine is laid out over lines of its own (an anonymous method holds
         // them, in its body); the error nodes are not in a file the formatter accepts
         COMPOUND_STMT | IF_STMT | WHILE_STMT | FOR_STMT | REPEAT_STMT | CASE_STMT | TRY_STMT
@@ -184,6 +190,7 @@ fn binary(f: &mut Fmt<'_>, n: &SyntaxNode, out: &mut Vec<Doc>) -> Option<()> {
             } else {
                 Sep::Wrap(Wrap {
                     force: before,
+                    operand: true,
                     ..Wrap::LINE
                 })
             };
@@ -254,12 +261,99 @@ fn precedence(kind: SyntaxKind) -> Option<u8> {
     })
 }
 
+/// An operand with what is written after it: calls, indexes and fields (`Grid(A).Name('x')[0]`;
+/// `docs/spec/fmt.md` 3.10). Everything up to the first call stays on the line it starts on. The
+/// chain after it breaks before every `.` when it does not fit and has [`CHAIN_LINKS`] of them,
+/// or when the author broke the line or wrote a comment before a `.` (from that one on, if it is
+/// before the first call). A chain that does not break before its `.` breaks only inside its brackets.
+fn postfix(f: &mut Fmt<'_>, n: &SyntaxNode, out: &mut Vec<Doc>) -> Option<()> {
+    // The nodes nest to the left, the last link outermost
+    let mut links = Vec::new();
+    let mut operand = n.clone();
+    while matches!(
+        operand.kind(),
+        CALL_EXPR | FIELD_EXPR | INDEX_EXPR | DEREF_EXPR
+    ) {
+        let mut link = parts(&operand);
+        if !matches!(link.first(), Some(SyntaxElement::Node(_))) {
+            break;
+        }
+        let kind = operand.kind();
+        operand = link.remove(0).into_node()?;
+        links.push((kind, link));
+    }
+    if links.is_empty() {
+        return walk(f, &parts(n), out);
+    }
+    links.reverse();
+
+    let dot = |(kind, link): &(SyntaxKind, Vec<SyntaxElement>)| match link.first() {
+        Some(SyntaxElement::Token(t)) if *kind == FIELD_EXPR => Some(t.clone()),
+        _ => None,
+    };
+    let after_first_call = links
+        .iter()
+        .position(|(kind, _)| *kind == CALL_EXPR)
+        .map_or(links.len(), |i| i + 1);
+    let written = links
+        .iter()
+        .position(|link| dot(link).is_some_and(|dot| f.written_break(&dot)));
+    let chain = written.map_or(after_first_call, |i| i.min(after_first_call));
+    let dots = links[chain..].iter().filter_map(dot).count();
+    let breaks = written.is_some() || dots >= CHAIN_LINKS;
+
+    node(f, &operand, out)?;
+    for (kind, link) in &links[..chain] {
+        postfix_link(f, *kind, link, out)?;
+    }
+    let mut rest = Vec::new();
+    for link in &links[chain..] {
+        let (kind, tokens) = link;
+        match dot(link) {
+            Some(dot) if breaks => {
+                let wrap = Wrap {
+                    soft: true,
+                    force: written.is_some(),
+                    close: false,
+                    operand: false,
+                };
+                f.token(&dot, Sep::Wrap(wrap), &mut rest)?;
+                walk(f, &tokens[1..], &mut rest)?;
+            }
+            _ => postfix_link(f, *kind, tokens, &mut rest)?,
+        }
+    }
+    if breaks {
+        let rest = Doc::indent(CONTINUATION, Doc::concat(rest));
+        out.push(Doc::group(Doc::from_line(rest)));
+    } else {
+        out.extend(rest);
+    }
+    Some(())
+}
+
+/// One link of [`postfix`] (what follows its operand) on the line of the operand.
+fn postfix_link(
+    f: &mut Fmt<'_>,
+    kind: SyntaxKind,
+    link: &[SyntaxElement],
+    out: &mut Vec<Doc>,
+) -> Option<()> {
+    if kind == INDEX_EXPR {
+        list(f, link, out)
+    } else {
+        walk(f, link, out)
+    }
+}
+
 /// The parts of a node holding a bracketed list (`F(A, B)`, `[1, 2]`, `TList<Integer>`,
 /// `(Red, Green)`): on one line while it fits, and otherwise the opening bracket at the end of
 /// the line, one item to a line one level in, and the closing bracket on a line of its own at
 /// the indentation of the line it was opened on (`docs/design/formatter.md` 3.5). A line break
 /// the author wrote after the opening bracket, between two items or before the closing bracket
-/// breaks the whole list. Without the shape of a list the parts are laid out on one line.
+/// breaks the whole list. Without the shape of a list the parts are laid out on one line. The
+/// brackets of a call around a single array (`F([A, B])`) do not break, unless a comment is
+/// between the two brackets: the array inside does.
 fn list(f: &mut Fmt<'_>, parts: &[SyntaxElement], out: &mut Vec<Doc>) -> Option<()> {
     let open = parts
         .iter()
@@ -287,6 +381,13 @@ fn list(f: &mut Fmt<'_>, parts: &[SyntaxElement], out: &mut Vec<Doc>) -> Option<
         return walk(f, parts, out);
     }
     let (open_tok, close_tok) = (parts[open].as_token()?, parts[close].as_token()?);
+    if let [(item, None)] = items.as_slice()
+        && only_array(item)
+        && !f.comment_before(&first_token(item)?)
+        && !f.comment_before(close_tok)
+    {
+        return walk(f, parts, out);
+    }
     let mut broken = f.written_break(close_tok);
     for (item, _) in &items {
         broken |= f.written_break(&first_token(item)?);
@@ -300,6 +401,7 @@ fn list(f: &mut Fmt<'_>, parts: &[SyntaxElement], out: &mut Vec<Doc>) -> Option<
             soft: i == 0,
             force: broken,
             close: false,
+            operand: false,
         };
         inline(f, item, Sep::Wrap(wrap), &mut body)?;
         if let Some(sep) = sep {
@@ -311,10 +413,17 @@ fn list(f: &mut Fmt<'_>, parts: &[SyntaxElement], out: &mut Vec<Doc>) -> Option<
         soft: true,
         force: broken,
         close: true,
+        operand: false,
     };
     f.token(close_tok, Sep::Wrap(wrap), &mut doc)?;
     out.push(Doc::group(Doc::from_line(Doc::concat(doc))));
     walk(f, &parts[close + 1..], out)
+}
+
+/// Whether `item` is an argument that is just an array constructor (`[A, B]`).
+fn only_array(item: &SyntaxNode) -> bool {
+    item.kind() == ARG
+        && matches!(parts(item).as_slice(), [SyntaxElement::Node(value)] if value.kind() == ARRAY_CTOR)
 }
 
 /// A record, class, interface or helper with its members (`docs/design/formatter.md` 7.1): the

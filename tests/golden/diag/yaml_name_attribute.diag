@@ -1,0 +1,21 @@
+error[E0797]: invalid serialization attribute: the name must not be empty
+  --> yaml_name_attribute.pas:9:6
+   |
+ 9 |     [YamlName('')] A: Integer;
+   |      ^^^^^^^^
+
+error[E0797]: invalid serialization attribute: `[YamlName]` cannot be applied to a record type
+   --> yaml_name_attribute.pas:12:4
+    |
+ 12 |   [YamlName('x')]
+    |    ^^^^^^^^
+
+error[E0797]: invalid serialization attribute: two members of `TDup` are serialized as "A"
+   --> yaml_name_attribute.pas:19:21
+    |
+ 18 |     A: Integer;
+    |     - declared here
+ 19 |     [YamlName('A')] B: Integer;
+    |                     ^
+
+error: aborting due to 3 errors

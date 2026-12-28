@@ -1,0 +1,12 @@
+grow 0: 1
+grow 1: 457628
+overflow 2, still 457628
+overflow 3, still 457628
+finally 2: 58
+finally 1: 108
+finally 0: 108
+division by zero, still 108
+finally -1: -92
+captured: 5
+captured: 28
+1306 505 2 3 5

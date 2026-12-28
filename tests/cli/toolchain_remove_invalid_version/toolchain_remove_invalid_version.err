@@ -1,0 +1,2 @@
+error: invalid version `latest`: expected a version (`0.4.0`)
+Try `puy toolchain remove --help` for more information.

@@ -1,0 +1,36 @@
+user with one
+1234
+1235
+groups 1235 7 8
+CapInh:	0000000000000400
+CapPrm:	0000000000000400
+CapEff:	0000000000000400
+CapBnd:	0000000000000400
+CapAmb:	0000000000000400
+NoNewPrivs:	1
+user with none
+1234
+1235
+groups 1235
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+CapAmb:	0000000000000000
+NoNewPrivs:	0
+root with two
+0
+0
+groups 0 9
+CapInh:	0000000000000000
+CapPrm:	0000000000000041
+CapEff:	0000000000000041
+CapBnd:	0000000000000041
+CapAmb:	0000000000000000
+NoNewPrivs:	0
+taken back
+0
+0
+groups 0
+NoNewPrivs:	0
+TRUE 2 cannot start `/bin/true`: cannot join the cgroup `/nowhere`: file not found

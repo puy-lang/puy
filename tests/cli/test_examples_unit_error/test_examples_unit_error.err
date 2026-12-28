@@ -1,0 +1,8 @@
+error[E0700]: undeclared identifier `Missing`
+   --> src/Two.pas:14:13
+    |
+ 14 |   Result := Missing;
+    |             ^^^^^^^
+
+error: aborting due to 1 error
+help: for more information about E0700, try `puy explain E0700`

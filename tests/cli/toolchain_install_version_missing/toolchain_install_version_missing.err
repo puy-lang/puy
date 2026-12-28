@@ -1,0 +1,2 @@
+error[E2515]: cannot fetch puy `0.0.1` from `no-toolchain-mirror`: cannot read `no-toolchain-mirror/download/v0.0.1/SHA256SUMS`: file not found
+  = note: `PUY_TOOLCHAIN_MIRROR` names where puy is fetched from (a URL or a directory)

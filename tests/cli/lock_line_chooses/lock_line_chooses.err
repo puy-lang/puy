@@ -1,0 +1,4 @@
+fetched @acme/json 1.2.0
+fetched @acme/text 1.0.0
+added `"@acme/json" = "^1.2"` in `puy.toml`
+resolved 2 packages in `puy.lock`

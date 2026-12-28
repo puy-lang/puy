@@ -52,6 +52,7 @@ fn function(out: &mut String, index: usize, f: &Function, types: &TypeTable) {
         let ty = t.ty.map(|t| types.name(t)).unwrap_or_else(|| "-".into());
         let kind = match t.kind {
             TempKind::Value => "temp",
+            TempKind::Inlined => "inlined",
             TempKind::Ref => "ref",
             TempKind::Lent => "lent",
             TempKind::State => "state",

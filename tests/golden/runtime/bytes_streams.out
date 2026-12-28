@@ -1,0 +1,7 @@
+'' '': TRUE
+'abc' 'abc': TRUE
+'abcdefgh' 'abcdefgh': TRUE
+'abcdefghi' 'abcdefghi': TRUE
+'abcdefghi' 'abcdefghj': FALSE
+'abcdefgh' 'abcdefghi': FALSE
+'abcd' '': FALSE

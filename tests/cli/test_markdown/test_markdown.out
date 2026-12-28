@@ -1,0 +1,14 @@
+running 11 tests (seed 1)
+ok    Demo.Numbers (example) (Nms)
+ok    README.md (example) (Nms)
+ok    README.md: The name of Two (example) (Nms)
+ok    README.md: The name of Two (example 2) (Nms)
+ok    README.md: Marks (example) (Nms)
+ok    README.md: Marks (example 2) (Nms)
+ok    README.md: The name of Two (example 4) (Nms)
+ok    guides/A.MD (example) (Nms)
+ok    guides/guide/start.markdown: Start (example) (Nms)
+ok    more/case.md: Usage (example) (Nms)
+ok    more/case.md: usage (example 2) (Nms)
+
+test result: ok. 11 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

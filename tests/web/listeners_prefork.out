@@ -1,0 +1,16 @@
+parent: passed 0
+one got the early one
+one: ekBrokenPipe
+one: exit code 0
+three got hello
+two got hello
+exit code 0
+exit code 0
+the parent got to the parent
+answered: 80 of 80
+the relay got after the close
+listen again: ekAddrInUse
+the grandchild got the last
+relay: exit code 0
+connect: ekConnectionRefused
+free again: TRUE

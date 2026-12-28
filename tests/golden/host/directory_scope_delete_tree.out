@@ -1,0 +1,108 @@
+=== InsideOnly
+t -> done
+t -> EDirectoryNotFoundException ekNotFound: cannot delete tree 't': directory not found
+l/ -> done
+f -> done
+x//y/ -> done
+x/../x/./y -> done
+./x -> done
+to-out/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-out/sub': 'to-out' leads out of the directory
+to-out/secret -> EInOutError ekPathEscapes: cannot delete tree 'to-out/secret': 'to-out' leads out of the directory
+to-kept/sub -> done
+ -> EArgumentException: the name is empty
+. -> EArgumentException: the name '.' does not end in the name of an entry
+kept/. -> EArgumentException: the name 'kept/.' does not end in the name of an entry
+kept/.. -> EArgumentException: the name 'kept/..' does not end in the name of an entry
+/kept -> EInOutError ekPathEscapes: cannot delete tree '/kept': '/kept' is an absolute path
+/ -> EInOutError ekPathEscapes: cannot delete tree '/': '/' is an absolute path
+../out -> EInOutError ekPathEscapes: cannot delete tree '../out': '..' leads out of the directory
+kept/../../out -> EInOutError ekPathEscapes: cannot delete tree 'kept/../../out': 'kept/../..' leads out of the directory
+kept/f/x -> EInOutError ekOther: cannot delete tree 'kept/f/x': not a directory
+none/x -> EDirectoryNotFoundException ekNotFound: cannot delete tree 'none/x': directory not found
+deep -> done
+inside kept kept/f kept/sub to-kept to-out
+outside secret sub sub/f outside
+=== NoLinks
+t -> done
+t -> EDirectoryNotFoundException ekNotFound: cannot delete tree 't': directory not found
+l/ -> done
+f -> done
+x//y/ -> done
+x/../x/./y -> done
+./x -> done
+to-out/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-out/sub': 'to-out' is a symbolic link
+to-out/secret -> EInOutError ekPathEscapes: cannot delete tree 'to-out/secret': 'to-out' is a symbolic link
+to-kept/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-kept/sub': 'to-kept' is a symbolic link
+ -> EArgumentException: the name is empty
+. -> EArgumentException: the name '.' does not end in the name of an entry
+kept/. -> EArgumentException: the name 'kept/.' does not end in the name of an entry
+kept/.. -> EArgumentException: the name 'kept/..' does not end in the name of an entry
+/kept -> EInOutError ekPathEscapes: cannot delete tree '/kept': '/kept' is an absolute path
+/ -> EInOutError ekPathEscapes: cannot delete tree '/': '/' is an absolute path
+../out -> EInOutError ekPathEscapes: cannot delete tree '../out': '..' leads out of the directory
+kept/../../out -> EInOutError ekPathEscapes: cannot delete tree 'kept/../../out': 'kept/../..' leads out of the directory
+kept/f/x -> EInOutError ekOther: cannot delete tree 'kept/f/x': not a directory
+none/x -> EDirectoryNotFoundException ekNotFound: cannot delete tree 'none/x': directory not found
+deep -> done
+inside kept kept/f kept/sub kept/sub/below to-kept to-out
+outside secret sub sub/f outside
+=== FollowOutside
+t -> done
+t -> EDirectoryNotFoundException ekNotFound: cannot delete tree 't': directory not found
+l/ -> done
+f -> done
+x//y/ -> done
+x/../x/./y -> done
+./x -> done
+to-out/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-out/sub': 'to-out' leads out of the directory
+to-out/secret -> EInOutError ekPathEscapes: cannot delete tree 'to-out/secret': 'to-out' leads out of the directory
+to-kept/sub -> done
+ -> EArgumentException: the name is empty
+. -> EArgumentException: the name '.' does not end in the name of an entry
+kept/. -> EArgumentException: the name 'kept/.' does not end in the name of an entry
+kept/.. -> EArgumentException: the name 'kept/..' does not end in the name of an entry
+/kept -> EInOutError ekPathEscapes: cannot delete tree '/kept': '/kept' is an absolute path
+/ -> EInOutError ekPathEscapes: cannot delete tree '/': '/' is an absolute path
+../out -> EInOutError ekPathEscapes: cannot delete tree '../out': '..' leads out of the directory
+kept/../../out -> EInOutError ekPathEscapes: cannot delete tree 'kept/../../out': 'kept/../..' leads out of the directory
+kept/f/x -> EInOutError ekOther: cannot delete tree 'kept/f/x': not a directory
+none/x -> EDirectoryNotFoundException ekNotFound: cannot delete tree 'none/x': directory not found
+deep -> done
+inside kept kept/f kept/sub to-kept to-out
+outside secret sub sub/f outside
+=== the same without IFileSystemScopes: TRUE
+=== disks
+t -> EInOutError ekOther: cannot delete tree 't': 't/a/disk' is a mount point
+ t t/a t/a/disk t/a/disk/f t/a/disk/sub
+t/a/disk -> EInOutError ekOther: cannot delete tree 't/a/disk': 't/a/disk' is a mount point
+ t t/a t/a/disk t/a/disk/f t/a/disk/sub
+t/a/disk/sub -> done
+t -> EInOutError ekOther: cannot delete tree 't': 't/a/disk' is a mount point
+ t t/a t/a/disk
+t -> EInOutError ekPermissionDenied: cannot delete tree 't': 't/b/c/locked': permission denied
+ t t/b t/b/c t/b/c/locked
+=== own scopes
+x/../x/./y -> EInOutError ekPathEscapes: cannot delete tree 'x/../x/./y': the name contains '..'
+  not x/../x/./y -> done
+to-out/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-out/sub': 'to-out' is a symbolic link
+  not to-out/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-out/sub': 'to-out' leads out of the directory
+to-out/secret -> EInOutError ekPathEscapes: cannot delete tree 'to-out/secret': 'to-out' is a symbolic link
+  not to-out/secret -> EInOutError ekPathEscapes: cannot delete tree 'to-out/secret': 'to-out' leads out of the directory
+to-kept/sub -> EInOutError ekPathEscapes: cannot delete tree 'to-kept/sub': 'to-kept' is a symbolic link
+  not to-kept/sub -> done
+../out -> EInOutError ekPathEscapes: cannot delete tree '../out': the name contains '..'
+  not ../out -> EInOutError ekPathEscapes: cannot delete tree '../out': '..' leads out of the directory
+kept/../../out -> EInOutError ekPathEscapes: cannot delete tree 'kept/../../out': the name contains '..'
+  not kept/../../out -> EInOutError ekPathEscapes: cannot delete tree 'kept/../../out': 'kept/../..' leads out of the directory
+inside kept kept/f kept/sub kept/sub/below to-kept to-out
+  not inside kept kept/f kept/sub to-kept to-out
+20 0
+=== taken away
+t -> done
+FALSE TRUE
+=== replaced
+t -> done
+FALSE
+=== canceled
+ECanceledError
+2 3

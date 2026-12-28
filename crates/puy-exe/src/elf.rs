@@ -6,104 +6,177 @@ pub fn attach(runtime: &[u8], puyc: &[u8]) -> Vec<u8> {
     puy_host::payload::attach(runtime, puyc)
 }
 
-/// The lowest version of glibc that has every symbol the 64-bit little-endian shared library
-/// `library` takes from it (`2.34`), from the versions its dynamic section asks for. `None` when it
-/// asks for none.
-pub fn needed_glibc(library: &[u8]) -> Result<Option<String>, &'static str> {
-    const BROKEN: &str = "its dynamic section cannot be read";
-    const PT_LOAD: u32 = 1;
-    const PT_DYNAMIC: u32 = 2;
-    const DT_STRTAB: u64 = 5;
-    const DT_VERNEED: u64 = 0x6fff_fffe;
-    // The ident: the magic number, 64 bits, little endian
-    if !library.starts_with(b"\x7fELF\x02\x01") {
-        return Err("it is not a 64-bit shared library of Linux");
+/// The dynamic section of a 64-bit little-endian ELF file, which says what it takes from the shared
+/// libraries of the system. Every read is checked against the end of the file.
+struct Dynamic<'a> {
+    file: &'a [u8],
+    /// The segments that are loaded: the offset in the file, the address and the size in the file
+    loaded: Vec<(usize, usize, usize)>,
+    /// Where the section is in the file, and its size
+    section: (usize, usize),
+}
+
+const NOT_ELF: &str = "it is not a 64-bit shared library of Linux";
+const BROKEN: &str = "its dynamic section cannot be read";
+
+impl<'a> Dynamic<'a> {
+    /// `None` when the file has none: it is linked statically.
+    fn read(file: &'a [u8]) -> Result<Option<Dynamic<'a>>, &'static str> {
+        // The ident: the magic number, 64 bits, little endian
+        if !file.starts_with(b"\x7fELF\x02\x01") {
+            return Err(NOT_ELF);
+        }
+        Dynamic::parse(file).ok_or(BROKEN)
     }
-    let bytes = |at: usize, len: usize| library.get(at..at.checked_add(len)?);
-    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes(at, 2)?.try_into().ok()?));
-    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes(at, 4)?.try_into().ok()?));
-    let u64_at = |at: usize| Some(u64::from_le_bytes(bytes(at, 8)?.try_into().ok()?));
-    let offset_at = |at: usize| usize::try_from(u64_at(at)?).ok();
-    let read = || {
-        let headers = offset_at(32)?;
-        let (size, count) = (usize::from(u16_at(54)?), usize::from(u16_at(56)?));
-        // Of each segment: its kind, its offset in the file, its address and its size in the file
-        let mut segments = Vec::with_capacity(count);
+
+    fn parse(file: &'a [u8]) -> Option<Option<Dynamic<'a>>> {
+        const PT_LOAD: u32 = 1;
+        const PT_DYNAMIC: u32 = 2;
+        let mut dynamic = Dynamic {
+            file,
+            loaded: Vec::new(),
+            section: (0, 0),
+        };
+        let headers = dynamic.offset_at(32)?;
+        let (size, count) = (
+            usize::from(dynamic.u16_at(54)?),
+            usize::from(dynamic.u16_at(56)?),
+        );
+        let mut section = None;
         for i in 0..count {
             let at = headers.checked_add(i * size)?;
-            segments.push((
-                u32_at(at)?,
-                offset_at(at.checked_add(8)?)?,
-                offset_at(at.checked_add(16)?)?,
-                offset_at(at.checked_add(32)?)?,
-            ));
+            let kind = dynamic.u32_at(at)?;
+            let segment = (
+                dynamic.offset_at(at.checked_add(8)?)?,
+                dynamic.offset_at(at.checked_add(16)?)?,
+                dynamic.offset_at(at.checked_add(32)?)?,
+            );
+            match kind {
+                PT_LOAD => dynamic.loaded.push(segment),
+                PT_DYNAMIC if section.is_none() => section = Some((segment.0, segment.2)),
+                _ => {}
+            }
         }
-        let in_file = |address: usize| {
-            segments
-                .iter()
-                .filter(|s| s.0 == PT_LOAD)
-                .find_map(|&(_, offset, start, len)| {
-                    let into = address.checked_sub(start).filter(|&i| i < len)?;
-                    offset.checked_add(into)
-                })
-        };
-        let Some(&(_, dynamic, _, len)) = segments.iter().find(|s| s.0 == PT_DYNAMIC) else {
+        let Some((at, len)) = section else {
             return Some(None);
         };
         // The size is as the file says it: the table does not reach past the end of the file
-        let len = len.min(library.len().saturating_sub(dynamic));
-        let entry = |tag: u64| {
-            (0..len / 16)
-                .map_while(|i| dynamic.checked_add(i * 16))
-                .find(|&at| u64_at(at) == Some(tag))
-                .and_then(|at| offset_at(at.checked_add(8)?))
-        };
-        let Some(needs) = entry(DT_VERNEED) else {
-            return Some(None);
-        };
-        let strings = in_file(entry(DT_STRTAB)?)?;
-        let mut newest: Option<Vec<u32>> = None;
-        let mut need = in_file(needs)?;
+        dynamic.section = (at, len.min(file.len().saturating_sub(at)));
+        Some(Some(dynamic))
+    }
+
+    fn bytes(&self, at: usize, len: usize) -> Option<&'a [u8]> {
+        self.file.get(at..at.checked_add(len)?)
+    }
+
+    fn u16_at(&self, at: usize) -> Option<u16> {
+        Some(u16::from_le_bytes(self.bytes(at, 2)?.try_into().ok()?))
+    }
+
+    fn u32_at(&self, at: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(self.bytes(at, 4)?.try_into().ok()?))
+    }
+
+    fn offset_at(&self, at: usize) -> Option<usize> {
+        let v = u64::from_le_bytes(self.bytes(at, 8)?.try_into().ok()?);
+        usize::try_from(v).ok()
+    }
+
+    /// The offset in the file of the address `address`.
+    fn in_file(&self, address: usize) -> Option<usize> {
+        self.loaded.iter().find_map(|&(offset, start, len)| {
+            let into = address.checked_sub(start).filter(|&i| i < len)?;
+            offset.checked_add(into)
+        })
+    }
+
+    /// The values of the entries `tag`.
+    fn entries(&self, tag: usize) -> impl Iterator<Item = usize> {
+        let (start, len) = self.section;
+        (0..len / 16)
+            .map_while(move |i| start.checked_add(i * 16))
+            .map_while(|at| Some((self.offset_at(at)?, self.offset_at(at.checked_add(8)?)?)))
+            // The entry of tag 0 ends the table
+            .take_while(|(found, _)| *found != 0)
+            .filter(move |(found, _)| *found == tag)
+            .map(|(_, value)| value)
+    }
+
+    /// The string `at` of the string table.
+    fn string(&self, at: usize) -> Option<&'a [u8]> {
+        const DT_STRTAB: usize = 5;
+        let strings = self.in_file(self.entries(DT_STRTAB).next()?)?;
+        let string = self.file.get(strings.checked_add(at)?..)?;
+        Some(&string[..string.iter().position(|&b| b == 0)?])
+    }
+}
+
+/// The names of the shared libraries that the shared library `library` needs loaded with it
+/// (`libc.so.6`).
+pub fn needed_libraries(library: &[u8]) -> Result<Vec<String>, &'static str> {
+    const DT_NEEDED: usize = 1;
+    let Some(dynamic) = Dynamic::read(library)? else {
+        return Ok(Vec::new());
+    };
+    dynamic
+        .entries(DT_NEEDED)
+        .map(|at| Some(String::from_utf8_lossy(dynamic.string(at)?).into_owned()))
+        .collect::<Option<_>>()
+        .ok_or(BROKEN)
+}
+
+/// The lowest version of glibc (major, minor) that has every symbol the shared library or the
+/// executable `library` takes from it, from the versions its dynamic section asks for. `None`
+/// when it asks for none.
+pub fn needed_glibc(library: &[u8]) -> Result<Option<(u16, u16)>, &'static str> {
+    const DT_VERNEED: usize = 0x6fff_fffe;
+    let Some(d) = Dynamic::read(library)? else {
+        return Ok(None);
+    };
+    let Some(needs) = d.entries(DT_VERNEED).next() else {
+        return Ok(None);
+    };
+    let read = || {
+        let mut newest: Option<(u16, u16)> = None;
+        let mut need = d.in_file(needs)?;
         // Each file it takes symbols of, and the versions it asks of the file. Every step goes
         // forward, so that a broken chain ends at the end of the file
         loop {
-            let versions = u16_at(need.checked_add(2)?)?;
-            let mut version = need.checked_add(u32_at(need.checked_add(8)?)? as usize)?;
+            let versions = d.u16_at(need.checked_add(2)?)?;
+            let mut version = need.checked_add(d.u32_at(need.checked_add(8)?)? as usize)?;
             for _ in 0..versions {
-                let name = strings.checked_add(u32_at(version.checked_add(8)?)? as usize)?;
-                let name = library.get(name..)?;
-                let name = &name[..name.iter().position(|&b| b == 0)?];
-                // Not a name that is no version (`GLIBC_PRIVATE`), but for the one that stands for
-                // the packed relocations, which glibc reads since 2.36
-                let numbers = std::str::from_utf8(name)
-                    .ok()
-                    .and_then(|n| n.strip_prefix("GLIBC_"))
-                    .map(|n| if n == "ABI_DT_RELR" { "2.36" } else { n })
-                    .and_then(|n| {
-                        n.split('.')
-                            .map(|p| p.parse().ok())
-                            .collect::<Option<Vec<u32>>>()
-                    });
-                newest = newest.max(numbers);
-                match u32_at(version.checked_add(12)?)? {
+                let name = d.string(d.u32_at(version.checked_add(8)?)? as usize)?;
+                newest = newest.max(glibc_version(name));
+                match d.u32_at(version.checked_add(12)?)? {
                     0 => break,
                     next => version = version.checked_add(next as usize)?,
                 }
             }
-            match u32_at(need.checked_add(12)?)? {
+            match d.u32_at(need.checked_add(12)?)? {
                 0 => break,
                 next => need = need.checked_add(next as usize)?,
             }
         }
         Some(newest)
     };
-    let newest = read().ok_or(BROKEN)?;
-    Ok(newest.map(|v| v.iter().map(u32::to_string).collect::<Vec<_>>().join(".")))
+    read().ok_or(BROKEN)
+}
+
+/// The version `name` of the symbols of glibc (`GLIBC_2.34`; a third number does not count).
+/// `None` for a name that is no version (`GLIBC_PRIVATE`), but for the one that stands for the
+/// packed relocations, which glibc reads since 2.36.
+fn glibc_version(name: &[u8]) -> Option<(u16, u16)> {
+    let numbers = std::str::from_utf8(name).ok()?.strip_prefix("GLIBC_")?;
+    if numbers == "ABI_DT_RELR" {
+        return Some((2, 36));
+    }
+    let mut numbers = numbers.split('.').map(|n| n.parse().ok());
+    Some((numbers.next()??, numbers.next()??))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::needed_glibc;
+    use super::{needed_glibc, needed_libraries};
 
     /// A shared library that asks for `versions` of one file: a header, one `PT_LOAD` of the whole
     /// file at address 0x1000, and a `PT_DYNAMIC`.
@@ -155,15 +228,31 @@ mod tests {
         for (versions, newest) in [
             (
                 &["GLIBC_2.2.5", "GLIBC_2.34", "GLIBC_2.4"][..],
-                Some("2.34"),
+                Some((2, 34)),
             ),
-            (&["GLIBC_2.9", "GLIBC_2.17", "GLIBC_PRIVATE"], Some("2.17")),
-            (&["GLIBC_2.4", "GLIBC_ABI_DT_RELR"], Some("2.36")),
+            (&["GLIBC_2.9", "GLIBC_2.17", "GLIBC_PRIVATE"], Some((2, 17))),
+            (&["GLIBC_2.4", "GLIBC_ABI_DT_RELR"], Some((2, 36))),
             (&["GCC_3.0"], None),
         ] {
             let found = needed_glibc(&library(versions));
-            assert_eq!(found, Ok(newest.map(str::to_string)), "{versions:?}");
+            assert_eq!(found, Ok(newest), "{versions:?}");
         }
+    }
+
+    // The libraries it needs, by the names in its string table.
+    #[test]
+    fn libraries_it_needs() {
+        let mut library = library(&["GLIBC_2.34"]);
+        assert_eq!(needed_libraries(&library), Ok(vec![]));
+        // The first entry (`DT_VERNEED`) becomes `DT_NEEDED` of the string at 1
+        let dynamic = 64 + 2 * 56;
+        library[dynamic..dynamic + 16].fill(0);
+        library[dynamic] = 1;
+        library[dynamic + 8] = 1;
+        assert_eq!(
+            needed_libraries(&library),
+            Ok(vec!["GLIBC_2.34".to_string()])
+        );
     }
 
     // A dynamic section that says it is larger than the file is read to the end of the file only,
@@ -182,11 +271,7 @@ mod tests {
     fn cut_library_does_not_panic() {
         let whole = library(&["GLIBC_2.2.5", "GLIBC_2.34"]);
         for len in 0..whole.len() {
-            assert_ne!(
-                needed_glibc(&whole[..len]),
-                Ok(Some("2.34".to_string())),
-                "{len}"
-            );
+            assert_ne!(needed_glibc(&whole[..len]), Ok(Some((2, 34))), "{len}");
         }
     }
 }

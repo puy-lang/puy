@@ -1,0 +1,4 @@
+# How the classes are freed, with their ancestors in this unit and in others
+[package]
+name = "app"
+edition = "2027"

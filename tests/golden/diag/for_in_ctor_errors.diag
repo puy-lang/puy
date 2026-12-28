@@ -1,0 +1,147 @@
+error[E0729]: cannot infer the type of an array constructor
+   --> for_in_ctor_errors.pas:20:16
+    |
+ 20 |   for var X in [] do                    // E0729
+    |                ^^
+    |
+    = note: give the array a type, as in `var A: TArray<Integer> := [1, 2]`
+
+error[E0702]: type mismatch: expected `Char`, found `string`
+   --> for_in_ctor_errors.pas:22:22
+    |
+ 22 |   for var X in ['a', 'bc'] do           // E0702: Char from the first element
+    |                      ^^^^
+
+error[E0702]: type mismatch: expected `Integer`, found `Char`
+   --> for_in_ctor_errors.pas:24:20
+    |
+ 24 |   for var X in [1, 'a', 2.5] do         // E0702 twice
+    |                    ^^^
+
+error[E0702]: type mismatch: expected `Integer`, found `Double`
+   --> for_in_ctor_errors.pas:24:25
+    |
+ 24 |   for var X in [1, 'a', 2.5] do         // E0702 twice
+    |                         ^^^
+    |
+    = note: convert a floating-point value to an integer with `Trunc` or `Round`
+
+error[E0702]: type mismatch: expected `Integer`, found `Char`
+   --> for_in_ctor_errors.pas:26:13
+    |
+ 26 |   for I in ['a', 1] do                  // E0702
+    |             ^^^
+
+error[E0702]: a range is not allowed in an array constructor
+   --> for_in_ctor_errors.pas:28:17
+    |
+ 28 |   for var X in ['a'..'c', 'e'] do       // E0702: a range is only for sets
+    |                 ^^^^^^^^
+
+error[E0702]: a range is not allowed in an array constructor
+   --> for_in_ctor_errors.pas:30:16
+    |
+ 30 |   for I in [5, 1..3] do                 // E0702
+    |                ^^^^
+
+error[E0714]: constant value 20 is out of range for `0..9` (0..9)
+   --> for_in_ctor_errors.pas:32:16
+    |
+ 32 |   for D in [1, 20] do                   // E0714
+    |                ^^
+
+error[E0702]: type mismatch: expected a dynamic array, a class, a class reference or an interface, found `nil`
+   --> for_in_ctor_errors.pas:34:17
+    |
+ 34 |   for var X in [nil, 1] do              // E0702: `nil` has no type of its own
+    |                 ^^^
+    |
+    = note: `nil` takes its type from the variable or the operand it is used with
+
+error[E0729]: cannot infer the type of an array constructor
+   --> for_in_ctor_errors.pas:36:17
+    |
+ 36 |   for var X in [[1], [2]] do            // E0729 for the first element only
+    |                 ^^^
+    |
+    = note: give the array a type, as in `var A: TArray<Integer> := [1, 2]`
+
+error[E0700]: undeclared identifier `Foo`
+   --> for_in_ctor_errors.pas:38:17
+    |
+ 38 |   for var X in [Foo, Bar, []] do        // E0700 twice
+    |                 ^^^
+
+error[E0700]: undeclared identifier `Bar`
+   --> for_in_ctor_errors.pas:38:22
+    |
+ 38 |   for var X in [Foo, Bar, []] do        // E0700 twice
+    |                      ^^^
+
+error[E0702]: type mismatch: expected `TProc`, found `function: TProc`
+   --> for_in_ctor_errors.pas:40:17
+    |
+ 40 |   for var X in [Get] do                 // E0702: `Get` is the function itself; write `Get()`
+    |                 ^^^
+
+error[E0725]: procedure `Bad` has no value
+   --> for_in_ctor_errors.pas:42:17
+    |
+ 15 | procedure Bad;
+    |           --- declared here
+...
+ 42 |   for var X in [Bad] do                 // E0725, as in `var X := Bad`
+    |                 ^^^
+
+error[E0700]: undeclared identifier `TNope`
+   --> for_in_ctor_errors.pas:44:14
+    |
+ 44 |   for var X: TNope in ([1, []]) do      // E0700 only
+    |              ^^^^^
+
+error[E0700]: undeclared identifier `Foo`
+   --> for_in_ctor_errors.pas:46:17
+    |
+ 46 |   for var X in [Foo, ([1])] do          // E0700 only
+    |                 ^^^
+
+error[E0707]: cannot assign to `Bad`
+   --> for_in_ctor_errors.pas:48:7
+    |
+ 48 |   for Bad in [] do                      // E0707 only: not a variable
+    |       ^^^ not a variable
+
+error[E0700]: undeclared identifier `Undeclared`
+   --> for_in_ctor_errors.pas:50:7
+    |
+ 50 |   for Undeclared in [] do               // E0700 only
+    |       ^^^^^^^^^^
+    |
+    = fix: insert `var`
+
+warning[W0001]: unused variable `A` (unused-variable)
+   --> for_in_ctor_errors.pas:56:7
+    |
+ 56 |   var A := [1, 2];                      // E0729
+    |       ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `A`
+
+error[E0729]: cannot infer the type of an array constructor
+   --> for_in_ctor_errors.pas:56:12
+    |
+ 56 |   var A := [1, 2];                      // E0729
+    |            ^^^^^^
+    |
+    = note: give the array a type, as in `var A: TArray<Integer> := [1, 2]`
+
+error[E0729]: cannot infer the type of an array constructor
+   --> for_in_ctor_errors.pas:57:18
+    |
+ 57 |   WriteLn(Length([1, 2]));              // E0729
+    |                  ^^^^^^
+    |
+    = note: give the array a type, as in `var A: TArray<Integer> := [1, 2]`
+
+error: aborting due to 20 errors; 1 warning emitted

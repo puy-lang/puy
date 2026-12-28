@@ -69,9 +69,10 @@ pub(super) struct InstanceRoutines {
     pub method_bridges: HashMap<(TypeId, u32), RoutineId>,
     /// The function made for each attribute of the program, by its index (7.4).
     pub attr_funcs: HashMap<usize, RoutineId>,
-    /// The function telling whether a `TValue` holds the default value of each record and
-    /// static array type (`docs/spec/rtti.md` 7.6).
-    pub default_funcs: HashMap<Ty, RoutineId>,
+    /// The function the typed conversion through RTTI calls with a `TValue` of each type
+    /// (`docs/spec/rtti.md` 7.6): whether it holds the default value (a record or static array),
+    /// its elements as an array (a container).
+    pub value_funcs: HashMap<Ty, RoutineId>,
     /// The instantiations of generic routines and methods (`docs/spec/generics.md` 4.1): by
     /// (the generic routine, the type arguments), and back. The generic routine of a method of
     /// an instantiated type is that type's routine of the method (`stubs`).
@@ -112,6 +113,8 @@ pub(super) struct InstanceRoutines {
     pub serial: Option<super::serial::SerialNames>,
     /// `SerialRttiUseJson<T>` and `TJsonDom`, when the program has them (`serial.rs`).
     pub serial_hooks: Option<super::serial::SerialHooks>,
+    /// See [`Program::log_json`].
+    pub log_json: Vec<RoutineId>,
     /// The attributes of `Puy.Serialization` on the declarations (`serial.rs`).
     pub serial_attrs: super::serial::SerialAttrs,
     /// The instantiations of `SerialWrite<T>` / `SerialRead<T>` whose bodies were generated.

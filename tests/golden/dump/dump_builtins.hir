@@ -12,19 +12,26 @@ program DumpBuiltins
       + TArray<Integer> arr
         array TArray<Integer>
           const Integer 1
-  insert @14
+  assign @14 R+
+    global g0 A
+    binary TArray<Integer>
+      array TArray<Integer>
+        const Integer 0
+      + TArray<Integer> arr
+        global g0 A: TArray<Integer>
+  insert @15
     const Integer 2
     global g0 A
     const Int64 0
-  insert @15 array
+  insert @16 array
     global g0 A: TArray<Integer>
     global g0 A
     const Int64 1
-  delete @16
+  delete @17
     global g0 A
     const Int64 0
     const Int64 1
-  assign @17 R+
+  assign @18 R+
     global g1 S
     binary string
       const string "a"
@@ -32,38 +39,38 @@ program DumpBuiltins
         global g1 S: string
       + string str
         const string "b"
-  insert @18
+  insert @19
     const string "x"
     global g1 S
     const Int64 1
-  delete @19
+  delete @20
     global g1 S
     const Int64 1
     const Int64 1
-  assign @20 R+
+  assign @21 R+
     global g2 U
     const UTF8String utf8 "u"
-  insert @21
+  insert @22
     global g2 U: UTF8String
     global g2 U
     const Int64 1
-  delete @22
+  delete @23
     global g2 U
     const Int64 1
     const Int64 1
-  assign @23 R+
+  assign @24 R+
     global g3 C
     builtin UpCase Char
       index Char
         global g1 S: string
         const Integer 1
-  if @24
+  if @25
     cond
       builtin Odd Boolean
         builtin Length Integer
           global g0 A: TArray<Integer>
     then
-      assign @25 R+
+      assign @26 R+
         global g4 ExitCode
         const Integer 2
-  halt @26
+  halt @27

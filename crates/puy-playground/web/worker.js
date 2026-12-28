@@ -21,6 +21,9 @@
 //   { type: "run", project, memoryLimit } compiles the program and runs it if it compiles
 //   { type: "format", source, path }
 //   { type: "interrupt" }                ends the program as SIGINT does (web.md 4.8)
+//   { type: "end" }                      ends the program and its children at once, before the page
+//                                        ends the Worker (6.12)
+//   { type: "signal", pid, signal }      sends the signal to a process of the program (6.12)
 //   { type: "export", project }          the zip of the project
 //   { type: "import", zip }              the project of a zip (bytes)
 //   { type: "build", project, target }   the program built for `target` (10.1)
@@ -37,6 +40,8 @@
 //   { type: "exit", exitCode }           the program ended (130 when an interrupt ended it)
 //   { type: "ports", ports }             the ports whose server a request of the preview reaches,
 //                                        in ascending order, whenever they change (6.10)
+//   { type: "processes", processes }     the processes of the program (itself among them), as
+//                                        `run.processes.list` gives them, whenever they change (6.12)
 //   { type: "fatal", message }           a fatal error of the runtime (F0001, F0003): the page
 //                                        makes another Worker
 //   { type: "formatted", ok, text, diagnostics }
@@ -53,10 +58,11 @@
 //                                        bytes]), null when the program does not compile;
 //                                        `message` when it could not be made
 //   { type: "cleared", ok, count, message } the number of the caches deleted
+//   { type: "ending" }                   the answer to "end": the program and its children end now
 //   { type: "failed", message }          a call of the Playground failed
 
 import { load } from "./playground.js";
-import { VERSION, describe, unpack } from "./puy.js";
+import { VERSION, describe, unpack, workerProcesses } from "./puy.js";
 
 // The files of the browser runtime that the `web/` of an exported zip is made of, in the folder
 // `runtime/web/` of the site (docs/spec/playground.md 8.3, 9.1). `web/` has the runtime compressed,
@@ -76,6 +82,10 @@ const MANIFEST_PATH = "runtime/runtimes.json";
 const MANIFEST_FORMAT = 1;
 const CACHE_PREFIX = "puy-runtimes-";
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
+
+// The most child processes a program may have at once, those under its children counted too, in a
+// run (6.12) and in the template's page of the Web app preview (6.11)
+const CHILD_LIMIT = 4;
 
 let playground = null;
 // What the page of file:// gave (the message `init`), or null
@@ -104,6 +114,14 @@ self.onmessage = async ({ data, ports }) => {
       }
       case "interrupt":
         current?.interrupt();
+        break;
+      case "end":
+        current?.signal("SIGKILL");
+        self.postMessage({ type: "ending" });
+        break;
+      case "signal":
+        // It may have ended meanwhile: nothing is sent then
+        current?.processes.kill(data.pid, data.signal);
         break;
       case "request":
         serve(data, ports[0]);
@@ -136,6 +154,18 @@ function filesOf(project) {
   return { "puy.toml": "", ...project.sources, ...project.data, ...project.web };
 }
 
+// The option `process` of the runs (docs/spec/playground.md 6.12): each child is a Worker, which
+// needs `puy.js` as a file with a URL. The page of file:// has none, and says so.
+function childProcesses() {
+  if (embedded !== null) {
+    return { unavailable: "the Playground opened from a file cannot start processes (use the one of a web server)" };
+  }
+  return {
+    ...workerProcesses({ limit: CHILD_LIMIT }),
+    onProcesses: (processes) => self.postMessage({ type: "processes", processes }),
+  };
+}
+
 async function run({ project, memoryLimit }) {
   const files = filesOf(project);
   const compiled = await playground.compile(files, project.main);
@@ -151,6 +181,7 @@ async function run({ project, memoryLimit }) {
   current = playground.run(compiled.module, {
     files,
     memoryLimit,
+    process: childProcesses(),
     onOutput: (kind, text) => self.postMessage({ type: "output", kind, text }),
     network: {
       loopback: true,
@@ -311,13 +342,14 @@ async function build({ project, target }) {
 }
 
 // The options of the page of the template's `index.html`, which the preview gives the memory
-// limit of the page, and no child processes (docs/spec/playground.md 6.11): the element as the
-// template has it
+// limit of the page, and the limit of the child processes of a run (docs/spec/playground.md 6.11):
+// the element as the template has it
 const TEMPLATE_OPTIONS = '<script type="application/json" id="puy-options">{}</script>';
 
 // Compiles the program of `project` in release as the Build of `web` does and posts the folder
 // for the Web app preview (docs/spec/playground.md 6.11). The page of the template (when `web/`
-// has no `index.html`) gets `memoryLimit` in its options; a page of the project is not changed.
+// has no `index.html`) gets `memoryLimit` and the limit of the children in its options; a page of
+// the project is not changed.
 async function preview({ project, memoryLimit }) {
   try {
     const runtime = () => runtimeFilesOf(["runtime", "unpacker", "glue", "page"]);
@@ -337,7 +369,7 @@ async function preview({ project, memoryLimit }) {
       if (!page.includes(TEMPLATE_OPTIONS)) {
         throw new Error("puy: the template index.html has no puy-options to give the memory limit");
       }
-      const options = `<script type="application/json" id="puy-options">${JSON.stringify({ memoryLimit, process: null })}</script>`;
+      const options = `<script type="application/json" id="puy-options">${JSON.stringify({ memoryLimit, process: { limit: CHILD_LIMIT } })}</script>`;
       return [path, new TextEncoder().encode(page.replace(TEMPLATE_OPTIONS, options))];
     });
     self.postMessage(

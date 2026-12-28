@@ -11,22 +11,11 @@ license.workspace = true
 # (`docs/design/build.md` 11.1): it stays small, with neither the VM nor the standard library.
 [dependencies]
 puy-host.workspace = true
-shiguredo_zstd.workspace = true
-# The SHA-256 of the unpacked runtime, checked before every start (`docs/spec/build.md` 7.2)
-ring.workspace = true
+# Zstandard, the SHA-256 checked before every start (`docs/spec/build.md` 7.2) and the cache
+puy-unpack.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_Console",
-    "Win32_System_Environment",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-] }
 
 [build-dependencies]
 # The application manifest on Windows and the reserved section on macOS, as the runtime's

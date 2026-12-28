@@ -84,39 +84,36 @@ pub fn parse(b: &[u8], len: u64) -> Result<Header, &'static str> {
     Ok(header)
 }
 
-/// The SHA-256 in lowercase hexadecimal: the name of the unpacked runtime in the cache.
-pub fn hex(digest: &[u8; 32]) -> String {
-    crate::hex(digest)
-}
-
 /// The internal environment variable through which `puy-stub` tells the runtime it unpacked
 /// where its program is (`docs/spec/build.md` 7.3).
 pub const PAYLOAD_FROM: &str = "PUY_PAYLOAD_FROM";
 
-/// The value of [`PAYLOAD_FROM`]: the file descriptor of the compressed executable open for
-/// reading (`-` when the runtime opens `outer` itself), a colon, and the path of the compressed
+/// The value of [`PAYLOAD_FROM`]: the file descriptors `puy-stub` left open, separated by commas
+/// (the compressed executable open for reading, then others the runtime only closes; `-` when
+/// there are none and the runtime opens `outer` itself), a colon, and the path of the compressed
 /// executable.
-pub fn payload_from(fd: Option<i32>, outer: &str) -> String {
-    match fd {
-        Some(fd) => format!("{fd}:{outer}"),
-        None => format!("-:{outer}"),
+pub fn payload_from(fds: &[i32], outer: &str) -> String {
+    if fds.is_empty() {
+        return format!("-:{outer}");
     }
+    let fds: Vec<String> = fds.iter().map(i32::to_string).collect();
+    format!("{}:{outer}", fds.join(","))
 }
 
-/// The file descriptor and the path of a value of [`PAYLOAD_FROM`]; `None` when it is not one.
-pub fn parse_payload_from(value: &str) -> Option<(Option<i32>, &str)> {
-    let (fd, outer) = value.split_once(':')?;
+/// The file descriptors and the path of a value of [`PAYLOAD_FROM`]; `None` when it is not one.
+pub fn parse_payload_from(value: &str) -> Option<(Vec<i32>, &str)> {
+    let (fds, outer) = value.split_once(':')?;
     if outer.is_empty() {
         return None;
     }
-    match fd {
-        "-" => Some((None, outer)),
-        n => n
-            .parse::<i32>()
-            .ok()
-            .filter(|n| *n >= 0)
-            .map(|n| (Some(n), outer)),
+    if fds == "-" {
+        return Some((Vec::new(), outer));
     }
+    let fds = fds
+        .split(',')
+        .map(|n| n.parse::<i32>().ok().filter(|n| *n >= 0))
+        .collect::<Option<_>>()?;
+    Some((fds, outer))
 }
 
 #[cfg(test)]
@@ -160,17 +157,17 @@ mod tests {
         );
     }
 
-    // The value of `PUY_PAYLOAD_FROM` names a descriptor or `-`, then the path, which may hold
+    // The value of `PUY_PAYLOAD_FROM` names descriptors or `-`, then the path, which may hold
     // colons (a drive of Windows).
     #[test]
     fn payload_from_values() {
-        assert_eq!(payload_from(Some(3), "/a/b"), "3:/a/b");
-        assert_eq!(parse_payload_from("3:/a/b"), Some((Some(3), "/a/b")));
+        assert_eq!(payload_from(&[3, 14], "/a/b"), "3,14:/a/b");
+        assert_eq!(parse_payload_from("3,14:/a/b"), Some((vec![3, 14], "/a/b")));
         assert_eq!(
-            parse_payload_from(&payload_from(None, r"C:\a\b.exe")),
-            Some((None, r"C:\a\b.exe"))
+            parse_payload_from(&payload_from(&[], r"C:\a\b.exe")),
+            Some((Vec::new(), r"C:\a\b.exe"))
         );
-        for bad in ["", "3", "3:", "x:/a", "-1:/a"] {
+        for bad in ["", "3", "3:", "x:/a", "-1:/a", "3,:/a", ":/a"] {
             assert_eq!(parse_payload_from(bad), None, "{bad}");
         }
     }

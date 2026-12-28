@@ -129,8 +129,8 @@ pub(super) struct Collect<'p> {
     func_index: &'p [u32],
     /// The calls (`Demand::calls`) whose functions each entry's members gave the walk.
     entries_done: Vec<Option<(bool, bool, bool)>>,
-    /// The entries whose default value functions were given to the walk (a prefix of `found`).
-    defaults_done: usize,
+    /// The entries whose functions of their values were given to the walk (a prefix of `found`).
+    values_done: usize,
 }
 
 impl<'p> Collect<'p> {
@@ -162,7 +162,7 @@ impl<'p> Collect<'p> {
             attrs,
             func_index,
             entries_done: Vec::new(),
-            defaults_done: 0,
+            values_done: 0,
         }
     }
 
@@ -237,18 +237,13 @@ impl<'p> Collect<'p> {
                 break;
             }
         }
-        // The functions telling whether a value is the default value (`ValueMake`; 7.5)
+        // The functions of the types' values: whether one is the default value, the elements of a
+        // container (`ValueMake`; 7.6)
         if demand.make {
-            while self.defaults_done < self.found.len() {
-                let t = self.found[self.defaults_done];
-                self.defaults_done += 1;
-                if let Some(f) = self
-                    .p
-                    .rtti_funcs
-                    .defaults
-                    .get(&t)
-                    .and_then(|r| self.func(*r))
-                {
+            while self.values_done < self.found.len() {
+                let t = self.found[self.values_done];
+                self.values_done += 1;
+                if let Some(f) = self.p.rtti_funcs.values.get(&t).and_then(|r| self.func(*r)) {
                     funcs.push(f);
                 }
             }
@@ -284,18 +279,13 @@ impl<'p> Collect<'p> {
                         attrs: Vec::new(),
                         in_types: false,
                         serial: false,
-                        default_func: None,
+                        value_func: None,
                     }
                 };
                 m.in_types = demand.make && matches!(t, Ty::DynArray(_) | Ty::BigSet(_));
                 m.serial = demand.make;
                 if demand.make {
-                    m.default_func = self
-                        .p
-                        .rtti_funcs
-                        .defaults
-                        .get(&t)
-                        .and_then(|r| self.func(*r));
+                    m.value_func = self.p.rtti_funcs.values.get(&t).and_then(|r| self.func(*r));
                 }
                 m
             })
@@ -373,7 +363,7 @@ impl<'p> Collect<'p> {
             attrs: Vec::new(),
             in_types: false,
             serial: false,
-            default_func: None,
+            value_func: None,
         };
         let Some(id) = t.type_id() else {
             return out;
@@ -831,6 +821,77 @@ end.
             .find("\n.")
             .map_or(text.len(), |e| start + e + 1);
         text[start..end].to_string()
+    }
+
+    /// A unit of the standard library asking for the functions of the types' values, as
+    /// `TSerialRtti` does (`ValueTest`), besides reading the member tables.
+    const VALUES_STD: puy_stdlib::Unit = puy_stdlib::Unit {
+        name: "ValuesStd",
+        files: &[puy_stdlib::File {
+            path: "ValuesStd.pas",
+            text: puy_stdlib::Text::Plain(
+                "unit ValuesStd;
+interface
+function IsDefault(const V: TValue): Boolean;
+implementation
+function IsDefault(const V: TValue): Boolean;
+begin
+  Result := (RttiMemberField(0, 0, 0) = 0) or ValueTest(7, TypeInfoOfNumber(0), 0, V);
+end;
+end.
+",
+            ),
+        }],
+        pieces: &[],
+        parts: &[],
+    };
+
+    // The entry of a type names the function of its values the typed conversion through RTTI
+    // calls (rtti.md 7.6): the default value of a member's record, the elements of a container,
+    // none for another class, nor for a type nested in a container.
+    #[test]
+    fn entries_name_the_functions_of_the_values() {
+        let got = rtti_dump_with(
+            "program T;
+             uses System.Generics.Collections, ValuesStd;
+             type
+               TPoint = record X: Integer; end;
+               TCounts = TDictionary<string, Integer>;
+               THolder = class
+               public
+                 P: TPoint;
+                 C: TCounts;
+                 K: TCounts.TKeyCollection;
+               end;
+             begin
+               WriteLn(IsDefault(THolder.Create));
+             end.",
+            VALUES_STD,
+        );
+        for (ty, what) in [
+            ("record T.TPoint name=", Some("default")),
+            (
+                "generic=System.Generics.Collections.TDictionary<K, V><",
+                Some("items"),
+            ),
+            ("class T.THolder name=", None),
+            (
+                "generic=System.Generics.Collections.TDictionary<K, V>.TKeyCollection<",
+                None,
+            ),
+        ] {
+            let line = got
+                .lines()
+                .find(|l| l.contains(ty))
+                .unwrap_or_else(|| panic!("an entry of `{ty}` in {got}"));
+            for f in ["default", "items"] {
+                assert_eq!(
+                    line.contains(&format!(" {f}=f")),
+                    what == Some(f),
+                    "{f}: {line}"
+                );
+            }
+        }
     }
 
     // Reading the member tables gives the records, classes and interfaces their public fields,

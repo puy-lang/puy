@@ -1,68 +1,67 @@
 //! The test extensions as a shared library (`docs/design/c-abi.md` 3.9): the library of
 //! `puy-test-extension`, built here from the sources of the extensions of the test runtime, runs
 //! the same cases as they do, with the same expected results.
-#![cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#![cfg(all(
+    any(
+        all(target_os = "linux", target_env = "gnu"),
+        target_os = "macos",
+        windows
+    ),
+    target_pointer_width = "64"
+))]
 
 #[allow(dead_code)]
 mod runner;
+mod shared_library;
 
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use puy_core::driver::{CompileOptions, compile};
-use puy_core::ext::Extension;
 use puy_core::source::MemorySourceProvider;
 use puy_core::vm::{HashSeed, IsolateConfig};
 use puy_host::{HostFuture, OutStream, ready};
-use puy_runtime_native::c_abi::load_extensions;
 use puy_runtime_native::{Reactor, RunResult, host_set, run_module};
 use puy_testsuite::{CASES, Case, parse_config};
+use shared_library::library;
 
-/// The cases that use what a shared library does not have yet, which must fail for now (the
-/// function table `task`, M7-66): the tasks an extension starts, work on another thread, and the
-/// target of a wait.
-const NOT_YET: [&str; 11] = [
-    "ext_lane",
-    "ext_offload",
-    "ext_offload_cancel",
-    "ext_spawn_call",
-    "ext_spawn_call_cancel",
-    "ext_spawn_call_halt",
-    "ext_spawn_call_trace",
-    "ext_spawn_call_unretrieved",
-    "ext_spawn_call_waits",
-    "ext_callback_task_updates_inline",
-    "tasks_long_host_operation",
-];
+/// Checks the library with the features `features`: whether it compiles, and what was said.
+fn check(features: &str) -> (bool, String) {
+    let output = Command::new(env!("CARGO"))
+        .args(["check", "-p", "puy-test-extension", "--features", features])
+        .arg("--target-dir")
+        .arg(Path::new(env!("CARGO_TARGET_TMPDIR")).join("shared_ext"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("CARGO_BUILD_TARGET")
+        .output()
+        .expect("run cargo");
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    (output.status.success(), said)
+}
 
-/// Builds the library and loads it: the extensions of the test runtime, and `TestExt.Shared`.
-fn library() -> &'static [&'static Extension] {
-    static LIBRARY: OnceLock<Vec<&Extension>> = OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        // In a directory of its own: the feature `shared` makes another `puy-ext` than the one of
-        // this test, and the workspace builds the library without it
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shared_ext");
-        let status = Command::new(env!("CARGO"))
-            .args(["build", "-p", "puy-test-extension"])
-            .args(["--features", "puy-ext/shared", "--target-dir"])
-            .arg(&dir)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            // A target set for the build of this test would move the library
-            .env_remove("CARGO_BUILD_TARGET")
-            .status()
-            .expect("run cargo");
-        assert!(status.success(), "cannot build puy-test-extension");
-        let built = dir.join("debug/libpuy_test_extension.so");
-        load_extensions(&built).unwrap_or_else(|e| panic!("{e}"))
-    })
+// `ctx.host()` goes past the file system the program installed, so a shared library has no such
+// method (docs/spec/extensions.md 7.8): a source that uses it compiles only linked in.
+#[test]
+fn the_host_is_not_for_a_shared_library() {
+    let (compiles, said) = check("uses-host");
+    assert!(compiles, "{said}");
+    let (compiles, said) = check("uses-host,puy-ext/shared");
+    assert!(!compiles);
+    assert!(said.contains("no method named `host` found"), "{said}");
 }
 
 /// Whether the case uses the units of the library.
 fn uses_library(case: &Case) -> bool {
     let src = String::from_utf8_lossy(case.source());
-    let units = ["TestExt", "TestExt.Nullable", "TestExt.Offload"];
+    let units = [
+        "TestExt",
+        "TestExt.Files",
+        "TestExt.FilesUnsaid",
+        "TestExt.Nullable",
+        "TestExt.Offload",
+    ];
     let names = |unit: &&str| {
         src.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '_')
             .any(|w| w == *unit)
@@ -89,14 +88,8 @@ fn the_cases_of_the_extensions_run_with_the_library() {
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let r = runner::run_case(case);
-                    match (r, NOT_YET.contains(&case.name)) {
-                        (Err(e), false) => failures.lock().unwrap().push(e),
-                        (Ok(()), true) => failures
-                            .lock()
-                            .unwrap()
-                            .push(format!("`{}` passes: take it off `NOT_YET`", case.name)),
-                        _ => {}
+                    if let Err(e) = runner::run_case(case) {
+                        failures.lock().unwrap().push(e);
                     }
                 }
             });
@@ -191,6 +184,28 @@ fn run(body: &str) -> (String, Vec<(String, u64)>) {
     (text, last.leaks)
 }
 
+// An array of numbers is read where the program holds it, and one of each type comes back whole:
+// those without a kind of their own in the ABI, and those of values that are not numbers in Rust.
+// (`Integer`, `UInt64` and `Single` are in the case `ext_borrowed_numbers`, which the library runs too.)
+#[test]
+fn arrays_of_numbers() {
+    let (out, leaks) = run(
+        "var A: TArray<Integer> := [1, 2, 3];\nWriteLn(SamePlace(A, A));\n\
+         for var X in ReverseCardinals([1, High(Cardinal)]) do Write(X, ' ');\n\
+         for var X in ReverseInt64s([High(Int64), Low(Int64)]) do Write(X, ' ');\n\
+         for var X in ReverseDoubles([0.5, -1.5]) do Write(X:0:1, ' ');\nWriteLn;\n\
+         for var X in ToWords([-1, 2, Low(SmallInt)]) do Write(X, ' ');\n\
+         for var X in ToShortInts([1, 255]) do Write(X, ' ');\n\
+         for var X in FlipAll([True, False]) do Write(X, ' ');\nWriteLn(Length(ToWords(nil)));",
+    );
+    assert_eq!(
+        out,
+        "TRUE\n4294967295 1 -9223372036854775808 9223372036854775807 -1.5 0.5 \n\
+         65535 2 32768 1 -1 FALSE TRUE 0\n"
+    );
+    assert_eq!(leaks, []);
+}
+
 // What is allocated before the entry point is called (by an initializer of the library) can be
 // grown and freed after it (docs/spec/c-abi.md 7).
 #[test]
@@ -210,9 +225,9 @@ fn a_reference_dropped_after_the_isolate() {
 
 /// Runs the ignored test `name` in a process of its own: its exit code and standard error.
 fn in_a_process(name: &str) -> (Option<i32>, String) {
-    library();
     let output = Command::new(std::env::current_exe().expect("the path of the test"))
         .args(["--exact", name, "--ignored", "--nocapture"])
+        .env(shared_library::PATH_VAR, shared_library::path())
         .output()
         .expect("the test runs");
     let err = String::from_utf8_lossy(&output.stderr).into_owned();

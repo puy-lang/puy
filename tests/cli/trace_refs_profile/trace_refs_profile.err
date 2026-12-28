@@ -1,0 +1,2 @@
+error: `--trace-refs` and `--profile` cannot be combined
+Try `puy run --help` for more information.

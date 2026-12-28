@@ -450,9 +450,7 @@ impl<'t> ConstPool<'t> {
                     .expect("a dynamic array type has an element type");
                 let mut refs = Vec::new();
                 self.table.flat_kinds(elem, &mut refs);
-                if self.table.is_bytes_array(ty) {
-                    flags = crate::bytecode::DYN_BYTES;
-                }
+                flags = self.table.packing(ty);
                 (TYPE_DYNARRAY, 0, refs)
             }
             _ => {
@@ -1724,6 +1722,28 @@ pub(crate) mod tests {
         crate::bytecode::disassemble(out.stages.module.as_ref().expect("module"))
     }
 
+    // `TDictionary.Add` writes the entry with `HashAppend` when the key and the value take one
+    // slot each, `Byte` included; a flat record is left to the Pascal code (bytecode.md 2.23).
+    #[test]
+    fn dictionary_add_uses_hash_append_for_one_slot_types() {
+        let cases = [
+            ("Byte", "string", true),
+            ("string", "Byte", true),
+            ("Byte", "Byte", true),
+            ("Boolean", "Integer", true),
+            ("Byte", "TPoint", false),
+        ];
+        for (key, value, used) in cases {
+            let text = dump(&format!(
+                "program T;\nuses System.Generics.Collections;\n\
+                 type TPoint = record X, Y: Integer; end;\n\
+                 begin\n  var D := TDictionary<{key}, {value}>.Create;\n  \
+                 D.Add(Default({key}), Default({value}));\n  D.Free;\nend.\n"
+            ));
+            assert_eq!(text.contains("HashAppend"), used, "{key}, {value}");
+        }
+    }
+
     /// A program whose routine `Bump` declares `pad` integer variables before its own, so that
     /// with `pad` past 255 the values it writes to the fields of its `var` parameter are in
     /// registers that do not fit in 8 bits (`RefFieldSet` / `RefFieldSetRef` in the `Wide` form;
@@ -1809,6 +1829,7 @@ end.
             "  A, B, C, Sum: Integer;\n  L: Int64;\n  S, T: string;\n  Arr: TArray<Integer>;\n\
              \x20 P: TPair;\n  Fn: TIntFn;\n  Pf: TIntProc;\n  Box: TBox;\n\
              \x20 O, O2: TObject;\n  Tag: TTag;\n  Strs: TArray<string>;\n  Bs: TArray<Byte>;\n\
+             \x20 Ls: TArray<Int64>;\n\
              begin\n\
              \x20 A := 1000;\n  B := -77;\n  L := -5000000000;\n\
              \x20 WriteLn(A * 3, ' ', A div 7, ' ', A mod -7, ' ', B and 127, ' ', B or 15, ' ', B xor -1);\n\
@@ -1845,6 +1866,7 @@ end.
              \x20 Box.Ref := O2;\n  O2 := nil;\n  WriteLn(Box.Ref.ClassName, ' ', O = nil);\n  Box.Ref := nil;\n  Box.Free;\n\
              \x20 SetLength(Strs, 2);\n  Strs[0] := S;\n  Strs[1] := Strs[0] + '!';\n  WriteLn(Strs[1]);\n\
              \x20 SetLength(Bs, 2);\n  Bs[1] := 7;\n  Bs[0] := Bs[1] + 1;\n  WriteLn(Bs[0], Bs[1]);\n\
+             \x20 SetLength(Ls, 2);\n  Ls[1] := L;\n  Ls[0] := Ls[1] + 1;\n  WriteLn(Ls[0], ' ', Ls[1]);\n\
              end;\n\
              begin\n  Run;\nend.\n",
         );
@@ -2010,6 +2032,7 @@ end.
             tries: Vec::new(),
             lifecycle: false,
             measured: false,
+            wraps: Vec::new(),
             inlines: Vec::new(),
         };
         let table = TypeTable::default();
@@ -2379,6 +2402,50 @@ end.",
 ",
             "{d}"
         );
+    }
+
+    // The register a repeated field read gets for its value (`ir::opt::fields`) never takes a
+    // function past 256 registers, where its instructions would need `Wide`: such a function
+    // keeps its reads. Rust, not a golden case: the variables are generated.
+    #[test]
+    fn repeated_field_reads_stay_in_8_bit_registers() {
+        let regs_and_reads = |locals: usize| {
+            let names: Vec<String> = (0..locals).map(|i| format!("V{i}")).collect();
+            let sum = names.join(" + ");
+            let sets: String = names.iter().map(|n| format!("{n} := I; ")).collect();
+            let d = dump(&format!(
+                "program Hello;
+type
+  TBox = class
+    Items: TArray<Integer>;
+    function Sum(I, J, K: Integer): Integer;
+  end;
+function TBox.Sum(I, J, K: Integer): Integer;
+var
+  {}: Integer;
+begin
+  {sets}
+  Result := Items[I] + Items[J] + Items[K] + {sum};
+end;
+begin
+  TBox.Create.Sum(0, 1, 2);
+end.",
+                names.join(", ")
+            ));
+            let start = d.find("Hello.TBox.Sum params").expect("the function `Sum`");
+            let body = &d[start..];
+            let body = &body[..body.find(".func").unwrap_or(body.len())];
+            let regs = body.split("regs=").nth(1).expect("the number of registers");
+            let regs: u32 = regs
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse().ok())
+                .expect("a number");
+            (regs, body.matches("ObjGet ").count())
+        };
+        // `Self`, three arguments, `Result` and four temporaries, and one more for the value
+        assert_eq!(regs_and_reads(246), (256, 1));
+        assert_eq!(regs_and_reads(247), (256, 3));
     }
 
     #[test]

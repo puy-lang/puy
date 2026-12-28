@@ -1,7 +1,7 @@
 # Acme.Geo.TPoint
 
 ```pascal
-type [Table('points')] TPoint = class(TObject)
+type [Table('points')] TPoint = class(TObject) // not reference counted: call Free
 protected
   class var FCount: Integer;
 public

@@ -159,7 +159,7 @@ fn level_of(level: ExtLevel) -> LogLevel {
     }
 }
 
-fn fields_of(fields: LogFields) -> Vec<LogField> {
+pub(super) fn fields_of(fields: LogFields) -> Vec<LogField> {
     let value = |v| match v {
         ExtValue::Null => LogValue::Null,
         ExtValue::Bool(b) => LogValue::Bool(b),
@@ -398,8 +398,10 @@ impl Isolate {
     }
 
     /// The call the running task is to wait for wrote records: holds it until they are written
-    /// (`false`: they are, and the task waits).
-    pub(super) fn hold_pending(&mut self) -> bool {
+    /// (`false`: they are, and the task waits). What the poll let go of comes first: run by the
+    /// routine, a destructor would keep the call waiting (`docs/spec/extensions.md` 5.4).
+    pub(super) fn hold_pending(&mut self) -> Result<bool, BadRef> {
+        self.let_go_waiting()?;
         let pending = self.task.pending.take().expect("a call is pending");
         let next = pending.resume_pc;
         let foreign = matches!(pending.call, HostCall::Foreign(_));
@@ -421,12 +423,12 @@ impl Isolate {
                 if again {
                     self.sched.wake_held(self.sched.current);
                 }
-                true
+                Ok(true)
             }
             Some(Then::Waits { pending, wait, .. }) => {
                 self.task.pending = Some(pending);
                 self.task.cold.host_wait = wait;
-                false
+                Ok(false)
             }
             Some(_) => unreachable!("given back as it was"),
         }

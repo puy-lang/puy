@@ -3,6 +3,7 @@
 
 pub mod compress;
 pub mod elf;
+pub mod linked;
 pub mod macho;
 pub mod pe;
 pub mod rsrc;

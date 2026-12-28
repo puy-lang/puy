@@ -4,6 +4,8 @@
 //! what the path reaches (`FrozenGet`, `FrozenAgg`, `FrozenLen`); and the making of one
 //! (`SharedCreate`).
 
+use std::collections::HashMap;
+
 use super::*;
 
 /// A path through a frozen value: `S.Value` (the expression of its field `FRoot`) and the field
@@ -132,11 +134,14 @@ impl FuncLower<'_, '_> {
     }
 
     /// `Length` (or `High`, one less) of the string or dynamic array at the end of the path `p`,
-    /// read without copying it (`FrozenLen`).
-    pub(super) fn frozen_len(&mut self, p: &FrozenPath<'_>, high: bool, dst: Reg) {
+    /// read without copying it (`FrozenLen`). The path is followed on the line of its expression
+    /// at `span`, as [`FuncLower::borrowed_value`] reads one.
+    pub(super) fn frozen_len(&mut self, p: &FrozenPath<'_>, span: TextRange, high: bool, dst: Reg) {
+        let old = self.set_line(span);
         let mut c = self.frozen_walk(p, None);
         debug_assert!(c.at == At::Slot, "a string or an array is held in its slot");
         let k = self.frozen_fold(&mut c, false);
+        self.line = old;
         self.plain(
             op::FROZEN_LEN,
             vec![
@@ -152,20 +157,16 @@ impl FuncLower<'_, '_> {
     }
 
     /// The cursor at the end of the path `p`: the root's frozen value (a register keeping it,
-    /// counted when an index runs code that could change the variable holding it), then each
+    /// counted when an index may run code that could change the variable holding it), then each
     /// step. Indices are evaluated and checked in order, as a read of the same path through a
     /// value checks them.
     fn frozen_walk(&mut self, p: &FrozenPath<'_>, held: Option<Reg>) -> Cursor {
-        let calls = p
-            .steps
-            .iter()
-            .any(|s| matches!(&s.kind, ExprKind::Elem { index, .. } if expr_has_call(index)));
+        let code = p.steps.iter().map(|s| self.code_run_by_index(s)).max();
+        let code = code.unwrap_or(Runs::Nothing);
         let root = if let Some(r) = held {
             r
-        } else if calls {
-            let t = self.alloc(Ty::Frozen);
-            self.expr(p.root, t);
-            t
+        } else if code != Runs::Nothing {
+            self.copy_before(p.root, code)
         } else {
             self.borrowed_value(p.root)
         };
@@ -373,16 +374,60 @@ impl FuncLower<'_, '_> {
         let [CallArg::Value(x)] = args else {
             return None;
         };
-        let temporary = x.value.is_none()
-            && matches!(
-                x.kind,
-                ExprKind::Call { .. }
-                    | ExprKind::Binary { .. }
-                    | ExprKind::ArrayCtor(_)
-                    | ExprKind::Slice { .. }
-                    | ExprKind::RecordNew { .. }
-            );
-        temporary.then_some(x)
+        is_handed_over(x).then_some(x)
+    }
+
+    /// `Ch.Send(X)` of a `TChannel<T>` when `X` is a temporary value whose contents can move
+    /// (`docs/spec/isolates.md` 3.2): the call of `SendOwned`, which takes the value over, with a
+    /// reference to the temporary variable holding `X`. `None` for any other call, for a
+    /// variable or a part of one, and for a type that can hold an object: the moment its
+    /// destructor runs would change. A call through `ISender<T>` is not known to be a channel's.
+    pub(super) fn send_owned_call(
+        &self,
+        routine: RoutineId,
+        args: &[CallArg],
+    ) -> Option<(RoutineId, Vec<CallArg>)> {
+        let owned = *self.ml.send_owned.get(&routine)?;
+        let [this, CallArg::Value(x)] = args else {
+            return None;
+        };
+        if !is_handed_over(x) || !self.contents_move(x.ty) {
+            return None;
+        }
+        let args = vec![this.clone(), CallArg::Temp(x.clone())];
+        Some((owned, args))
+    }
+
+    /// `ChannelHeld(A[0])` into `dst` (`I221`; `docs/spec/bytecode.md` 2.26): a record or static
+    /// array laid out flat in the array is read into a new block the isolate's limit does not
+    /// refuse; any other element is read as usual, which allocates nothing.
+    pub(super) fn channel_held(&mut self, x: &Expr, dst: Reg) {
+        let ExprKind::Elem { base, .. } = &x.kind else {
+            unreachable!("`Puy.Isolates` reads the first element of an array");
+        };
+        if !self.is_flat(x.ty) {
+            return self.expr(x, dst);
+        }
+        let array = self.alloc_arg(Some(base.ty));
+        let ty = self.alloc_arg(Some(Ty::Integer));
+        self.borrowed_into(base, array);
+        self.op_table(op::LOAD_INT, ty, Operand::Type(x.ty));
+        self.intrinsic(op::intr::CHANNEL_HELD, &[dst, array, ty]);
+    }
+
+    /// Whether a value of `ty` can hold a string or a dynamic array, whose contents move between
+    /// isolates, and no object.
+    fn contents_move(&self, ty: Ty) -> bool {
+        let types = &self.program.types;
+        fn has_contents(types: &TypeTable, ty: Ty) -> bool {
+            match ty {
+                Ty::String | Ty::Utf8String | Ty::DynArray(_) => true,
+                Ty::Record(_) => types.fields(ty).iter().any(|f| has_contents(types, f.ty)),
+                Ty::Array(_) => types.elem_of(ty).is_some_and(|e| has_contents(types, e)),
+                _ => false,
+            }
+        }
+        !types.holds_object(ty) && has_contents(types, ty)
     }
 
     /// `TShared<T>.Create(X)` of the temporary value `X` into `dst`: the frozen value takes `X`
@@ -467,6 +512,38 @@ impl FuncLower<'_, '_> {
         operands.extend(regs.iter().map(|r| Operand::Reg(*r)));
         self.plain(opc.unwrap_or(op::FROZEN_FIND), operands);
     }
+}
+
+/// Whether `x`, given to a place that passes values between isolates, is a temporary value (a
+/// call's result, a concatenation, an array constructor, a slice, a record constructor), whose
+/// reference that place takes over (`docs/spec/isolates.md` 3.2, 5.2).
+fn is_handed_over(x: &Expr) -> bool {
+    x.value.is_none()
+        && matches!(
+            x.kind,
+            ExprKind::Call { .. }
+                | ExprKind::Binary { .. }
+                | ExprKind::ArrayCtor(_)
+                | ExprKind::Slice { .. }
+                | ExprKind::RecordNew { .. }
+        )
+}
+
+/// The method `SendOwned` for each method `Send` of the instantiations of `TChannel<T>`, found by
+/// their full names (`Puy.Isolates.TChannel<…>.Send`). `Send` calls it, so it is in the module
+/// whenever `Send` is.
+pub(super) fn send_owned_routines(names: &[String]) -> HashMap<RoutineId, RoutineId> {
+    let methods = |method: &'static str| {
+        names.iter().enumerate().filter_map(move |(i, name)| {
+            let class = name.strip_suffix(method)?;
+            (class.starts_with("Puy.Isolates.TChannel<") && class.ends_with('>'))
+                .then_some((class, RoutineId(i as u32)))
+        })
+    };
+    let owned: HashMap<&str, RoutineId> = methods(".SendOwned").collect();
+    methods(".Send")
+        .filter_map(|(class, send)| Some((send, *owned.get(class)?)))
+        .collect()
 }
 
 /// The bit of the flags of `SharedCreate` that hands the value's reference over.

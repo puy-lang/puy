@@ -16,15 +16,15 @@
 //!   time. Reading does not set the access time. A directory keeps the times it was created with.
 //!   `set_times` sets any of the three, the creation time included.
 //! - The read-only attribute refuses writing to a file. A directory records it but stays
-//!   writable.
+//!   writable. There are no permission bits, owners or file numbers.
 //! - Each operation completes at once (its `HostFuture` is ready).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::{
-    DirEntry, DirReader, File, FileTimes, FileType, Fs, HostError, HostErrorKind, HostFuture,
-    Metadata, OpenOptions, SeekFrom, ready,
+    DirEntry, DirReader, File, FileLock, FileTimes, FileType, Fs, HostError, HostErrorKind,
+    HostFuture, Metadata, OpenOptions, SeekFrom, copied, no_creation_permissions, ready, same_file,
 };
 
 /// What a path names: its kind, a file's bytes and the attributes.
@@ -37,6 +37,15 @@ struct Data {
     modified: i64,
     created: i64,
     readonly: bool,
+    locked: Locked,
+}
+
+/// Who has the lock of a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Locked {
+    /// This many share it (0: it is free).
+    Shared(usize),
+    Alone,
 }
 
 /// A path's data, shared with the files opened on it.
@@ -117,6 +126,7 @@ impl MemoryFs {
             modified: now,
             created: now,
             readonly: false,
+            locked: Locked::Shared(0),
         }))
     }
 
@@ -265,6 +275,10 @@ impl MemoryFs {
             accessed: Some(d.accessed),
             created: Some(d.created),
             readonly: d.readonly,
+            permissions: None,
+            status_changed: None,
+            identity: None,
+            owner: None,
         }
     }
 
@@ -367,7 +381,11 @@ impl MemoryFs {
         Ok(())
     }
 
-    fn open(&self, path: &str, options: OpenOptions) -> Result<Box<dyn File>, HostError> {
+    /// The file `path` checked, and created, as opening it with `options` does.
+    fn node_to_open(&self, path: &str, options: OpenOptions) -> Result<Node, HostError> {
+        if options.permissions.is_some() {
+            return Err(no_creation_permissions());
+        }
         let path = self.resolve(path)?;
         let writes = options.write || options.append;
         let mut state = self.state();
@@ -394,8 +412,13 @@ impl MemoryFs {
             }
             None => return Err(not_found()),
         };
-        let clock = Arc::clone(&state.clock);
-        drop(state);
+        Ok(node)
+    }
+
+    fn open(&self, path: &str, options: OpenOptions) -> Result<Box<dyn File>, HostError> {
+        let node = self.node_to_open(path, options)?;
+        let writes = options.write || options.append;
+        let clock = Arc::clone(&self.state().clock);
         if options.truncate && writes {
             let now = clock();
             let mut d = lock(&node);
@@ -410,6 +433,26 @@ impl MemoryFs {
             write: writes,
             append: options.append,
         }))
+    }
+
+    fn try_lock(&self, path: &str, shared: bool) -> Result<Option<MemoryLock>, HostError> {
+        // One who shares the lock need not be able to write to a file that exists
+        let exists = self.metadata(path).is_ok();
+        let options = OpenOptions {
+            read: true,
+            write: !(shared && exists),
+            create: true,
+            ..OpenOptions::default()
+        };
+        let node = self.node_to_open(path, options)?;
+        let mut d = lock(&node);
+        d.locked = match d.locked {
+            Locked::Shared(n) if shared => Locked::Shared(n + 1),
+            Locked::Shared(0) => Locked::Alone,
+            _ => return Ok(None),
+        };
+        drop(d);
+        Ok(Some(MemoryLock(node)))
     }
 
     fn read_dir(&self, path: &str) -> Result<Box<dyn DirReader>, HostError> {
@@ -432,6 +475,10 @@ impl MemoryFs {
 
     fn copy(&self, from: &str, to: &str) -> Result<u64, HostError> {
         let bytes = self.read_file(from)?;
+        // There are no links, so only the same path names the same file
+        if self.resolve(from)? == self.resolve(to)? {
+            return Err(same_file());
+        }
         let readonly = self.metadata(from)?.readonly;
         let mut dst = self.open(to, OpenOptions::create())?;
         poll_now(dst.write(&bytes))?;
@@ -519,6 +566,15 @@ impl Fs for MemoryFs {
         });
         ready(r)
     }
+
+    fn try_lock(&mut self, path: &str, shared: bool) -> HostFuture<Option<Box<dyn FileLock>>> {
+        let taken = MemoryFs::try_lock(self, path, shared);
+        ready(taken.map(|l| l.map(|l| Box::new(l) as Box<dyn FileLock>)))
+    }
+
+    fn has_links(&self) -> bool {
+        false
+    }
 }
 
 /// The result of a `HostFuture` of the memory file system, which is always complete.
@@ -540,13 +596,28 @@ struct MemoryFile {
     append: bool,
 }
 
-/// Extends `bytes` with zeros to `len` bytes (when shorter); a length the memory cannot hold is an
-/// error, not the abort of a refused allocation (a program chooses it, with a seek or a size).
+/// The lock of a file of a [`MemoryFs`].
+struct MemoryLock(Node);
+
+impl FileLock for MemoryLock {}
+
+impl Drop for MemoryLock {
+    fn drop(&mut self) {
+        let mut d = lock(&self.0);
+        d.locked = match d.locked {
+            Locked::Shared(n) => Locked::Shared(n.saturating_sub(1)),
+            Locked::Alone => Locked::Shared(0),
+        };
+    }
+}
+
+/// Extends `bytes` with zeros to `len` bytes (when shorter), or leaves them as they are: a length
+/// the memory cannot hold is the error `OutOfMemory`, not the end of the process (a program chooses
+/// it, with a seek or a size; `docs/design/host-interface.md` 3.8).
 fn grow(bytes: &mut Vec<u8>, len: usize) -> Result<(), HostError> {
     if let Some(more) = len.checked_sub(bytes.len()) {
-        bytes
-            .try_reserve_exact(more)
-            .map_err(|_| err(HostErrorKind::Other, "file too large"))?;
+        crate::alloc::fallible(|| bytes.try_reserve_exact(more))
+            .map_err(|_| HostError::out_of_memory())?;
         bytes.resize(len, 0);
     }
     Ok(())
@@ -565,9 +636,12 @@ impl File for MemoryFile {
         let len = d.bytes.len();
         let start = usize::try_from(self.pos).unwrap_or(usize::MAX).min(len);
         let end = start.saturating_add(max).min(len);
-        // Past the end the position stays where it is
-        self.pos += (end - start) as u64;
-        ready(Ok(d.bytes[start..end].to_vec()))
+        let read = copied(&d.bytes[start..end]);
+        if read.is_ok() {
+            // Past the end the position stays where it is
+            self.pos += (end - start) as u64;
+        }
+        ready(read)
     }
 
     fn write(&mut self, bytes: &[u8]) -> HostFuture<()> {
@@ -580,10 +654,13 @@ impl File for MemoryFile {
         }
         let now = (self.clock)();
         let mut d = lock(&self.node);
-        if self.append {
-            self.pos = d.bytes.len() as u64;
-        }
-        let Some(end) = usize::try_from(self.pos)
+        // The position moves only when the bytes are written
+        let pos = if self.append {
+            d.bytes.len() as u64
+        } else {
+            self.pos
+        };
+        let Some(end) = usize::try_from(pos)
             .ok()
             .and_then(|start| start.checked_add(bytes.len()))
         else {
@@ -782,10 +859,13 @@ mod tests {
         let (mem, mut fs) = tree(&Arc::new(AtomicI64::new(0)));
         let mut f = poll_now(fs.open("/f", OpenOptions::create())).unwrap();
         poll_now(f.seek(SeekFrom::Start(1 << 62))).unwrap();
-        assert_eq!(kind_of(poll_now(f.write(b"x"))), Some(HostErrorKind::Other));
+        assert_eq!(
+            kind_of(poll_now(f.write(b"x"))),
+            Some(HostErrorKind::OutOfMemory)
+        );
         assert_eq!(
             kind_of(poll_now(f.set_len(1 << 62))),
-            Some(HostErrorKind::Other)
+            Some(HostErrorKind::OutOfMemory)
         );
         assert_eq!(mem.read_file("/f").unwrap(), b"");
     }
@@ -812,6 +892,24 @@ mod tests {
         assert_eq!(poll_now(f.read(100)).unwrap(), b"seed");
         assert_eq!(kind_of(poll_now(f.write(b"x"))), Some(HostErrorKind::Other));
 
+        let with_permissions = OpenOptions {
+            write: true,
+            create_new: true,
+            permissions: Some(0o600),
+            ..OpenOptions::default()
+        };
+        assert_eq!(
+            kind_of(poll_now(fs.open("/secret", with_permissions))),
+            Some(HostErrorKind::Unsupported)
+        );
+        assert_eq!(
+            kind_of(poll_now(fs.create_dir_with_permissions("/secret", 0o700))),
+            Some(HostErrorKind::Unsupported)
+        );
+        assert_eq!(
+            kind_of(poll_now(fs.metadata("/secret", true))),
+            Some(HostErrorKind::NotFound)
+        );
         let create_new = OpenOptions {
             write: true,
             create_new: true,
@@ -983,6 +1081,10 @@ mod tests {
                 accessed: Some(100),
                 created: Some(100),
                 readonly: false,
+                permissions: None,
+                status_changed: None,
+                identity: None,
+                owner: None,
             }
         );
         time.store(200, Ordering::Relaxed);
@@ -1014,6 +1116,22 @@ mod tests {
         let m = poll_now(fs.metadata("/d", true)).unwrap();
         assert_eq!((m.file_type, m.created), (FileType::Dir, Some(200)));
         assert!(!Fs::is_native_os(&mem));
+    }
+
+    // Every handle of a tree sees its locks. Not a case in Pascal: the other isolates of a case, which
+    // would have the other handles, have no file system.
+    #[test]
+    fn handles_of_a_tree_share_its_locks() {
+        let (mut a, mut fs) = tree(&Arc::new(AtomicI64::new(0)));
+        let alone = poll_now(Fs::try_lock(&mut a, "l", false)).expect("locks");
+        assert!(alone.is_some());
+        let taken = |fs: &mut Box<dyn Fs>, shared| {
+            poll_now(fs.try_lock("l", shared)).expect("locks").is_some()
+        };
+        assert!(!taken(&mut fs, false));
+        assert!(!taken(&mut fs, true));
+        drop(alone);
+        assert!(taken(&mut fs, false));
     }
 
     // A path that does not exist is `NotFound` for every operation that needs it.

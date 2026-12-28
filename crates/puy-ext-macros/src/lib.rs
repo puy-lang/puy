@@ -14,6 +14,7 @@ mod reserved;
 mod types;
 
 /// A unit written in Rust: `#[pascal_module(unit = "Puy.Zip")] mod zip { … }`, with
+/// `files` for one that uses the files of the program (`CallCtx::files`), and
 /// `capabilities(fs, net)` for an extension that uses the OS outside the host interface.
 ///
 /// Adds to the module `SOURCE` (the unit's source), `EXTENSION` (the registration table) and
@@ -50,7 +51,8 @@ inner_attributes! {
     /// operation). On a method, also `getter = "Prop"` / `setter = "Prop"`.
     pascal_function,
     /// A struct whose values are the instances of a reference-counted class:
-    /// `#[pascal_class(name = "TZipArchive")]`.
+    /// `#[pascal_class(name = "TZipArchive")]`. Without `#[pascal_methods]`, only the functions of
+    /// the module make and read its values.
     pascal_class,
     /// The methods of a `#[pascal_class]` struct: its public methods are exported.
     pascal_methods,

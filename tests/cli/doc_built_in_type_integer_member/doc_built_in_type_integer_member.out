@@ -1,0 +1,10 @@
+# Integer.ToHexString
+
+`Integer` is a type built into the compiler. Write the member as `X.ToHexString`, for a value `X` of the type.
+
+# System.TIntegerHelper.ToHexString
+
+```pascal
+function ToHexString: string; overload;
+function ToHexString(MinDigits: Integer): string; overload;
+```

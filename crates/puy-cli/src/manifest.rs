@@ -5,6 +5,9 @@
 //! either (types, required keys, `[package]`, `[dependencies]`, `[warnings]` and `[runtime]`) are
 //! E2513; a `toolchain` this puy does not satisfy is E2514. The dependencies are resolved by `deps`.
 
+#[cfg(not(target_os = "wasi"))]
+use crate::prebuilt::link::Fixed;
+use crate::prebuilt::link::Libc;
 use crate::runtime::{ConfigValue, RuntimeConfig, SETTINGS, SettingSpec};
 use crate::semver::VersionSet;
 use puy_core::diagnostics::codes::{self, similar_name};
@@ -30,6 +33,7 @@ const PROJECT_KEYS: &[&str] = &[
     "workspace",
     "extensions",
     "web",
+    "test",
 ];
 
 /// The top-level tables a workspace root cannot have, with the table that stands for each
@@ -44,6 +48,7 @@ const NOT_IN_WORKSPACE_ROOT: &[(&str, &str)] = &[
     ("translations", "the `puy.toml` of a member"),
     ("extensions", "`[workspace.extensions]`"),
     ("web", "the `puy.toml` of a member"),
+    ("test", "the `puy.toml` of a member"),
 ];
 
 /// The keys of `[workspace]` (`docs/spec/packages.md` 8.1).
@@ -75,7 +80,8 @@ const INHERITED_KEYS: &[&str] = &[
 const TASK_KEYS: &[&str] = &["cmd", "commands", "depends", "dir", "env"];
 
 /// The keys of `[executable]` and `[executable.<name>]` (`docs/spec/build.md` 2.6). They change
-/// the executables of Windows (chapter 3); `puy build` checks them on every target.
+/// the executables of Windows (chapter 3), but for `linux-libc` and `separate-extensions`; `puy
+/// build` checks them on every target.
 const EXECUTABLE_KEYS: &[&str] = &[
     "icon",
     "subsystem",
@@ -84,6 +90,8 @@ const EXECUTABLE_KEYS: &[&str] = &[
     "product-name",
     "company",
     "copyright",
+    "linux-libc",
+    "separate-extensions",
     "resources",
     "resources-gzip",
 ];
@@ -154,6 +162,9 @@ pub struct Manifest {
     pub default_source: Option<String>,
     /// `exclude` of `[fmt]` (`docs/spec/fmt.md` 6.6): the files `puy fmt` leaves alone
     pub fmt_exclude: Vec<String>,
+    /// `markdown` of `[test]` (`docs/spec/doc-comments.md` 9.1): the Markdown files whose
+    /// examples `puy test` checks
+    pub test_markdown: Vec<ResourceGlob>,
     /// The names of the tables `[executable.<name>]` (`docs/spec/build.md` 2.6), with where each
     /// is written: `puy build` checks that each names a program of `bin/`
     pub executable_programs: Vec<(String, Span)>,
@@ -285,7 +296,8 @@ pub struct MemberContext<'a> {
 /// The folder of the translations when `[translations]` does not name one.
 pub const DEFAULT_TRANSLATIONS_DIR: &str = "locales";
 
-/// A pattern of `resources` (`docs/spec/build.md` 5.1), with where it is written (W0039).
+/// A pattern of `resources` (`docs/spec/build.md` 5.1) or of another key, with where it is
+/// written (for W0039, or the error of a pattern that names nothing).
 #[derive(Debug, Clone)]
 pub struct ResourceGlob {
     pub pattern: String,
@@ -303,6 +315,12 @@ pub struct ExecutableKeys {
     pub product_name: Option<ExecutableSetting<String>>,
     pub company: Option<ExecutableSetting<String>>,
     pub copyright: Option<ExecutableSetting<String>>,
+    /// The libc of the runtime on Linux (`docs/spec/build.md` 6.11); `--target` names it in the
+    /// arguments
+    pub linux_libc: Option<ExecutableSetting<Libc>>,
+    /// Whether the libraries of the prebuilt extensions are next to the executable, not in it
+    /// (`docs/spec/build.md` 6.11)
+    pub separate_extensions: Option<ExecutableSetting<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,6 +344,17 @@ impl ExecutableSource {
             source: self.clone(),
         }
     }
+
+    /// Where the key `name` is written.
+    #[cfg(not(target_os = "wasi"))]
+    pub fn place(&self, name: &str) -> std::borrow::Cow<'static, str> {
+        match self {
+            ExecutableSource::Argument => format!("--{name}").into(),
+            ExecutableSource::Package => "puy.toml [executable]".into(),
+            ExecutableSource::Program(program) => format!("puy.toml [executable.{program}]").into(),
+            ExecutableSource::Inline => "inline [executable]".into(),
+        }
+    }
 }
 
 /// A key in the build report (`docs/spec/build.md` 2.7). Boolean values also have a string
@@ -341,12 +370,7 @@ pub struct ReportedExecutableKey<'a> {
 #[cfg(not(target_os = "wasi"))]
 impl ReportedExecutableKey<'_> {
     pub fn source(&self) -> std::borrow::Cow<'_, str> {
-        match self.source {
-            ExecutableSource::Argument => format!("--{}", self.name).into(),
-            ExecutableSource::Package => "puy.toml [executable]".into(),
-            ExecutableSource::Program(program) => format!("puy.toml [executable.{program}]").into(),
-            ExecutableSource::Inline => "inline [executable]".into(),
-        }
+        self.source.place(self.name)
     }
 }
 
@@ -362,10 +386,21 @@ impl ExecutableKeys {
             product_name: self.product_name.or(base.product_name),
             company: self.company.or(base.company),
             copyright: self.copyright.or(base.copyright),
+            linux_libc: self.linux_libc.or(base.linux_libc),
+            separate_extensions: self.separate_extensions.or(base.separate_extensions),
         }
     }
 
-    /// The specified keys in the order of the report, with the value and source that won.
+    /// The libc `linux-libc` asks for, and where it is written.
+    pub fn fixed_libc(&self) -> Option<Fixed> {
+        self.linux_libc.as_ref().map(|key| Fixed {
+            libc: key.value,
+            by: format!("`linux-libc` ({})", key.source.place("linux-libc")),
+        })
+    }
+
+    /// The specified keys of Windows in the order of the report, with the value and source that
+    /// won.
     pub fn report(&self) -> impl Iterator<Item = ReportedExecutableKey<'_>> {
         fn string<'a>(
             name: &'static str,
@@ -770,14 +805,27 @@ impl Loaded {
 
 /// Reads what applies to compiling the file `path` (`bytes`, `FileId(0)`): the `puy.toml` of its
 /// package, or else the inline metadata at its start (`docs/spec/packages.md` 1).
+/// Of the versions of puy a script names, that of the lock file next to it counts first (1.5).
 pub fn load_for_file(path: &str, bytes: &[u8]) -> Loaded {
+    load_with_lock(path, bytes, Some(crate::deps::script_lock_path(path)))
+}
+
+/// [`load_for_file`] where the version of puy in the metadata counts, not that of the lock file:
+/// for `puy lock <script>`, which writes the lock file (`docs/spec/build.md` 8.8), and for
+/// `puy init --from`, which writes that version into `puy.toml`.
+pub fn load_by_metadata(path: &str, bytes: &[u8]) -> Loaded {
+    load_with_lock(path, bytes, None)
+}
+
+/// [`load_for_file`] with the path of the lock file of the script whose version of puy counts.
+fn load_with_lock(path: &str, bytes: &[u8], lock: Option<String>) -> Loaded {
     let found = find_manifest(path).map(|(shown, b)| read_found(shown, b, 1, true));
     let mut diagnostics = Vec::new();
     // A test's inline metadata is E2507 from the compiler (`docs/spec/packages.md` 12)
     let inline = if puy_core::driver::is_test_file(path) {
         None
     } else {
-        check_inline(bytes, found.is_some(), &mut diagnostics)
+        check_inline(bytes, found.is_some(), lock, &mut diagnostics)
     };
     match found {
         Some(mut f) => {
@@ -849,7 +897,14 @@ fn read_found(shown: String, bytes: Vec<u8>, first: u32, config: bool) -> Found 
         let (diagnostics, manifest) = if config {
             check_root(FileId(first), &bytes, Some(prefix.into()))
         } else {
-            check_with(FileId(first), &bytes, false, None, Some(prefix.into()))
+            check_with(
+                FileId(first),
+                &bytes,
+                false,
+                None,
+                Some(prefix.into()),
+                &use_toolchain,
+            )
         };
         return Found {
             diagnostics,
@@ -889,7 +944,11 @@ fn is_workspace_root(bytes: &[u8]) -> bool {
 /// The folders `members` of `[workspace]` lists in the `puy.toml` `bytes` (`/` at the end
 /// dropped), or `None` without `[workspace]`; not checked.
 fn workspace_members(bytes: &[u8]) -> Option<Vec<String>> {
-    let root = puy_toml::parse(std::str::from_utf8(bytes).ok()?).ok()?;
+    members_of(&puy_toml::parse(std::str::from_utf8(bytes).ok()?).ok()?)
+}
+
+/// [`workspace_members`] of a `puy.toml` that was parsed.
+pub fn members_of(root: &Table) -> Option<Vec<String>> {
     let Value::Table(w) = &root.get("workspace")?.value else {
         return None;
     };
@@ -911,7 +970,7 @@ fn workspace_members(bytes: &[u8]) -> Option<Vec<String>> {
 /// The root of the workspace whose member is the package at `prefix` (from the working
 /// directory): the first `puy.toml` with `[workspace]` above it, when its `members` lists the
 /// folder (`docs/spec/packages.md` 8.1). Its prefix, its bytes, and the member's folder from it.
-fn find_workspace(prefix: &str) -> Option<(String, Vec<u8>, String)> {
+pub fn find_workspace(prefix: &str) -> Option<(String, Vec<u8>, String)> {
     let cwd = std::env::current_dir().ok()?;
     let given = std::path::Path::new(if prefix.is_empty() { "." } else { prefix });
     let absolute = given.is_absolute();
@@ -1214,7 +1273,7 @@ fn check_root(
     bytes: &[u8],
     dir: Option<std::path::PathBuf>,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
-    let (mut diags, manifest) = check_with(file, bytes, false, None, dir);
+    let (mut diags, manifest) = check_with(file, bytes, false, None, dir, &use_toolchain);
     if manifest
         .as_ref()
         .is_some_and(|m| !m.dependencies.is_empty())
@@ -1297,9 +1356,14 @@ pub fn license_fields(bytes: &[u8]) -> (Option<String>, Option<String>) {
 
 /// Checks the `puy.toml` of a path or Git dependency (`file`): with the rules of the package's
 /// own, since its author can fix it (`docs/spec/packages.md` 1.6), except for the expression of
-/// `license`, which a newer puy may know more of (`docs/spec/packages.md` 11.1).
-pub fn check_dependency(file: FileId, bytes: &[u8]) -> (Vec<Diagnostic>, Option<Manifest>) {
-    check_project(file, bytes, true)
+/// `license`, which a newer puy may know more of (`docs/spec/packages.md` 11.1). `toolchain_notes`:
+/// how to raise the puy of the project to the version it needs, for E2514.
+pub fn check_dependency(
+    file: FileId,
+    bytes: &[u8],
+    toolchain_notes: &dyn Fn(&Version) -> Vec<String>,
+) -> (Vec<Diagnostic>, Option<Manifest>) {
+    check_with(file, bytes, true, None, None, toolchain_notes)
 }
 
 /// The `[warnings]` of the `puy.toml` of a dependency package in an archive, for
@@ -1339,13 +1403,45 @@ pub fn dependency_translations(bytes: &[u8]) -> Option<String> {
         .and_then(|m| m.translations)
 }
 
+/// The table `key` of `table`, if it is one.
+pub fn table_in<'t>(table: &'t Table, key: &str) -> Option<&'t Table> {
+    match &table.get(key)?.value {
+        Value::Table(t) => Some(t),
+        _ => None,
+    }
+}
+
+/// The `toolchain` of `[package]`, or of `[workspace.package]`, when it is newer than this puy: its
+/// table, the value and the version.
+fn too_new(root: &Table) -> Option<(&Table, &Item, Version)> {
+    let package = table_in(root, "package")
+        .or_else(|| table_in(root, "workspace").and_then(|w| table_in(w, "package")))?;
+    let item = package.get("toolchain")?;
+    let Value::String(text) = &item.value else {
+        return None;
+    };
+    let version = Version::parse(text).filter(|v| *v > Version::current())?;
+    Some((package, item, version))
+}
+
+/// The note that says how to run the command with another version of puy. (There is no
+/// `+<version>` on WASI.)
+pub fn use_toolchain(version: &Version) -> Vec<String> {
+    if cfg!(target_os = "wasi") {
+        return Vec::new();
+    }
+    vec![format!(
+        "`puy +{version} …` runs the command with puy `{version}`"
+    )]
+}
+
 /// Checks `puy.toml` (`file`) of the package itself, or of a dependency (`dependency`).
 fn check_project(
     file: FileId,
     bytes: &[u8],
     dependency: bool,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
-    check_with(file, bytes, dependency, None, None)
+    check_with(file, bytes, dependency, None, None, &use_toolchain)
 }
 
 /// Checks the `puy.toml` (`file`) of a member of a workspace (`docs/spec/packages.md` 8.2): its
@@ -1356,16 +1452,25 @@ pub fn check_member(
     bytes: &[u8],
     context: &MemberContext<'_>,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
-    check_with(file, bytes, false, Some(context), Some(context.dir.clone()))
+    check_with(
+        file,
+        bytes,
+        false,
+        Some(context),
+        Some(context.dir.clone()),
+        &use_toolchain,
+    )
 }
 
-/// [`check_project`] with the workspace of a member.
+/// [`check_project`] with the workspace of a member. `toolchain_notes`: how to get the version of
+/// puy it needs, for E2514.
 fn check_with(
     file: FileId,
     bytes: &[u8],
     dependency: bool,
     ws: Option<&MemberContext<'_>>,
     dir: Option<std::path::PathBuf>,
+    toolchain_notes: &dyn Fn(&Version) -> Vec<String>,
 ) -> (Vec<Diagnostic>, Option<Manifest>) {
     let mut cx = Checker {
         file,
@@ -1399,24 +1504,8 @@ fn check_with(
     };
     // A toolchain this puy does not satisfy goes first and alone: an older puy says that it is
     // too old, not that the keys of a newer one are unknown (`docs/spec/packages.md` 1.4)
-    let workspace_package = match root.get("workspace").map(|i| &i.value) {
-        Some(Value::Table(w)) => match w.get("package").map(|i| &i.value) {
-            Some(Value::Table(p)) => Some(p),
-            _ => None,
-        },
-        _ => None,
-    };
-    let package = match root.get("package").map(|i| &i.value) {
-        Some(Value::Table(p)) => Some(p),
-        _ => None,
-    };
-    if let Some(package) = package.or(workspace_package)
-        && let Some(item) = package.get("toolchain")
-        && let Value::String(text) = &item.value
-        && let Some(v) = Version::parse(text)
-        && v > Version::current()
-    {
-        let d = Diagnostic::new(
+    if let Some((package, item, v)) = too_new(&root) {
+        let mut d = Diagnostic::new(
             Code::E(2514),
             Severity::Error,
             format!(
@@ -1427,6 +1516,7 @@ fn check_with(
         )
         .with_primary(cx.span(cx.value_range(package, "toolchain", item)), "")
         .with_note(format!("this package needs puy `{v}` or newer"));
+        d.notes.extend(toolchain_notes(&v));
         cx.diags.push(d);
         return (cx.diags, None);
     }
@@ -1477,6 +1567,11 @@ fn check_with(
             "tasks" => {
                 if let Some(t) = cx.table(&root, key, "`tasks`") {
                     manifest.tasks = cx.tasks(t);
+                }
+            }
+            "test" => {
+                if let Some(t) = cx.table(&root, key, "`test`") {
+                    manifest.test_markdown = cx.only_patterns(t, "test", "markdown");
                 }
             }
             "web" => {
@@ -1627,7 +1722,14 @@ fn check_with(
 
 /// Checks the inline metadata at the start of the file (after the BOM and shebang, skipping
 /// whitespace and newlines; `FileId(0)`). `in_project`: a `puy.toml` was found (`FileId(1)`).
-fn check_inline(bytes: &[u8], in_project: bool, diags: &mut Vec<Diagnostic>) -> Option<Manifest> {
+/// `lock`: the path of the lock file of the script, whose version of puy counts before that of the
+/// metadata.
+fn check_inline(
+    bytes: &[u8],
+    in_project: bool,
+    lock: Option<String>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Manifest> {
     let (start, end) = find_head_comment(bytes)?;
     let body = &bytes[start + 2..end - 2];
     if !puy_core::lexer::starts_like_inline_metadata(body) {
@@ -1686,25 +1788,39 @@ fn check_inline(bytes: &[u8], in_project: bool, diags: &mut Vec<Diagnostic>) -> 
             return None;
         }
     };
-    // The toolchain goes first and alone (as in `puy.toml`). A script names exactly one
-    // toolchain: it has no lock file (`docs/spec/packages.md` 1.5)
+    // The toolchain goes first and alone (as in `puy.toml`). A script names exactly one, unless
+    // its lock file has this puy (`docs/spec/packages.md` 1.5)
     if let Some(item) = root.get("toolchain")
         && let Value::String(text) = &item.value
         && let Some(v) = Version::parse(text)
         && v != Version::current()
+        && let locked = lock.and_then(|p| Some((crate::deps::locked_toolchain(&p).ok()??, p)))
+        && locked
+            .as_ref()
+            .is_none_or(|(l, _)| *l != Version::current())
     {
         let current = Version::current();
         let relation = if v > current { "newer" } else { "older" };
-        diags.push(
-            Diagnostic::new(
-                Code::E(2514),
-                Severity::Error,
-                format!("toolchain `{v}` is {relation} than this puy (`{current}`)"),
-                Stage::Driver,
-            )
-            .with_primary(cx.span(cx.value_range(&root, "toolchain", item)), "")
-            .with_note(format!("this script needs puy `{v}`")),
-        );
+        let mut d = Diagnostic::new(
+            Code::E(2514),
+            Severity::Error,
+            format!("toolchain `{v}` is {relation} than this puy (`{current}`)"),
+            Stage::Driver,
+        )
+        .with_primary(cx.span(cx.value_range(&root, "toolchain", item)), "");
+        // The version that is chosen for the script
+        let needed = match locked {
+            Some((l, path)) => {
+                d = d.with_note(format!("this script needs puy `{l}`, as in `{path}`"));
+                l
+            }
+            None => {
+                d = d.with_note(format!("this script needs puy `{v}`"));
+                v
+            }
+        };
+        d.notes.extend(use_toolchain(&needed));
+        diags.push(d);
         return None;
     }
     let mut manifest = Manifest {
@@ -2722,7 +2838,7 @@ impl Checker<'_> {
                     _ => &mut keys.copyright,
                 } = value.map(|value| source.setting(value));
             }
-            "dpi-aware" | "require-admin" => {
+            "dpi-aware" | "require-admin" | "separate-extensions" => {
                 let value = match item.value {
                     Value::Boolean(b) => Some(b),
                     _ => {
@@ -2730,10 +2846,10 @@ impl Checker<'_> {
                         None
                     }
                 };
-                *if key == "dpi-aware" {
-                    &mut keys.dpi_aware
-                } else {
-                    &mut keys.require_admin
+                *match key {
+                    "dpi-aware" => &mut keys.dpi_aware,
+                    "require-admin" => &mut keys.require_admin,
+                    _ => &mut keys.separate_extensions,
                 } = value.map(|value| source.setting(value));
             }
             "subsystem" => {
@@ -2755,6 +2871,21 @@ impl Checker<'_> {
                     ),
                 }
             }
+            "linux-libc" => {
+                let r = self.value_range(t, key, item);
+                if let Some(value) = self.string(t, key, item, &shown) {
+                    match Libc::parse(&value) {
+                        Some(libc) => keys.linux_libc = Some(source.setting(libc)),
+                        None => self.error(
+                            r,
+                            format!(
+                                "invalid value for {shown}: expected `\"musl\"` or `\"gnu\"`, \
+                                 found `\"{value}\"`"
+                            ),
+                        ),
+                    }
+                }
+            }
             _ => self.unknown_key(
                 key,
                 key_range(t, key),
@@ -2766,9 +2897,22 @@ impl Checker<'_> {
     }
 
     /// The patterns of `resources` (`shown`: where, as `package.resources`;
-    /// `docs/spec/build.md` 5.1), without the wrong ones: a pattern of `puy.toml`
-    /// (`crate::glob::problem`) that names no place a resource cannot come from.
+    /// `docs/spec/build.md` 5.1), without the wrong ones: a pattern of `puy.toml` that names no
+    /// place a resource cannot come from.
     fn resources(&mut self, t: &Table, key: &str, item: &Item, shown: &str) -> Vec<ResourceGlob> {
+        self.patterns(t, key, item, shown, crate::resources::forbidden)
+    }
+
+    /// An array of patterns of `puy.toml` (`crate::glob::problem`; `shown`: where, as
+    /// `fmt.exclude`), without the wrong ones: `forbidden` also gives why one cannot be there.
+    fn patterns(
+        &mut self,
+        t: &Table,
+        key: &str,
+        item: &Item,
+        shown: &str,
+        forbidden: fn(&str) -> Option<&'static str>,
+    ) -> Vec<ResourceGlob> {
         let Value::Array(a) = &item.value else {
             self.expected(t, key, item, "an array of strings", &format!("`{shown}`"));
             return Vec::new();
@@ -2779,17 +2923,15 @@ impl Checker<'_> {
                 .scalar_range(element)
                 .unwrap_or_else(|| key_range(t, key));
             match &element.value {
-                Value::String(p) => {
-                    match crate::glob::problem(p).or_else(|| crate::resources::forbidden(p)) {
-                        None => out.push(ResourceGlob {
-                            pattern: p.clone(),
-                            span: self.span(r),
-                        }),
-                        Some(why) => {
-                            self.error(r, format!("invalid pattern `{p}` in `{shown}`: {why}"));
-                        }
+                Value::String(p) => match crate::glob::problem(p).or_else(|| forbidden(p)) {
+                    None => out.push(ResourceGlob {
+                        pattern: p.clone(),
+                        span: self.span(r),
+                    }),
+                    Some(why) => {
+                        self.error(r, format!("invalid pattern `{p}` in `{shown}`: {why}"));
                     }
-                }
+                },
                 v => {
                     let message = format!(
                         "expected a string for element {} of `{shown}`, found {}",
@@ -2864,44 +3006,26 @@ impl Checker<'_> {
 
     /// `[fmt]` (`docs/spec/fmt.md` 6.6): the patterns of `exclude`, without the wrong ones.
     fn fmt(&mut self, t: &Table) -> Vec<String> {
-        let mut exclude = Vec::new();
-        for (key, item) in t.iter() {
-            if key != "exclude" {
+        let exclude = self.only_patterns(t, "fmt", "exclude");
+        exclude.into_iter().map(|g| g.pattern).collect()
+    }
+
+    /// The table `[table]`, whose only key is the array of patterns `key`.
+    fn only_patterns(&mut self, t: &Table, table: &str, key: &str) -> Vec<ResourceGlob> {
+        let mut out = Vec::new();
+        for (written, item) in t.iter() {
+            if written == key {
+                out = self.patterns(t, key, item, &format!("{table}.{key}"), |_| None);
+            } else {
                 self.unknown_key(
-                    key,
-                    key_range(t, key),
-                    "in `[fmt]`",
-                    ["exclude"].into_iter(),
+                    written,
+                    key_range(t, written),
+                    &format!("in `[{table}]`"),
+                    [key].into_iter(),
                 );
-                continue;
-            }
-            let Value::Array(a) = &item.value else {
-                self.expected(t, key, item, "an array of strings", "`fmt.exclude`");
-                continue;
-            };
-            for (i, element) in a.items().iter().enumerate() {
-                let r = self
-                    .scalar_range(element)
-                    .unwrap_or_else(|| key_range(t, key));
-                match &element.value {
-                    Value::String(p) => match crate::glob::problem(p) {
-                        None => exclude.push(p.clone()),
-                        Some(why) => {
-                            self.error(r, format!("invalid pattern `{p}` in `fmt.exclude`: {why}"));
-                        }
-                    },
-                    v => {
-                        let message = format!(
-                            "expected a string for element {} of `fmt.exclude`, found {}",
-                            i + 1,
-                            v.kind_name()
-                        );
-                        self.error(r, message);
-                    }
-                }
             }
         }
-        exclude
+        out
     }
 
     /// `[extensions]` or `[workspace.extensions]` (`table`: its name; `docs/spec/build.md` 6.1):
@@ -3573,7 +3697,7 @@ fn find_head_comment(bytes: &[u8]) -> Option<(usize, usize)> {
 /// it is joined with `/` starting from the directory of the path passed to `puy`, with `../`
 /// repeated for levels above the working directory (an OS-independent form, same idea as `{$I}`
 /// paths; `docs/spec/directives.md` chapter 5).
-fn find_manifest(path: &str) -> Option<(String, Vec<u8>)> {
+pub fn find_manifest(path: &str) -> Option<(String, Vec<u8>)> {
     let cwd = std::env::current_dir().ok()?;
     // Directory of the given path (relative form for display, and the actual path for reading)
     let given_dir: Option<std::path::PathBuf> = if path == "<stdin>" || path == "<eval>" {
@@ -3589,7 +3713,7 @@ fn find_manifest(path: &str) -> Option<(String, Vec<u8>)> {
         Some(d) => cwd.join(d),
         None => cwd.clone(),
     };
-    // For display: components of the given directory (if it contains `..`, use the OS path as is)
+    // For display: components of the given directory (if it contains `..`, use the folded OS path)
     let simple_rel: Option<Vec<String>> = match &given_dir {
         Some(d) if !d.is_absolute() => {
             let mut parts = Vec::new();
@@ -3628,8 +3752,37 @@ fn find_manifest(path: &str) -> Option<(String, Vec<u8>)> {
     None
 }
 
-/// Searches while displaying the OS path as is, e.g. when given an absolute path.
+/// Fold before walking ancestors so both searches count the same levels as `root_prefix`
+/// without resolving symbolic links (docs/spec/units.md 2.1 and 8.2).
+fn fold_search_start(start: &std::path::Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for c in start.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Searches while displaying the folded OS path, e.g. when given an absolute path.
 fn find_manifest_os(start: &std::path::Path) -> Option<(String, Vec<u8>)> {
+    // Preserve the original spelling in diagnostics unless a parent step changes the search.
+    let folded;
+    let start = if start
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        folded = fold_search_start(start);
+        &folded
+    } else {
+        start
+    };
     let mut dir = Some(start);
     while let Some(d) = dir {
         let candidate = d.join("puy.toml");
@@ -3658,23 +3811,7 @@ pub fn find_package_root(path: &str) -> Option<puy_core::driver::PackageRoot> {
     } else {
         cwd
     };
-    // Fold `.` and `..` as text, without resolving links: the levels must match the parts of the
-    // passed path that `root_prefix` drops (`docs/spec/units.md` 8.2)
-    let start = {
-        let mut out = std::path::PathBuf::new();
-        for c in start.components() {
-            match c {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    if !out.pop() {
-                        out.push("..");
-                    }
-                }
-                c => out.push(c.as_os_str()),
-            }
-        }
-        out
-    };
+    let start = fold_search_start(&start);
     let mut dir = Some(start.as_path());
     let mut levels = 0u32;
     while let Some(d) = dir {

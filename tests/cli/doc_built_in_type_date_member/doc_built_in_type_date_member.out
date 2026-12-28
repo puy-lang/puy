@@ -1,0 +1,9 @@
+# TDate.Year
+
+`TDate` is a type built into the compiler. Write the member as `X.Year`, for a value `X` of the type (with `System.SysUtils` in `uses`).
+
+# System.SysUtils.TDateTimeHelper.Year
+
+```pascal
+function Year: Word;
+```

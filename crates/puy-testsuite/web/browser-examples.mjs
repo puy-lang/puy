@@ -7,7 +7,8 @@
 // The server serves the folders `puy build --target web` wrote: `chat_client/` and
 // `fetch_members/`, whose pages have the server's URL as their argument in their options,
 // `call_from_js/` (whose index.html and call_from_js.mjs come from examples/web/), `notify/`
-// (whose index.html is examples/web/notify.html), `share_work/` (whose page has its arguments) and
+// (whose index.html is examples/web/notify.html), `chart/` (whose index.html is
+// examples/web/chart.html), `share_work/` (whose page has its arguments) and
 // `notify_fixed/` (notify.pas again, with the template page whose options fix its input; the
 // second argument is what it writes). The chat client has already said two lines twice (in Node and
 // natively) by then. Prints one line per check, and exits with 1 when one fails.
@@ -177,6 +178,52 @@ try {
       "call_from_js: the page calls Pascal",
       r.calls === calls && r.output === output && errors.length === 0,
       JSON.stringify({ ...r, errors }),
+    );
+  }
+  // The page of chart.html: the program draws on its canvas, and again after a click and with
+  // another size of the page. The bar of Friday grows with its value, on a screen of 2 pixels for
+  // each of CSS
+  {
+    const page = await browser.newPage({ viewport: { width: 632, height: 600 }, deviceScaleFactor: 2 });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    const drawn = (n) =>
+      page.waitForFunction((n) => (document.getElementById("output").textContent.match(/bars/g) ?? []).length >= n, n, {
+        timeout: TIMEOUT_MS,
+      });
+    // The width of the canvas, and how many pixels of a line down the bar of Friday are blue
+    const seen = () =>
+      page.evaluate(() => {
+        const canvas = document.getElementById("chart");
+        const x = Math.round(canvas.width * 0.85);
+        const { data } = canvas.getContext("2d").getImageData(x, 0, 1, canvas.height);
+        let blue = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          blue += data[i + 2] - data[i] > 100 ? 1 : 0;
+        }
+        return { width: canvas.width, blue };
+      });
+    await page.goto(`${base}/chart/index.html`);
+    await drawn(1);
+    const first = await seen();
+    await page.click("#more");
+    await drawn(2);
+    const more = await seen();
+    await page.setViewportSize({ width: 432, height: 600 });
+    await drawn(3);
+    const narrow = await seen();
+    const output = await page.evaluate(() => document.getElementById("output").textContent);
+    await page.close();
+    check(
+      "chart: the page draws on its canvas",
+      output === "waiting for the canvas\n5 bars on 600 by 256\n5 bars on 600 by 256\n5 bars on 400 by 256\n" &&
+        first.width === 1200 &&
+        first.blue > 100 &&
+        more.blue > first.blue &&
+        narrow.width === 800 &&
+        narrow.blue === more.blue &&
+        errors.length === 0,
+      JSON.stringify({ first, more, narrow, output, errors }),
     );
   }
   // The demonstration of the clock and the standard input moved from the page (notify.html;

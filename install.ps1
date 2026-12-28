@@ -67,6 +67,22 @@
         }
     }
 
+    # The version in what $Exe prints (`puy 0.3.0 (...)`), or nothing when it cannot tell
+    function Get-PuyVersion([string] $Exe, [string[]] $Arguments) {
+        if (-not (Test-Path -LiteralPath $Exe)) { return }
+        # Windows PowerShell 5.1 makes an error of each line on the redirected standard error
+        $ErrorActionPreference = 'SilentlyContinue'
+        $toolchain = $env:PUY_TOOLCHAIN
+        try {
+            $env:PUY_TOOLCHAIN = 'local'
+            $line = & $Exe @Arguments 2>$null | Select-Object -First 1
+            if ($line -match '^puy (\S+)') { return $Matches[1] }
+        } catch {
+        } finally {
+            $env:PUY_TOOLCHAIN = $toolchain
+        }
+    }
+
     # GitHub accepts TLS 1.2 or later only; Windows PowerShell 5.1 may not offer it by default
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -100,6 +116,8 @@
         Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
         $from = Join-Path $unpacked "puy-$version-$target"
         New-Item -ItemType Directory -Force -Path $bin | Out-Null
+        # The version this run replaces; empty when there is none, or it does not run
+        $replaced = Get-PuyVersion (Join-Path $bin 'puy.exe') @('--version')
         foreach ($exe in 'puy.exe', 'puy-runtime.exe', 'puy-stub.exe') {
             $source = Join-Path $from $exe
             if (-not (Test-Path -LiteralPath $source)) { Fail "$archive has no $exe" }
@@ -114,6 +132,11 @@
             Copy-Item -LiteralPath $source -Destination $dest
         }
         Say "installed puy, puy-runtime and puy-stub $version in $bin"
+        # Only a version that switches (0.4.0 or later) knows `+local`
+        if ($replaced -and $replaced -ne $version -and (Get-PuyVersion (Join-Path $bin 'puy.exe') @('+local', '--version'))) {
+            Say "replaced $replaced; a project with a puy.lock still runs the version written there"
+            Say 'to move a project to the latest version, run `puy +latest lock` in it'
+        }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }

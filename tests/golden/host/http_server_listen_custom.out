@@ -1,0 +1,17 @@
+call 1 at 0 ms
+call 2 at 5 ms
+call 3 at 15 ms
+call 4 at 35 ms
+call 5 at 35 ms
+200 hello /1
+call 6 at 40 ms
+call 7 at 40 ms
+200 hello /2
+closed: TRUE, the listener is closed
+other exception: EArgumentException: a bug of the listener
+closed: TRUE, the listener is closed
+canceled inside: EInvalidOperation: THttpServer.Run: AcceptStream of the listener raised ECanceledError: an inner task was canceled
+closed: TRUE, the listener is closed
+nil: EInvalidOperation: THttpServer.Run: AcceptStream of the listener returned nil
+closed: TRUE, the listener is closed
+closed outside: EInOutError: the listener is closed

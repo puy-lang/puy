@@ -1,0 +1,37 @@
+warning[W0001]: unused variable `A` (unused-variable)
+  --> inline_var_list_unused.pas:7:7
+   |
+ 7 |   var A, B, C: Integer;
+   |       ^ declared here
+   |
+   = note: disable with `{$WARN unused-variable OFF}`
+   = suggestion: remove `A`
+
+warning[W0001]: unused variable `B` (unused-variable)
+   --> inline_var_list_unused.pas:15:10
+    |
+ 15 |   var A, B, C: Integer;
+    |          ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `B`
+
+warning[W0001]: unused variable `C` (unused-variable)
+   --> inline_var_list_unused.pas:23:13
+    |
+ 23 |   var A, B, C: Integer;
+    |             ^ declared here
+    |
+    = note: disable with `{$WARN unused-variable OFF}`
+    = suggestion: remove `C`
+
+warning[W0001]: unused variable `A` (unused-variable)
+   --> inline_var_list_unused.pas:32:7
+    |
+ 32 |   var A, B: Integer;
+    |       ^ declared here
+    |
+    = note: remove `A` and its assignments if the value is not needed
+    = note: disable with `{$WARN unused-variable OFF}`
+
+warning: 4 warnings emitted

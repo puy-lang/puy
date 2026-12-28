@@ -1,0 +1,12 @@
+EInvalidOperation: TCommand.Exec: Input is only for a child
+EInvalidOperation: TCommand.Exec: NewProcessGroup is only for a child
+EInvalidOperation: TCommand.Exec: KillOnParentExit is only for a child
+EInvalidOperation: TCommand.Exec: PassListener is only for a child
+EInvalidOperation: TCommand.Exec: NewNamespaces is only for a child
+EInvalidOperation: TCommand.Exec: EnterNamespaces is only for a child
+EInvalidOperation: TCommand.Exec: UserMap is only for a child
+EInvalidOperation: TCommand.Exec: GroupMap is only for a child
+EInvalidOperation: TCommand.Exec: Cgroup is only for a child
+EInvalidOperation: TCommand.Exec: the standard input is not Inherit, Null or FromFile
+EInvalidOperation: TCommand.Exec: the standard output is not Inherit, Null or FromFile
+EInvalidOperation: TCommand.Exec: the standard error is not Inherit, Null or FromFile

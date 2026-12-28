@@ -6,6 +6,11 @@ type
     FWidth, FHeight: Integer;
     FPixels: TBytes;
     procedure CheckNotEmpty(const Method: string);
+    function ResizeFor(
+      const Method: string;
+      Width, Height: Integer;
+      Resampling: TResampling
+    ): TPixelImage;
     function ColorStart(X, Y: Integer): Integer;
     function GetColor(X, Y: Integer): TRgbaColor;
     procedure SetColor(X, Y: Integer; const Value: TRgbaColor);
@@ -34,11 +39,24 @@ type
       const Options: TImageReadOptions
     ): TPixelImage; overload; static;
     function EncodePng(Compression: TPngCompression = TPngCompression.Fast): TBytes;
+    function EncodeJpeg(Quality: Integer = 85): TBytes; overload;
+    function EncodeJpeg(const Options: TJpegOptions): TBytes; overload;
     // The format follows the extension: .png, .jpg or .jpeg
     procedure SaveToFile(const FileName: string);
     procedure SaveToStream(Stream: TStream; Format: TImageFormat);
 
-    // ---- Resizing (Resize) ----
+    // ---- Resizing (Resize): each returns a new image ----
+    function Resize(
+      Width, Height: Integer;
+      Resampling: TResampling = TResampling.Linear
+    ): TPixelImage;
+    // The largest size within MaxWidth by MaxHeight that keeps the proportions. An image that
+    // fits already keeps its size unless Enlarge is True
+    function ResizeToFit(
+      MaxWidth, MaxHeight: Integer;
+      Resampling: TResampling = TResampling.Linear;
+      Enlarge: Boolean = False
+    ): TPixelImage;
 
     // ---- Moving the pixels: each returns a new image ----
     function Crop(X, Y, Width, Height: Integer): TPixelImage;

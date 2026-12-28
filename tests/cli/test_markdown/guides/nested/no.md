@@ -1,0 +1,3 @@
+```pascal
+of another package
+```

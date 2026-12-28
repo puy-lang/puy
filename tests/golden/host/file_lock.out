@@ -1,0 +1,60 @@
+== host
+alone
+  TRUE a.lock
+  FALSE FALSE TRUE
+  released: TRUE TRUE
+  held: FALSE
+  after the reference: TRUE
+shared
+  TRUE FALSE
+  one is left: FALSE
+  none is left: TRUE
+files
+  abc
+  data: EInOutError ekPermissionDenied: cannot lock file 'data': permission denied
+  data: TRUE
+  dir: EInOutError ekIsDirectory: cannot lock file 'dir': is a directory
+  dir: EInOutError ekIsDirectory: cannot lock file 'dir': is a directory
+  none/a.lock: EDirectoryNotFoundException ekNotFound: cannot lock file 'none/a.lock': directory not found
+  none/a.lock: EDirectoryNotFoundException ekNotFound: cannot lock file 'none/a.lock': directory not found
+  : EArgumentException: the path is empty
+names
+  TRUE FALSE
+  TRUE
+waiting
+  timed out
+  still waiting: TRUE
+  a.lock
+  TRUE
+== memory
+alone
+  TRUE a.lock
+  FALSE FALSE TRUE
+  released: TRUE TRUE
+  held: FALSE
+  after the reference: TRUE
+shared
+  TRUE FALSE
+  one is left: FALSE
+  none is left: TRUE
+files
+  abc
+  data: EInOutError ekPermissionDenied: memory file system: file is read-only ('data')
+  data: TRUE
+  dir: EInOutError ekIsDirectory: memory file system: cannot open a directory ('dir')
+  dir: EInOutError ekIsDirectory: memory file system: cannot open a directory ('dir')
+  none/a.lock: EDirectoryNotFoundException ekNotFound: cannot lock file 'none/a.lock': directory not found
+  none/a.lock: EDirectoryNotFoundException ekNotFound: cannot lock file 'none/a.lock': directory not found
+  : EArgumentException: the path is empty
+names
+  TRUE FALSE
+  TRUE
+waiting
+  timed out
+  still waiting: TRUE
+  a.lock
+  TRUE
+through a link: FALSE
+== without IFileSystemLocks
+  new.lock: ENotSupportedException ekUnsupported: the installed file system cannot lock file 'new.lock'
+FALSE

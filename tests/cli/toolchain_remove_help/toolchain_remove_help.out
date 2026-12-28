@@ -1,0 +1,5 @@
+Usage: puy toolchain remove <version>... [options]
+
+Remove versions, with their runtimes, from the toolchains of `PUY_HOME`. The version of this puy stays.
+
+Run `puy --help` for the options common to every command.

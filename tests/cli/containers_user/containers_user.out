@@ -1,0 +1,6 @@
+null: ""
+cannot create the device `/tmp/zero`: permission denied
+left: FALSE
+root: TRUE
+ekPermissionDenied: cannot mount `box` on `/tmp`: permission denied
+exit code 0

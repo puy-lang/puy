@@ -66,6 +66,22 @@ begin
     Result := B;
 end;
 
+// Writes to Dest what Source gives from its position to its end; the number of bytes.
+function CopyToEnd(const Source, Dest: TStream): Int64;
+begin
+  Result := 0;
+  var Buffer: TBytes;
+  SetLength(Buffer, CopyChunk);
+  while True do
+  begin
+    var N := Source.Read(Buffer, 0, CopyChunk);
+    if N <= 0 then
+      Break;
+    Dest.WriteBuffer(Buffer, 0, N);
+    Inc(Result, N);
+  end;
+end;
+
 { TStream }
 
 function TStream.GetPosition: Int64;
@@ -152,6 +168,9 @@ begin
     raise EStreamError.Create('cannot copy ' + IntToStr(Count) + ' bytes');
   if Count = 0 then
   begin
+    // A source that cannot seek has no start to go back to and no size: copy what is left
+    if not Source.CanSeek then
+      Exit(CopyToEnd(Source, Self));
     Source.Position := 0;
     Count := Source.Size;
   end;
@@ -227,11 +246,17 @@ type
   THostFiles = class(TFileSystem)
   public
     class function Wrap(const Handle: TFileHandle): IFileHandle; static;
+    class function Bits(const Permissions: TFilePermissions): Integer; static;
   end;
 
 class function THostFiles.Wrap(const Handle: TFileHandle): IFileHandle;
 begin
   Result := WrapHostFile(Handle);
+end;
+
+class function THostFiles.Bits(const Permissions: TFilePermissions): Integer;
+begin
+  Result := NativeOfPermissions(Permissions);
 end;
 
 { THandleStream }
@@ -362,56 +387,172 @@ end;
 
 { TFileStream }
 
-// The file AFileName opened as Mode asks (TFileStream.Create), by the installed file system if
-// there is one; Handle is the host's file (nil for the installed file system's).
-function OpenByMode(const AFileName: string; Mode: Word; out Handle: TFileHandle): IFileHandle;
+// The way of opening that Mode (TFileStream.Create) asks for.
+function OpenModeOf(const AFileName: string; Mode: Word): TFileOpenMode;
 begin
-  var Creates := Mode and fmCreate = fmCreate;
-  var How := Mode and 3;
-  if Creates then
-    How := 3
-  else if How = 3 then
+  if Mode and fmCreate = fmCreate then
+  begin
+    if Mode and fmExclusive <> 0 then
+      Exit(TFileOpenMode.omCreateNew);
+    Exit(TFileOpenMode.omCreate);
+  end;
+  var Way := Mode and 3;
+  if Way = 3 then
     raise EFOpenError.Create(
       'cannot open file ''' + AFileName + ''': the mode ' +
           IntToStr(Mode) + ' is not a way to open a file'
     );
-  Handle := nil;
-  try
-    var FS := TFileSystem.Installed;
-    if FS <> nil then
-      Result := FS.OpenFile(AFileName, TFileOpenMode(How))
-    else
-    begin
-      Handle := OpenFile(AFileName, How);
-      Result := THostFiles.Wrap(Handle);
-    end;
-  except
-    on E: EInOutError do
-      if Creates then
-        raise StreamError(E, TStreamFailure.sfCreate)
-      else
-        raise StreamError(E, TStreamFailure.sfOpen);
-  end;
-  // An installed file system that answers nil leaves nothing to read or write
-  if Result = nil then
+  Result := TFileOpenMode(Way);
+end;
+
+// An installed file system that answers nil leaves nothing to read or write.
+procedure CheckGiven(const F: IFileHandle; const AFileName: string);
+begin
+  if F = nil then
     raise EFOpenError.Create(
       'cannot open file ''' + AFileName +
           ''': the file system gave no file'
     );
 end;
 
+// The file AFileName opened as How asks, by the installed file system if there is one; Handle
+// is the host's file (nil for the installed file system's).
+function OpenAs(
+  const AFileName: string;
+  How: TFileOpenMode;
+  out Handle: TFileHandle
+): IFileHandle;
+begin
+  Handle := nil;
+  try
+    var FS := TFileSystem.Installed;
+    if FS <> nil then
+      Result := FS.OpenFile(AFileName, How)
+    else
+    begin
+      Handle := OpenFile(AFileName, Ord(How));
+      Result := THostFiles.Wrap(Handle);
+    end;
+  except
+    on E: EInOutError do
+      if How >= TFileOpenMode.omCreate then
+        raise StreamError(E, TStreamFailure.sfCreate)
+      else
+        raise StreamError(E, TStreamFailure.sfOpen);
+  end;
+  CheckGiven(Result, AFileName);
+end;
+
+// OpenAs for a file that must not exist yet, created with exactly Permissions.
+function CreateAsNew(
+  const AFileName: string;
+  const Permissions: TFilePermissions;
+  out Handle: TFileHandle
+): IFileHandle;
+begin
+  Handle := nil;
+  try
+    var FS := TFileSystem.Installed;
+    if FS <> nil then
+      Result := (FS as IFileSystemPermissions).CreateNewFile(AFileName, Permissions)
+    else
+    begin
+      Handle := CreateFileWithPermissions(AFileName, THostFiles.Bits(Permissions));
+      Result := THostFiles.Wrap(Handle);
+    end;
+  except
+    on E: EInOutError do
+      raise StreamError(E, TStreamFailure.sfCreate);
+  end;
+  CheckGiven(Result, AFileName);
+end;
+
+constructor TFileStream.CreateAs(const AFileName: string; How: TFileOpenMode);
+begin
+  inherited Create(nil);
+  FFile := OpenAs(AFileName, How, FHandle);
+  FFileName := AFileName;
+end;
+
+constructor TFileStream.CreateNew(const AFileName: string; const Permissions: TFilePermissions);
+begin
+  inherited Create(nil);
+  FFile := CreateAsNew(AFileName, Permissions, FHandle);
+  FFileName := AFileName;
+end;
+
+class function TFileStream.CreateWithPermissions(
+  const AFileName: string;
+  const Permissions: TFilePermissions
+): TFileStream;
+begin
+  Result := TFileStream.CreateNew(AFileName, Permissions);
+end;
+
+constructor TFileStream.CreateFrom(const AFile: IFileHandle; const AFileName: string);
+begin
+  inherited Create(nil);
+  CheckGiven(AFile, AFileName);
+  FFile := AFile;
+  FFileName := AFileName;
+end;
+
+class function TFileStream.CreateOver(
+  const AFile: IFileHandle;
+  const AFileName: string
+): TFileStream;
+begin
+  Result := TFileStream.CreateFrom(AFile, AFileName);
+end;
+
 constructor TFileStream.Create(const AFileName: string; Mode: Word);
 begin
   inherited Create(nil);
-  FFile := OpenByMode(AFileName, Mode, FHandle);
+  FFile := OpenAs(AFileName, OpenModeOf(AFileName, Mode), FHandle);
   FFileName := AFileName;
 end;
 
 constructor TFileStream.Create(const AFileName: string; Mode: Word; Rights: Cardinal);
 begin
   inherited Create(nil);
-  FFile := OpenByMode(AFileName, Mode, FHandle);
+  FFile := OpenAs(AFileName, OpenModeOf(AFileName, Mode), FHandle);
   FFileName := AFileName;
+end;
+
+class function TFileStream.OpenOrCreate(const AFileName: string; Way: Word): TFileStream;
+begin
+  // Way first: a file the program may only read (or only write) opens too
+  try
+    Exit(TFileStream.Create(AFileName, Way));
+  except
+    on E: EFOpenError do
+      if E.ErrorKind <> TIOErrorKind.ekNotFound then
+        raise;
+  end;
+  Result := TFileStream.CreateAs(AFileName, TFileOpenMode.omOpenOrCreate);
+end;
+
+function TFileStream.WriteMoved(var Buffer: TBytes): Boolean;
+begin
+  CheckOpen;
+  // Counted for this task: other tasks may use the stream, and leave operations on it behind,
+  // while this one waits
+  var Abandoned := AbandonedCalls;
+  var Held := Buffer;
+  Buffer := nil;
+  try
+    Result := IsOnlyReference(Held);
+    WriteBuffer(Held, Length(Held));
+  except
+    on E: Exception do
+    begin
+      var Waited := (E is ETimeoutError) or (E is ECanceledError);
+      // A write left behind may still read the array
+      if not Waited or (AbandonedCalls = Abandoned) then
+        Buffer := Held;
+      raise;
+    end;
+  end;
 end;
 
 { TMemoryStream }
@@ -655,6 +796,13 @@ end;
 procedure TMemoryStream.LoadFromStream(const Stream: TStream);
 begin
   CheckOpen;
+  if not Stream.CanSeek then
+  begin
+    Clear;
+    CopyToEnd(Stream, Self);
+    FPosition := 0;
+    Exit;
+  end;
   Stream.Position := 0;
   var N := Stream.Size;
   Clear;

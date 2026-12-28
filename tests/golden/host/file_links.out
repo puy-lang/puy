@@ -1,0 +1,93 @@
+host
+link link: ENotSupportedException ekUnsupported: cannot create link 'link': not supported
+read a.txt: EInOutError ekOther: cannot read link 'a.txt': not a symbolic link
+read none: EFileNotFoundException ekNotFound: cannot read link 'none': file not found
+hard link hard: ENotSupportedException ekUnsupported: cannot create hard link 'hard' to 'a.txt': not supported
+memory
+link link: done
+dir/../dir//a.txt
+read link: done
+link: fkSymLink 17 FALSE
+fkFile abc
+TRUE
+link dir/sub/up: done
+link dir/sub/root: done
+link to-dir: done
+/work/dir/a.txt
+resolve to-dir/up: done
+/work/dir/a.txt
+resolve to-dir/root: done
+/work/dir/a.txt
+resolve to-dir/../a.txt: done
+to-dir/root
+to-dir/up
+4
+through a link
+changed
+copy.txt: fkFile 7 FALSE
+TRUE FALSE
+1 3
+the link itself
+dir/../dir//a.txt
+read dir/moved: done
+delete as a directory: EDirectoryNotFoundException ekNotFound: cannot delete directory 'dir-link': directory not found
+FALSE TRUE
+changed
+FALSE TRUE
+dangling
+link dangling: done
+missing/日本.txt
+read dangling: done
+dangling: fkSymLink 18 FALSE
+FALSE TRUE
+resolve dangling: EFileNotFoundException ekNotFound: cannot resolve path 'dangling': file not found
+write: EDirectoryNotFoundException ekNotFound: cannot write file 'dangling': directory not found
+make: EInOutError ekAlreadyExists: memory file system: path already exists ('dangling/more')
+FALSE
+create new: EInOutError ekAlreadyExists: cannot create file 'dangling': already exists
+write: done
+x
+loop
+link one: done
+link two: done
+FALSE TRUE
+resolve one: EInOutError ekOther: memory file system: too many symbolic links ('one')
+limits
+end FALSE
+make: done
+FALSE FALSE
+TRUE TRUE TRUE
+FALSE
+7 42 TRUE FALSE
+failures
+link dir: EInOutError ekAlreadyExists: memory file system: path already exists ('dir')
+link dangling: EInOutError ekAlreadyExists: memory file system: path already exists ('dangling')
+link /: EInOutError ekAlreadyExists: memory file system: path already exists ('/')
+link none/link: EDirectoryNotFoundException ekNotFound: cannot create link 'none/link': directory not found
+link : EArgumentException: the path is empty
+link empty: EArgumentException: the target of the link is empty
+read dir: EInOutError ekOther: memory file system: not a symbolic link ('dir')
+read copy.txt: EInOutError ekOther: memory file system: not a symbolic link ('copy.txt')
+read none: EFileNotFoundException ekNotFound: cannot read link 'none': file not found
+read : EArgumentException: the path is empty
+hard links
+hard link names/b: done
+hard link names/c: done
+TRUE 3 3
+changed 9 TRUE
+changed 2
+1
+hard link names/link2: done
+c
+read names/link2: done
+2 2
+hard link names/none: EFileNotFoundException ekNotFound: cannot link to 'names/missing': file not found
+hard link none/x: EDirectoryNotFoundException ekNotFound: cannot create hard link 'none/x': directory not found
+hard link names/copy: EInOutError ekAlreadyExists: memory file system: path already exists ('names/copy')
+hard link names/x: EInOutError ekIsDirectory: memory file system: cannot link to a directory ('dir')
+hard link : EArgumentException: the path is empty
+hard link names/x: EArgumentException: the path is empty
+without IFileSystemLinks
+link other: ENotSupportedException ekUnsupported: the installed file system cannot create link 'other'
+read dangling: ENotSupportedException ekUnsupported: the installed file system cannot read link 'dangling'
+hard link other: ENotSupportedException ekUnsupported: the installed file system cannot create hard link 'other'

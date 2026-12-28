@@ -252,11 +252,17 @@ fn splice(f: &mut Function, b: usize, k: usize, g: &Function) -> Option<usize> {
     let mut var_regs: Vec<Reg> = Vec::with_capacity(g.vars.len());
     for (n, v) in g.vars.iter().enumerate() {
         if n < params {
+            if let (None, Reg::Temp(t)) = (subst[n], args[n]) {
+                let kind = &mut f.temps[t as usize].kind;
+                if *kind == TempKind::Value {
+                    *kind = TempKind::Inlined;
+                }
+            }
             var_regs.push(subst[n].map_or(args[n], |s| s.0));
         } else {
             f.temps.push(Temp {
                 ty: Some(v.ty),
-                kind: TempKind::Value,
+                kind: TempKind::Inlined,
                 slot: Some(depth + n as u32),
             });
             var_regs.push(Reg::Temp(f.temps.len() as u32 - 1));

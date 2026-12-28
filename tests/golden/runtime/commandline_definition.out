@@ -10,6 +10,22 @@ the name '--out' is used by both `TSameLong.Output` and `TSameLong.Out`
 the `[ArgName]` of `TEmptyArgName.Name` is empty
 `TBytesMember.Data` has type `TArray<System.Byte>`, which cannot be a command line argument
 `TNestedArray.Grid` has type `TArray<array of System.Integer>`, which cannot be a command line argument
+`[AfterDoubleDash]` of `TAfterNotList.FileName` requires repeated values or `Boolean`
+`[AfterDoubleDash]` of `TAfterCount.Verbose` requires repeated values or `Boolean`
+`[Positional]` of `TAfterPositional.Files` cannot be combined with `[AfterDoubleDash]`
+`[Short]` of `TAfterShort.Files` cannot be combined with `[AfterDoubleDash]`
+`[Required]` of `TAfterRequiredFlag.HasFiles` cannot be combined with `[AfterDoubleDash]` on a `Boolean`
+`[AfterDoubleDash]` is used by both `TAfterTwoLists.Files` and `TAfterTwoLists.Paths`
+`[AfterDoubleDash]` is used by both `TAfterTwoFlags.HasFiles` and `TAfterTwoFlags.Given`
+`[AfterDoubleDash]` is used by both `TAfterTop.Files` and `TAfterSub.More`
 two subcommands are named 'one': `TOneCmd` and `TOneCommand`
+`[Range]` of `TRangeText.Name` requires an integer or real type
+`[Range]` of `TRangeDate.At` requires an integer or real type
+the `[Range]` of `TRangeNotNumber.Ratio` is empty
+`[Range]` of `TRangeFlag.Force` requires an integer or real type
+`[Range]` of `TRangeRealBounds.Port` requires integer bounds
+the `[Range]` of `TRangeEmpty.Port` is empty
+the `[Range]` of `TRangeEmptyReal.Ratio` is empty
 `Integer` cannot be read from the command line: it is not a record or a class
+read: `[Range]` of `TRangeOwnDate.At` requires an integer or real type
 Help: the short name '-p' is used by both `TSameShort.Port` and `TSameShort.Path`

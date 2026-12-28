@@ -1,4 +1,4 @@
-//! Explanations for `puy explain` (`docs/spec/diagnostics.md` chapter 1). Embeds `docs/explain/<code>.md` at build time.
+//! Explanations for `puy explain` (`docs/spec/diagnostics.md` chapter 1). Embeds `explain/<code>.md` of this crate at build time.
 
 use super::Code;
 
@@ -34,22 +34,21 @@ mod tests {
     #[test]
     fn explanations_match_registry() {
         for (name, text) in EXPLANATIONS {
-            let code =
-                Code::parse(name).unwrap_or_else(|| panic!("docs/explain/{name}.md: not a code"));
+            let code = Code::parse(name).unwrap_or_else(|| panic!("explain/{name}.md: not a code"));
             let info = codes::lookup(code)
-                .unwrap_or_else(|| panic!("docs/explain/{name}.md: {name} is not registered"));
+                .unwrap_or_else(|| panic!("explain/{name}.md: {name} is not registered"));
             assert!(
                 info.milestone.is_some(),
-                "docs/explain/{name}.md: {name} is reserved"
+                "explain/{name}.md: {name} is reserved"
             );
             let first = text.lines().next().unwrap_or("");
             assert!(
                 first.starts_with(&format!("# {name}: ")),
-                "docs/explain/{name}.md: the first line must be `# {name}: <summary>`, found `{first}`"
+                "explain/{name}.md: the first line must be `# {name}: <summary>`, found `{first}`"
             );
             assert!(
                 text.ends_with('\n'),
-                "docs/explain/{name}.md: must end with a newline"
+                "explain/{name}.md: must end with a newline"
             );
         }
     }

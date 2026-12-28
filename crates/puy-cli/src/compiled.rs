@@ -285,7 +285,7 @@ impl Key {
 /// executable, so that building it again from changed sources changes the key even when the
 /// commit is the same. `None` when the executable cannot be found.
 fn toolchain_identity() -> Option<String> {
-    identity_of(&std::env::current_exe().ok()?)
+    identity_of(&crate::own_executable().ok()?)
 }
 
 /// [`toolchain_identity`] with the executable `exe`.
@@ -372,7 +372,9 @@ impl Entry {
         }
         // Written to a file of its own and renamed, so that a puy reading the entry at the same
         // time sees the old file or the new one, never a part
-        let tmp = self.dir.join(format!("{FILE}.tmp{}", std::process::id()));
+        let tmp = self
+            .dir
+            .join(format!("{FILE}.tmp{}", crate::temporary::process_number()));
         if std::fs::write(&tmp, &bytes).is_err() || std::fs::rename(&tmp, self.file()).is_err() {
             let _ = std::fs::remove_file(&tmp);
             return false;

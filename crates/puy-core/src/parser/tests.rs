@@ -723,6 +723,25 @@ fn trimmed_range_of_a_node_without_trivia_at_the_ends_is_its_range() {
 }
 
 #[test]
+fn wrapped_parens_finds_the_first_token_on_a_later_line() {
+    // Only an expression in parentheses counts (not the `(` of a call or of a comment), nested
+    // parentheses lead to the same token, and what is on the line of the `(` is left out
+    let src = "program P;\nbegin\n  A((\n    X), (Y\n));\n  B := ( ( // c\n  Z));\n  C(\n    (*\n*) (1));\n  D := (\x0c\n  W);\nend.\n";
+    let p = assert_clean(src);
+    let found: Vec<(&str, &str)> = crate::syntax::wrapped_parens(&p.root, src.as_bytes())
+        .iter()
+        .map(|&(paren, first)| {
+            let (paren, first) = (usize::from(paren), usize::from(first));
+            (&src[paren..paren + 3], &src[first..first + 1])
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [("(\n ", "X"), ("( (", "Z"), ("( /", "Z"), ("(\x0c\n", "W")]
+    );
+}
+
+#[test]
 fn nodes_of_kind_returns_nodes_in_preorder() {
     // The nodes come outer before inner and in file order, as a cursor walk returns them
     let p = assert_clean("program P;\nbegin\n  X := (1 + (2 * 3));\n  Y := (4);\nend.\n");

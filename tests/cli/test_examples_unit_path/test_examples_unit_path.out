@@ -1,0 +1,5 @@
+running 2 tests (seed 1)
+ok    One_test.FirstIsOne (Nms)
+ok    One.First (example) (Nms)
+
+test result: ok. 2 ok; 0 failed; 0 errors; 0 skipped; 0 filtered out

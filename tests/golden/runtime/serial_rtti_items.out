@@ -1,0 +1,5 @@
+{"Empty":[],"None":null,"Sub":[1,2,3],"Points":[{"X":1,"Y":2}],"Items":[{"N":7}],"One":["one"],"Counts":{"a":1},"ById":{"5":{"N":8}},"Nested":{"n":[[1,2]]},"Several":[[],["x"]]}
+{"a":1}
+[{"N":7}]
+6
+TRUE

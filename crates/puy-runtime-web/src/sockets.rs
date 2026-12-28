@@ -11,6 +11,10 @@
 //! - `resolve`: the names other than `localhost` (with `loopback`) and numeric addresses are
 //!   resolved by `network.resolve(name)`.
 //!
+//! In a run that may start child processes, the network inside the page is one for the whole tree
+//! of processes, and so are the names of the named pipes (`crate::listeners`). A connection that
+//! stays in one process is still Rust only.
+//!
 //! A section of the runtime (`docs/spec/web.md` 2): its imports are in the section `sockets` of
 //! `crate::imports` and of the glue, its capabilities go into the `HostSet` through [`install`]
 //! and its extensions into the runtime's set through [`extend`].
@@ -20,7 +24,7 @@
 //! gets a `Net` on the same network. Without `loopback` or `connect` the run has no `Net`.
 
 mod page;
-mod stream;
+pub(crate) mod stream;
 
 use std::cell::RefCell;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -31,7 +35,7 @@ use puy_host::{
     UnixListener, UnixStream, ready,
 };
 
-pub(crate) use page::PageNet;
+pub(crate) use page::{Key, MemoryListener, PageNet};
 pub(crate) use stream::GlueStream;
 
 // The bits of the export `puy_network`: what the glue's `network` has (only the browser sets them)
@@ -50,6 +54,12 @@ const CONNECT: u32 = 2;
     allow(dead_code)
 )]
 const RESOLVE: u32 = 4;
+/// The run is a process of a tree, which shares the ports and the names of pipes.
+#[cfg_attr(
+    not(any(test, all(target_arch = "wasm32", target_os = "unknown"))),
+    allow(dead_code)
+)]
+const TREE: u32 = 8;
 
 /// What the network refuses: TLS, UDP and Unix domain sockets (`ENotSupportedException`).
 const NO_TLS: &str = "TLS is not available in the browser";
@@ -65,6 +75,8 @@ const NO_LISTEN: &str = "listening needs the network inside the page";
 struct Network {
     /// The network inside the page (`network.loopback`).
     page: Option<PageNet>,
+    /// The named pipes of the tree of processes: the same table as `page`, if there is one.
+    pipes: Option<PageNet>,
     /// `network.connect`.
     outside: bool,
     /// `network.resolve`.
@@ -83,8 +95,11 @@ thread_local! {
     allow(dead_code)
 )]
 fn set_network(flags: u32) {
+    let tree = flags & TREE != 0;
+    let net = PageNet::new(tree);
     let network = Network {
-        page: (flags & LOOPBACK != 0).then(PageNet::new),
+        page: (flags & LOOPBACK != 0).then(|| net.clone()),
+        pipes: tree.then_some(net),
         outside: flags & CONNECT != 0,
         names: flags & RESOLVE != 0,
     };
@@ -94,6 +109,17 @@ fn set_network(flags: u32) {
 /// Whether the run has the network inside the page (the section `serve` gives the receiver then).
 pub(crate) fn has_loopback() -> bool {
     NETWORK.with_borrow(|n| n.as_ref().is_some_and(|n| n.page.is_some()))
+}
+
+/// The named pipes of the run, if it is a process of a tree.
+pub(crate) fn pipes() -> Option<PageNet> {
+    NETWORK.with_borrow(|n| n.as_ref().and_then(|n| n.pipes.clone()))
+}
+
+/// The table of the listeners of the run, for the section `listeners`.
+#[cfg_attr(any(unix, windows), allow(dead_code))]
+pub(crate) fn listeners() -> Option<PageNet> {
+    NETWORK.with_borrow(|n| n.as_ref().and_then(|n| n.page.clone()))
 }
 
 /// Adds the section's capabilities to the `HostSet` of an isolate: a `Net` on the network of the
@@ -174,23 +200,27 @@ impl Net for BrowserNet {
     /// A loopback address reaches the listeners of the page; the others go to `network.connect`.
     fn tcp_connect(&mut self, to: SocketAddr) -> HostFuture<Box<dyn TcpStream>> {
         match &self.page {
-            Some(page) if to.ip().is_loopback() => {
-                ready(page.connect(to).map(|s| Box::new(s) as Box<dyn TcpStream>))
-            }
+            Some(page) if to.ip().is_loopback() => page.connect(&Key::Port(to.port()), to),
             _ if self.outside => stream::connect(to),
             _ => ready(Err(HostError::unsupported(OUTSIDE))),
         }
     }
 
-    fn tcp_listen(
-        &mut self,
-        at: SocketAddr,
-        _backlog: u32,
-    ) -> Result<Box<dyn TcpListener>, HostError> {
+    fn tcp_listen(&mut self, at: SocketAddr, _backlog: u32) -> HostFuture<Box<dyn TcpListener>> {
         match &self.page {
-            Some(page) => page.listen(at),
-            None => Err(HostError::unsupported(NO_LISTEN)),
+            Some(page) => {
+                let listen = page.listen(Key::Port(at.port()), at);
+                Box::pin(async move { Ok(Box::new(listen.await?) as Box<dyn TcpListener>) })
+            }
+            None => ready(Err(HostError::unsupported(NO_LISTEN))),
         }
+    }
+
+    fn take_passed_tcp_listeners(&mut self) -> Result<Vec<Box<dyn TcpListener>>, HostError> {
+        Ok(match &self.page {
+            Some(page) => crate::listeners::passed(page),
+            None => Vec::new(),
+        })
     }
 
     fn udp_bind(&mut self, _at: SocketAddr) -> Result<Box<dyn UdpSocket>, HostError> {
@@ -247,7 +277,7 @@ mod tests {
             assert!(waits(&mut net.tcp_connect(addr(to))), "{idx}");
         }
         assert_eq!(
-            net.tcp_listen(addr("127.0.0.1:0"), 1).err().unwrap().kind,
+            error(net.tcp_listen(addr("127.0.0.1:0"), 1)),
             HostErrorKind::Unsupported
         );
         assert_eq!(error(net.resolve("localhost")), HostErrorKind::HostNotFound);
@@ -260,7 +290,7 @@ mod tests {
     // listener) and only the others go to `network.connect`; `localhost` is the page's.
     #[test]
     fn loopback_stays_in_the_page() {
-        let page = PageNet::new();
+        let page = PageNet::new(false);
         let mut net = BrowserNet::new(Some(page), true, true);
         assert_eq!(
             error(net.tcp_connect(addr("127.0.0.1:81"))),
@@ -273,7 +303,7 @@ mod tests {
             Poll::Ready(Ok(ips)) if ips == [IpAddr::V4(Ipv4Addr::LOCALHOST)]
         ));
         assert!(waits(&mut net.resolve("example.com")));
-        let mut page_only = BrowserNet::new(Some(PageNet::new()), false, false);
+        let mut page_only = BrowserNet::new(Some(PageNet::new(false)), false, false);
         assert_eq!(
             error(page_only.tcp_connect(addr("192.0.2.10:7"))),
             HostErrorKind::Unsupported
@@ -295,6 +325,8 @@ mod tests {
             (CONNECT, true, false),
             (LOOPBACK, true, true),
             (LOOPBACK | CONNECT | RESOLVE, true, true),
+            (TREE, false, false),
+            (TREE | LOOPBACK, true, true),
         ]
         .into_iter()
         .enumerate()
@@ -305,6 +337,7 @@ mod tests {
             assert_eq!(host.net.is_some(), net, "{idx}");
             assert_eq!(host.extras.get::<LoopbackNet>().is_some(), mark, "{idx}");
             assert_eq!(has_loopback(), mark, "{idx}");
+            assert_eq!(pipes().is_some(), flags & TREE != 0, "{idx}");
         }
         NETWORK.set(None);
     }

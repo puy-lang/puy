@@ -20,7 +20,7 @@
   0003  LoadZero     r8
   0004  NewOf        r8, r7
   0005  Move         r9, r8
-  0006  CallVirtual  r9, 6
+  0006  CallMethod   r9, f1
   0007  Move         r10, r8
   0008  CallVirtual  r10, 1
   0009  LoadZero     r0

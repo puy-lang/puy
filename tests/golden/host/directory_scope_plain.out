@@ -1,0 +1,48 @@
+host
+d/. InsideOnly TRUE
+text 3
+b
+out: EInOutError ekPathEscapes: cannot open file './../work/a': './..' leads out of the directory
+link: ENotSupportedException ekUnsupported: cannot create link 'l': not supported
+read link: EInOutError ekOther: cannot read link 'moved': not a symbolic link
+permissions: ENotSupportedException ekUnsupported: cannot set the permissions of 'moved': not supported
+owner: ENotSupportedException ekUnsupported: cannot set the owner of 'moved': not supported
+new file: ENotSupportedException ekUnsupported: cannot create file 'n': not supported
+new directory: ENotSupportedException ekUnsupported: cannot create directory 'n': not supported
+FALSE
+text
+missing: EDirectoryNotFoundException ekNotFound: cannot open directory 'none': directory not found
+empty: EArgumentException: the path is empty
+a file: EInOutError ekOther: cannot open directory '/work/d/moved': not a directory
+only IFileSystem
+/ InsideOnly FALSE
+text 3
+b
+out: EInOutError ekPathEscapes: cannot open file './../work/a': './..' leads out of the directory
+link: ENotSupportedException ekUnsupported: the installed file system cannot create link 'l'
+read link: ENotSupportedException ekUnsupported: the installed file system cannot read link 'moved'
+permissions: ENotSupportedException ekUnsupported: the installed file system cannot set the permissions of 'moved'
+owner: ENotSupportedException ekUnsupported: the installed file system cannot set the owner of 'moved'
+new file: ENotSupportedException ekUnsupported: the installed file system cannot create file 'n'
+new directory: ENotSupportedException ekUnsupported: the installed file system cannot create directory 'n'
+FALSE
+through a link: EInOutError ekPathEscapes: cannot list directory 'link': 'link' is a symbolic link
+backslash: EInOutError ekPathEscapes: cannot open file '..\moved': '..' leads out of the directory
+FALSE TRUE
+memory
+/to-data TRUE FALSE
+/to-data/sub InsideOnly
+moved with it TRUE FALSE
+TRUE TRUE
+TRUE fkDirectory 5
+delete the working directory: EInOutError ekPermissionDenied: cannot delete directory 'work': permission denied
+move the working directory: EInOutError ekPermissionDenied: cannot move 'work' to 'w': permission denied
+text
+4 TRUE TRUE
+order-BB order-aa order-zz order-～z order-😀z 
+closed
+f TRUE
+13 TRUE
+exists: EInvalidOperation: the directory '/to-data' is closed
+open: EInvalidOperation: the directory '/to-data' is closed
+scope: EInvalidOperation: the directory '/to-data' is closed

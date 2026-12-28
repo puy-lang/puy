@@ -39,6 +39,9 @@ pub(crate) enum Ty {
     Bytes,
     /// `&[u8]`: borrowed from the argument.
     BytesRef,
+    /// `BytesArg`: read through the `CallCtx`, not copied. Hidden, for the standard library: only
+    /// a parameter of a routine that takes the `CallCtx`.
+    BytesArg,
     /// `PasObj<C>` (or `Option<PasObj<C>>`): an instance held by Rust.
     Obj { class: String, opt: bool },
     /// `C` (or `Option<C>`) by value: a new instance (results only).
@@ -67,7 +70,7 @@ impl Ty {
         Some(match self {
             Ty::Scalar(p) | Ty::Text(p) => (*p).to_string(),
             Ty::StrRef | Ty::PasStr => "string".to_string(),
-            Ty::Bytes | Ty::BytesRef => "TArray<Byte>".to_string(),
+            Ty::Bytes | Ty::BytesRef | Ty::BytesArg => "TArray<Byte>".to_string(),
             Ty::Obj { class, .. } | Ty::NewObj { class, .. } => class.clone(),
             Ty::Func { sig, .. } => sig.clone(),
             Ty::Enum(e) | Ty::Record(e) => e.clone(),
@@ -138,6 +141,7 @@ pub(crate) fn classify(ty: &Type, known: &KnownTypes, this: Option<&str>) -> syn
                 "String" | "PasString" => Ok(Ty::Text("string")),
                 "Utf8String" => Ok(Ty::Text("UTF8String")),
                 "PasStr" => Ok(Ty::PasStr),
+                "BytesArg" => Ok(Ty::BytesArg),
                 "Vec" => match type_arg(seg) {
                     Some(t) if is_ident_type(t, "u8") => Ok(Ty::Bytes),
                     Some(t) => Ok(Ty::Array(Box::new(element(t, known)?))),
@@ -175,7 +179,7 @@ pub(crate) fn classify(ty: &Type, known: &KnownTypes, this: Option<&str>) -> syn
                         Ty::NewObj { class, opt: false } => Ok(Ty::NewObj { class, opt: true }),
                         Ty::Func { sig, opt: false } => Ok(Ty::Func { sig, opt: true }),
                         t if is_element(&t) => Ok(Ty::Nullable(Box::new(t))),
-                        Ty::StrRef | Ty::PasStr | Ty::BytesRef | Ty::SliceRef(_) => err(
+                        Ty::StrRef | Ty::PasStr | Ty::BytesRef | Ty::BytesArg | Ty::SliceRef(_) => err(
                             "`Option` of a value type is a `Nullable<T>`, copied with its value: \
                              take an owned value (`Option<String>`, `Option<PasString>`, \
                              `Option<Vec<T>>`)"
@@ -272,11 +276,13 @@ pub(crate) fn classify_return(
     };
     let t = classify(inner, known, this)?;
     match t {
-        Ty::StrRef | Ty::PasStr | Ty::BytesRef | Ty::SliceRef(_) | Ty::Ctx => Err(syn::Error::new(
-            inner.span(),
-            "a `native` routine returns owned values (`String`, `PasString`, `Vec<u8>`, …), not \
+        Ty::StrRef | Ty::PasStr | Ty::BytesRef | Ty::BytesArg | Ty::SliceRef(_) | Ty::Ctx => {
+            Err(syn::Error::new(
+                inner.span(),
+                "a `native` routine returns owned values (`String`, `PasString`, `Vec<u8>`, …), not \
              references",
-        )),
+            ))
+        }
         t => Ok((t, is_result)),
     }
 }
@@ -377,6 +383,7 @@ mod tests {
             ("PasStr<'_>", "string"),
             ("Utf8String", "UTF8String"),
             ("&[u8]", "TArray<Byte>"),
+            ("BytesArg", "TArray<Byte>"),
             ("Vec<u8>", "TArray<Byte>"),
             ("PasObj<Self>", "TCounter"),
             ("Option<PasObj<Counter>>", "TCounter"),
@@ -422,6 +429,8 @@ mod tests {
             ("Option<PasStr<'_>>", "take an owned value"),
             ("Option<&[u8]>", "take an owned value"),
             ("Option<&[i32]>", "take an owned value"),
+            ("Option<BytesArg>", "take an owned value"),
+            ("Vec<BytesArg>", "a field of a record or an element"),
             ("Option<IntFunc>", "`PasFn<IntFunc>`"),
             ("Option<usize>", "`usize` has no Pascal counterpart"),
             ("PasFn", "name the signature"),

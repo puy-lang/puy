@@ -1,0 +1,17 @@
+# @acme/core
+
+## Acme.Core
+
+```pascal
+type TBase = class(TRefObject) // reference counted: do not call Free
+end;
+```
+
+# @acme/app
+
+## Acme.App
+
+```pascal
+type TMain = class(TBase) // reference counted: do not call Free
+end;
+```

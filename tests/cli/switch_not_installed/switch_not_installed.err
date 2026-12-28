@@ -1,0 +1,4 @@
+error[E2515]: puy `0.0.2` is not installed (required by `puy.lock`), and it cannot be fetched from `no-toolchain-mirror`: cannot read `no-toolchain-mirror/download/v0.0.2/SHA256SUMS`: file not found
+  = note: the toolchains of `PUY_HOME` have no puy
+  = note: `puy +local …` runs the command with this puy (`<version>`)
+  = note: `PUY_TOOLCHAIN_MIRROR` names where puy is fetched from (a URL or a directory)

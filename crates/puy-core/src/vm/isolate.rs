@@ -661,6 +661,10 @@ impl Isolate {
         iso.link.counter = counter;
         iso.link.number = number;
         iso.link.name = name;
+        #[cfg(any(test, feature = "instrument"))]
+        if let Some(trace) = iso.probe.as_deref_mut().and_then(|p| p.trace()) {
+            trace.isolate_started(number, iso.link.name.as_deref());
+        }
         iso.link.program = Arc::clone(&program);
         iso.link.pool.member = pool.clone();
         {
@@ -762,14 +766,28 @@ impl Isolate {
 
     /// The finishing stage of an isolate the program started is over: its result is placed
     /// (`docs/spec/isolates.md` 12.2 steps 7 and 8). Standard output was written out before.
-    /// What its probe counted is added to the totals first, for whoever waits for the result.
+    /// What its probe counted is added to the totals first, for whoever waits for the result, but
+    /// after the isolate let go of all it holds, for the reference counts the trace follows.
     pub(super) fn place_child_result(&mut self) -> Result<(), super::heap::BadRef> {
-        #[cfg(any(test, feature = "instrument"))]
-        self.end_probe();
         let Some(c) = self.link.child.take() else {
+            #[cfg(any(test, feature = "instrument"))]
+            self.end_probe();
             return Ok(());
         };
-        let outcome = self.child_outcome(&c)?;
+        let outcome = self.child_ended(&c);
+        #[cfg(any(test, feature = "instrument"))]
+        self.end_probe();
+        let pool = self.link.pool.member.clone();
+        conclude_start(&self.link.program, &c.body, pool.as_deref(), outcome?);
+        Ok(())
+    }
+
+    /// The outcome of the isolate, which then lets go of what it holds for it.
+    fn child_ended(&mut self, c: &Child) -> Result<Outcome, super::heap::BadRef> {
+        // Also of one that ended past the grace period, without the finishing stage
+        #[cfg(any(test, feature = "instrument"))]
+        self.trace_refs_end(false);
+        let outcome = self.child_outcome(c)?;
         for v in [c.entry, c.main_exception]
             .into_iter()
             .chain(c.init_failure.map(|(_, x)| x))
@@ -780,9 +798,7 @@ impl Isolate {
         if c.result_kind.is_some_and(|k| k != SLOT_PLAIN) {
             self.heap.release(c.value)?;
         }
-        let pool = self.link.pool.member.clone();
-        conclude_start(&self.link.program, &c.body, pool.as_deref(), outcome);
-        Ok(())
+        Ok(outcome)
     }
 
     fn child_outcome(&mut self, c: &Child) -> Result<Outcome, super::heap::BadRef> {
@@ -860,7 +876,7 @@ impl Isolate {
         p
     }
 
-    fn class_name_of(&self, x: Slot) -> Result<String, super::heap::BadRef> {
+    pub(super) fn class_name_of(&self, x: Slot) -> Result<String, super::heap::BadRef> {
         let ty = self.heap.obj_class(x).map_err(|e| super::heap::BadRef {
             message: format!("{e:?}"),
         })?;

@@ -5,7 +5,7 @@
   g2 D: TArray<Integer>
 .func f0 System.SysUtils.<fini> params=0
 bb0:
-  .line 82
+  .line 102
   RetVoid
 .finally
 .func f1 DumpValueParams.<main> params=0
@@ -89,9 +89,9 @@ bb0:
   LoadInt      t3, 2
   NewArr       t3, TArray<Integer>
   LoadZero     t4
-  DynSet       t3, t4, t1
+  BytesSet     t3, t4, t1
   LoadInt      t4, 1
-  DynSet       t3, t4, t2
+  BytesSet     t3, t4, t2
   MoveRef      t0, t3
   StoreGlobalRef t0, g2
   Release      t0
@@ -103,7 +103,7 @@ bb0:
   .line 94
   LoadGlobal   t9, g2
   LoadZero     t10
-  DynGet       t8, t9, t10
+  BytesGet     t8, t9, t10
   IntToStr     t7, t8
   LoadConst    t11, "\n"
   ConcatStr    t7, t7, t11
@@ -125,9 +125,9 @@ bb0:
   LoadInt      t25, 2
   NewArr       t25, TArray<Integer>
   LoadZero     t26
-  DynSet       t25, t26, t23
+  BytesSet     t25, t26, t23
   LoadInt      t26, 1
-  DynSet       t25, t26, t24
+  BytesSet     t25, t26, t24
   MoveRef      t22, t25
   Move         t18, t22
   New          t27, DumpValueParams.TNode
@@ -341,7 +341,7 @@ bb0:
   .line 57
   LoadZero     t0
   LoadInt      t1, 9
-  DynSet       v0, t0, t1
+  BytesSet     v0, t0, t1
   .line 58
   RetVoid
 .finally

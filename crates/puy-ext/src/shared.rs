@@ -1,6 +1,6 @@
 //! The side of a shared library of the C ABI (`docs/spec/c-abi.md`): what makes the extensions
 //! of a crate its registration table, calls their bodies, and gives them a [`CallCtx`] that goes
-//! through the function table `core` in place of the VM. Used by [`export!`](crate::export) and
+//! through the function tables in place of the VM. Used by [`export!`](crate::export) and
 //! by the code the attributes generate; not an API of its own.
 //!
 //! The runtime is trusted to do as the ABI says: the pointers it gives are what they are said to
@@ -12,25 +12,30 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
+use std::pin::Pin;
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use std::task::{Context, Poll};
 
 use puy_ext_abi::*;
 pub use puy_ext_abi::{PuyExtension, PuyIsolate, PuyResult, PuyRuntime, PuyStatus, PuyValue};
 
 use crate::{
-    AbandonToken, AsyncFn, CallCtx, ErrorExtra, ExtFuture, Extension, HostError, HostFuture,
-    LogFields, LogLevel, LogRecord, LogValue, ObjectArg, PasError, PasRef, PasStr, PasString,
-    RefKind, ReleaseQueue, SyncFn, TaskCall, Value, Vm,
+    AbandonToken, AsyncFn, CallCtx, ErrorExtra, ExtFuture, Extension, FileOp, FileRequest, Job,
+    JobFuture, LaneOf, LogFields, LogLevel, LogRecord, LogValue, NumberSlice, Numbers, ObjectArg,
+    PasError, PasRef, PasStr, PasString, RefKind, ReleaseQueue, SyncFn, TaskCall, Value, Vm, copy,
 };
 
 // ---- The function table and the memory ----
 
 /// The function table `core`, once the entry point was called.
 static CORE: AtomicPtr<PuyCore> = AtomicPtr::new(null_mut());
+/// The function table `task`.
+static TASK: AtomicPtr<PuyTask> = AtomicPtr::new(null_mut());
+/// The function table `file`: NULL in a library whose units do not use files.
+static FILES: AtomicPtr<PuyFiles> = AtomicPtr::new(null_mut());
 
 fn table() -> Option<&'static PuyCore> {
     // SAFETY: NULL, or the table of the runtime, which stays until the process ends
@@ -41,20 +46,35 @@ fn core() -> &'static PuyCore {
     table().expect("the runtime calls the library only after it gave the table")
 }
 
+fn task() -> &'static PuyTask {
+    // SAFETY: as in `table`
+    unsafe { TASK.load(Ordering::Acquire).as_ref() }
+        .expect("the runtime calls the library only after it gave the tables")
+}
+
 /// The allocator of the library: the runtime's, so that the memory counts as the program's
 /// (`docs/spec/c-abi.md` 7), and [`early`] before the entry point was called.
+///
+/// A refusal is returned under the mark of [`fallible`](crate::fallible), which is the library's
+/// own (the runtime does not see it), and ends the process with F0003 elsewhere. The mark is read
+/// only after a refusal: reading it takes a call in a library.
 pub struct Allocator;
 
-// SAFETY: the runtime's functions keep the contract of `GlobalAlloc` (they never return NULL), and
-// a block of `early` is told by its address
+// SAFETY: the runtime's functions keep the contract of `GlobalAlloc`, and a block of `early` is
+// told by its address
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        match table() {
-            // SAFETY: a size and an alignment of a `Layout`
-            Some(core) => unsafe {
-                (core.mem_alloc)(layout.size() as u64, layout.align() as u64).cast()
-            },
-            None => early::alloc(layout),
+        let Some(core) = table() else {
+            return early::alloc(layout);
+        };
+        let (size, align) = (layout.size() as u64, layout.align() as u64);
+        // SAFETY: a size and an alignment of a `Layout`
+        unsafe {
+            let block = (core.mem_try_alloc)(size, align);
+            if block.is_null() && !puy_host::alloc::in_fallible() {
+                return (core.mem_alloc)(size, align).cast();
+            }
+            block.cast()
         }
     }
 
@@ -68,15 +88,17 @@ unsafe impl GlobalAlloc for Allocator {
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if !early::holds(block) {
-            // SAFETY: as in `dealloc`
+            let core = core();
+            let (old, align) = (layout.size() as u64, layout.align() as u64);
+            let new = new_size as u64;
+            // SAFETY: as in `dealloc`; a refusal leaves the block as it was
             return unsafe {
-                (core().mem_realloc)(
-                    block.cast(),
-                    layout.size() as u64,
-                    layout.align() as u64,
-                    new_size as u64,
-                )
-                .cast()
+                let grown = (core.mem_try_realloc)(block.cast(), old, align, new);
+                if grown.is_null() && !puy_host::alloc::in_fallible() {
+                    (core.mem_realloc)(block.cast(), old, align, new).cast()
+                } else {
+                    grown.cast()
+                }
             };
         }
         // SAFETY: the caller's promise for the new size, and both blocks hold the bytes copied
@@ -230,22 +252,45 @@ pub unsafe fn start(
     runtime: *const PuyRuntime,
     extensions: fn() -> Vec<&'static Extension>,
 ) -> *const PuyExtension {
-    let name = str_of(PUY_CORE_NAME);
-    // SAFETY: the function of the runtime; the table of this name and revision is a `PuyCore`
-    let core = unsafe { ((*runtime).table)(runtime, &raw const name, PUY_CORE_REVISION) };
-    CORE.store(core.cast_mut().cast(), Ordering::Release);
+    let give = |name: &str, revision| {
+        let name = str_of(name);
+        // SAFETY: the function of the runtime
+        unsafe { ((*runtime).table)(runtime, &raw const name, revision) }.cast_mut()
+    };
+    // The tables of these names and revisions are a `PuyCore`, a `PuyTask` and a `PuyFiles`
+    TASK.store(
+        give(PUY_TASK_NAME, PUY_TASK_REVISION).cast(),
+        Ordering::Release,
+    );
+    let core = give(PUY_CORE_NAME, PUY_CORE_REVISION);
+    CORE.store(core.cast(), Ordering::Release);
     if !core.is_null() {
         // The library has a `std` of its own, whose panics the runtime's hook does not see
         std::panic::set_hook(Box::new(|info| fatal(&crate::panic_message(info))));
     }
-    // Without the table the runtime reads which one is asked for, and refuses the library
+    // Without a table the runtime reads which ones are asked for, and refuses the library
     let extensions = EXTENSIONS.get_or_init(extensions);
     let units: Vec<PuyUnit> = extensions.iter().map(|e| unit(e)).collect();
-    let tables = vec![PuyTableUse {
-        name: str_of(PUY_CORE_NAME),
-        revision: PUY_CORE_REVISION,
-        reserved: 0,
-    }];
+    let mut tables = vec![
+        (PUY_CORE_NAME, PUY_CORE_REVISION),
+        (PUY_TASK_NAME, PUY_TASK_REVISION),
+    ];
+    if extensions
+        .iter()
+        .any(|e| crate::files::uses_files(e.source))
+    {
+        let files = give(PUY_FILE_NAME, PUY_FILE_REVISION);
+        FILES.store(files.cast(), Ordering::Release);
+        tables.push((PUY_FILE_NAME, PUY_FILE_REVISION));
+    }
+    let tables: Vec<PuyTableUse> = tables
+        .into_iter()
+        .map(|(name, revision)| PuyTableUse {
+            name: str_of(name),
+            revision,
+            reserved: 0,
+        })
+        .collect();
     Box::leak(Box::new(PuyExtension {
         size: size_of::<PuyExtension>() as u32,
         table_size: size_of::<PuyTableUse>() as u32,
@@ -425,11 +470,33 @@ unsafe fn text<'a>(v: &PuyValue) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(bytes(v)) }
 }
 
+/// The numbers of a `PUY_INT32S` to `PUY_DOUBLES`, or `None` for a value of another kind.
+///
+/// # Safety
+///
+/// As [`bytes`].
+unsafe fn numbers<'a>(v: &PuyValue) -> Option<NumberSlice<'a>> {
+    // SAFETY: the caller's promise; the reals are read by their bits, of the same size and
+    // alignment
+    unsafe {
+        Some(match v.kind {
+            PUY_INT32S => NumberSlice::Int32(slice(v.u.int32s, v.aux)),
+            PUY_UINT32S => NumberSlice::UInt32(slice(v.u.uint32s, v.aux)),
+            PUY_INT64S => NumberSlice::Int(slice(v.u.int64s, v.aux)),
+            PUY_SINGLES => NumberSlice::Single(slice(v.u.singles.cast(), v.aux)),
+            PUY_DOUBLES => NumberSlice::Double(slice(v.u.doubles.cast(), v.aux)),
+            _ => return None,
+        })
+    }
+}
+
 /// The values given to the runtime, and the memory they point at.
 #[derive(Default)]
 struct Given {
     /// Moving a `Vec` leaves its items where they are.
     items: Vec<Vec<PuyValue>>,
+    /// Numbers of the types without a kind of their own.
+    widened: Vec<Vec<i64>>,
 }
 
 impl Given {
@@ -464,6 +531,7 @@ impl Given {
             Value::Bytes(b) => bytes(PUY_BYTES, b),
             Value::Record(v) => self.list(PUY_RECORD, v)?,
             Value::Array(v) => self.list(PUY_ARRAY, v)?,
+            Value::Numbers(n) => self.numbers(n),
             Value::Ref(r) => PuyValue {
                 u: PuyValueData {
                     r#ref: r.raw().0 as u64,
@@ -486,6 +554,34 @@ impl Given {
                 }
             }
         })
+    }
+
+    fn numbers(&mut self, n: &Numbers) -> PuyValue {
+        // The pointers of the kinds are the same: to numbers of the type of the `Vec`, or of the
+        // other type of the same bits (`UInt64`)
+        fn shown<T>(kind: u32, n: &[T]) -> PuyValue {
+            PuyValue {
+                u: PuyValueData {
+                    bytes: n.as_ptr().cast(),
+                },
+                aux: n.len() as u64,
+                ..empty(kind)
+            }
+        }
+        let wide: Vec<i64> = match n {
+            Numbers::I32(v) => return shown(PUY_INT32S, v),
+            Numbers::U32(v) => return shown(PUY_UINT32S, v),
+            Numbers::I64(v) => return shown(PUY_INT64S, v),
+            Numbers::U64(v) => return shown(PUY_INT64S, v),
+            Numbers::F32(v) => return shown(PUY_SINGLES, v),
+            Numbers::F64(v) => return shown(PUY_DOUBLES, v),
+            Numbers::I8(v) => v.iter().map(|&x| x.into()).collect(),
+            Numbers::I16(v) => v.iter().map(|&x| x.into()).collect(),
+            Numbers::U16(v) => v.iter().map(|&x| x.into()).collect(),
+        };
+        let given = shown(PUY_INT64S, &wide);
+        self.widened.push(wide);
+        given
     }
 
     fn list(&mut self, kind: u32, values: &[Value]) -> Result<PuyValue, PasError> {
@@ -576,13 +672,10 @@ unsafe fn finish(result: *mut PuyResult, r: Result<Value, PasError>) -> PuyStatu
 
 // ---- Calls ----
 
-/// What a body sees of the VM: the arguments of the call, and the functions of `core`.
-struct Call<'a> {
-    isolate: *mut PuyIsolate,
+/// The isolate a call or a wait is in.
+struct Isolate {
+    raw: *mut PuyIsolate,
     queue: Rc<ReleaseQueue>,
-    name: &'static str,
-    args: &'a [PuyValue],
-    abandon: Option<AbandonToken>,
 }
 
 /// A result of the library's own.
@@ -595,11 +688,114 @@ impl Drop for Scratch {
     }
 }
 
-/// The failure of a function there is no way to do yet.
-fn not_yet(what: &str) -> HostError {
-    HostError::unsupported(format!(
-        "{what} is not available to a prebuilt extension yet"
-    ))
+/// The failure of a function called where the runtime does not allow it.
+fn refused() -> PasError {
+    PasError::invalid_operation("the runtime does not allow this call here")
+}
+
+impl Isolate {
+    /// The isolate of `queue`, unless it ended.
+    fn of(queue: &Rc<ReleaseQueue>) -> Option<Isolate> {
+        let raw = queue.link.isolate.get();
+        (!raw.is_null()).then(|| Isolate {
+            raw,
+            queue: Rc::clone(queue),
+        })
+    }
+
+    fn scratch(&self) -> Scratch {
+        // SAFETY: the isolate has not ended
+        Scratch(unsafe { (core().result_new)(self.raw) })
+    }
+
+    /// A reference of the library's own to the value of `r`.
+    fn retain(&self, r: u64) -> PasRef {
+        // SAFETY: a reference the runtime gave, valid now
+        let kept = unsafe { (core().retain)(self.raw, r) };
+        PasRef::from_raw(kept as i64, RefKind::Object, 0, Rc::clone(&self.queue))
+    }
+
+    /// A copy of the value `v` of the runtime (`EOutOfMemory` when there is no memory for it).
+    ///
+    /// # Safety
+    ///
+    /// It is valid.
+    unsafe fn copy(&self, v: &PuyValue) -> Result<Value, PasError> {
+        // SAFETY: the kind says which field is set, and what it points at
+        unsafe {
+            Ok(match v.kind {
+                PUY_NOTHING => Value::Nothing,
+                PUY_INT => Value::Int(v.u.i),
+                PUY_DOUBLE => Value::Float(v.u.f),
+                PUY_ASCII => Value::PasString(PasStr::Ascii(bytes(v)).try_to_pas_string()?),
+                PUY_UTF16 => {
+                    Value::PasString(PasString::try_from_utf16_slice(slice(v.u.units, v.aux))?)
+                }
+                PUY_UTF8 => Value::Str(copy::copied_str(text(v))?),
+                PUY_BYTES => Value::Bytes(copy::copied_slice(bytes(v))?),
+                PUY_RECORD => Value::Record(self.copy_items(v)?),
+                PUY_ARRAY => Value::Array(self.copy_items(v)?),
+                PUY_OBJECT => Value::Ref(self.retain(v.aux)),
+                PUY_REF => Value::Ref(self.retain(v.u.r#ref)),
+                // `PUY_NIL`; no other kind of this revision is given
+                _ => match numbers(v) {
+                    Some(n) => Value::Array(n.to_values()?),
+                    None => Value::Nil,
+                },
+            })
+        }
+    }
+
+    /// # Safety
+    ///
+    /// As [`Isolate::copy`], of a `PUY_RECORD` or `PUY_ARRAY`.
+    unsafe fn copy_items(&self, v: &PuyValue) -> Result<Vec<Value>, PasError> {
+        // SAFETY: the caller's promise
+        unsafe { copy::converted(slice(v.u.items, v.aux).iter().map(|v| self.copy(v))) }
+    }
+
+    /// How a function of the runtime that returned `status` ended: its value, or its failure.
+    fn outcome(&self, status: PuyStatus, result: &Scratch) -> Result<Value, PasError> {
+        // SAFETY: a result of this library, not changed while it is read here
+        unsafe {
+            let outcome = &*(core().result_read)(result.0);
+            let owned = |s: PuyStr| String::from_utf8_lossy(slice(s.data, s.len)).into_owned();
+            match (status, outcome.error.as_ref()) {
+                (PUY_OK, _) => self.copy(&outcome.value),
+                (PUY_RAISE, Some(e)) => Err(PasError::Raise {
+                    class: owned(e.class_name).into(),
+                    message: owned(e.message),
+                    extra: match e.extra {
+                        PUY_EXTRA_CODE => ErrorExtra::Int(e.code),
+                        PUY_EXTRA_VALUE => ErrorExtra::Str(owned(e.value)),
+                        PUY_EXTRA_HOST => ErrorExtra::Host {
+                            code: e.code,
+                            kind: e.io_kind,
+                        },
+                        _ => ErrorExtra::None,
+                    },
+                }),
+                (PUY_RERAISE, _) => match self.copy(&outcome.value)? {
+                    Value::Ref(r) => Err(PasError::Pascal(r)),
+                    _ => Err(PasError::Halt),
+                },
+                (PUY_FATAL, Some(e)) => Err(PasError::Fatal {
+                    message: owned(e.message),
+                }),
+                (PUY_REFUSED, _) => Err(refused()),
+                // `PUY_HALT`: the runtime goes on with it, whatever the body returns
+                _ => Err(PasError::Halt),
+            }
+        }
+    }
+}
+
+/// What a body sees of the VM: the arguments of the call, and the function tables.
+struct Call<'a> {
+    isolate: Isolate,
+    name: &'static str,
+    args: &'a [PuyValue],
+    abandon: Option<AbandonToken>,
 }
 
 impl<'a> Call<'a> {
@@ -617,25 +813,15 @@ impl<'a> Call<'a> {
         unsafe {
             let queue = ManuallyDrop::new(Rc::from_raw((*isolate).data.cast::<ReleaseQueue>()));
             Call {
-                isolate,
-                queue: Rc::clone(&queue),
+                isolate: Isolate {
+                    raw: isolate,
+                    queue: Rc::clone(&queue),
+                },
                 name,
                 args: slice(args, count.into()),
                 abandon: None,
             }
         }
-    }
-
-    fn scratch(&self) -> Scratch {
-        // SAFETY: the isolate of the call
-        Scratch(unsafe { (core().result_new)(self.isolate) })
-    }
-
-    /// A reference of the library's own to the value of `r`.
-    fn retain(&self, r: u64) -> PasRef {
-        // SAFETY: a reference the runtime gave, valid now
-        let kept = unsafe { (core().retain)(self.isolate, r) };
-        PasRef::from_raw(kept as i64, RefKind::Object, 0, Rc::clone(&self.queue))
     }
 
     /// Argument `i`, if it is of one of the kinds `kinds`.
@@ -653,82 +839,6 @@ impl<'a> Call<'a> {
                 "EInvalidCast",
                 format!("`{}` has no argument {i}", self.name),
             )),
-        }
-    }
-
-    /// A copy of the value `v` of the runtime.
-    ///
-    /// # Safety
-    ///
-    /// It is valid.
-    unsafe fn copy(&self, v: &PuyValue) -> Value {
-        // SAFETY: the kind says which field is set, and what it points at
-        unsafe {
-            match v.kind {
-                PUY_NOTHING => Value::Nothing,
-                PUY_INT => Value::Int(v.u.i),
-                PUY_DOUBLE => Value::Float(v.u.f),
-                PUY_ASCII => Value::PasString(PasStr::Ascii(bytes(v)).to_pas_string()),
-                PUY_UTF16 => Value::PasString(PasString::from_utf16_slice(slice(v.u.units, v.aux))),
-                PUY_UTF8 => Value::Str(text(v).to_string()),
-                PUY_BYTES => Value::Bytes(bytes(v).to_vec()),
-                PUY_RECORD => Value::Record(self.copy_items(v)),
-                PUY_ARRAY => Value::Array(self.copy_items(v)),
-                PUY_OBJECT => Value::Ref(self.retain(v.aux)),
-                PUY_REF => Value::Ref(self.retain(v.u.r#ref)),
-                // `PUY_NIL`; no other kind of this revision is given
-                _ => Value::Nil,
-            }
-        }
-    }
-
-    /// # Safety
-    ///
-    /// As [`Call::copy`], of a `PUY_RECORD` or `PUY_ARRAY`.
-    unsafe fn copy_items(&self, v: &PuyValue) -> Vec<Value> {
-        // SAFETY: the caller's promise
-        unsafe {
-            slice(v.u.items, v.aux)
-                .iter()
-                .map(|v| self.copy(v))
-                .collect()
-        }
-    }
-
-    /// How a function of the runtime that returned `status` ended: its value, or its failure.
-    fn outcome(&self, status: PuyStatus, result: &Scratch) -> Result<Value, PasError> {
-        // SAFETY: a result of this library, not changed while it is read here
-        unsafe {
-            let outcome = &*(core().result_read)(result.0);
-            let owned = |s: PuyStr| String::from_utf8_lossy(slice(s.data, s.len)).into_owned();
-            match (status, outcome.error.as_ref()) {
-                (PUY_OK, _) => Ok(self.copy(&outcome.value)),
-                (PUY_RAISE, Some(e)) => Err(PasError::Raise {
-                    class: owned(e.class_name).into(),
-                    message: owned(e.message),
-                    extra: match e.extra {
-                        PUY_EXTRA_CODE => ErrorExtra::Int(e.code),
-                        PUY_EXTRA_VALUE => ErrorExtra::Str(owned(e.value)),
-                        PUY_EXTRA_HOST => ErrorExtra::Host {
-                            code: e.code,
-                            kind: e.io_kind,
-                        },
-                        _ => ErrorExtra::None,
-                    },
-                }),
-                (PUY_RERAISE, _) => match self.copy(&outcome.value) {
-                    Value::Ref(r) => Err(PasError::Pascal(r)),
-                    _ => Err(PasError::Halt),
-                },
-                (PUY_FATAL, Some(e)) => Err(PasError::Fatal {
-                    message: owned(e.message),
-                }),
-                (PUY_REFUSED, _) => Err(PasError::invalid_operation(
-                    "the runtime does not allow this call here",
-                )),
-                // `PUY_HALT`: the runtime goes on with it, whatever the body returns
-                _ => Err(PasError::Halt),
-            }
         }
     }
 }
@@ -767,7 +877,7 @@ impl Vm for Call<'_> {
         // SAFETY: as in `arg_str`
         Ok(unsafe {
             if v.kind == PUY_UTF16 {
-                Cow::Owned(PasStr::Utf16(slice(v.u.units, v.aux)).to_string())
+                Cow::Owned(copy::utf8(PasStr::Utf16(slice(v.u.units, v.aux)))?)
             } else {
                 Cow::Borrowed(text(v))
             }
@@ -780,17 +890,33 @@ impl Vm for Call<'_> {
         Ok(Cow::Borrowed(unsafe { bytes(v) }))
     }
 
+    fn arg_numbers(&self, i: usize) -> Result<Option<NumberSlice<'_>>, PasError> {
+        // SAFETY: an argument, valid until the function returns
+        Ok(self.args.get(i).and_then(|v| unsafe { numbers(v) }))
+    }
+
     fn arg_value(&self, i: usize) -> Result<Value, PasError> {
         let v = self.arg(
             i,
             &[
-                PUY_INT, PUY_DOUBLE, PUY_ASCII, PUY_UTF16, PUY_UTF8, PUY_BYTES, PUY_RECORD,
+                PUY_INT,
+                PUY_DOUBLE,
+                PUY_ASCII,
+                PUY_UTF16,
+                PUY_UTF8,
+                PUY_BYTES,
+                PUY_RECORD,
                 PUY_ARRAY,
+                PUY_INT32S,
+                PUY_UINT32S,
+                PUY_INT64S,
+                PUY_SINGLES,
+                PUY_DOUBLES,
             ],
             "a value that is copied",
         )?;
         // SAFETY: an argument is valid
-        Ok(unsafe { self.copy(v) })
+        unsafe { self.isolate.copy(v) }
     }
 
     fn arg_object(&mut self, i: usize) -> Result<Option<ObjectArg>, PasError> {
@@ -801,7 +927,7 @@ impl Vm for Call<'_> {
                 // SAFETY: a pointer `Given::value` made, which the runtime keeps while the
                 // function runs
                 let value = unsafe { Rc::clone(&*v.u.object.cast::<Object>()) };
-                Ok(Some((value, self.retain(v.aux))))
+                Ok(Some((value, self.isolate.retain(v.aux))))
             }
             _ => Err(PasError::new(
                 "EInvalidCast",
@@ -815,60 +941,61 @@ impl Vm for Call<'_> {
         // SAFETY: the field of the kind
         Ok(match v.kind {
             PUY_NIL => None,
-            PUY_OBJECT => Some(self.retain(v.aux)),
-            _ => Some(self.retain(unsafe { v.u.r#ref })),
+            PUY_OBJECT => Some(self.isolate.retain(v.aux)),
+            _ => Some(self.isolate.retain(unsafe { v.u.r#ref })),
         })
     }
 
     fn object_ref_count(&self, handle: i64) -> u32 {
         // SAFETY: a reference the library holds
-        unsafe { (core().ref_count)(self.isolate, handle as u64) }
+        unsafe { (core().ref_count)(self.isolate.raw, handle as u64) }
     }
 
     fn wall_clock(&mut self) -> Option<i64> {
         let mut nanos = 0;
         // SAFETY: the isolate of the call, and a place for the time
-        let has = unsafe { (core().wall_clock)(self.isolate, &raw mut nanos) };
+        let has = unsafe { (core().wall_clock)(self.isolate.raw, &raw mut nanos) };
         (has != 0).then_some(nanos)
     }
 
     fn random_fill(&mut self, buf: &mut [u8]) -> Result<(), PasError> {
-        let result = self.scratch();
+        let result = self.isolate.scratch();
         // SAFETY: the bytes to fill
         let status = unsafe {
             (core().random_fill)(
-                self.isolate,
+                self.isolate.raw,
                 buf.as_mut_ptr().cast(),
                 buf.len() as u64,
                 result.0,
             )
         };
-        self.outcome(status, &result).map(|_| ())
+        self.isolate.outcome(status, &result).map(|_| ())
     }
 
     fn env_var(&mut self, name: &str) -> Result<Option<String>, PasError> {
-        let result = self.scratch();
+        let result = self.isolate.scratch();
         let name = str_of(name);
         // SAFETY: a text that is there during the call
-        let status = unsafe { (core().env_get)(self.isolate, &raw const name, result.0) };
-        Ok(self.outcome(status, &result)?.into_string())
+        let status = unsafe { (core().env_get)(self.isolate.raw, &raw const name, result.0) };
+        Ok(self.isolate.outcome(status, &result)?.into_string())
     }
 
     fn set_env_var(&mut self, name: &str, value: Option<&str>) -> Result<(), PasError> {
-        let result = self.scratch();
+        let result = self.isolate.scratch();
         let name = str_of(name);
         let value = value.map(str_of);
         let value = value.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
         // SAFETY: as in `env_var`
-        let status = unsafe { (core().env_set)(self.isolate, &raw const name, value, result.0) };
-        self.outcome(status, &result).map(|_| ())
+        let status =
+            unsafe { (core().env_set)(self.isolate.raw, &raw const name, value, result.0) };
+        self.isolate.outcome(status, &result).map(|_| ())
     }
 
     fn env_vars(&mut self) -> Result<Vec<(String, String)>, PasError> {
-        let result = self.scratch();
+        let result = self.isolate.scratch();
         // SAFETY: the isolate of the call
-        let status = unsafe { (core().env_list)(self.isolate, result.0) };
-        let Value::Array(vars) = self.outcome(status, &result)? else {
+        let status = unsafe { (core().env_list)(self.isolate.raw, result.0) };
+        let Value::Array(vars) = self.isolate.outcome(status, &result)? else {
             return Ok(Vec::new());
         };
         Ok(vars
@@ -881,18 +1008,29 @@ impl Vm for Call<'_> {
             .collect())
     }
 
-    fn offload(&mut self, _: Box<dyn FnOnce() + Send>) -> HostFuture<()> {
-        puy_host::ready(Err(not_yet("running work on another thread")))
+    fn offload(&mut self, job: Job) -> JobFuture {
+        // SAFETY: the isolate of the call, and a job that is there during it
+        hand_over(job, &self.isolate.queue, |job| unsafe {
+            (task().offload)(self.isolate.raw, job)
+        })
     }
 
-    fn lane(&mut self) -> Result<Box<dyn puy_host::Lane>, PasError> {
-        Err(not_yet("a serial worker").into())
+    fn lane(&mut self) -> Result<LaneOf, PasError> {
+        let result = self.isolate.scratch();
+        let mut lane = null_mut();
+        // SAFETY: the isolate of the call, and a place for the lane
+        let status = unsafe { (task().lane_new)(self.isolate.raw, &raw mut lane, result.0) };
+        self.isolate.outcome(status, &result)?;
+        Ok(RuntimeLane {
+            lane,
+            queue: Rc::clone(&self.isolate.queue),
+        })
     }
 
     fn log_enabled(&mut self, level: LogLevel, logger: &str) -> bool {
         let logger = str_of(logger);
         // SAFETY: as in `env_var`
-        unsafe { (core().log_enabled)(self.isolate, level_of(level), &raw const logger) != 0 }
+        unsafe { (core().log_enabled)(self.isolate.raw, level_of(level), &raw const logger) != 0 }
     }
 
     fn log(&mut self, record: LogRecord) {
@@ -908,7 +1046,7 @@ impl Vm for Call<'_> {
             reserved: 0,
         };
         // SAFETY: a record that is there during the call, which copies it
-        unsafe { (core().log)(self.isolate, &raw const shown) };
+        unsafe { (core().log)(self.isolate.raw, &raw const shown) };
     }
 
     fn call(&mut self, f: &PasRef, args: Vec<Value>) -> Result<Value, PasError> {
@@ -917,31 +1055,38 @@ impl Vm for Call<'_> {
             .iter()
             .map(|v| given.value(v, false))
             .collect::<Result<Vec<_>, _>>()?;
-        let result = self.scratch();
+        let result = self.isolate.scratch();
         // SAFETY: a reference the library holds, and values that are there during the call, which
         // copies them
         let status = unsafe {
             (core().call)(
-                self.isolate,
+                self.isolate.raw,
                 f.raw().0 as u64,
                 shown.as_ptr(),
                 shown.len() as u32,
                 result.0,
             )
         };
-        self.outcome(status, &result)
+        self.isolate.outcome(status, &result)
     }
 
-    fn spawn_call(&mut self, _: &PasRef, _: Vec<Value>, _: bool) -> TaskCall {
-        TaskCall::failed(not_yet("starting a task").into())
+    fn spawn_call(&mut self, f: &PasRef, args: Vec<Value>, detached: bool) -> TaskCall {
+        spawn(&self.isolate.queue, f, &args, detached)
+    }
+
+    fn queue(&self) -> Rc<ReleaseQueue> {
+        Rc::clone(&self.isolate.queue)
     }
 
     fn abandon_token(&mut self) -> AbandonToken {
         self.abandon.get_or_insert_with(AbandonToken::new).clone()
     }
 
-    // The function table `task` will take it (`docs/spec/c-abi.md` 10)
-    fn set_wait_target(&mut self, _: String) {}
+    fn set_wait_target(&mut self, target: String) {
+        let target = str_of(&target);
+        // SAFETY: as in `env_var`
+        unsafe { (task().set_wait_target)(self.isolate.raw, &raw const target) };
+    }
 }
 
 fn level_of(level: LogLevel) -> u32 {
@@ -1062,11 +1207,13 @@ unsafe extern "C" fn work_poll(
     result: *mut PuyResult,
 ) -> PuyStatus {
     // SAFETY: the state `suspendable` made, which only the runtime uses, one call at a time; the
-    // waker stays until this returns, and so does the one made of it, which owns nothing
+    // waker and the result stay until this returns
     unsafe {
         let work = &mut *state.cast::<Work>();
-        let waker = ManuallyDrop::new(Waker::from_raw(RawWaker::new(waker.cast(), &LENT_WAKER)));
-        match work.future.as_mut().poll(&mut Context::from_waker(&waker)) {
+        let polled = wakers::with_lent(waker, |waker| {
+            work.future.as_mut().poll(&mut Context::from_waker(waker))
+        });
+        match polled {
             Poll::Ready(r) => finish(result, r),
             Poll::Pending => PUY_PENDING,
         }
@@ -1085,64 +1232,207 @@ unsafe extern "C" fn work_abandoned(_: *mut PuyIsolate, state: *mut c_void) {
     }
 }
 
-// ---- Wakers ----
+// ---- Tasks and work on other threads ----
 
-/// A waker of the runtime lent to a `poll`: the data is the [`PuyWaker`] itself.
-static LENT_WAKER: RawWakerVTable =
-    RawWakerVTable::new(waker_clone, waker_wake_by_ref, waker_wake_by_ref, |_| {});
-/// A copy, in a box of its own.
-static WAKER: RawWakerVTable = RawWakerVTable::new(
-    waker_clone,
-    |data| {
-        // SAFETY: the functions below, in the place of the one that takes the waker
-        unsafe {
-            waker_wake_by_ref(data);
-            waker_drop(data);
+/// Starts a task that calls `f` with `args`.
+pub(crate) fn spawn(
+    queue: &Rc<ReleaseQueue>,
+    f: &PasRef,
+    args: &[Value],
+    detached: bool,
+) -> TaskCall {
+    let start = || {
+        let isolate = Isolate::of(queue).ok_or_else(refused)?;
+        let mut given = Given::default();
+        let shown = args
+            .iter()
+            .map(|v| given.value(v, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        let flags = if detached { PUY_SPAWN_DETACHED } else { 0 };
+        // SAFETY: the isolate has not ended, a reference the library holds, and values that are
+        // there during the call, which copies them
+        let wait = unsafe {
+            (task().spawn)(
+                isolate.raw,
+                f.raw().0 as u64,
+                shown.as_ptr(),
+                shown.len() as u32,
+                flags,
+            )
+        };
+        // SAFETY: the wait the runtime returned
+        unsafe { RuntimeWait::new(wait, queue) }.ok_or_else(refused)
+    };
+    start().map_or_else(TaskCall::failed, TaskCall::runtime)
+}
+
+/// Starts an operation on files.
+pub(crate) fn start_file(
+    queue: &Rc<ReleaseQueue>,
+    request: &FileRequest,
+) -> Result<RuntimeWait, PasError> {
+    let isolate = Isolate::of(queue).ok_or_else(refused)?;
+    let i = isolate.raw;
+    // SAFETY: as in `table`
+    let files =
+        unsafe { FILES.load(Ordering::Acquire).as_ref() }.ok_or_else(crate::files::not_served)?;
+    let file = request.file.as_ref().map_or(0, |f| f.raw().0 as u64);
+    let (path, dest) = (str_of(&request.path), str_of(&request.dest));
+    let (path, dest) = (&raw const path, &raw const dest);
+    let (bytes, len) = (
+        request.bytes.as_ptr().cast::<c_void>(),
+        request.bytes.len() as u64,
+    );
+    let (number, second) = (request.number, request.second);
+    // SAFETY: the isolate has not ended, a reference the library holds, and texts and bytes that are
+    // there during the call, which copies them
+    let wait = unsafe {
+        match request.op {
+            FileOp::Open => (files.open)(i, path, number as u32),
+            FileOp::Read => (files.read)(i, file, number as u64),
+            FileOp::Write => (files.write)(i, file, bytes, len),
+            FileOp::Seek => (files.seek)(i, file, number, second as u32),
+            FileOp::Size => (files.file_size)(i, file),
+            FileOp::SetSize => (files.set_size)(i, file, number as u64),
+            FileOp::Flush => (files.flush)(i, file),
+            FileOp::Close => (files.close)(i, file),
+            FileOp::ReadAll => (files.read_all)(i, path),
+            FileOp::WriteAll => (files.write_all)(i, path, bytes, len),
+            FileOp::Info => (files.info)(i, path, number as u32),
+            FileOp::List => (files.list)(i, path),
+            FileOp::CreateDir => (files.create_dir)(i, path, number as u32),
+            FileOp::RemoveDir => (files.remove_dir)(i, path),
+            FileOp::RemoveFile => (files.remove_file)(i, path),
+            FileOp::Rename => (files.rename)(i, path, dest),
+            FileOp::Copy => (files.copy)(i, path, dest),
+            FileOp::SetTime => (files.set_time)(i, path, number as u32, second),
+            FileOp::SetReadOnly => (files.set_read_only)(i, path, number as u32),
+            FileOp::Canonicalize => (files.canonicalize)(i, path),
         }
-    },
-    waker_wake_by_ref,
-    waker_drop,
-);
+    };
+    // SAFETY: the wait the runtime returned
+    unsafe { RuntimeWait::new(wait, queue) }.ok_or_else(refused)
+}
 
-/// The waker behind the data of one of the two.
-///
-/// # Safety
-///
-/// It is that.
-unsafe fn waker_of<'a>(data: *const ()) -> (&'a PuyWaker, &'a PuyWakerFunctions) {
-    // SAFETY: the caller's promise; the functions stay until the process ends
-    unsafe {
-        let waker = &*data.cast::<PuyWaker>();
-        (waker, &*waker.functions)
+/// Work the runtime does: a wait it returned.
+pub struct RuntimeWait {
+    wait: *const PuyWait,
+    queue: Rc<ReleaseQueue>,
+}
+
+impl RuntimeWait {
+    /// `None` when the runtime did not take the work.
+    ///
+    /// # Safety
+    ///
+    /// The runtime returned `wait`: NULL, or a wait that is the library's now.
+    unsafe fn new(wait: *const PuyWait, queue: &Rc<ReleaseQueue>) -> Option<RuntimeWait> {
+        (!wait.is_null()).then(|| RuntimeWait {
+            wait,
+            queue: Rc::clone(queue),
+        })
+    }
+
+    pub(crate) fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Result<Value, PasError>> {
+        let Some(isolate) = Isolate::of(&self.queue) else {
+            return Poll::Ready(Err(refused()));
+        };
+        let result = isolate.scratch();
+        let waker = wakers::lend(cx.waker());
+        // SAFETY: a wait of the runtime, there until it is dropped; the waker and the result are
+        // there until this returns
+        let status = unsafe {
+            let poll = (*self.wait).poll.expect(NO_NULL);
+            poll(isolate.raw, (*self.wait).state, &raw const waker, result.0)
+        };
+        if status == PUY_PENDING {
+            return Poll::Pending;
+        }
+        Poll::Ready(isolate.outcome(status, &result))
     }
 }
 
-const NO_NULL: &str = "the functions of a waker are never NULL";
-
-unsafe fn waker_clone(data: *const ()) -> RawWaker {
-    // SAFETY: called by a `Waker` made here, from any thread, as the ABI allows
-    unsafe {
-        let (waker, functions) = waker_of(data);
-        let copy = Box::new(PuyWaker {
-            data: functions.clone.expect(NO_NULL)(waker.data),
-            functions: waker.functions,
-        });
-        RawWaker::new(Box::into_raw(copy).cast_const().cast(), &WAKER)
+impl Drop for RuntimeWait {
+    fn drop(&mut self) {
+        // SAFETY: a wait of the runtime, dropped once: also after the isolate ended, which the
+        // runtime does not read
+        unsafe {
+            let drop = (*self.wait).drop.expect(NO_NULL);
+            drop(self.queue.link.isolate.get(), (*self.wait).state);
+        }
     }
 }
 
-unsafe fn waker_wake_by_ref(data: *const ()) {
-    // SAFETY: as in `waker_clone`
-    unsafe {
-        let (waker, functions) = waker_of(data);
-        functions.wake.expect(NO_NULL)(waker.data);
+const NO_NULL: &str = "a wait of the runtime has its functions";
+
+/// Gives `job` to the runtime through `give`, which returns the wait for it.
+fn hand_over(
+    job: Job,
+    queue: &Rc<ReleaseQueue>,
+    give: impl FnOnce(*const PuyJob) -> *const PuyWait,
+) -> JobWait {
+    let data = Box::into_raw(Box::new(Some(job))).cast();
+    let job = PuyJob {
+        size: size_of::<PuyJob>() as u32,
+        reserved: 0,
+        data,
+        run: Some(job_run),
+        drop: Some(job_drop),
+    };
+    let wait = give(&raw const job);
+    // SAFETY: what the runtime returned
+    let wait = unsafe { RuntimeWait::new(wait, queue) };
+    JobWait(wait.ok_or_else(|| {
+        // SAFETY: the job was not taken
+        unsafe { job_drop(data) };
+        Some(refused())
+    }))
+}
+
+unsafe extern "C" fn job_run(data: *mut c_void) {
+    // SAFETY: the data of `hand_over`, which one thread has at a time
+    if let Some(job) = unsafe { (*data.cast::<Option<Job>>()).take() } {
+        job();
     }
 }
 
-unsafe fn waker_drop(data: *const ()) {
-    // SAFETY: a copy `waker_clone` made, dropped once
-    unsafe {
-        let copy = Box::from_raw(data.cast_mut().cast::<PuyWaker>());
-        waker_of(data).1.drop.expect(NO_NULL)(copy.data);
+unsafe extern "C" fn job_drop(data: *mut c_void) {
+    // SAFETY: as in `job_run`, and dropped once
+    drop(unsafe { Box::from_raw(data.cast::<Option<Job>>()) });
+}
+
+/// Done once a job ran, or with why it could not.
+pub struct JobWait(Result<RuntimeWait, Option<PasError>>);
+
+impl Future for JobWait {
+    type Output = Result<(), PasError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match &mut self.0 {
+            Ok(wait) => wait.poll(cx).map(|r| r.map(|_| ())),
+            Err(e) => Poll::Ready(Err(e.take().unwrap_or_else(refused))),
+        }
+    }
+}
+
+/// A serial worker of the runtime.
+pub struct RuntimeLane {
+    lane: *mut PuyLane,
+    queue: Rc<ReleaseQueue>,
+}
+
+impl RuntimeLane {
+    pub(crate) fn run(&self, job: Job) -> JobWait {
+        hand_over(job, &self.queue, |job| {
+            // SAFETY: the lane is there until this is dropped, and the job during the call
+            unsafe { (task().lane_run)(self.lane, job) }
+        })
+    }
+}
+
+impl Drop for RuntimeLane {
+    fn drop(&mut self) {
+        // SAFETY: made by `lane_new`, and freed once
+        unsafe { (task().lane_free)(self.lane) };
     }
 }

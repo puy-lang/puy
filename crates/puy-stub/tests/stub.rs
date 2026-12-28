@@ -18,9 +18,10 @@ fn describe_and_usage() {
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         format!(
-            "{{\"schema\":\"puy.stub-description/1\",\"version\":\"{}\",\"target\":\"{}\"}}\n",
+            "{{\"schema\":\"puy.stub-description/1\",\"version\":\"{}\",\"target\":\"{}\"{}}}\n",
             env!("CARGO_PKG_VERSION"),
-            puy_host::runtime_target()
+            puy_host::runtime_target(),
+            puy_host::runtime_libc().map_or(String::new(), |l| format!(",\"libc\":\"{l}\""))
         )
     );
     let out = stub(&[]);

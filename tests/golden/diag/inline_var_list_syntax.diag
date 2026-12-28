@@ -1,0 +1,56 @@
+error[E0409]: only one variable can be declared with an initial value
+  --> inline_var_list_syntax.pas:4:21
+   |
+ 4 |   var A, B: Integer := 0;
+   |                     ^^^^
+
+error[E0409]: only one variable can be declared with an initial value
+  --> inline_var_list_syntax.pas:5:12
+   |
+ 5 |   var C, D := 0;
+   |            ^^^^
+
+error[E0721]: inline variable needs a type or an initial value
+  --> inline_var_list_syntax.pas:6:3
+   |
+ 6 |   var E, F;
+   |   ^^^^^^^^
+
+error[E0405]: expected an identifier
+  --> inline_var_list_syntax.pas:7:9
+   |
+ 7 |   var G, : Integer;
+   |         ^
+   |          - found here
+
+error[E0409]: only one variable can be declared with an initial value
+   --> inline_var_list_syntax.pas:17:19
+    |
+ 17 | var H, I: Integer := 0;
+    |                   ^^^^
+
+error[E0409]: only one variable can be declared with an initial value
+   --> inline_var_list_syntax.pas:18:10
+    |
+ 18 | var J, K := 0;
+    |          ^^^^
+
+error[E0721]: inline variable needs a type or an initial value
+   --> inline_var_list_syntax.pas:19:1
+    |
+ 19 | var L, M;
+    | ^^^^^^^^
+
+error[E0409]: only one variable can be declared with an initial value
+   --> inline_var_list_syntax.pas:20:22
+    |
+ 20 | var N, O, P: Integer = 0;
+    |                      ^^^
+
+error[E0409]: only one variable can be declared with an initial value
+   --> inline_var_list_syntax.pas:22:204
+    |
+ 22 | var Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40: Integer := 0;
+    |                                                                                                                                                                                                            ^^^^
+
+error: aborting due to 9 errors

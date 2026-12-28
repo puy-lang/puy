@@ -472,7 +472,8 @@ begin
             on E: EInOutError do
               if (E.ErrorKind = TIOErrorKind.ekNotFound) and
                   ((R.Flags and SqliteOpenCreate) <> 0) then
-                H := FFs.OpenFile(R.Path, TFileOpenMode.omCreate)
+                // Not omCreate: another program may have created the file by now
+                H := FFs.OpenFile(R.Path, TFileOpenMode.omOpenOrCreate)
               else
                 raise;
           end;

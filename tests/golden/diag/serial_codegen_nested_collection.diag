@@ -1,0 +1,13 @@
+error[E0796]: type `THolder` cannot be serialized
+   --> serial_codegen_nested_collection.pas:19:26
+    |
+ 15 |     Keys: TCounts.TKeyCollection;
+    |     ---- declared here
+...
+ 19 |   WriteLn(TJson.Serialize<THolder>(nil));
+    |                          ^^^^^^^^^
+    |
+    = note: `Keys` has type `TDictionary<string, Integer>.TKeyCollection`, which cannot be serialized
+    = note: mark the member with [SerialIgnore] to skip it
+
+error: aborting due to 1 error

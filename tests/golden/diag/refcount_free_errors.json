@@ -90,7 +90,7 @@
         "fixes": [
           {
             "title": "replace with `X := nil`",
-            "applicability": "suggestion",
+            "applicability": "safe",
             "edits": [
               {
                 "file": "refcount_free_errors.pas",
@@ -106,7 +106,7 @@
             ]
           }
         ],
-        "rendered": "error[E3019]: `Free` is not supported in Puy\n   --> refcount_free_errors.pas:34:5\n    |\n 34 |   X.Free;\n    |     ^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = suggestion: replace with `X := nil`"
+        "rendered": "error[E3019]: `Free` is not supported in Puy\n   --> refcount_free_errors.pas:34:5\n    |\n 34 |   X.Free;\n    |     ^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = fix: replace with `X := nil`"
       },
       {
         "code": "E3019",
@@ -130,7 +130,7 @@
         "fixes": [
           {
             "title": "replace with `X := nil`",
-            "applicability": "suggestion",
+            "applicability": "safe",
             "edits": [
               {
                 "file": "refcount_free_errors.pas",
@@ -146,7 +146,7 @@
             ]
           }
         ],
-        "rendered": "error[E3019]: `Destroy` is not supported in Puy\n   --> refcount_free_errors.pas:35:5\n    |\n 35 |   X.Destroy;\n    |     ^^^^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = suggestion: replace with `X := nil`"
+        "rendered": "error[E3019]: `Destroy` is not supported in Puy\n   --> refcount_free_errors.pas:35:5\n    |\n 35 |   X.Destroy;\n    |     ^^^^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = fix: replace with `X := nil`"
       },
       {
         "code": "E3019",
@@ -170,7 +170,7 @@
         "fixes": [
           {
             "title": "replace with `X.Next := nil`",
-            "applicability": "suggestion",
+            "applicability": "safe",
             "edits": [
               {
                 "file": "refcount_free_errors.pas",
@@ -186,7 +186,7 @@
             ]
           }
         ],
-        "rendered": "error[E3019]: `Free` is not supported in Puy\n   --> refcount_free_errors.pas:36:10\n    |\n 36 |   X.Next.Free;\n    |          ^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = suggestion: replace with `X.Next := nil`"
+        "rendered": "error[E3019]: `Free` is not supported in Puy\n   --> refcount_free_errors.pas:36:10\n    |\n 36 |   X.Next.Free;\n    |          ^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = fix: replace with `X.Next := nil`"
       },
       {
         "code": "E3019",
@@ -210,7 +210,7 @@
         "fixes": [
           {
             "title": "replace with `G := nil`",
-            "applicability": "suggestion",
+            "applicability": "safe",
             "edits": [
               {
                 "file": "refcount_free_errors.pas",
@@ -226,7 +226,7 @@
             ]
           }
         ],
-        "rendered": "error[E3019]: `Free` is not supported in Puy\n   --> refcount_free_errors.pas:37:5\n    |\n 37 |   G.Free;\n    |     ^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = suggestion: replace with `G := nil`"
+        "rendered": "error[E3019]: `Free` is not supported in Puy\n   --> refcount_free_errors.pas:37:5\n    |\n 37 |   G.Free;\n    |     ^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = fix: replace with `G := nil`"
       },
       {
         "code": "E3019",
@@ -250,7 +250,7 @@
         "fixes": [
           {
             "title": "replace with `X := nil`",
-            "applicability": "suggestion",
+            "applicability": "safe",
             "edits": [
               {
                 "file": "refcount_free_errors.pas",
@@ -266,7 +266,7 @@
             ]
           }
         ],
-        "rendered": "error[E3019]: `FreeAndNil` is not supported in Puy\n   --> refcount_free_errors.pas:38:3\n    |\n 38 |   FreeAndNil(X);\n    |   ^^^^^^^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = suggestion: replace with `X := nil`"
+        "rendered": "error[E3019]: `FreeAndNil` is not supported in Puy\n   --> refcount_free_errors.pas:38:3\n    |\n 38 |   FreeAndNil(X);\n    |   ^^^^^^^^^^\n    |\n    = note: assign `nil` instead; reference counted objects are freed automatically\n    = fix: replace with `X := nil`"
       },
       {
         "code": "E3019",

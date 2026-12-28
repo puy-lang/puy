@@ -1,0 +1,45 @@
+policies
+the supervisor gave up on `always` (exit code 3), `missing` (cannot start `no-such-program`: the page has no program of this name)
+  always: exits with 3
+  always: exits with 3
+  always: exits with 3
+  always: no newline
+  always: no newline
+  always: no newline
+  always: stderr said on stderr
+  always: stderr said on stderr
+  always: stderr said on stderr
+  never: exits with 4
+  never: no newline
+  never: stderr said on stderr
+  on-failure: exits with 0
+  on-failure: no newline
+  on-failure: stderr said on stderr
+always Fatal restarts=2 exit code 3
+on-failure Exited restarts=0 exit code 0
+never Exited restarts=0 exit code 4
+missing Fatal restarts=2 exit code 0
+prefixed
+web       | exits with 0
+web       | no newline
+talk
+  counter: sum 10, parent nil TRUE
+  sender: counted 10
+counter Exited restarts=0 exit code 0
+sender Exited restarts=0 exit code 0
+control
+a new process: TRUE
+killed: signal SIGKILL
+  server: ready family
+  server: ready family
+  server: ready inner
+  server: ready inner
+  server: stopping family
+  server: stopping family
+  server: stopping inner
+  server: stopping inner
+  server: usr1
+  stubborn: ready
+  stubborn: ready
+server Stopped restarts=1 exit code 0
+stubborn Stopped restarts=1 signal SIGKILL

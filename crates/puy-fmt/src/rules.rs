@@ -57,6 +57,10 @@ pub(crate) struct Wrap {
     /// The token closes a list (`)`): the comments on their own lines before it are indented one
     /// level deeper, as the last lines of the list.
     pub(crate) close: bool,
+    /// The token starts the operand after a binary operator: the block comments written on its
+    /// line stay on it when the line breaks (`docs/spec/fmt.md` 2.6). Anywhere else a comment
+    /// that starts a line goes on a line of its own.
+    pub(crate) operand: bool,
 }
 
 impl Wrap {
@@ -65,6 +69,7 @@ impl Wrap {
         soft: false,
         force: false,
         close: false,
+        operand: false,
     };
 }
 
@@ -127,6 +132,7 @@ impl Sep {
 }
 
 /// A comment, directive or inactive branch in a gap.
+#[derive(Clone)]
 struct Item {
     tok: SyntaxToken,
     kind: ItemKind,
@@ -173,6 +179,45 @@ struct Gap {
     /// A line break between the last item (or the previous token) and the next token.
     newline_before_next: bool,
     blank_before_next: bool,
+}
+
+impl Item {
+    /// Whether it can be on a line with tokens after it: a block comment (or a directive placed
+    /// like one) without a line break.
+    fn fits_in_line(&self) -> bool {
+        self.kind == ItemKind::Comment
+            && matches!(self.tok.kind(), BLOCK_COMMENT | DIRECTIVE)
+            && !self.tok.text().contains(['\n', '\r'])
+    }
+}
+
+impl Gap {
+    /// The gap split before the comments written on the line of the next token: what goes on the
+    /// lines before it, and those comments. There are none when the next token starts its line or
+    /// one of them cannot be followed by a token.
+    fn split_next_line(&self) -> (Gap, &[Item]) {
+        let start = self
+            .items
+            .iter()
+            .rposition(|i| i.newline_before)
+            .unwrap_or(0);
+        let (before, on_line) = self.items.split_at(start);
+        let (before, on_line) =
+            if self.newline_before_next || !on_line.iter().all(Item::fits_in_line) {
+                (&self.items[..], &[][..])
+            } else {
+                (before, on_line)
+            };
+        let before = Gap {
+            items: before.to_vec(),
+            newline_before_next: true,
+            // The blank line before the comments split off, or that of the gap as it is
+            blank_before_next: on_line
+                .first()
+                .map_or(self.blank_before_next, |i| i.blank_before),
+        };
+        (before, on_line)
+    }
 }
 
 /// What the rules need of the whole file, and what they have emitted so far.
@@ -761,12 +806,7 @@ impl Fmt<'_> {
 
     /// Places `gap` laid out by `sep` ([`Fmt::place_gap`]).
     fn place(&mut self, gap: &Gap, sep: Sep, out: &mut Vec<Doc>) -> Option<()> {
-        let inline = |item: &Item| {
-            item.kind == ItemKind::Comment
-                && !item.newline_before
-                && matches!(item.tok.kind(), BLOCK_COMMENT | DIRECTIVE)
-                && !item.tok.text().contains(['\n', '\r'])
-        };
+        let inline = |item: &Item| !item.newline_before && item.fits_in_line();
         match sep {
             Sep::Tight | Sep::Space | Sep::Soft => {
                 // A line break where none can be is dropped, unless comments are in the gap
@@ -783,10 +823,7 @@ impl Fmt<'_> {
                     _ => Doc::text(" "),
                 };
                 out.push(first);
-                for item in &gap.items {
-                    out.push(comment_doc(&item.tok));
-                    out.push(Doc::text(" "));
-                }
+                inline_comments(&gap.items, out);
                 Some(())
             }
             Sep::Join => {
@@ -804,13 +841,21 @@ impl Fmt<'_> {
                         boundary: false,
                         close: w.close,
                     };
-                    return self.place_line_gap(gap, ls, true, true, out);
+                    if !w.operand {
+                        return self.place_line_gap(gap, ls, true, true, out);
+                    }
+                    let (before, on_line) = gap.split_next_line();
+                    // A blank line between two comments is kept, whichever line the second is on
+                    let ls = LineSep {
+                        trail_blank: !on_line.is_empty(),
+                        ..ls
+                    };
+                    self.place_line_gap(&before, ls, true, true, out)?;
+                    inline_comments(on_line, out);
+                    return Some(());
                 }
                 out.push(if w.soft { Doc::SoftLine } else { Doc::Line });
-                for item in &gap.items {
-                    out.push(comment_doc(&item.tok));
-                    out.push(Doc::text(" "));
-                }
+                inline_comments(&gap.items, out);
                 Some(())
             }
             Sep::Line(ls) => self.place_line_gap(gap, ls, true, true, out),
@@ -903,6 +948,14 @@ impl Fmt<'_> {
             out.push(Doc::HardLine);
         }
         Some(())
+    }
+}
+
+/// Comments on the line of the token after them, each followed by a space.
+fn inline_comments(items: &[Item], out: &mut Vec<Doc>) {
+    for item in items {
+        out.push(comment_doc(&item.tok));
+        out.push(Doc::text(" "));
     }
 }
 

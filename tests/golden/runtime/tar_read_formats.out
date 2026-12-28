@@ -1,0 +1,37 @@
+GNU long name and link
+  2 150 "nnnnnnnnnnnnnnnnnnnn" -> 151 "nnnnnnnnnnnnnnnnnnnn" size 0 1:2  1970-01-01T00:00:15Z
+  0 5 "plain" size 0 1:2  1970-01-01T00:00:15Z
+prefix of ustar, not of GNU
+  0 16 "some/prefix/name" size 0 1:2  1970-01-01T00:00:15Z
+  0 4 "name" size 0 1:2  1970-01-01T00:00:15Z
+pax records
+  0 5 "plain" size 0 7:2 me 1970-01-01T00:00:15Z
+  0 5 "ab/cd" size 0 8:2 me 1970-01-01T00:00:01.234500Z
+  0 5 "plain" size 0 7:2  1970-01-01T00:00:15Z
+pax g after x
+  0 5 "plain" size 0 7:2 me 1970-01-01T00:00:15Z
+  0 5 "plain" size 0 7:2  1970-01-01T00:00:15Z
+pax times
+  0 5 "plain" size 0 1:2  1969-12-31T23:59:58.750Z
+  0 5 "plain" size 0 1:2  2262-04-11T23:47:16.854775807Z
+  0 5 "plain" size 0 1:2  1970-01-01T00:00:01.123456789Z
+pax size
+  0 5 "plain" size 3 1:2  1970-01-01T00:00:15Z
+  0 5 "plain" size 0 1:2  1970-01-01T00:00:15Z
+base 256
+  0 3 "big" size 0 8589934592:2  1969-12-31T23:59:59Z
+v7
+  1 3 "old" size 0 1:2  1970-01-01T00:00:15Z
+  0 8 "old/file" size 0 1:2  1970-01-01T00:00:15Z
+not UTF-8
+  0 3 "x�y" size 0 1:2  1970-01-01T00:00:15Z lossy, bytes 3
+content by type
+  3 4 "link" size 0 1:2  1970-01-01T00:00:15Z
+  7 5 "multi" size 3 1:2  1970-01-01T00:00:15Z
+  0 10 "contiguous" size 3 1:2  1970-01-01T00:00:15Z
+  0 5 "plain" size 0 1:2  1970-01-01T00:00:15Z
+signed checksum
+  0 2 "xé" size 0 1:2  1970-01-01T00:00:15Z
+no end mark
+  0 5 "plain" size 0 1:2  1970-01-01T00:00:15Z
+nothing

@@ -21,6 +21,9 @@
 #define PUY_EXTENSION_H
 
 #include <stdint.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 #if UINTPTR_MAX != UINT64_MAX
 #error "puy_extension.h needs a 64-bit target"
@@ -84,7 +87,9 @@ typedef int32_t PuyStatus;
 #define PUY_BYTES 7
 /* `u.items`, `aux` values: the fields of a record in the order they are declared. */
 #define PUY_RECORD 8
-/* `u.items`, `aux` values: the elements of a dynamic array other than TBytes. */
+/* `u.items`, `aux` values: the elements of a dynamic array. In an argument, an array of
+ * ordinals (Boolean, Char and enumerations too) or of reals comes as PUY_BYTES or as one of the
+ * kinds PUY_INT32S to PUY_DOUBLES instead, also in a record or another array. */
 #define PUY_ARRAY 9
 /* An instance of a class of this library: `u.object` is the extension's pointer, `aux` the
  * reference of the instance. */
@@ -95,6 +100,20 @@ typedef int32_t PuyStatus;
 #define PUY_NEW_OBJECT 11
 /* `u.ref`: a reference to any other instance, or to a callable value. */
 #define PUY_REF 12
+/* A dynamic array of numbers, `aux` elements side by side. In an argument, the kind follows from
+ * the type of the elements in the declaration; a result may have any of them whose values the
+ * declared type holds, but a TBytes is given as PUY_BYTES. */
+/* `u.int32s`: elements of Integer or a subrange of it. */
+#define PUY_INT32S 13
+/* `u.uint32s`: elements of Cardinal or a subrange of it. */
+#define PUY_UINT32S 14
+/* `u.int64s`: elements of any other ordinal type (a distinct type or a subrange of Byte too, but
+ * not those of a TBytes). UInt64 by its bits. */
+#define PUY_INT64S 15
+/* `u.singles`: elements of Single. */
+#define PUY_SINGLES 16
+/* `u.doubles`: elements of Double. */
+#define PUY_DOUBLES 17
 
 /* The class `class_index` of the unit `unit_index`, both counted from 0 in the registration
  * table. */
@@ -114,6 +133,11 @@ typedef struct PuyValue {
     const struct PuyValue *items;
     void *object;
     uint64_t ref;
+    const int32_t *int32s;
+    const uint32_t *uint32s;
+    const int64_t *int64s;
+    const float *singles;
+    const double *doubles;
   } u;
   uint64_t aux;
 } PuyValue;
@@ -357,19 +381,24 @@ typedef struct PuyLogRecord {
 /* ---- The function table `core` ---- */
 
 #define PUY_CORE_NAME "core"
-#define PUY_CORE_REVISION 1
+#define PUY_CORE_REVISION 3
 
 typedef struct PuyCore {
   uint32_t size;
   uint32_t revision;
 
-  /* Memory counted as the program's. Any thread. They never return NULL: running out of memory
-   * ends the process. `align` is a power of two; `mem_realloc` and `mem_free` take the size and
-   * alignment the block was allocated with. A block of size 0 is not to be read or written.
-   * Freeing NULL does nothing. */
+  /* Memory counted as the program's. Any thread. `mem_alloc` and `mem_realloc` never return NULL:
+   * running out of memory ends the process. `align` is a power of two; `mem_realloc` and
+   * `mem_free` take the size and alignment the block was allocated with. A block of size 0 is not
+   * to be read or written. Freeing NULL does nothing. */
   void *(*mem_alloc)(uint64_t size, uint64_t align);
   void *(*mem_realloc)(void *block, uint64_t old_size, uint64_t align, uint64_t new_size);
   void (*mem_free)(void *block, uint64_t size, uint64_t align);
+  /* As `mem_alloc` and `mem_realloc`, but running out of memory returns NULL, for the extension to
+   * raise `EOutOfMemory` (or do without). The block given to `mem_try_realloc` then stays as it
+   * was. */
+  void *(*mem_try_alloc)(uint64_t size, uint64_t align);
+  void *(*mem_try_realloc)(void *block, uint64_t old_size, uint64_t align, uint64_t new_size);
 
   /* References. `retain` returns the reference to keep, which may differ from the one given and
    * is given to `release` once. References are not to be compared. */
@@ -434,6 +463,164 @@ typedef struct PuyCore {
   void (*fatal)(const PuyStr *message);
 } PuyCore;
 
+/* ---- The function table `task` ---- */
+
+#define PUY_TASK_NAME "task"
+#define PUY_TASK_REVISION 1
+
+/* The flags of `spawn`. */
+/* The task has no parent: it inherits no deadline and no cancellation, and dropping its wait does
+ * not cancel it. */
+#define PUY_SPAWN_DETACHED 1
+
+/* Work for another thread. `data` belongs to the runtime once a function took the job. */
+typedef struct PuyJob {
+  uint32_t size;
+  uint32_t reserved;
+  void *data;
+  /* Does the work, once at most: on a thread of the runtime, or on that of the isolate before the
+   * function that took the job returns. Of the runtime's functions it calls only those for any
+   * thread. */
+  void (*run)(void *data);
+  /* Frees `data`, exactly once, after `run` or in its place, on either thread. May be NULL. */
+  void (*drop)(void *data);
+} PuyJob;
+
+/* A thread of its own that runs the jobs put on it one after another. The runtime's own; on the
+ * thread of the isolate that made it. */
+typedef struct PuyLane PuyLane;
+
+/* The functions that start work return its wait, which the extension polls in a `poll` of its own,
+ * or returns as it is: `core->result_wait(result, wait); return PUY_PENDING;`. Whoever has it
+ * calls its `drop` once, finished or not, which may also be after the isolate ended; the pointer is
+ * valid until then. It is not polled again once it ended. `poll` is given the waker of the
+ * function's own `poll`, by which the runtime sees that the task waits for this work.
+ *
+ * They are for functions and `poll`, and return NULL elsewhere, having done nothing. */
+typedef struct PuyTask {
+  uint32_t size;
+  uint32_t revision;
+
+  /* Starts a task that calls the Pascal callable value `callable`, which runs once the task that
+   * called the function waits. The wait ends as `core->call` does, a failure to start included;
+   * dropped before the task ended, it cancels the task. `flags`: PUY_SPAWN_... */
+  const PuyWait *(*spawn)(PuyIsolate *isolate, uint64_t callable, const PuyValue *args,
+                          uint32_t count, uint32_t flags);
+
+  /* What the wait of the function running works on (a path, a host name), for the warning of a
+   * long operation. Does nothing outside a function. */
+  void (*set_wait_target)(PuyIsolate *isolate, const PuyStr *target);
+
+  /* Runs the job on a thread of the runtime's pool, or at once where no other task could run
+   * meanwhile. The wait ends without a value. Dropping it does not stop the job. */
+  const PuyWait *(*offload)(PuyIsolate *isolate, const PuyJob *job);
+
+  /* Makes a lane, to be given to `lane_free`. The failure to start its thread goes to `result`, as
+   * with the functions of `core`; PUY_REFUSED outside a function and `poll`. */
+  PuyStatus (*lane_new)(PuyIsolate *isolate, PuyLane **lane, PuyResult *result);
+  /* Puts a job on the lane; the wait is as that of `offload`. Also while an instance is released
+   * or a wait dropped. */
+  const PuyWait *(*lane_run)(PuyLane *lane, const PuyJob *job);
+  /* Lets go of the lane: its thread ends after the jobs already on it. Also after the isolate
+   * ended. Does nothing with NULL. */
+  void (*lane_free)(PuyLane *lane);
+} PuyTask;
+
+/* ---- The function table `file` ---- */
+
+#define PUY_FILE_NAME "file"
+#define PUY_FILE_REVISION 1
+
+/* How `open` opens a file. The file must exist, but for PUY_FILE_CREATE, which makes it or cuts it
+ * to nothing, to read and write. */
+#define PUY_FILE_READ 0
+#define PUY_FILE_WRITE 1
+#define PUY_FILE_READ_WRITE 2
+#define PUY_FILE_CREATE 3
+
+/* Where `seek` counts from. */
+#define PUY_SEEK_START 0
+#define PUY_SEEK_CURRENT 1
+#define PUY_SEEK_END 2
+
+/* What a path names. */
+#define PUY_KIND_FILE 0
+#define PUY_KIND_DIRECTORY 1
+#define PUY_KIND_SYMLINK 2
+#define PUY_KIND_OTHER 3
+
+/* The time `set_time` sets. */
+#define PUY_TIME_CREATED 0
+#define PUY_TIME_ACCESSED 1
+#define PUY_TIME_MODIFIED 2
+
+/* The files of the program: of the file system it installed (`TFileSystem.Install`), or else of
+ * the host. The declarations of a unit that uses them say `uses System.FileSystem.Internal;`,
+ * without which every operation is a fatal error.
+ *
+ * Each function starts an operation and returns its wait, by the rules of the waits of the table
+ * `task`: for functions and `poll`, NULL elsewhere. What it is given is copied. The operation is
+ * done by a task, and dropping the wait cancels it, which may leave it done in part. A failure is
+ * PUY_RAISE with the class `EInOutError` or `ENotSupportedException` and PUY_EXTRA_HOST, or
+ * another exception of the file system as PUY_RERAISE. The wait ends without a value where none
+ * is named.
+ *
+ * `file` is the reference `open` gave: `retain` it to keep it. The file is closed once the last
+ * reference is let go of, without telling a failure, which `close` does. */
+typedef struct PuyFiles {
+  uint32_t size;
+  uint32_t revision;
+
+  /* The value: a PUY_REF, the file. `mode`: PUY_FILE_... */
+  const PuyWait *(*open)(PuyIsolate *isolate, const PuyStr *path, uint32_t mode);
+  /* Up to `count` bytes from the position, as PUY_BYTES: none only at the end of the file, or for a
+   * `count` of 0. */
+  const PuyWait *(*read)(PuyIsolate *isolate, uint64_t file, uint64_t count);
+  /* Writes all the bytes at the position. */
+  const PuyWait *(*write)(PuyIsolate *isolate, uint64_t file, const void *bytes, uint64_t len);
+  /* Moves the position. The value: the new one from the start, a PUY_INT. `origin`:
+   * PUY_SEEK_... */
+  const PuyWait *(*seek)(PuyIsolate *isolate, uint64_t file, int64_t offset, uint32_t origin);
+  /* The value: the size of the file, a PUY_INT. */
+  const PuyWait *(*file_size)(PuyIsolate *isolate, uint64_t file);
+  /* Cuts the file, or extends it with zeros. The position stays. */
+  const PuyWait *(*set_size)(PuyIsolate *isolate, uint64_t file, uint64_t size);
+  const PuyWait *(*flush)(PuyIsolate *isolate, uint64_t file);
+  /* Writes out what is left and closes the file. Closing it again does nothing. */
+  const PuyWait *(*close)(PuyIsolate *isolate, uint64_t file);
+
+  /* The contents of a file, as PUY_BYTES. */
+  const PuyWait *(*read_all)(PuyIsolate *isolate, const PuyStr *path);
+  /* Makes the bytes the contents of the file, which is made if there is none. */
+  const PuyWait *(*write_all)(PuyIsolate *isolate, const PuyStr *path, const void *bytes,
+                              uint64_t len);
+
+  /* The attributes of a path, of what a symbolic link points to if `follow_link` is 1. The value: a
+   * PUY_RECORD of the kind (PUY_KIND_...), the size, whether it is read-only (0 or 1), and the
+   * times it was modified, accessed and created: PUY_INT each, a time in nanoseconds since 1970
+   * in UTC, or PUY_NIL for one that is not kept. */
+  const PuyWait *(*info)(PuyIsolate *isolate, const PuyStr *path, uint32_t follow_link);
+  /* The entries of a directory in any order: a PUY_ARRAY of PUY_RECORD of the name (PUY_UTF8) and
+   * the kind (PUY_INT). */
+  const PuyWait *(*list)(PuyIsolate *isolate, const PuyStr *path);
+  /* Makes a directory. If `recursive` is 1, its missing parents too, and one that exists is no
+   * failure. */
+  const PuyWait *(*create_dir)(PuyIsolate *isolate, const PuyStr *path, uint32_t recursive);
+  /* Removes an empty directory. */
+  const PuyWait *(*remove_dir)(PuyIsolate *isolate, const PuyStr *path);
+  /* Removes a file, or a symbolic link itself. */
+  const PuyWait *(*remove_file)(PuyIsolate *isolate, const PuyStr *path);
+  const PuyWait *(*rename)(PuyIsolate *isolate, const PuyStr *path, const PuyStr *new_path);
+  /* Copies the contents of a file, replacing what is at `dest`. */
+  const PuyWait *(*copy)(PuyIsolate *isolate, const PuyStr *path, const PuyStr *dest);
+  /* `time`: PUY_TIME_... */
+  const PuyWait *(*set_time)(PuyIsolate *isolate, const PuyStr *path, uint32_t time,
+                             int64_t nanos);
+  const PuyWait *(*set_read_only)(PuyIsolate *isolate, const PuyStr *path, uint32_t read_only);
+  /* The absolute path with every symbolic link, `.` and `..` resolved, as PUY_UTF8. */
+  const PuyWait *(*canonicalize)(PuyIsolate *isolate, const PuyStr *path);
+} PuyFiles;
+
 /* ---- The entry point ---- */
 
 #if defined(_WIN32)
@@ -496,6 +683,46 @@ static inline PuyValue puy_items(uint32_t kind, const PuyValue *items, uint64_t 
   return v;
 }
 
+static inline PuyValue puy_int32s(const int32_t *numbers, uint64_t count) {
+  PuyValue v = puy_nil();
+  v.kind = PUY_INT32S;
+  v.u.int32s = numbers;
+  v.aux = count;
+  return v;
+}
+
+static inline PuyValue puy_uint32s(const uint32_t *numbers, uint64_t count) {
+  PuyValue v = puy_nil();
+  v.kind = PUY_UINT32S;
+  v.u.uint32s = numbers;
+  v.aux = count;
+  return v;
+}
+
+static inline PuyValue puy_int64s(const int64_t *numbers, uint64_t count) {
+  PuyValue v = puy_nil();
+  v.kind = PUY_INT64S;
+  v.u.int64s = numbers;
+  v.aux = count;
+  return v;
+}
+
+static inline PuyValue puy_singles(const float *numbers, uint64_t count) {
+  PuyValue v = puy_nil();
+  v.kind = PUY_SINGLES;
+  v.u.singles = numbers;
+  v.aux = count;
+  return v;
+}
+
+static inline PuyValue puy_doubles(const double *numbers, uint64_t count) {
+  PuyValue v = puy_nil();
+  v.kind = PUY_DOUBLES;
+  v.u.doubles = numbers;
+  v.aux = count;
+  return v;
+}
+
 static inline PuyValue puy_ref(uint64_t ref) {
   PuyValue v = puy_nil();
   v.kind = PUY_REF;
@@ -525,6 +752,149 @@ static inline PuyStatus puy_raise(const PuyCore *core, PuyResult *result, PuyStr
   e.io_kind = 0;
   core->result_error(result, &e);
   return PUY_RAISE;
+}
+
+/* A lock held for a few instructions at a time. */
+static inline void puy_lock(volatile long *lock) {
+#if defined(_MSC_VER)
+  while (_InterlockedExchange(lock, 1) != 0) {
+  }
+#else
+  while (__atomic_exchange_n(lock, 1, __ATOMIC_ACQUIRE) != 0) {
+  }
+#endif
+}
+
+static inline void puy_unlock(volatile long *lock) {
+#if defined(_MSC_VER)
+  _InterlockedExchange(lock, 0);
+#else
+  __atomic_store_n(lock, 0, __ATOMIC_RELEASE);
+#endif
+}
+
+/* The wait for work done on a thread of the extension's own:
+ *
+ *   PuyCompletion *c = puy_completion_new(core, data, finish, free_data);
+ *   PuyWait wait = puy_completion_wait(c);
+ *   ... start the thread, which works on `data` and then calls puy_completion_done(c) ...
+ *   core->result_wait(result, &wait);
+ *   return PUY_PENDING;
+ */
+typedef struct PuyCompletion PuyCompletion;
+struct PuyCompletion {
+  const PuyCore *core;
+  void *data;
+  PuyStatus (*finish)(PuyIsolate *isolate, void *data, PuyResult *result);
+  void (*free_data)(void *data);
+  /* The fields below are read and written under the lock. `functions` is NULL without a waker. */
+  PuyWaker waker;
+  volatile long lock;
+  int done;
+  /* The wait and the thread. */
+  int users;
+};
+
+/* `finish` is called on the thread of the isolate after puy_completion_done, unless the wait was
+ * dropped: it puts the outcome in the result as a function does, and returns its status.
+ * `free_data` (may be NULL) is called once neither the wait nor the thread needs `data`, on the
+ * thread of the last of them. */
+static inline PuyCompletion *puy_completion_new(
+    const PuyCore *core, void *data,
+    PuyStatus (*finish)(PuyIsolate *isolate, void *data, PuyResult *result),
+    void (*free_data)(void *data)) {
+  PuyCompletion *c = (PuyCompletion *)core->mem_alloc(sizeof(PuyCompletion), 8);
+  c->core = core;
+  c->data = data;
+  c->finish = finish;
+  c->free_data = free_data;
+  c->waker.data = 0;
+  c->waker.functions = 0;
+  c->lock = 0;
+  c->done = 0;
+  c->users = 2;
+  return c;
+}
+
+/* Replaces the waker, and lets go of the one before. Returns whether the work is done, with the
+ * waker then let go of too. */
+static inline int puy_completion_swap(PuyCompletion *c, PuyWaker waker) {
+  PuyWaker old;
+  int done;
+  puy_lock(&c->lock);
+  done = c->done;
+  old = c->waker;
+  c->waker = waker;
+  if (done) {
+    c->waker.functions = 0;
+  }
+  puy_unlock(&c->lock);
+  if (old.functions != 0) {
+    old.functions->drop(old.data);
+  }
+  if (done && waker.functions != 0) {
+    waker.functions->drop(waker.data);
+  }
+  return done;
+}
+
+static inline void puy_completion_release(PuyCompletion *c) {
+  int users;
+  puy_lock(&c->lock);
+  users = --c->users;
+  puy_unlock(&c->lock);
+  if (users == 0) {
+    if (c->free_data != 0) {
+      c->free_data(c->data);
+    }
+    c->core->mem_free(c, sizeof(PuyCompletion), 8);
+  }
+}
+
+static inline PuyStatus puy_completion_poll(PuyIsolate *isolate, void *state,
+                                            const PuyWaker *waker, PuyResult *result) {
+  PuyCompletion *c = (PuyCompletion *)state;
+  PuyWaker copy;
+  copy.data = waker->functions->clone(waker->data);
+  copy.functions = waker->functions;
+  return puy_completion_swap(c, copy) ? c->finish(isolate, c->data, result) : PUY_PENDING;
+}
+
+static inline void puy_completion_drop(PuyIsolate *isolate, void *state) {
+  PuyWaker none;
+  (void)isolate;
+  none.data = 0;
+  none.functions = 0;
+  puy_completion_swap((PuyCompletion *)state, none);
+  puy_completion_release((PuyCompletion *)state);
+}
+
+/* The wait to put in a result, once. */
+static inline PuyWait puy_completion_wait(PuyCompletion *c) {
+  PuyWait w;
+  w.size = (uint32_t)sizeof(w);
+  w.reserved = 0;
+  w.state = c;
+  w.poll = puy_completion_poll;
+  w.drop = puy_completion_drop;
+  w.abandoned = 0;
+  return w;
+}
+
+/* The work is done: `finish` is called next. To be called once for each PuyCompletion, whatever
+ * became of the wait; `c` and its data are not the caller's any more. Any thread. */
+static inline void puy_completion_done(PuyCompletion *c) {
+  PuyWaker waker;
+  puy_lock(&c->lock);
+  c->done = 1;
+  waker = c->waker;
+  c->waker.functions = 0;
+  puy_unlock(&c->lock);
+  if (waker.functions != 0) {
+    waker.functions->wake(waker.data);
+    waker.functions->drop(waker.data);
+  }
+  puy_completion_release(c);
 }
 
 #ifdef __cplusplus

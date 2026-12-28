@@ -1,8 +1,19 @@
 started 4
 EInOutError: cannot start `puy:self`: the limit of 2 processes is reached
 two run
-[js] [{"pid":2,"ppid":0,"group":2,"args":[]},{"pid":3,"ppid":2,"group":2,"args":["child"]},{"pid":4,"ppid":3,"group":2,"args":["grandchild","日本"]}]
+[js] [{"pid":2,"ppid":0,"group":2,"state":"running","started":true,"args":[]},{"pid":3,"ppid":2,"group":2,"state":"running","started":true,"args":["child"]},{"pid":4,"ppid":3,"group":2,"state":"running","started":true,"args":["grandchild","日本"]}]
 [js] SIGTERM to 3: true, to 9: false
 child: signal SIGTERM
 next 5
 [js] after the end: []
+[js] told: 2 starting
+[js] told: 2 running
+[js] told: 2 running, 3 starting
+[js] told: 2 running, 3 running
+[js] told: 2 running, 3 running, 4 starting
+[js] told: 2 running, 3 running, 4 running
+[js] told: 2 running, 3 running
+[js] told: 2 running
+[js] told: 2 running, 5 starting
+[js] told: 2 running, 5 running
+[js] told: none

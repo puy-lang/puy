@@ -109,12 +109,19 @@ pub mod native {
             }
             let input = range(input, offset, count)?;
             let output = match self.state.pull(input, limit as usize) {
-                Ok(output) => InflateChunk {
-                    consumed: output.consumed as i32,
-                    data: output.bytes,
-                    finished: self.state.is_done(),
-                    failure: String::new(),
-                },
+                Ok(mut output) => {
+                    if self.state.is_done() {
+                        // ZDecompress returns this very memory when it is all of the data, and
+                        // a program may keep many small results.
+                        output.bytes.shrink_to_fit();
+                    }
+                    InflateChunk {
+                        consumed: output.consumed as i32,
+                        data: output.bytes,
+                        finished: self.state.is_done(),
+                        failure: String::new(),
+                    }
+                }
                 Err(error) => InflateChunk {
                     consumed: 0,
                     data: Vec::new(),

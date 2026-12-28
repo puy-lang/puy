@@ -1,0 +1,68 @@
+-- the backend of the program
+Save
+Clip 5
+Fill 8 1.00
+FillText Puy -100.0 0.50
+Stroke 1.0 0.50
+Save
+DrawBitmap 1 TRUE 0.50
+Restore
+Restore
+-- a recording
+save
+clip M0,0L100,0L100,40L0,40Z
+fill M0,0L100,0L100,40L0,40Z $FFFFFFFF
+text "Puy" 42.5 25 font "sans-serif" 10 $222222FF alpha 0.5
+stroke M0,30L100,30 width 1 $000000FF alpha 0.5
+save
+bitmap 2x2 to 80 0 20 20 alpha 0.5
+restore
+restore
+-- the recording drawn again
+Save
+Clip 5
+Fill 8 1.00
+FillText Puy 42.5 0.50
+Stroke 1.0 0.50
+Save
+DrawBitmap 2 TRUE 0.50
+Restore
+Restore
+TRUE
+TRUE
+-- the measures of another backend
+300.0 2.0
+70.0 16.0 4.0 1.0
+-- a path changed after it was drawn
+clip M0,0L1,1
+-- Save and Restore made to match
+save
+save
+restore
+transform 1 0 0 1 5 5
+restore
+-- a recording as a picture
+10x20
+save
+transform 1 0 0 1 100 200
+transform 2 0 0 1 0 0
+clip M0,0L10,0L10,20L0,20Z
+fill M0,0L10,0L10,10L0,10Z $000000FF alpha 0.25
+restore
+-- as from the opposite corner, not mirrored
+save
+transform 1 0 0 1 80 180
+transform 2 0 0 1 0 0
+clip M0,0L10,0L10,20L0,20Z
+fill M0,0L10,0L10,10L0,10Z $000000FF alpha 0.25
+restore
+0
+-- an exception inside a Save of the recording
+no text
+save
+transform 1 0 0 1 0 0
+transform 1 0 0 1 0 0
+clip M0,0L10,0L10,20L0,20Z
+save
+restore
+restore

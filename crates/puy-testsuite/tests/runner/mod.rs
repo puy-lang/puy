@@ -14,11 +14,12 @@ use puy_core::vm::{
 };
 use puy_host::{
     Absent, ByteStream, Child, HostError, HostErrorKind, HostFuture, HostSet, InlineHint,
-    NamedPipeListener, Net, OutStream, PipeEnds, PipeNamespace, Process, Signals, SpawnSpec,
-    TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream, ready,
+    NamedPipeListener, Net, OpenedProcess, OutStream, PipeEnds, PipeNamespace, Process, Signals,
+    SpawnSpec, TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream, ready,
 };
 use puy_testsuite::loopback::Loopback;
 use puy_testsuite::pipes::TestPipes;
+use puy_testsuite::slowfs::SlowFs;
 use puy_testsuite::{Case, CaseConfig, parse_config};
 
 #[cfg(not(target_family = "wasm"))]
@@ -169,12 +170,8 @@ impl Net for FixedNet {
         Box::pin(async move { Ok(Box::new(NoOptions(connect.await?)) as Box<dyn TcpStream>) })
     }
 
-    fn tcp_listen(
-        &mut self,
-        at: SocketAddr,
-        backlog: u32,
-    ) -> Result<Box<dyn TcpListener>, HostError> {
-        Loopback::listen(&self.0, at, backlog)
+    fn tcp_listen(&mut self, at: SocketAddr, backlog: u32) -> HostFuture<Box<dyn TcpListener>> {
+        puy_host::ready(Loopback::listen(&self.0, at, backlog))
     }
 
     fn udp_bind(&mut self, at: SocketAddr) -> Result<Box<dyn UdpSocket>, HostError> {
@@ -244,6 +241,24 @@ impl Process for TestProcess {
         }
     }
 
+    fn open_process(&mut self, pid: u32) -> Result<Box<dyn OpenedProcess>, HostError> {
+        match &mut self.native {
+            Some(native) => native.open_process(pid),
+            None => Err(HostError::unsupported(
+                "opening a process by its ID is not available on this host",
+            )),
+        }
+    }
+
+    fn signal_group(&mut self, group: u32, number: i32) -> Result<(), HostError> {
+        match &mut self.native {
+            Some(native) => native.signal_group(group, number),
+            None => Err(HostError::unsupported(
+                "signaling a process group is not available on this host",
+            )),
+        }
+    }
+
     fn reap_orphans(&mut self, on: bool) -> Result<(), HostError> {
         match &mut self.native {
             Some(native) => native.reap_orphans(on),
@@ -276,8 +291,8 @@ impl Process for TestProcess {
         self.pipes.named_pipe_connect(path)
     }
 
-    fn named_pipe_listen(&mut self, path: &str) -> Result<Box<dyn NamedPipeListener>, HostError> {
-        self.pipes.named_pipe_listen(path)
+    fn named_pipe_listen(&mut self, path: &str) -> HostFuture<Box<dyn NamedPipeListener>> {
+        puy_host::ready(self.pipes.named_pipe_listen(path))
     }
 
     fn fifo_create(&mut self, path: &str) -> Result<(), HostError> {
@@ -959,7 +974,13 @@ fn execute(
     let loopback = Rc::default();
     let inline = InlineHint::default();
     let host = HostSet {
-        fs: cfg.test_fs.then(|| mem.fs()),
+        fs: cfg.test_fs.then(|| {
+            if cfg.slow_fs {
+                Box::new(SlowFs::new(mem.fs(), inline.clone()))
+            } else {
+                mem.fs()
+            }
+        }),
         clock: time.as_ref().map(|time| fixed_clock(cfg, time)),
         random: puy_testsuite::random_source(cfg),
         os: cfg

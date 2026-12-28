@@ -21,7 +21,7 @@
   0004  Move         r5, r4
   0005  CallMethod   r5, f1
   0006  Move         r7, r4
-  0007  CallVirtual  r7, 1
+  0007  CallMethod   r7, f3
   0008  LoadZero     r1
   0009  JmpIfNeIntI  r1, 1, -> 000b
   000a  DestroyFailed r4

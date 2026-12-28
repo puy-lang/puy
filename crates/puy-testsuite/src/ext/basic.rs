@@ -165,6 +165,27 @@ pub mod test_ext {
         }
     }
 
+    /// A class without methods: a value only the routines that take it read.
+    #[pascal_class(name = "TToken")]
+    pub struct Token(Counter);
+
+    /// A class whose `native` constructor takes no arguments: `T.Create` of a type parameter can
+    /// call it.
+    #[pascal_class(name = "TGauge")]
+    pub struct Gauge(Counter);
+
+    #[pascal_methods]
+    impl Gauge {
+        #[pascal_constructor]
+        pub fn create() -> Self {
+            Gauge(Counter::new(5))
+        }
+
+        pub fn level(&self) -> i32 {
+            self.0.value
+        }
+    }
+
     /// The `Integer` a callback returned.
     fn int_result(v: Value) -> Result<i32, PasError> {
         let v = v
@@ -439,6 +460,120 @@ pub mod test_ext {
         drop(kept);
     }
 
+    thread_local! {
+        /// The `Waker` of the last wait of [`Dropping`], and whether [`end_wait`] was called since.
+        static WAIT_END: std::cell::RefCell<(Option<std::task::Waker>, bool)> =
+            const { std::cell::RefCell::new((None, false)) };
+    }
+
+    /// Ends the wait of the function below that waits: called by what runs because it let go of
+    /// something.
+    #[pascal_function]
+    pub fn end_wait() {
+        let waker = WAIT_END.with(|w| {
+            let mut w = w.borrow_mut();
+            w.1 = true;
+            w.0.take()
+        });
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+
+    /// Lets go of what it holds in the poll `at` (1: the first) and waits on. Done when polled
+    /// after that: whether [`end_wait`] was called by then. It wakes its task only before it lets
+    /// go, so a runtime that polls it again without a wake finds out that nothing ran.
+    struct Dropping<T> {
+        held: Option<T>,
+        at: i32,
+        polls: i32,
+    }
+
+    impl<T> Dropping<T> {
+        fn new(held: T, at: i32) -> Dropping<T> {
+            Dropping {
+                held: Some(held),
+                at,
+                polls: 0,
+            }
+        }
+    }
+
+    impl<T: Unpin> Future for Dropping<T> {
+        type Output = Result<bool, PasError>;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            self.polls += 1;
+            if self.polls < self.at {
+                cx.waker().wake_by_ref();
+            } else if self.polls == self.at {
+                WAIT_END.with(|w| *w.borrow_mut() = (Some(cx.waker().clone()), false));
+                self.held = None;
+            } else {
+                return Poll::Ready(Ok(WAIT_END.with(|w| w.borrow().1)));
+            }
+            Poll::Pending
+        }
+    }
+
+    /// Starts a task that calls `F(X)`, drops its future in the poll `At`, which cancels the task,
+    /// and waits for [`end_wait`].
+    #[pascal_function]
+    pub fn drop_task_in_poll(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntProc>,
+        x: i32,
+        at: i32,
+    ) -> impl Future<Output = Result<bool, PasError>> + 'static {
+        Dropping::new(ctx.spawn_call(&f, vec![Value::from(x)]), at)
+    }
+
+    /// Drops the futures [`spawn_kept`] kept in the poll `At`, and waits for [`end_wait`].
+    #[pascal_function]
+    pub fn drop_kept_in_poll(at: i32) -> impl Future<Output = Result<bool, PasError>> + 'static {
+        Dropping::new(KEPT.with(|k| std::mem::take(&mut *k.borrow_mut())), at)
+    }
+
+    /// Lets go of the callable value [`keep_func`] kept in the poll `At`, and waits for
+    /// [`end_wait`].
+    #[pascal_function]
+    pub fn drop_func_in_poll(at: i32) -> impl Future<Output = Result<bool, PasError>> + 'static {
+        Dropping::new(KEPT_FUNC.with(|k| k.borrow_mut().take()), at)
+    }
+
+    /// [`drop_func_in_poll`] of a call that wrote a record of the log, which the program's handler
+    /// gets before the call waits.
+    #[pascal_function]
+    pub fn log_and_drop_func(
+        ctx: &mut CallCtx<'_>,
+        at: i32,
+    ) -> impl Future<Output = Result<bool, PasError>> + 'static {
+        ctx.log(LogRecord::info("test.ext", "lets go"));
+        Dropping::new(KEPT_FUNC.with(|k| k.borrow_mut().take()), at)
+    }
+
+    /// Holds the callable value [`keep_func`] kept, and lets go of it at the second poll after its
+    /// caller abandoned the call (cancel mode `detach`), which is when the call is done.
+    #[pascal_function(cancel = "detach")]
+    pub fn hold_func_abandoned(
+        ctx: &mut CallCtx<'_>,
+    ) -> impl Future<Output = Result<(), PasError>> + 'static {
+        let abandoned = ctx.abandon_token();
+        let held = KEPT_FUNC.with(|k| k.borrow_mut().take());
+        let mut polls = 0;
+        std::future::poll_fn(move |cx| {
+            let _held = &held;
+            if abandoned.is_abandoned() {
+                polls += 1;
+                if polls > 1 {
+                    return Poll::Ready(Ok(()));
+                }
+                cx.waker().wake_by_ref();
+            }
+            Poll::Pending
+        })
+    }
+
     /// Starts a detached task that calls `F(X)` and drops its future: the task runs on.
     #[pascal_function]
     pub fn spawn_detached_proc(ctx: &mut CallCtx<'_>, f: PasFn<IntProc>, x: i32) {
@@ -454,6 +589,123 @@ pub mod test_ext {
     ) -> impl Future<Output = Result<i32, PasError>> + 'static {
         let call = ctx.spawn_detached(&f, vec![Value::from(x)]);
         async move { int_result(call.await?) }
+    }
+
+    /// Starts a task that calls `F(X)`, and once it has the result another that calls `F` with
+    /// that, `Times` in all (`ctx.tasks`): the last result.
+    #[pascal_function]
+    pub fn spawn_chain(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+        times: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        chain(ctx.tasks(), f, x, times, false)
+    }
+
+    /// [`spawn_chain`] of detached tasks, whose wait goes on without the caller (cancel mode
+    /// `detach`). How it ended is kept for [`chain_report`].
+    #[pascal_function(cancel = "detach")]
+    pub fn spawn_chain_detach(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+        times: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let run = chain(ctx.tasks(), f, x, times, true);
+        async move {
+            let r = run.await;
+            CHAIN.with(|c| {
+                *c.borrow_mut() = match &r {
+                    Ok(v) => format!("{v}"),
+                    Err(e) => format!("{e:?}"),
+                };
+            });
+            r
+        }
+    }
+
+    thread_local! {
+        /// How the last [`spawn_chain_detach`] ended.
+        static CHAIN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+
+    /// How the last [`spawn_chain_detach`] ended.
+    #[pascal_function]
+    pub fn chain_report() -> String {
+        CHAIN.with(|c| c.borrow().clone())
+    }
+
+    async fn chain(
+        tasks: Tasks,
+        f: PasFn<IntFunc>,
+        mut x: i32,
+        times: i32,
+        detached: bool,
+    ) -> Result<i32, PasError> {
+        for _ in 0..times {
+            let args = vec![Value::from(x)];
+            let call = if detached {
+                tasks.spawn_detached(&f, args)
+            } else {
+                tasks.spawn_call(&f, args)
+            };
+            x = int_result(call.await?)?;
+        }
+        Ok(x)
+    }
+
+    /// Starts the task of `F(X)` in the first poll and drops its future at once, which cancels the
+    /// task; then a detached one of `F(X + 1)`, whose future it drops too, and which runs on. Then
+    /// calls `F` with two arguments, one more than its signature takes, and waits for that.
+    #[pascal_function]
+    pub fn spawn_later_and_drop(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        let tasks = ctx.tasks();
+        async move {
+            drop(tasks.spawn_call(&f, vec![Value::from(x)]));
+            drop(tasks.spawn_detached(&f, vec![Value::from(x + 1)]));
+            int_result(
+                tasks
+                    .spawn_call(&f, vec![Value::from(1), Value::from(2)])
+                    .await?,
+            )
+        }
+    }
+
+    /// Starts detached tasks of `F(1)`, `F(2)` and `F(3)`, the first and the last with `ctx.tasks`,
+    /// in a function that does not wait.
+    #[pascal_function]
+    pub fn spawn_in_order(ctx: &mut CallCtx<'_>, f: PasFn<IntProc>) {
+        let tasks = ctx.tasks();
+        drop(tasks.spawn_detached(&f, vec![Value::from(1)]));
+        drop(ctx.spawn_detached(&f, vec![Value::from(2)]));
+        drop(tasks.spawn_detached(&f, vec![Value::from(3)]));
+    }
+
+    /// [`spawn_apply`] polling the task's future with a `Waker` of its own, which wakes that of the
+    /// calling task.
+    #[pascal_function]
+    pub fn spawn_apply_own_waker(
+        ctx: &mut CallCtx<'_>,
+        f: PasFn<IntFunc>,
+        x: i32,
+    ) -> impl Future<Output = Result<i32, PasError>> + 'static {
+        struct Pass(std::task::Waker);
+        impl std::task::Wake for Pass {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.wake_by_ref();
+            }
+        }
+        let mut call = ctx.spawn_call(&f, vec![Value::from(x)]);
+        std::future::poll_fn(move |cx| {
+            let own = std::task::Waker::from(std::sync::Arc::new(Pass(cx.waker().clone())));
+            let polled = Pin::new(&mut call).poll(&mut Context::from_waker(&own));
+            polled.map(|r| int_result(r?))
+        })
     }
 
     /// Starts two tasks, `F(A)` and `F(B)`, and waits for both at once (each poll polls the
@@ -612,6 +864,16 @@ pub mod test_ext {
     }
 
     #[pascal_function]
+    pub fn new_token(id: i32) -> Token {
+        Token(Counter::new(id))
+    }
+
+    #[pascal_function]
+    pub fn token_id(token: PasObj<Token>) -> Result<i32, PasError> {
+        Ok(token.borrow()?.0.value)
+    }
+
+    #[pascal_function]
     pub fn new_ticket(id: i32) -> Ticket {
         Ticket(id)
     }
@@ -651,6 +913,17 @@ pub mod test_ext {
     #[pascal_function]
     pub fn count_up(n: i32) -> Vec<i32> {
         (1..=n).collect()
+    }
+
+    /// The bits of `a` from the last element to the first.
+    #[pascal_function]
+    pub fn reverse_u64(a: &[u64]) -> Vec<u64> {
+        a.iter().rev().copied().collect()
+    }
+
+    #[pascal_function]
+    pub fn reverse_singles(a: &[f32]) -> Vec<f32> {
+        a.iter().rev().copied().collect()
     }
 
     #[pascal_function]

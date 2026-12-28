@@ -26,42 +26,42 @@
   0003  StoreGlobalRef r0, g0
   0004  Release      r0
   .line 25
-  0005  LoadGlobal   r16, g0
-  0006  ObjGetRef    r3, r16, 2
-  0007  Release      r4
-  0008  EqStr        r15, r3, r4
-  0009  BoolToStr    r2, r15
-  000a  LoadConst    r5, k1
-  000b  ConcatStr    r2, r2, r5
-  000c  LoadGlobal   r17, g0
-  000d  ExcInfo      r7, r17, 0
-  000e  StrLen       r16, r7
-  000f  IntToStr     r6, r16
-  0010  ConcatStr    r2, r2, r6
-  0011  LoadConst    r8, k2
-  0012  ConcatStr    r2, r2, r8
-  0013  CallHost     r2, h0
-  0014  Release      r3
+  0005  LoadGlobal   r15, g0
+  0006  ObjGet       r14, r15, 2
+  0007  StrLen       r16, r14
+  0008  LoadZero     r17
+  0009  EqInt        r13, r16, r17
+  000a  BoolToStr    r2, r13
+  000b  LoadConst    r3, k1
+  000c  ConcatStr    r2, r2, r3
+  000d  LoadGlobal   r15, g0
+  000e  ExcInfo      r5, r15, 0
+  000f  StrLen       r14, r5
+  0010  IntToStr     r4, r14
+  0011  ConcatStr    r2, r2, r4
+  0012  LoadConst    r6, k2
+  0013  ConcatStr    r2, r2, r6
+  0014  CallHost     r2, h0
   .line 26
-  0015  LoadGlobalRef r9, g0
-  0016  Release      r10
-  0017  JmpIfNeInt   r9, r10, -> 0021
-  0018  LoadConst    r11, k3
-  0019  New          r12, ty7
-  001a  ObjSetRef    r12, 0, r11
-  001b  LoadConst    r13, k4
-  001c  Move         r15, r13
-  001d  Move         r16, r9
-  001e  LoadInt      r17, 1
-  001f  AssertValue  r12, r15
-  0020  Raise        r12
+  0015  LoadGlobalRef r7, g0
+  0016  Release      r8
+  0017  JmpIfNeInt   r7, r8, -> 0021
+  0018  LoadConst    r9, k3
+  0019  New          r10, ty7
+  001a  ObjSetRef    r10, 0, r9
+  001b  LoadConst    r11, k4
+  001c  Move         r13, r11
+  001d  Move         r14, r7
+  001e  LoadInt      r15, 1
+  001f  AssertValue  r10, r13
+  0020  Raise        r10
   .line 27
-  0021  LoadConst    r14, k5
-  0022  Move         r15, r14
-  0023  Call         r15, f1
+  0021  LoadConst    r12, k5
+  0022  Move         r13, r12
+  0023  Call         r13, f1
   .line 28
   0024  RetVoid
-.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14
+.finally r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12
 .func 1 DumpExceptions.Fail params=1 regs=9
   .local r0 Why
   .local r1 E

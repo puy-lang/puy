@@ -21,6 +21,11 @@ type
   PositionalAttribute = class sealed(TCustomAttribute)
   end;
 
+  // On a member that takes repeated values: it takes the arguments after `--`, and no other
+  // positional argument does. On a Boolean: whether `--` was given.
+  AfterDoubleDashAttribute = class sealed(TCustomAttribute)
+  end;
+
   ShortAttribute = class sealed(TCustomAttribute)
   private
     FName: Char;
@@ -46,4 +51,20 @@ type
   end;
 
   CountAttribute = class sealed(TCustomAttribute)
+  end;
+
+  // The values a number takes, both ends included; one argument is the least value. Low(Int64)
+  // and High(Int64), or the infinities, stand for no bound.
+  RangeAttribute = class sealed(TCustomAttribute)
+  private
+    FIsReal: Boolean;
+    FIntMin: Int64;
+    FIntMax: Int64;
+    FRealMin: Double;
+    FRealMax: Double;
+  public
+    constructor Create(AMin: Int64); overload;
+    constructor Create(AMin, AMax: Int64); overload;
+    constructor Create(AMin: Double); overload;
+    constructor Create(AMin, AMax: Double); overload;
   end;

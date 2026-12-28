@@ -1,0 +1,8 @@
+# The dependency needs a newer puy than that of `puy.lock`, which stays though this one would do
+[package]
+name = "my-app"
+version = "1.0.0"
+edition = "2027"
+
+[dependencies]
+"@acme/util" = { path = "util" }

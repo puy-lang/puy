@@ -369,7 +369,7 @@ ops! {
     SUB_CURR = 213, "SubCurr", ABC;
     MUL_CURR = 214, "MulCurr", ABC;
     DIV_CURR = 215, "DivCurr", ABC;
-    // `docs/spec/bytecode.md` 2.9 (the elements of a dynamic array of bytes)
+    // `docs/spec/bytecode.md` 2.9 (the elements of a packed dynamic array)
     BYTES_GET = 216, "BytesGet", ABC;
     BYTES_SET = 217, "BytesSet", ABC;
     // `docs/spec/bytecode.md` 2.26 (`TShared<T>`: a path through a frozen value)
@@ -668,11 +668,23 @@ pub mod intr {
         TR_PLURAL = 217, "TrPlural", ABRange5;
         // `docs/spec/objects.md` 7.6, 14.7 (`Supports` with a `TGUID`)
         SUPPORTS_GUID = 218, "SupportsGuid", ABRange4;
+        // `docs/spec/bytecode.md` 2.22 (the units of the standard library only)
+        ARRAY_COPY_RANGE = 219, "ArrayCopyRange", ABRange4;
+        ARRAY_FILL_RANGE = 220, "ArrayFillRange", ABRange3;
+        // `docs/spec/bytecode.md` 2.26 (`Puy.Isolates`: the channels between isolates)
+        CHANNEL_HELD = 221, "ChannelHeld", ABRange2;
     }
 
     /// Looks up the information of an intrinsic.
     pub fn info(id: u32) -> Option<&'static OpInfo> {
         TABLE.iter().find(|i| u32::from(i.code) == id)
+    }
+
+    /// Whether the intrinsic gives a class reference to a class the program may not have named or
+    /// made an instance of: an abstract class can then be created through it, which
+    /// `ir/devirt.rs` relies on knowing. `ClassType` does not: the class of an instance.
+    pub fn computes_class_ref(id: u8) -> bool {
+        matches!(id, CLASS_PARENT | RTTI_CLASS_TYPE)
     }
 }
 
@@ -776,7 +788,7 @@ mod tests {
 
     // The numbers freed by moving rare instructions to `Intrinsic` (M4-109;
     // `docs/spec/bytecode.md` 2.19) stay free but 157 (`AggCopy`; M5-278), 90, 96 and 98 (the hash table lookups; 2.23;
-    // 91 was `HashFindKey` until M4-132 and is `ResStr` since M5-202; 2.1), 216, 217 (the elements of a dynamic array of bytes;
+    // 91 was `HashFindKey` until M4-132 and is `ResStr` since M5-202; 2.1), 216, 217 (the elements of a packed dynamic array;
     // 2.9), 218 to 223 (the paths through a frozen value; 2.26), 230 (`CallExt`; M5-7) and 231,
     // 237, 238 (the tables of the frozen dictionaries and sets; 2.26), `Ext` took one of them, and
     // no instruction is numbered past 255 yet besides the one of the unit tests.
@@ -851,6 +863,9 @@ mod tests {
         assert_eq!(resolve(INTRINSIC, 108).unwrap().name, "RandomOp");
         assert_eq!(resolve(INTRINSIC, 109).unwrap().name, "BytesCopy");
         assert_eq!(resolve(INTRINSIC, 110).unwrap().name, "BytesFill");
+        assert_eq!(resolve(INTRINSIC, 219).unwrap().name, "ArrayCopyRange");
+        assert_eq!(resolve(INTRINSIC, 220).unwrap().name, "ArrayFillRange");
+        assert_eq!(resolve(INTRINSIC, 221).unwrap().name, "ChannelHeld");
         assert!(resolve(INTRINSIC, 111).is_none());
         assert_eq!(resolve(INTRINSIC, 113).unwrap().name, "ConsoleRead");
         assert_eq!(resolve(INTRINSIC, 114).unwrap().name, "ConsoleWrite");

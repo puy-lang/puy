@@ -39,8 +39,9 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 > It also has data formats and features for applications: JSON (streaming, a DOM and
 > typed conversion), XML, TOML, CSV and `.env` files, Base64 and other encodings, hashes,
 > zlib, cryptography and UUIDs, structured logging, command-line argument parsing, a
-> database API with SQLite (natively and in the browser), Markdown, time zones,
-> runtime information, and translations of applications
+> database API with SQLite (natively and in the browser), Markdown, templates with a
+> Django-like syntax (`Puy.Templates`), PNG and JPEG images (`Puy.Imaging`),
+> time zones, runtime information, and translations of applications
 > (`resourcestring` with gettext PO files and `puy i18n`)
 > (see [`examples/`](#example)).
 > The toolchain includes packages with dependencies (`puy.toml`, `puy.lock`,
@@ -57,21 +58,27 @@ ISO Pascal standards (see [Compatibility](#compatibility)).
 >
 > Build for the browser with `puy build --target web` or produce a single HTML
 > file you can open via `file://` with `--target web-standalone`. Browser programs
-> can use `THTTPClient` (via `fetch`), WebSocket clients and SQLite, and expose
-> Pascal functions to JavaScript. You can also build for another OS or CPU
+> can use `THTTPClient` (via `fetch`), WebSocket clients and SQLite, start child
+> processes as Web Workers, and expose Pascal functions to JavaScript, which can also send
+> a running program standard input and signals and advance its clock. You can also build for another OS or CPU
 > (`puy toolchain install` downloads the runtime), embed a gzip-compressed site
 > in an executable and preview client-side routes with `puy serve --serve-index-for-missing`.
 > The [Playground](https://puy-lang.org/playground/) runs the compiler and formatter in the browser.
 >
-> This release adds tools for understanding your programs: `puy doc` and `puy api-dump`
-> for documentation, line coverage (`puy test --coverage`), a profiler (`--profile`), and
-> variable values in reports of unhandled exceptions (`--variable-dump`). The standard
-> library gains templates with a Django-like syntax (`Puy.Templates`) and PNG images
-> (`Puy.Imaging`). Programs built with `--target web` can start child processes as Web
-> Workers, and JavaScript can send a running program standard input and signals and
-> advance its clock. Support for prebuilt extensions (`.puyext`) has started: they can be
-> packaged (with a `puy` built from source or by Cargo on glibc-based Linux) and
-> type-checked, but programs that use them cannot run yet.
+> Tools for understanding your programs include `puy doc` and `puy api-dump` for
+> documentation, line coverage (`puy test --coverage`), a profiler (`--profile`), an
+> execution trace (`--trace`), and variable values in reports of unhandled exceptions
+> (`--variable-dump`). `puy test` also runs the code examples in documentation comments and
+> Markdown files.
+>
+> This release runs each project with its own version of Puy
+> (see [Toolchain versions](#toolchain-versions)). The standard library gains YAML
+> (`Puy.Yaml`), JPEG images and resizing (`Puy.Imaging`), 2D drawing on a browser canvas
+> (`Puy.Canvas`), tar archives (`Puy.Tar`), file operations confined to a directory and file
+> locks (`Puy.Paths`), and what you need to run containers on Linux (`Puy.Containers` and
+> `Puy.Process`). Programs that use prebuilt extensions (`.puyext`) now run on Linux, macOS
+> and Windows, and can be built into one executable or with the libraries next to it.
+> Process supervisors and application workers also work in the browser.
 >
 > `puy build --target wasi` is not supported yet. WASI still lacks sockets, TLS,
 > child processes and SQLite. Using an unimplemented language feature reports
@@ -119,7 +126,8 @@ On Windows (PowerShell):
 irm https://github.com/puy-lang/puy/releases/latest/download/install.ps1 | iex
 ```
 
-Run the script again to update. `PUY_VERSION` picks a version, `PUY_INSTALL_DIR` another
+Run the script again to update (projects keep their own version of Puy: see
+[Toolchain versions](#toolchain-versions)). `PUY_VERSION` picks a version, `PUY_INSTALL_DIR` another
 directory, and `PUY_TOOLCHAIN_MIRROR` a mirror (a URL or a local directory laid out as the
 releases are). The Linux executables are statically linked against musl and run on any
 distribution.
@@ -135,6 +143,41 @@ Built this way, the bundled SQLite keeps its (unused) extension loading compiled
 release executables leave out; Puy offers no way to enable it either way.
 
 To build it from a checkout of this repository instead, see [Building](#building).
+
+### Toolchain versions
+
+Each project runs with the version of Puy written in its `puy.lock`, so that it behaves the
+same on every computer. When that is not the version you installed, `puy` downloads it from
+GitHub Releases on first use, checks it against `SHA256SUMS`, keeps it in
+`~/.puy/toolchains`, and hands the command over to it. Without a `puy.lock`, `puy` uses the
+newest installed version that satisfies `toolchain` (the oldest version allowed) in `puy.toml`,
+and downloads that oldest version when none does. With neither, the `puy` you installed runs.
+
+Updating Puy therefore does not change the version of a project with a `puy.lock`, including
+one written by 0.3.0. Move the project when you are ready, and commit the new `puy.lock`:
+
+```sh
+puy +latest lock     # or a version: puy +0.4.0 lock
+```
+
+A script runs with the version in the lock file next to it (`app.pas.lock`), or else with exactly
+the `toolchain` in its inline metadata. To move it, edit the metadata, then run
+`puy lock app.pas` if it has a lock file.
+
+| To | Use |
+|---|---|
+| Run one command with another version | `puy +0.3.0 run app.pas` |
+| See the installed versions, and the one chosen here | `puy toolchain list` |
+| Install a version in advance, for example to work offline | `puy toolchain install 0.3.0` |
+| Remove versions | `puy toolchain remove 0.3.0`, or `puy toolchain prune` for those unused for 90 days |
+| Run one command with the installed `puy`, without switching | `puy +local run app.pas` |
+| Never switch | Set the environment variable `PUY_TOOLCHAIN=local` |
+| Switch, but never download a version automatically | Set the environment variable `PUY_TOOLCHAIN_FETCH=0` (a missing version is an error) |
+
+`puy.toml` and `puy.lock` cannot change where versions are downloaded from; only
+`PUY_TOOLCHAIN_MIRROR` can. They can ask for an old release, though: set
+`PUY_TOOLCHAIN=local` if your editor runs `puy` on projects you do not trust
+(`PUY_TOOLCHAIN_FETCH=0` still switches to the versions already installed).
 
 ## Example
 
@@ -191,6 +234,7 @@ More samples are in [`examples/`](examples/):
 | `multicore.pas` | Lightweight tasks in one isolate per core, with a job queue shared across isolates, `TTask.Group`, and task switching during `Sleep` |
 | `sockets.pas` | A line-based TCP key-value server with a task per connection and concurrent clients, UDP datagrams, waiting on several sockets with `TPoll` |
 | `http_service.pas` | A small HTTP service with `THttpServer` (routing on method and path, query parameters, bodies, cookies, redirects, status codes) called by `THTTPClient`, and a graceful `Shutdown` |
+| `thumbnail_server.pas` | A server that makes thumbnails of uploaded photos: `Puy.Imaging` (reading, resizing, JPEG) in an isolate per thumbnail, with limits on the pixels, the memory and how many run at once, and HTTP statuses for photos that are broken or too large |
 | `chat_room.pas` | A WebSocket chat server and clients on the loopback interface |
 | `sse_clock.pas` | A clock that sends a tick every second over SSE |
 | `rpc_jobs.pas` | One set of RPC handlers shared by WebSocket and HTTP clients |
@@ -203,6 +247,7 @@ More samples are in [`examples/`](examples/):
 | `web/call_from_js.pas` | Call Pascal from JavaScript. Build with `--target web`, then copy `call_from_js.html` as `index.html` and `call_from_js.mjs` into the output folder |
 | `web/share_work.pas` | Share a count among child processes, which are Web Workers in the browser, to use several cores. Build with `--target web` or use `puy run` |
 | `web/notify.pas` | Send standard input to a running program and advance its clock from JavaScript. Build with `--target web`, then copy `notify.html` as `index.html` into the output folder |
+| `web/chart.pas` | Draw a bar chart on a canvas of the page with `Puy.Canvas`. Build with `--target web`, then copy `chart.html` as `index.html` into the output folder |
 | `web/text_stats/` | A text statistics package. Run `puy build --target web main.pas` here and serve `dist/web/main/` |
 | `web/guestbook.pas` | A guestbook served by `THttpServer`. Use `puy run` or run it in the Playground |
 | `processes.pas` | Child processes of Puy itself (`GetExecutablePath`): output and exit status, standard input, `ECommandFailed`, a pipe between two children, stopping a child, and a `TSupervisor` restarting a failing child |
@@ -212,13 +257,17 @@ More samples are in [`examples/`](examples/):
 | `supervised_prefork.pas` | A supervisor runs the web workers of a pre-forked HTTP server by role |
 | `order_import.pas` | A CSV order export read into records with `Puy.Csv`, totals published as JSON with `TJson`, and read back with the `System.JSON` DOM |
 | `app_settings.pas` | Settings from TOML with `Puy.Toml`, overrides from a `.env` file with `Puy.DotEnv`, and `ESerializationError` with the paths of mistyped values |
+| `deploy_settings.pas` | Service settings read from YAML files into classes and records with `Puy.Yaml` (anchors, several documents), changed and written back, and every mistake of a broken file listed with its path |
 | `feed_digest.pas` | An XML feed read with `Xml.XMLDoc` and `TXmlConvert`, sorted newest first, and a digest built with the `System.JSON` DOM |
 | `release_manifest.pas` | Release files compressed with `System.ZLib`, packed into a Base64 manifest and checked with SHA-256 digests from `System.Hash` |
+| `backup_archive.pas` | A folder packed into a `.tar.gz` with `Puy.Tar` and `System.ZLib`, listed, and restored without its logs, with the permissions and the links |
+| `linux_container.pas` | A container on Linux without commands such as `unshare` or `mount`: image layers unpacked with `Puy.Tar`, an overlay and the switch of the root with `Puy.Containers`, namespaces and capabilities with `Puy.Process`, and commands run inside the running container. Give it a root file system (`rootfs.tar.gz`) to get a shell in it. Needs root or user namespaces, and says so where it is skipped |
 | `api_tokens.pas` | Password hashes, HMAC-signed tokens and an AEAD-encrypted secret with `Puy.Crypto`, and token IDs from `Puy.Uuid` |
 | `task_store.pas` | A task tracker in an in-memory SQLite database with `Puy.Data`: placeholders, transactions, rows read into records, a structured log with `Puy.Logging` and runtime figures from `Puy.Runtime` |
 | `order_mail.pas` | An order confirmation rendered as an HTML page and a plain text mail from `Puy.Templates` templates, with inheritance, inclusion, filters and a filter written in Pascal |
 | `greetings_i18n.pas` | `resourcestring` and `TrN` translated through Japanese and English PO catalogs, with the language picked from an `Accept-Language` header |
 | `meeting_planner.pas` | A command-line tool with `Puy.CommandLine` that shows a weekly meeting in each attendee's time zone with `Puy.Time` and renders the agenda with `Puy.Markdown` |
+| `file_parts.pas` | A command-line tool with subcommands (`[SerialSubtypes]` of `Puy.CommandLine`) that splits a file into parts and joins them: a common option, required arguments, the help of each subcommand and exit codes. Run `puy run examples/file_parts.pas --help` |
 | `test_report/` | A package with a paired test unit, parameterized tests, exception checks and a committed output snapshot |
 | `expr_calc/` | A calculator whose expression parser is an extension written in Rust (`[extensions]` in `puy.toml`); running it builds a custom `puy` and needs Cargo |
 
@@ -249,10 +298,12 @@ The `puy` command:
 
 | Command | Description |
 |---|---|
-| `puy run <file\|->` | Compile and run a program (`puy <file>` is the same; `-` reads the source from stdin). `--profile` shows where the time goes |
+| `puy run <file\|->` | Compile and run a program (`puy <file>` is the same; `-` reads the source from stdin). `--profile` shows where the time goes, and `--trace` what ran in order |
 | `puy build [name\|file]` | Build the programs of `bin/` (or the one named, or a file) with `--compress`, `--emit bytecode`, `--debug` and more. Use `--target` for `web`, `web-standalone` or another OS or CPU |
 | `puy toolchain install --target <target>` | Install a runtime for cross-compilation or the browser (`all` installs every available runtime) |
-| `puy toolchain list` | List installed runtimes by version and target |
+| `puy toolchain install <version>\|latest` | Install another version of `puy` (see [Toolchain versions](#toolchain-versions)) |
+| `puy toolchain list` | List the installed versions and runtimes, and the version chosen here |
+| `puy toolchain remove <version>...` / `puy toolchain prune` | Remove versions, or those that have not been used for a while |
 | `puy bench` | Run benchmarks marked with `[Benchmark]` |
 | `puy check <file\|->` | Type-check only; `--dump tokens\|cst\|hir\|ir\|bytecode` prints a compiler stage |
 | `puy fix <file>` | Apply the safe fixes suggested by diagnostics |
@@ -266,12 +317,13 @@ The `puy` command:
 | `puy task [name] [-- args...]` | Run a task of `[tasks]` (without a name, list the tasks) |
 | `puy publish --to <repository>` | Write the package to a local repository, or mark a published version as yanked |
 | `puy cache` | Clean up the cache or show its size |
-| `puy licenses` | List the licenses of the package and its dependencies |
+| `puy licenses [file]` | List the licenses of the package (or of a script) and its dependencies. `--with-text --include-toolchain` writes the notices to distribute with what `puy build` makes |
 | `puy extensions` | List the extension units of this `puy` (with `[extensions]`, of the custom `puy`) |
-| `puy extensions pack` | Make the package (`.puyext`) of a prebuilt extension from a shared library (needs a `puy` built from source or by Cargo on glibc-based Linux; programs that use one cannot run yet) |
+| `puy extensions pack` | Make the package (`.puyext`) of a prebuilt extension from a shared library |
 | `puy doc <name>` | Show the declarations and documentation comments of a unit, a type, a routine or a member (`puy doc TStringList.Add`) |
+| `puy help diff [words...]` | Show what differs from Delphi, or only the sections whose heading has the words (`puy help diff Free`) |
 | `puy api-dump` | Write the declarations and documentation comments of every unit of the package as Markdown |
-| `puy explain <code>` | Explain an error code (explanations are not included in this release yet) |
+| `puy explain <code>` | Explain an error code, with examples of the mistake and the fix |
 | `puy -e '<statements>'` | Run statements given on the command line |
 
 Diagnostics can also be printed as JSON with `--format json`. `puy --help` lists all
@@ -334,6 +386,7 @@ crates/
   puy-stub-web/        Decompresses web builds in the browser (not published)
   puy-playground/      Compiler, formatter and browser runtime for the Playground (not published)
   puy-exe/             Writers for ELF, PE, Mach-O, Windows resources, and compressed bundles
+  puy-unpack/          Unpacks the runtime and extensions of an executable into memory or a cache
   puy-cli/             The puy command (crate `puy`)
   puy-stdlib/          Pascal sources of the standard library units (embedded; no I/O)
   puy-stdlib-ext/      The Rust parts of the standard library, written as extensions (no I/O)
@@ -341,6 +394,7 @@ crates/
   puy-po/              gettext PO parser shared by translations and `puy i18n` (no I/O)
   puy-markdown/        CommonMark parser and HTML renderer (no I/O; builds for WASM)
   puy-toml/            TOML 1.0 parser shared by Puy.Toml and the puy command (no I/O)
+  puy-yaml/            YAML 1.2 parser of Puy.Yaml (no I/O)
   puy-testsuite/       Test runner for the cases under tests/ (not published)
   puy-test-extension/  The test extensions as a shared library (not published)
 tests/                 Differential, lifetime, golden, CLI and fuzzing test cases
@@ -354,5 +408,18 @@ release. Issues and pull requests are not accepted for now.
 
 ## License
 
-[MIT License](LICENSE). Third-party data in the source is listed in [NOTICE](NOTICE),
+What `puy build` makes holds the Puy runtime and third-party software, which need their
+license notices when you distribute it. `puy licenses` writes them to one document, with the
+license files (`LICENSE*` and `license-file`) of the packages your program depends on:
+
+```sh
+puy licenses --with-text --include-toolchain > THIRD-PARTY-NOTICES.txt
+puy licenses --with-text --include-toolchain --target web app.pas > THIRD-PARTY-NOTICES.txt
+```
+
+Give the `--target` you build for, and the file for a program without a `puy.toml`
+(`puy build` prints the command to run). On Windows, run it in `cmd` or PowerShell 7.4 or
+later: Windows PowerShell changes the encoding of redirected output. The notices of the extensions of `[extensions]` are not included: add them yourself.
+
+Puy itself is under the [MIT License](LICENSE). Third-party data in the source is listed in [NOTICE](NOTICE),
 and [LEGAL.md](LEGAL.md) summarizes how the project handles licensing and trademarks.

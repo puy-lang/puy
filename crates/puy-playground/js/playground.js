@@ -375,7 +375,7 @@ export class Playground {
   // promise of `start` (docs/spec/web.md 4), which resolves with `{ exitCode, report }` and has
   // `interrupt()` and `signal(name)` (4.8). The output goes to `onOutput(kind, text)`, line by
   // line, with `kind` "stdout" or "stderr" (more kinds may come: docs/design/wasm.md 5.9). `options` takes the other
-  // options of `start` (`stdin`, `args`, `env`, `memoryLimit`, `network`, and `files`: the files
+  // options of `start` (`stdin`, `args`, `env`, `memoryLimit`, `network`, `process`, and `files`: the files
   // of the program's file system in memory, made anew for the run; docs/spec/playground.md 3.3).
   // The promise has `network` too (docs/spec/web.md 4.9, 4.10).
   run(module, options = {}) {

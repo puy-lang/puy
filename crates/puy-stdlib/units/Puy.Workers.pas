@@ -1,8 +1,8 @@
 unit Puy.Workers;
 
 // TAppWorker: starting another part of the same program with a role, connected to the part that
-// started it by a message connection (Puy.IO.Messages). On native targets the part is a child
-// process of the same program that connects back over a named pipe.
+// started it by a message connection (Puy.IO.Messages). The part is a child process of
+// the same program (in a browser, one that runs in a Worker) that connects back over a named pipe.
 // See docs/spec/stdlib/Puy.Workers/README.md.
 
 interface
@@ -75,16 +75,6 @@ begin
     Result := 128 + Status.SignalNumber
   else
     Result := Integer(Status.Code);
-end;
-
-function SameBytes(const A, B: TBytes): Boolean;
-begin
-  if Length(A) <> Length(B) then
-    Exit(False);
-  for var I := 0 to High(A) do
-    if A[I] <> B[I] then
-      Exit(False);
-  Result := True;
 end;
 
 { TAppWorker }
@@ -161,7 +151,7 @@ begin
     FChecking := Connection;
     try
       var Data: TBytes := nil;
-      if Connection.ReceiveMessage(Data) and SameBytes(Data, Expected) then
+      if Connection.ReceiveMessage(Data) and TCrypto.SecureEquals(Data, Expected) then
       begin
         Client.ReadTimeout := -1;
         FChecking := nil;

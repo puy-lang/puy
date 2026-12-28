@@ -84,9 +84,9 @@ type
     // HashLookup reads the first four fields, and HashAppend and HashRemove the first eight
     // (through FVersion), which must stay declared one after another in this order
     // (spec/bytecode.md 2.23).
-    FBuckets: TArray<Integer>;
+    FBuckets: TArray<Int64>;
     FHashes: TArray<Int64>;
-    FNext: TArray<Integer>;
+    FNext: TArray<Int64>;
     FKeyItems: TArray<K>;
     FValueItems: TArray<V>;
     // How many entries are in use (live entries and holes).
@@ -148,6 +148,10 @@ type
     // Moves the live entries to the front in place (their order kept) and lets go of the keys and
     // values left behind; FUsed becomes FCount. The chains are left to the caller.
     procedure MoveLiveToFront;
+    // Gives the arrays of the entries the length NewCapacity and the buckets theirs. When there is
+    // no room for one of them, all keep the length they had (HashAppend and HashRemove want the
+    // arrays of the entries of one length).
+    procedure ResizeArrays(NewCapacity: Integer);
     procedure Place(NewCapacity: Integer);
     procedure Rehash(NewCapacity: Integer);
     // Squeezes the holes out in place, keeping the capacity: the time is proportional to the

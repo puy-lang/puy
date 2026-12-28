@@ -1,0 +1,33 @@
+Deployment 3
+Service 0
+---
+Kind: Deployment
+replica-count: 3
+---
+Kind: Service
+replica-count: 0
+-- none, and scalars
+[]
+0
+---
+1
+---
+2
+-- the words of YAML 1.1
+TRUE
+-- an empty document
+2 TRUE
+free a
+/1: expected a mapping but found null
+-- errors
+/0/Kind: expected a string but found an integer
+/1/replica-count: expected an integer but found a string
+free a
+free 
+/1/Name: expected a string but found an integer
+(root): unterminated quoted scalar at line 3, column 7
+free a
+free 
+/1/Name: expected a string but found an integer
+/0: maximum nesting depth of 1 exceeded
+/0: maximum nesting depth of 1 exceeded

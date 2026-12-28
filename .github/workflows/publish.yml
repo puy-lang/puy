@@ -13,9 +13,9 @@
 # targets). Each row makes two archives: the toolchain (`puy-<version>-<target>`, with `puy`)
 # and the runtime alone (`puy-runtime-<version>-<target>.tar.gz`, which `puy build --target`
 # and `puy toolchain install` fetch on other computers). The `web` job makes the archive of the
-# runtime of the browser (`puy-runtime-<version>-web.tar.gz`) the same way. The `draft` job
-# creates the release as a draft, each `build` job and the `web` job upload their archives to
-# it, and the `release` job adds SHA256SUMS and the install scripts and publishes it. Re-running a failed job uploads its
+# runtime of the browser (`puy-runtime-<version>-web.tar.gz`) the same way, and the `linked` job
+# those of the runtimes of Linux that load the shared libraries of prebuilt extensions. The `draft`
+# job creates the release as a draft, the jobs that make archives upload them to it, and the `release` job adds SHA256SUMS and the install scripts and publishes it. Re-running a failed job uploads its
 # files again over the old ones.
 #
 # Requires the repository secret CARGO_REGISTRY_TOKEN (a crates.io API token with the
@@ -77,7 +77,7 @@ jobs:
     secrets: inherit
 
   puy-stdlib-ext:
-    needs: [puy-ext, puy-markdown, puy-tls-roots, puy-toml]
+    needs: [puy-ext, puy-markdown, puy-tls-roots, puy-toml, puy-yaml]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-stdlib-ext}
     secrets: inherit
@@ -124,20 +124,32 @@ jobs:
     with: {crate: puy-toml}
     secrets: inherit
 
+  puy-yaml:
+    needs: [version]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-yaml}
+    secrets: inherit
+
+  puy-unpack:
+    needs: [puy-host]
+    uses: ./.github/workflows/publish-crate.yml
+    with: {crate: puy-unpack}
+    secrets: inherit
+
   puy-runtime-native:
-    needs: [puy-core, puy-ext-abi, puy-host, puy-stdlib-ext, puy-tls-roots]
+    needs: [puy-core, puy-ext-abi, puy-host, puy-stdlib-ext, puy-tls-roots, puy-unpack]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-runtime-native}
     secrets: inherit
 
   puy-runtime:
-    needs: [puy-core, puy-host, puy-runtime-native]
+    needs: [puy-core, puy-host, puy-runtime-native, puy-unpack]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-runtime}
     secrets: inherit
 
   puy-stub:
-    needs: [puy-host]
+    needs: [puy-host, puy-unpack]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy-stub}
     secrets: inherit
@@ -161,7 +173,7 @@ jobs:
     secrets: inherit
 
   puy:
-    needs: [puy-core, puy-exe, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib, puy-stdlib-ext, puy-toml]
+    needs: [puy-core, puy-exe, puy-fmt, puy-host, puy-po, puy-runtime-native, puy-runtime-wasi, puy-stdlib, puy-stdlib-ext, puy-toml, puy-unpack]
     uses: ./.github/workflows/publish-crate.yml
     with: {crate: puy}
     secrets: inherit
@@ -230,10 +242,16 @@ jobs:
             printf '%s\n' 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
           fi
       - run: rustup toolchain install && rustup target add "$RUST_TARGET"
-      - name: Build
-        run: cargo build --release --locked --target "$RUST_TARGET" -p puy -p puy-runtime -p puy-stub
+      # Before the build, which embeds them in `puy` for `puy licenses --include-toolchain`
       - name: Collect the third-party notices
-        run: $PYTHON .github/scripts/third-party-notices.py "$RUST_TARGET" > THIRD-PARTY-NOTICES
+        run: |
+          rustup component add rust-src
+          $PYTHON .github/scripts/third-party-notices.py "$RUST_TARGET" > THIRD-PARTY-NOTICES
+      - name: Build
+        env:
+          # The folder of LICENSE, NOTICE and THIRD-PARTY-NOTICES
+          PUY_NOTICES_DIR: ${{ github.workspace }}
+        run: cargo build --release --locked --target "$RUST_TARGET" -p puy -p puy-runtime -p puy-stub
       - name: Make the archive
         run: |
           version=${GITHUB_REF_NAME#v}
@@ -288,6 +306,11 @@ jobs:
           test "$(./hello$exe)" = 'Hello from Puy'
           "$bin/puy$exe" build --compress -o hello-small$exe hello.pas
           test "$(./hello-small$exe)" = 'Hello from Puy'
+          # The installed `puy` holds the notices to distribute with them
+          # (without the mirror, from which it could take those of the archive of the runtime)
+          PUY_TOOLCHAIN_MIRROR= "$bin/puy$exe" licenses --offline --with-text --include-toolchain hello.pas > notices.txt
+          grep -qF "puy ($TARGET) $VERSION" notices.txt
+          grep -qF "for the target $RUST_TARGET" notices.txt
           # The archive of the runtime installs from the mirror into the toolchains of PUY_HOME
           if [ "$RUNNER_OS" = Windows ]; then
             PUY_HOME=$(cygpath -w "$RUNNER_TEMP/puy-home")
@@ -297,10 +320,130 @@ jobs:
           export PUY_HOME PUY_TOOLCHAIN_MIRROR
           "$bin/puy$exe" toolchain install --target "$TARGET"
           "$bin/puy$exe" toolchain list | grep -F "$TARGET"
+      # Update from the release before this one with the install script, which says that projects keep
+      # their version, once; then the `puy` hands a project over to that release, which it fetches
+      # from GitHub Releases as a user's does
+      - name: Try to update from the previous release, and to switch to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The newest one older than this tag: a fix of an older version may come after a newer release
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '.[].tagName')
+          previous=$(printf '%s\n' "$tags" "$GITHUB_REF_NAME" | sort -uV \
+            | awk -v tag="$GITHUB_REF_NAME" '$0 == tag { print before } { before = $0 }')
+          previous=${previous#v}
+          if [ -z "$previous" ]; then
+            echo "no published release is older than $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          bin="$RUNNER_TEMP/puy-updated"
+          mirror="$RUNNER_TEMP/mirror"
+          if [ "$RUNNER_OS" = Windows ]; then
+            bin=$(cygpath -w "$bin") mirror=$(cygpath -w "$mirror") exe=.exe
+            scripts=("powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1" "pwsh -NoProfile -File install.ps1")
+          else
+            exe= scripts=("sh install.sh")
+          fi
+          export PUY_INSTALL_DIR="$bin" PUY_ADD_TO_PATH=0
+          for script in "${scripts[@]}"; do
+            # Once more after a failure of the network, which would cost the build again
+            PUY_VERSION=$previous $script || { sleep 15; PUY_VERSION=$previous $script; }
+            PUY_VERSION=$VERSION PUY_TOOLCHAIN_MIRROR="$mirror" $script | tee update.txt
+            grep -F "replaced $previous;" update.txt
+            PUY_VERSION=$VERSION PUY_TOOLCHAIN_MIRROR="$mirror" $script | tee update.txt
+            if grep -F "replaced " update.txt; then
+              echo "the same version was installed again, and the script says it replaced another" >&2
+              exit 1
+            fi
+          done
+          bash .github/scripts/try-switch.sh "$bin/puy$exe" "$previous" "$RUNNER_TEMP/mirror"
       - name: Upload the archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" "dist/$ARCHIVE" "dist/$RUNTIME_ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+
+  # The runtimes of Linux that load the shared libraries of prebuilt extensions
+  # (docs/spec/build.md 6.11), each with a `puy` linked the same way: with musl, dynamically and
+  # with its loader, and with glibc, in a container with the oldest one they run with. The stub is
+  # the one linked statically.
+  linked:
+    needs: [draft]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x64-musl, rust: x86_64-unknown-linux-musl, os: ubuntu-24.04}
+          - {target: linux-arm64-musl, rust: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm}
+          - {target: linux-x64-gnu, rust: x86_64-unknown-linux-gnu, os: ubuntu-24.04}
+          - {target: linux-arm64-gnu, rust: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      TARGET: ${{ matrix.target }}
+      RUST_TARGET: ${{ matrix.rust }}
+      PUY_PUBLISHED_BUILD: '1'
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # The stub's target too. For musl it is the same one, and rustup fails when it downloads
+      # a target named twice
+      - run: |
+          rustup toolchain install
+          stub="$(uname -m)-unknown-linux-musl"
+          rustup target add "$RUST_TARGET"
+          if [ "$stub" != "$RUST_TARGET" ]; then rustup target add "$stub"; fi
+      - name: Build
+        run: |
+          cargo fetch --locked
+          case "$TARGET" in
+            *-musl) linked=.github/scripts/musl-dynamic.sh ;;
+            *-gnu) linked=.github/scripts/old-glibc.sh ;;
+          esac
+          # Apart from the stub: the flags of the target differ
+          "$linked" cargo build --release --locked --target "$RUST_TARGET" --target-dir target/linked -p puy -p puy-runtime
+          cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" -p puy-stub
+          mkdir bin
+          cp "target/linked/$RUST_TARGET/release/puy" "target/linked/$RUST_TARGET/release/puy-runtime" bin/
+          cp "target/$(uname -m)-unknown-linux-musl/release/puy-stub" bin/
+      - name: Check what they need of the system
+        run: |
+          needed=$(readelf -d bin/puy bin/puy-runtime | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u | xargs)
+          echo "needed: $needed"
+          case "$TARGET" in
+            *-musl)
+              test "$needed" = libc.so
+              cp "/usr/lib/$(uname -m)-linux-musl/libc.so" bin/ld-musl.so
+              ;;
+            *-gnu)
+              newest=$(readelf -V bin/puy bin/puy-runtime | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+              echo "newest: $newest"
+              test "$(printf '%s\n' "$newest" GLIBC_2.28 | sort -V | tail -1)" = GLIBC_2.28
+              ;;
+          esac
+      - name: Collect the third-party notices
+        run: |
+          rustup component add rust-src
+          python3 .github/scripts/third-party-notices.py "$RUST_TARGET" > THIRD-PARTY-NOTICES
+          # The loader is the libc of the package, under the notices the package gives
+          case "$TARGET" in
+            *-musl) { printf '\n\nld-musl.so (musl)\n\n'; cat /usr/share/doc/musl/copyright; } >> THIRD-PARTY-NOTICES ;;
+          esac
+      - name: Make the archive of the runtime
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir -p dist
+          python3 .github/scripts/runtime-archive.py "$version" "$TARGET" bin dist
+          tar -tzf "dist/puy-runtime-$version-$TARGET.tar.gz"
+      - name: Upload the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/puy-runtime-*.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
 
   # The runtime of the browser (wasm32-unknown-unknown) with its glue, the templates of the pages
   # and the unpacker of `--compress`, for `puy build --target web` (docs/spec/build.md 2.9, 7.5,
@@ -321,7 +464,9 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target wasm32-unknown-unknown -p puy-runtime-web -p puy-stub-web
       - name: Collect the third-party notices
-        run: python3 .github/scripts/third-party-notices.py wasm32-unknown-unknown puy-runtime-web puy-stub-web > THIRD-PARTY-NOTICES
+        run: |
+          rustup component add rust-src
+          python3 .github/scripts/third-party-notices.py wasm32-unknown-unknown puy-runtime-web puy-stub-web > THIRD-PARTY-NOTICES
       - name: Make the archive of the runtime
         run: |
           version=${GITHUB_REF_NAME#v}
@@ -336,9 +481,9 @@ jobs:
         run: gh release upload "$GITHUB_REF_NAME" "dist/$RUNTIME_ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
 
   release:
-    needs: [build, web]
+    needs: [build, linked, web]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -374,7 +519,33 @@ jobs:
             "$puy" build --target "$target" -o "hello-$target" hello.pas
             "$puy" build --compress --target "$target" -o "hello-small-$target" hello.pas
           done
+          # The notices of each target, of the runtime fetched for it
+          for target in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64 linux-x64-gnu web; do
+            "$puy" licenses --offline --with-text --include-toolchain --target "$target" > "notices-$target.txt"
+            grep -qF "Third-party software in the Puy executables" "notices-$target.txt"
+          done
           test "$(./hello-linux-x64)" = 'Hello from Puy'
+          # A prebuilt extension, in C, for musl and for glibc: the static `puy` hands the program
+          # over to the one that loads its library, and builds it into one executable with it
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          abi="$GITHUB_WORKSPACE/crates/puy-ext-abi"
+          mkdir -p linked/units && cd linked
+          cp "$abi/tests/c/example.pas" units/Demo.Abi.pas
+          for cc in gcc musl-gcc; do
+            "$cc" -shared -fPIC -I "$abi/include" -o "lib-$cc.so" "$abi/tests/c/example.c"
+            "$puy" extensions pack "lib-$cc.so" --name demo --version 1.0.0 --units units -o "$cc.puyext"
+          done
+          echo "uses Demo.Abi; WriteLn(TCounter.Create(41).Next);" > count.pas
+          for cc in gcc musl-gcc; do
+            printf '[package]\nname = "app"\nedition = "2027"\n\n[extensions]\ndemo = { prebuilt = "%s.puyext" }\n' "$cc" > puy.toml
+            "$puy" lock
+            test "$("$puy" run count.pas)" = 41
+            "$puy" build -o count ./count.pas
+            test "$(./count)" = 41
+            "$puy" build --compress -o count-small ./count.pas
+            test "$(./count-small)" = 41
+          done
+          cd ..
           # The browser runtime: the folder of `web` runs in Node with the glue it holds
           "$puy" build --target web -o hello-web hello.pas
           test "$(node --input-type=module -e 'const g = await import("./hello-web/puy.js"); const fs = await import("node:fs"); await g.start({ wasm: fs.readFileSync("hello-web/hello.wasm"), payload: fs.readFileSync("hello-web/hello.puyc") });')" = 'Hello from Puy'

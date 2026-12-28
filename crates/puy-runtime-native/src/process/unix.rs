@@ -333,12 +333,21 @@ pub(super) fn spawn_child(
     let numbers: Vec<u64> = listeners.iter().map(|fd| fd.as_raw_fd() as u64).collect();
     let mut env = spec.env;
     crate::net::passed::set_var(&mut env, &numbers);
-    let mut command = Command::new(program);
-    command
-        .arg0(&spec.program)
-        .args(spec.args)
-        .env_clear()
-        .envs(env);
+    let credentials = spec.user.map(Credentials::of).transpose()?;
+    if spec.kill_on_parent_exit {
+        register_exit_cleanup()?;
+    }
+    let settings = Settings {
+        program: program.to_owned(),
+        name: spec.program,
+        args: spec.args,
+        env,
+        dir: spec.dir,
+        credentials,
+        new_process_group: spec.new_process_group,
+        kill_on_parent_exit: spec.kill_on_parent_exit,
+    };
+    let mut command = Command::new(&settings.program);
     if !listeners.is_empty() {
         let fds: Vec<RawFd> = listeners.iter().map(AsRawFd::as_raw_fd).collect();
         // SAFETY: fcntl is async-signal-safe, and the descriptors stay open in the parent
@@ -357,10 +366,16 @@ pub(super) fn spawn_child(
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
-    if spec.new_process_group {
-        command.process_group(0);
-    }
-    configure_child(&mut command, spec.user, spec.kill_on_parent_exit)?;
+    #[cfg(target_os = "linux")]
+    let confined = match spec.linux {
+        Some(linux) => Some(super::confined::Start::new(*linux, settings)?),
+        None => {
+            settings.configure(&mut command);
+            None
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    settings.configure(&mut command);
     let mut pipes = [None, None, None];
     let mut fds: [Option<OwnedFd>; 3] = [None, None, None];
     for (index, mode) in spec.stdio.into_iter().enumerate() {
@@ -398,6 +413,12 @@ pub(super) fn spawn_child(
                 .ok_or_else(|| HostError::other("the parent process is exiting"))
         })
         .transpose()?;
+    #[cfg(target_os = "linux")]
+    let pid = match confined {
+        Some(start) => start.spawn(&mut command)?,
+        None => command.spawn().map_err(from_io)?.id(),
+    };
+    #[cfg(not(target_os = "linux"))]
     let pid = command.spawn().map_err(from_io)?.id();
     drop(listeners);
     let child = Arc::new(ChildState {
@@ -417,13 +438,74 @@ pub(super) fn spawn_child(
     ))
 }
 
-struct Credentials {
-    uid: libc::uid_t,
-    gid: libc::gid_t,
-    groups: Vec<libc::gid_t>,
+/// How the program of a child starts, apart from its standard streams.
+pub(super) struct Settings {
+    pub program: PathBuf,
+    /// `argv[0]`.
+    pub name: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// As the caller gave it: `command` has the checked one.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub dir: Option<String>,
+    pub credentials: Option<Credentials>,
+    pub new_process_group: bool,
+    pub kill_on_parent_exit: bool,
+}
+
+impl Settings {
+    /// Gives them to `command`, which runs `program`.
+    pub(super) fn configure(self, command: &mut Command) {
+        command
+            .arg0(&self.name)
+            .args(self.args)
+            .env_clear()
+            .envs(self.env);
+        if self.new_process_group {
+            command.process_group(0);
+        }
+        let credentials = self.credentials;
+        #[cfg(target_os = "linux")]
+        let parent = self
+            .kill_on_parent_exit
+            .then(|| std::process::id() as libc::pid_t);
+        if credentials.is_some() || cfg!(target_os = "linux") && self.kill_on_parent_exit {
+            // SAFETY: the closure performs only async-signal-safe calls and constructs OS errors.
+            unsafe {
+                command.pre_exec(move || {
+                    if let Some(credentials) = &credentials {
+                        credentials.apply()?;
+                    }
+                    // Credential changes can clear the parent-death signal, so set it last.
+                    #[cfg(target_os = "linux")]
+                    if let Some(parent) = parent {
+                        set_parent_death_signal(parent)?;
+                    }
+                    Ok(())
+                });
+            }
+        }
+    }
+}
+
+pub(super) struct Credentials {
+    pub uid: libc::uid_t,
+    pub gid: libc::gid_t,
+    pub groups: Vec<libc::gid_t>,
 }
 
 impl Credentials {
+    pub(super) fn of(user: SpawnUser) -> Result<Self, HostError> {
+        match user {
+            SpawnUser::Name(name) => Self::lookup(&name),
+            SpawnUser::Id { uid, gid } => Ok(Self {
+                uid: uid as libc::uid_t,
+                gid: gid as libc::gid_t,
+                groups: Vec::new(),
+            }),
+        }
+    }
+
     fn lookup(original: &str) -> Result<Self, HostError> {
         let name = CString::new(original).map_err(|_| {
             HostError::new(HostErrorKind::InvalidInput, "the user name contains #0")
@@ -463,16 +545,24 @@ impl Credentials {
         })
     }
 
+    /// Async-signal-safe, like the two steps it takes in the required order.
     fn apply(&self) -> io::Result<()> {
-        // SAFETY: the group buffer was allocated before fork and is live in the child. These
-        // calls set credentials in the required order and do not allocate.
-        unsafe {
-            if libc::setgroups(self.groups.len() as _, self.groups.as_ptr()) == -1
-                || libc::setgid(self.gid) == -1
-                || libc::setuid(self.uid) == -1
-            {
-                return Err(io::Error::last_os_error());
-            }
+        self.set_groups()?;
+        self.set_ids()
+    }
+
+    pub(super) fn set_groups(&self) -> io::Result<()> {
+        // SAFETY: the group buffer has the length given, and was allocated before any fork.
+        if unsafe { libc::setgroups(self.groups.len() as _, self.groups.as_ptr()) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_ids(&self) -> io::Result<()> {
+        // SAFETY: integers only.
+        if unsafe { libc::setgid(self.gid) == -1 || libc::setuid(self.uid) == -1 } {
+            return Err(io::Error::last_os_error());
         }
         Ok(())
     }
@@ -522,44 +612,6 @@ fn read_group_list(
     }
 }
 
-fn configure_child(
-    command: &mut Command,
-    user: Option<SpawnUser>,
-    kill_on_parent_exit: bool,
-) -> Result<(), HostError> {
-    let credentials = match user {
-        Some(SpawnUser::Name(name)) => Some(Credentials::lookup(&name)?),
-        Some(SpawnUser::Id { uid, gid }) => Some(Credentials {
-            uid: uid as libc::uid_t,
-            gid: gid as libc::gid_t,
-            groups: Vec::new(),
-        }),
-        None => None,
-    };
-    if kill_on_parent_exit {
-        register_exit_cleanup()?;
-    }
-    #[cfg(target_os = "linux")]
-    let parent = kill_on_parent_exit.then(|| std::process::id() as libc::pid_t);
-    if credentials.is_some() || cfg!(target_os = "linux") && kill_on_parent_exit {
-        // SAFETY: the closure performs only async-signal-safe calls and constructs OS errors.
-        unsafe {
-            command.pre_exec(move || {
-                if let Some(credentials) = &credentials {
-                    credentials.apply()?;
-                }
-                // Credential changes can clear the parent-death signal, so set it last.
-                #[cfg(target_os = "linux")]
-                if let Some(parent) = parent {
-                    set_parent_death_signal(parent)?;
-                }
-                Ok(())
-            });
-        }
-    }
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 fn set_parent_death_signal(parent: libc::pid_t) -> io::Result<()> {
     // SAFETY: prctl takes an integer signal for this operation. getppid and kill are safe
@@ -603,7 +655,7 @@ fn passed_listeners(listeners: &[Arc<OwnedOsHandle>]) -> Result<Vec<OwnedFd>, Ho
         .collect()
 }
 
-fn null_stdio(input: bool) -> Result<OwnedFd, HostError> {
+pub(super) fn null_stdio(input: bool) -> Result<OwnedFd, HostError> {
     open_stdio("/dev/null", input, false).map(OwnedFd::from)
 }
 
@@ -671,11 +723,7 @@ pub(super) fn check_signal(number: i32) -> Result<(), HostError> {
 }
 
 pub(super) fn kill(pid: u32, _state: &State, how: KillHow, group: bool) -> Result<(), HostError> {
-    let signal = match how {
-        KillHow::Terminate => libc::SIGTERM,
-        KillHow::Kill => libc::SIGKILL,
-        KillHow::Signal(number) => number,
-    };
+    let signal = signal_number(how);
     let pid = pid as libc::pid_t;
     // SAFETY: the caller holds the child's state lock, which excludes reaping this PID.
     let result = unsafe {
@@ -687,18 +735,51 @@ pub(super) fn kill(pid: u32, _state: &State, how: KillHow, group: bool) -> Resul
     };
     if result == -1 {
         let error = io::Error::last_os_error();
-        match error.raw_os_error() {
-            Some(libc::ESRCH) => {}
-            Some(libc::EINVAL) if matches!(how, KillHow::Signal(_)) => {
-                return Err(
-                    HostError::new(HostErrorKind::InvalidInput, "invalid signal number")
-                        .with_os_code(Some(libc::EINVAL)),
-                );
-            }
-            _ => return Err(from_io(error)),
+        // The child is gone: there is nobody to signal
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(signal_error(error));
         }
     }
     Ok(())
+}
+
+pub(super) fn signal_number(how: KillHow) -> libc::c_int {
+    match how {
+        KillHow::Terminate => libc::SIGTERM,
+        KillHow::Kill => libc::SIGKILL,
+        KillHow::Signal(number) => number,
+    }
+}
+
+/// The error of a system call that sends a signal, which refuses only the number as invalid.
+pub(super) fn signal_error(error: io::Error) -> HostError {
+    if error.raw_os_error() == Some(libc::EINVAL) {
+        HostError::new(HostErrorKind::InvalidInput, "invalid signal number")
+            .with_os_code(Some(libc::EINVAL))
+    } else {
+        from_io(error)
+    }
+}
+
+pub(super) fn signal_group(group: u32, number: i32) -> Result<(), HostError> {
+    // The groups 0 and 1 would reach the own group and every process
+    let group = libc::pid_t::try_from(group)
+        .ok()
+        .filter(|&group| group > 1)
+        .ok_or_else(no_such_group)?;
+    // SAFETY: killpg takes integers.
+    if unsafe { libc::killpg(group, number) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Err(no_such_group());
+        }
+        return Err(signal_error(error));
+    }
+    Ok(())
+}
+
+fn no_such_group() -> HostError {
+    HostError::new(HostErrorKind::NotFound, "no such process group")
 }
 
 #[cfg(test)]
